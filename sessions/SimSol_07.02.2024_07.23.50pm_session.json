@@ -1,0 +1,90 @@
+{
+  "admin": {
+    "number": 0,
+    "address": "3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ",
+    "privateKey": "3BDfJpzbf38XUKFMnP2aeucFrm1adZKcAFn5mWCbwgw2hF9U5c4kaDtAz2hWY6nmk3HGDiLqLvYur9X18hXDUSEp"
+  },
+  "wallets": [
+    {
+      "number": 0,
+      "address": "J5DQKPBtJcgEhVWWMDzGVhEeqyVy1KBoreYStqb8P6Tc",
+      "privateKey": "5LUv1ttC4tFfnQBsSbkebRojJTq34zVNsuvaDujt36yKaS2weySvSor75n6EK4q3QCUMTdCiwVUVBKqjeUcssXh4",
+      "generationTimestamp": "2024-07-02T23:24:55.673Z"
+    },
+    {
+      "number": 1,
+      "address": "EAJ8mmeaoHRX97db5GZ9d7rMLQgKC58kzbuzhmtxmXmB",
+      "privateKey": "4xDz3bay5BeV4HLsVjTDJM2ifWwYAJMZrkxWEQNxNsCF7fCRyb3a9RWyR6YBAL7H9tgUF1z8ySVwhAKvrn55Q35b",
+      "generationTimestamp": "2024-07-02T23:24:55.673Z"
+    },
+    {
+      "number": 0,
+      "address": "EjVmasjzxwR2WqNVKnaMwf34FMvkBzUaipLBhtzMxdKS",
+      "privateKey": "5rnZmr6yPuS8jG7j5vU7KEPyQuKRN2p35LtPPCFSvTiiUNktauT8AsG74mSXTQfUK7ZLyk1GrXWhbW5o91ELbe8C",
+      "generationTimestamp": "2024-07-05T07:37:22.575Z"
+    },
+    {
+      "number": 1,
+      "address": "6cvEQcm1TQeVKtMEiBsGya1zYMFffTjsCwT7zEaL7vez",
+      "privateKey": "5RLgCpCBhNX3BkJ8r25HSHwnETKVYSSoJ8xcTUvtmLJTq4tXUuCDvAi8mSRCUiNZGPHMW32Ck5HVrg2mKG2MBHmg",
+      "generationTimestamp": "2024-07-05T07:37:22.576Z"
+    },
+    {
+      "number": 0,
+      "address": "GCR9vfZJyFKdxr5yPN6kFsKoZXetuqp9n6P9x4sy5Hme",
+      "privateKey": "36Wn81uvTcjWTGBRiFXr8t2zL4jCw1Tdwb6fh7EXEoxPTTf59LyXLFZuJHi9NqiT5gzvWoFtHX8Qcreakox8V3Lx",
+      "generationTimestamp": "2024-07-05T07:58:55.696Z"
+    },
+    {
+      "number": 1,
+      "address": "4oWfiXcoza1C9QUreVnd7XhodyAPLWsNC4GikE4hCZDi",
+      "privateKey": "3oUVixX2R7YNWuudifEnBLTsr7D2TgyeKymzzPR3vxYB14ZkScm2nDQ29ziKnKUdMfx3HVwhAFRqhk6z7nGZ84Tr",
+      "generationTimestamp": "2024-07-05T07:58:55.697Z"
+    },
+    {
+      "number": 2,
+      "address": "52vEbAg5rLs2sw4Krr7NqJvfjMWp1Fqov4D3ukrZPkUK",
+      "privateKey": "crSpzCzu6TjF4qAvdoaUuuanRXVxtwz6SFGh86sxWPcCw7uDeAvCJLxtyJ7KNkXiHxPKKaiLmHxh9tXQ8wxXXpF",
+      "generationTimestamp": "2024-07-05T07:58:55.697Z"
+    },
+    {
+      "number": 3,
+      "address": "E49AooxPoxAxeedbbQpgcXE4D5dc2rnHAX8jqdc8kTL",
+      "privateKey": "27m12EpcKqB93QTG9dBRMzZfWGq56gMjGFXxZvdBs1ZLnnkHPXWdRJsx5sj6vBiHtw2nCys3aWt5KS71ivkScE6n",
+      "generationTimestamp": "2024-07-05T07:58:55.697Z"
+    }
+  ],
+  "tokenAddress": "8NA9qCzenHTb1mp85yCazu5iMzZgUpXZUeufxFBWRu9t",
+  "poolKeys": {
+    "id": "DxNsdHVjjd7trpeXo3eojww73ZpjrwU5rmgQBU9XfB2M",
+    "baseMint": "8NA9qCzenHTb1mp85yCazu5iMzZgUpXZUeufxFBWRu9t",
+    "quoteMint": "So11111111111111111111111111111111111111112",
+    "lpMint": "4W8pdbQBN3qGnsfsPqS1fFmMnQ6UkyAmB4NFHfkScNCw",
+    "baseDecimals": 6,
+    "quoteDecimals": 9,
+    "lpDecimals": 6,
+    "version": 4,
+    "programId": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+    "authority": "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
+    "nonce": 254,
+    "baseVault": "EUodHQsUVcDpnY9fL6BNscf9v6721Tn91pHahd3PRten",
+    "quoteVault": "F4qV7XP7mXAPapGRHw9K6N5DHYPAjAw3jTwHXJ9KyQNz",
+    "lpVault": "4p87kDK7Vr9XhHr2nBNsNE8qBq95hjtaknGXFKmz6X4a",
+    "openOrders": "GdrbfhVtUsCZmaqfFDb7C9xoga3wdmMZGcgdbppSUHQX",
+    "targetOrders": "AXbbxJPv85dQP4h4wYXbtPqKzdVFRYVLZ6vi7BpXVcuf",
+    "withdrawQueue": "DRsjAGQV4rubwiyJtCFfQuih3z76JRmycRz8fnFGvCPd",
+    "marketVersion": 3,
+    "marketProgramId": "srmqPvymJeFKQ4zGQed1GFppgkRHL9kaELCbyksJtPX",
+    "marketId": "5q2doAA1MChy1RdfAJC5PfZBPmLKRM5nXPMHjBZRyFfN",
+    "marketAuthority": "DpxTZwsFoogMMSSdy7nSVkENytei5ekeMnikLuGyHCy9",
+    "lookupTableAccount": "11111111111111111111111111111111",
+    "configId": "9DCxsMizn3H1hprZ7xWe6LDzeUeZBksYFpBWBtSf1PQX",
+    "marketAsks": "6HKdfkRQmDNd1ccobGYpvfv3nKGgStb83TP3PdBoBdLL",
+    "marketBids": "HuVzeXrsyKiACfbh8gfyq841Tonq7NaFS9n1X6RaG82J",
+    "marketEventQueue": "KzVG9A9eAYy3u54A8iZ6xZGJoGR4noPr4Qj87MjJAgS",
+    "marketQuoteVault": "B78TkCzSBmCRBj3QVc3VJSEhcaAoYdQd15yscfAcsqdm",
+    "marketBaseVault": "6U3sEBMPKbZriqdhEK4BYQFegH7LipfAd7UdPBJTSieD"
+  },
+  "tokenName": "SimSol",
+  "timestamp": "07.02.2024_07.23.50pm"
+}

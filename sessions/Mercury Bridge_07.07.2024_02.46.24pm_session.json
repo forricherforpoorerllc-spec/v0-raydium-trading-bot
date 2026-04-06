@@ -1,0 +1,40 @@
+{
+  "admin": {
+    "number": "to be created",
+    "privateKey": "to be created"
+  },
+  "wallets": [],
+  "tokenAddress": "Ebf5Ex9V1EkNuDaXyU9dVoG47jy71G7xKi1BxbjwrAX9",
+  "poolKeys": {
+    "id": "GgchEDWRKKjEjHYXNKktLZZHevEDjyksmxppwvr27Y3G",
+    "baseMint": "Ebf5Ex9V1EkNuDaXyU9dVoG47jy71G7xKi1BxbjwrAX9",
+    "quoteMint": "So11111111111111111111111111111111111111112",
+    "lpMint": "DXKbWsMMo5mKDG3xUsSUNoCTQWzvuPPZF9vEqaBA5Hth",
+    "baseDecimals": 9,
+    "quoteDecimals": 9,
+    "lpDecimals": 9,
+    "version": 4,
+    "programId": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+    "authority": "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
+    "nonce": 254,
+    "baseVault": "5idbN7WF7YNYeE8UT9TgeVQX86gwvBXLRxeESyVtxoYA",
+    "quoteVault": "Ebtk3KDnTfNdeiZZn3zehR1hvGr76V2qznnkN3eZ99Xx",
+    "lpVault": "6GRzrTF5QCLfAsgfKtqH5ZggWaY9JEwoz7iNJQZtSTqb",
+    "openOrders": "ETTnEsKr1wgKkhHatziW34B3Fym13cbgLfsya6ZapA16",
+    "targetOrders": "4hTnj4TdqchWsHFKFEMupQxkhKe3AKUMvB8NwaKesRb4",
+    "withdrawQueue": "FazoHZXzeL9r1uFh23c4FfEJjBWr5CpXccBC1ujuwjZA",
+    "marketVersion": 3,
+    "marketProgramId": "srmqPvymJeFKQ4zGQed1GFppgkRHL9kaELCbyksJtPX",
+    "marketId": "7DXbG4KwxdSc8m9zo7cyJfDDy98kS7WY4iRa4P5f9HbL",
+    "marketAuthority": "31jUJ2zY75zM1g3XRS3i616Eo91PWX8UZK21akVawVkL",
+    "lookupTableAccount": "11111111111111111111111111111111",
+    "configId": "9DCxsMizn3H1hprZ7xWe6LDzeUeZBksYFpBWBtSf1PQX",
+    "marketAsks": "FniA1wS2RK4WhHR1zU3w7WcXmhUazYBehLUP6sdvZ8Hj",
+    "marketBids": "67j8g8YjbaBvCckeddqSYKLzTwxsdyaHqqDdMN4tn7c",
+    "marketEventQueue": "9VR31S9xfXunXMsVPgeeVGnYjGvBMRX7iMVpfJoatpb5",
+    "marketQuoteVault": "Atn399VBYJrwvFzNYKWe7Z5YeqFobF7nersxHYPD1esG",
+    "marketBaseVault": "q6uFq99XCoGFRtUcgbjryjSuFXbnNVrxjgyQfuqkB7U"
+  },
+  "tokenName": "Mercury Bridge",
+  "timestamp": "07.07.2024_02.46.24pm"
+}
