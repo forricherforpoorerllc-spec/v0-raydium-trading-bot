@@ -1,0 +1,627 @@
+"use client"
+
+import { useState } from "react"
+import Link from "next/link"
+import * as api from "@/lib/api-client"
+import {
+  Rocket, Zap, AlertCircle, CheckCircle, ChevronRight, Loader2, Info,
+  Upload, Globe, Twitter, MessageCircle, Eye, EyeOff, Copy, ExternalLink,
+  ShieldCheck, Flame, ArrowRight, ToggleLeft, ToggleRight, Wallet, RefreshCw
+} from "lucide-react"
+import { Keypair } from "@solana/web3.js"
+import bs58 from "bs58"
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+type LaunchMode = "pumpfun" | "raydium"
+
+// ─── Sub-components ───────────────────────────────────────────────────────────
+function Field({ label, tooltip, children, required }: {
+  label: string; tooltip?: string; children: React.ReactNode; required?: boolean
+}) {
+  const [show, setShow] = useState(false)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5">
+        <label className="text-sm font-medium text-muted-foreground uppercase tracking-wide">{label}</label>
+        {required && <span className="text-sm text-destructive">*</span>}
+        {tooltip && (
+          <div className="relative group">
+            <button onClick={() => setShow(!show)}>
+              <Info className="w-3.5 h-3.5 text-muted-foreground cursor-help" />
+            </button>
+            <div className={`absolute left-0 bottom-full mb-1 w-64 p-2.5 rounded-md bg-card border border-border text-sm text-muted-foreground z-20 shadow-xl ${show ? "block" : "hidden group-hover:block"}`}>
+              {tooltip}
+            </div>
+          </div>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function Section({ title, sub, icon: Icon, children }: {
+  title: string; sub?: string; icon?: React.ElementType; children: React.ReactNode
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-card overflow-hidden">
+      <div className="px-4 py-3 border-b border-border bg-secondary/20 flex items-center gap-2">
+        {Icon && <Icon className="w-3.5 h-3.5 text-primary" />}
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
+          {sub && <p className="text-sm text-muted-foreground mt-0.5">{sub}</p>}
+        </div>
+      </div>
+      <div className="p-4 flex flex-col gap-4">{children}</div>
+    </div>
+  )
+}
+
+function Toggle({ checked, onChange, label, sub }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; sub?: string
+}) {
+  return (
+    <label className="flex items-center gap-3 cursor-pointer">
+      <button
+        type="button"
+        onClick={() => onChange(!checked)}
+        className={`w-10 h-5 rounded-full transition-colors relative shrink-0 ${checked ? "bg-primary" : "bg-secondary border border-border"}`}
+      >
+        <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${checked ? "translate-x-5" : "translate-x-0.5"}`} />
+      </button>
+      <div>
+        <p className="text-sm font-medium">{label}</p>
+        {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
+      </div>
+    </label>
+  )
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
+export default function LaunchPage() {
+  const [mode, setMode] = useState<LaunchMode>("pumpfun")
+
+  // Token metadata
+  const [name, setName] = useState("")
+  const [symbol, setSymbol] = useState("")
+  const [description, setDescription] = useState("")
+  const [imageUri, setImageUri] = useState("")
+  const [twitter, setTwitter] = useState("")
+  const [telegram, setTelegram] = useState("")
+  const [website, setWebsite] = useState("")
+
+  // pump.fun options
+  const [devBuySol, setDevBuySol] = useState("0")
+
+  // Raydium options
+  const [initialLiquiditySol, setInitialLiquiditySol] = useState("3")
+  const [liquidityTokenPct, setLiquidityTokenPct] = useState("80")
+  const [burnLp, setBurnLp] = useState(false)
+
+  // Snipe config
+  const [snipeCount, setSnipeCount] = useState(2)
+  const [snipeSolPerWallet, setSnipeSolPerWallet] = useState("0.5")
+
+  // Post-launch actions
+  const [revokeMint, setRevokeMint] = useState(true)
+  const [revokeFreeze, setRevokeFreeze] = useState(true)
+
+  // Jito
+  const [jitoTip, setJitoTip] = useState("100000")
+
+  // Dry run
+  const [dryRun, setDryRun] = useState(false)
+
+  // Admin key
+  const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
+  const [adminPrivateKey, setAdminPrivateKey] = useState("")
+  const [showAdminKey, setShowAdminKey] = useState(false)
+  const [genPubkey, setGenPubkey] = useState("")
+  const [genPrivkey, setGenPrivkey] = useState("")
+  const [keyCopied, setKeyCopied] = useState(false)
+  const [addrCopied, setAddrCopied] = useState(false)
+  const [keySaved, setKeySaved] = useState(false)
+
+  const generateWallet = () => {
+    const kp = Keypair.generate()
+    const pub = kp.publicKey.toBase58()
+    const priv = bs58.encode(kp.secretKey)
+    setGenPubkey(pub)
+    setGenPrivkey(priv)
+    setAdminPrivateKey(priv)
+    setKeySaved(false)
+    setKeyCopied(false)
+    setAddrCopied(false)
+  }
+
+  // Launch state
+  const [launching, setLaunching] = useState(false)
+  const [launchError, setLaunchError] = useState("")
+  const [result, setResult] = useState<{
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string
+  } | null>(null)
+
+  const [errors, setErrors] = useState<string[]>([])
+
+  const validate = () => {
+    const errs: string[] = []
+    if (!name.trim())   errs.push("Token name is required")
+    if (!symbol.trim()) errs.push("Token symbol is required")
+    if (!description.trim()) errs.push("Token description is required")
+    if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
+    if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
+    if (mode === "pumpfun" && !dryRun && !imageUri.trim()) errs.push("Image URL is required for pump.fun launch")
+    if (mode === "raydium") {
+      const liq = parseFloat(initialLiquiditySol)
+      if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
+    }
+    setErrors(errs)
+    return errs.length === 0
+  }
+
+  const handleLaunch = async () => {
+    if (!validate()) return
+    setLaunching(true)
+    setLaunchError("")
+    try {
+      const res = await api.launchToken({
+        mode,
+        adminPrivateKey: adminPrivateKey.trim(),
+        name: name.trim(),
+        symbol: symbol.trim(),
+        description: description.trim(),
+        imageUri: imageUri.trim() || undefined,
+        twitter: twitter.trim() || undefined,
+        telegram: telegram.trim() || undefined,
+        website: website.trim() || undefined,
+        devBuySol: mode === "pumpfun" ? parseFloat(devBuySol) || 0 : undefined,
+        snipeCount,
+        snipeSolPerWallet: parseFloat(snipeSolPerWallet) || 0.1,
+        initialLiquiditySol: mode === "raydium" ? parseFloat(initialLiquiditySol) : undefined,
+        liquidityTokenPct: mode === "raydium" ? parseFloat(liquidityTokenPct) : undefined,
+        burnLp: mode === "raydium" ? burnLp : undefined,
+        revokeMint,
+        revokeFreeze,
+        jitoTipLamports: parseInt(jitoTip) || 100_000,
+        dryRun,
+      })
+      const d = res.data
+      setResult({
+        mintAddress: d.mintAddress,
+        poolId: d.poolId,
+        bundleStatus: d.bundleStatus || d.bundleStatus,
+        snipeCount: d.snipeCount ?? snipeCount,
+        bundleId: d.bundleId,
+        note: d.note,
+      })
+    } catch (e: any) {
+      setLaunchError(e.message || "Unknown error")
+    } finally {
+      setLaunching(false)
+    }
+  }
+
+  return (
+    <div className="p-4 sm:p-6 max-w-2xl flex flex-col gap-6">
+      {/* Header */}
+      <div>
+        <h2 className="text-lg font-semibold">Launch Token</h2>
+        <p className="text-sm text-muted-foreground">
+          Deploy a new token on pump.fun or Raydium CPMM with optional sniper wallets, authority revocation, and Jito bundle submission.
+        </p>
+      </div>
+
+      {/* Mode selector */}
+      <div className="grid grid-cols-2 gap-3">
+        {(["pumpfun", "raydium"] as const).map((m) => (
+          <button
+            key={m}
+            onClick={() => setMode(m)}
+            className={`p-4 rounded-lg border text-left transition-colors ${
+              mode === m ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"
+            }`}
+          >
+            <div className="flex items-center gap-2 mb-2">
+              <div className={`w-7 h-7 rounded flex items-center justify-center ${mode === m ? "bg-primary/20" : "bg-secondary"}`}>
+                {m === "pumpfun" ? <Flame className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} /> : <Rocket className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} />}
+              </div>
+              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : "Raydium CPMM"}</span>
+              {mode === m && <div className="w-2 h-2 rounded-full bg-primary ml-auto" />}
+            </div>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {m === "pumpfun"
+                ? "Launch on bonding curve via pumpportal. Auto-graduates to Raydium when market cap threshold is hit."
+                : "Create SPL token + CPMM liquidity pool in a single Jito bundle. Full control over initial liquidity."}
+            </p>
+          </button>
+        ))}
+      </div>
+
+      {/* Token metadata */}
+      <Section title="Token Metadata" icon={Rocket} sub="These fields are uploaded to pump.fun IPFS or set on-chain">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Token Name" required tooltip="Full token name, e.g. 'Bonk Inu'. Max 32 chars for pump.fun.">
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32}
+              className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
+              placeholder="My Token" />
+          </Field>
+          <Field label="Symbol" required tooltip="Ticker symbol. Max 10 chars. No $ prefix needed.">
+            <input value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} maxLength={10}
+              className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
+              placeholder="MYTKN" />
+          </Field>
+        </div>
+        <Field label="Description" required tooltip="Token description shown on pump.fun and Dexscreener. Max 500 chars.">
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={3}
+            className="bg-input border border-border rounded-md px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors resize-none"
+            placeholder="A brief description of what makes this token special..." />
+          <span className="text-sm text-muted-foreground text-right">{description.length}/500</span>
+        </Field>
+        <Field label="Image URL" tooltip="Direct URL to token image (PNG/JPG/GIF, 500×500 recommended). For pump.fun this is uploaded to their IPFS.">
+          <div className="flex gap-2">
+            <input value={imageUri} onChange={(e) => setImageUri(e.target.value)}
+              className="flex-1 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
+              placeholder="https://..." />
+            <button
+              onClick={() => navigator.clipboard.readText().then(t => { if (t.startsWith("http")) setImageUri(t) }).catch(() => {})}
+              title="Paste from clipboard"
+              className="shrink-0 px-3 border border-border rounded-md bg-secondary text-muted-foreground hover:text-foreground transition-colors">
+              <Upload className="w-4 h-4" />
+            </button>
+          </div>
+        </Field>
+      </Section>
+
+      {/* Social links */}
+      <Section title="Social Links" icon={Globe} sub="Optional — appear on Dexscreener and pump.fun token page">
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Field label="Twitter">
+            <div className="flex items-center gap-2 bg-input border border-border rounded-md px-3 py-2">
+              <Twitter className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+              <input value={twitter} onChange={(e) => setTwitter(e.target.value)}
+                className="flex-1 text-sm bg-transparent placeholder:text-muted-foreground focus:outline-none"
+                placeholder="@handle" />
+            </div>
+          </Field>
+          <Field label="Telegram">
+            <div className="flex items-center gap-2 bg-input border border-border rounded-md px-3 py-2">
+              <MessageCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+              <input value={telegram} onChange={(e) => setTelegram(e.target.value)}
+                className="flex-1 text-sm bg-transparent placeholder:text-muted-foreground focus:outline-none"
+                placeholder="t.me/..." />
+            </div>
+          </Field>
+          <Field label="Website">
+            <div className="flex items-center gap-2 bg-input border border-border rounded-md px-3 py-2">
+              <Globe className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+              <input value={website} onChange={(e) => setWebsite(e.target.value)}
+                className="flex-1 text-sm bg-transparent placeholder:text-muted-foreground focus:outline-none"
+                placeholder="https://..." />
+            </div>
+          </Field>
+        </div>
+      </Section>
+
+      {/* Mode-specific options */}
+      {mode === "pumpfun" ? (
+        <Section title="pump.fun Options" icon={Flame} sub="Bonding curve launch via pumpportal.fun API">
+          <Field label="Dev Buy SOL" tooltip="SOL amount for the dev wallet to buy at launch (via pumpportal). Set to 0 to skip. Included in the Jito bundle with the create tx.">
+            <div className="flex items-center gap-3">
+              <input type="number" min={0} step={0.01} value={devBuySol}
+                onChange={(e) => setDevBuySol(e.target.value)}
+                className="w-36 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors" />
+              <span className="text-sm text-muted-foreground">SOL</span>
+            </div>
+          </Field>
+          <div className="flex items-start gap-2 p-3 rounded-md bg-primary/5 border border-primary/15 text-sm text-muted-foreground">
+            <Info className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
+            Token decimals: 6 (pump.fun standard). Supply: 1,000,000,000. Token auto-graduates to Raydium CPMM when the bonding curve market cap threshold is reached.
+          </div>
+        </Section>
+      ) : (
+        <Section title="Raydium CPMM Options" icon={Rocket} sub="SPL token + CPMM pool creation in a single Jito bundle">
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Field label="Initial Liquidity (SOL)" required tooltip="SOL deposited into the CPMM pool as quote-side liquidity. Admin wallet must hold this amount.">
+              <input type="number" min={0.1} step={0.1} value={initialLiquiditySol}
+                onChange={(e) => setInitialLiquiditySol(e.target.value)}
+                className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors" />
+            </Field>
+            <Field label="Token % to Pool" tooltip="Percentage of total supply deposited as base-side liquidity. Remaining tokens stay in admin wallet.">
+              <div className="flex items-center gap-2">
+                <input type="number" min={1} max={100} value={liquidityTokenPct}
+                  onChange={(e) => setLiquidityTokenPct(e.target.value)}
+                  className="flex-1 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors" />
+                <span className="text-sm text-muted-foreground shrink-0">% of supply</span>
+              </div>
+            </Field>
+          </div>
+          <Toggle checked={burnLp} onChange={setBurnLp}
+            label="Burn LP Tokens"
+            sub="burnLPTokens() — burns all LP tokens after pool creation, making liquidity permanent" />
+        </Section>
+      )}
+
+      {/* Sniper wallets */}
+      <Section title="Snipe Configuration" icon={Zap} sub="Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Snipe Wallet Count" tooltip="Number of fresh wallets to snipe the launch. These are funded from admin, included in the bundle. Max 3 (Jito bundle limit).">
+            <div className="flex gap-2">
+              {[0, 1, 2, 3].map((n) => (
+                <button key={n} onClick={() => setSnipeCount(n)}
+                  className={`px-3.5 py-2 rounded-md text-sm font-mono font-semibold border transition-colors ${
+                    snipeCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"
+                  }`}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label="SOL per Snipe Wallet" tooltip="Each snipe wallet is funded with this amount from admin. Excess is swept back after fill.">
+            <div className="flex items-center gap-3">
+              <input type="number" min={0.01} step={0.1} value={snipeSolPerWallet}
+                onChange={(e) => setSnipeSolPerWallet(e.target.value)}
+                className="w-36 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors" />
+              <span className="text-sm text-muted-foreground">SOL each</span>
+            </div>
+          </Field>
+        </div>
+        {snipeCount > 0 && (
+          <div className="flex items-center gap-2 p-3 rounded-md bg-background border border-border text-sm text-muted-foreground">
+            <Zap className="w-4 h-4 text-primary shrink-0" />
+            Total snipe cost: <span className="font-mono text-foreground ml-1">{(parseFloat(snipeSolPerWallet) * snipeCount || 0).toFixed(3)} SOL</span>
+            <span className="ml-1">+ Jito tip + tx fees</span>
+          </div>
+        )}
+      </Section>
+
+      {/* Post-launch actions */}
+      <Section title="Post-Launch Actions" icon={ShieldCheck} sub="runPostLaunch() — executed after bundle confirmation">
+        <Toggle checked={revokeMint} onChange={setRevokeMint}
+          label="Revoke Mint Authority"
+          sub="setAuthority(mintAddress, null) — prevents anyone from minting new tokens" />
+        <Toggle checked={revokeFreeze} onChange={setRevokeFreeze}
+          label="Revoke Freeze Authority"
+          sub="setAuthority(mintAddress, null) — prevents freeze/thaw of token accounts" />
+        {mode === "raydium" && (
+          <div className="pt-1 border-t border-border">
+            <Toggle checked={burnLp} onChange={setBurnLp}
+              label="Burn LP Tokens (Raydium only)"
+              sub="burnLPTokens() — permanently locks liquidity by burning all LP mint tokens" />
+          </div>
+        )}
+      </Section>
+
+      {/* Admin wallet */}
+      <Section title="Admin Wallet" icon={Wallet} sub="Signs all transactions and pays for liquidity, snipe wallets, and Jito tip">
+
+        {/* Generate / Import toggle */}
+        <div className="flex gap-2">
+          {(["generate", "import"] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setAdminKeyMode(m)}
+              className={`px-3.5 py-2 rounded-md text-sm font-semibold border transition-colors ${adminKeyMode === m ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}>
+              {m === "generate" ? "Generate New Wallet" : "Import Existing Wallet"}
+            </button>
+          ))}
+        </div>
+
+        {/* ── GENERATE flow ── */}
+        {adminKeyMode === "generate" && (
+          <div className="flex flex-col gap-3">
+            {!genPubkey ? (
+              <>
+                <div className="p-4 rounded-lg border border-border bg-background flex flex-col gap-2">
+                  <p className="text-sm font-semibold">What is an admin wallet?</p>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    This is a fresh Solana wallet used only for this launch. It pays for the token creation, liquidity pool, and Jito bundle fees. You fund it with SOL from your main wallet (Phantom, etc.) then paste the private key here to authorize the launch.
+                  </p>
+                  <div className="mt-1 flex flex-col gap-1.5 text-sm text-muted-foreground">
+                    <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Click Generate — creates a wallet in your browser</div>
+                    <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">2.</span> Copy the address and send SOL to it from Phantom</div>
+                    <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">3.</span> Save the private key somewhere safe — it controls those funds</div>
+                    <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">4.</span> Click Launch — the bot signs your transaction</div>
+                  </div>
+                </div>
+                <button type="button" onClick={generateWallet}
+                  className="flex items-center gap-2 w-fit px-4 py-2.5 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+                  <RefreshCw className="w-4 h-4" /> Generate New Wallet
+                </button>
+              </>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {/* Address */}
+                <div className="rounded-lg border border-border bg-background p-4 flex flex-col gap-2">
+                  <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Wallet Address — send SOL here</p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-mono break-all flex-1 text-foreground">{genPubkey}</span>
+                    <button type="button" onClick={() => { navigator.clipboard.writeText(genPubkey); setAddrCopied(true); setTimeout(() => setAddrCopied(false), 2000) }}
+                      className="shrink-0 text-muted-foreground hover:text-primary transition-colors" title="Copy address">
+                      {addrCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                    <a href={`https://solscan.io/account/${genPubkey}`} target="_blank" rel="noopener noreferrer"
+                      className="shrink-0 text-muted-foreground hover:text-primary transition-colors" title="View on Solscan">
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </div>
+                  <p className="text-sm text-amber font-medium">⚠ Send SOL to this address from Phantom before clicking Launch</p>
+                </div>
+
+                {/* Private key */}
+                <div className="rounded-lg border border-border bg-background p-4 flex flex-col gap-2">
+                  <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Private Key — save before launching</p>
+                  <div className="flex items-center gap-2">
+                    <span className={`text-sm font-mono break-all flex-1 ${showAdminKey ? "text-foreground" : "blur-sm select-none"}`}>{genPrivkey}</span>
+                    <button type="button" onClick={() => setShowAdminKey(!showAdminKey)}
+                      className="shrink-0 text-muted-foreground hover:text-foreground transition-colors">
+                      {showAdminKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                    <button type="button" onClick={() => { navigator.clipboard.writeText(genPrivkey); setKeyCopied(true); setTimeout(() => setKeyCopied(false), 2000) }}
+                      className="shrink-0 text-muted-foreground hover:text-primary transition-colors" title="Copy private key">
+                      {keyCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer mt-1">
+                    <input type="checkbox" checked={keySaved} onChange={(e) => setKeySaved(e.target.checked)} className="accent-primary w-4 h-4" />
+                    <span className="text-sm font-medium">I have saved my private key somewhere safe</span>
+                  </label>
+                  {!keySaved && <p className="text-sm text-destructive">You must confirm you saved the key — it cannot be recovered later.</p>}
+                </div>
+
+                <button type="button" onClick={generateWallet}
+                  className="flex items-center gap-1.5 w-fit text-sm text-muted-foreground hover:text-foreground transition-colors">
+                  <RefreshCw className="w-3.5 h-3.5" /> Generate a different wallet
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── IMPORT flow ── */}
+        {adminKeyMode === "import" && (
+          <div className="flex flex-col gap-3">
+            <div className="p-4 rounded-lg border border-amber/20 bg-amber/5 flex flex-col gap-2">
+              <p className="text-sm font-semibold">How to export your private key from Phantom</p>
+              <div className="flex flex-col gap-1 text-sm text-muted-foreground">
+                <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Open Phantom → click your wallet name at the top</div>
+                <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">2.</span> Click the <span className="font-mono text-foreground">⋮</span> menu next to the wallet you want</div>
+                <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">3.</span> Select <span className="font-semibold text-foreground">Show Private Key</span></div>
+                <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">4.</span> Enter your password → copy the base58 string below</div>
+              </div>
+              <p className="text-sm text-amber font-medium mt-1">⚠ Only use a dedicated launch wallet — never your main wallet</p>
+            </div>
+            <Field label="Private Key (base58)" required tooltip="The private key of your admin wallet. Never stored or sent to any server.">
+              <div className="relative">
+                <input
+                  type={showAdminKey ? "text" : "password"}
+                  value={adminPrivateKey}
+                  onChange={(e) => setAdminPrivateKey(e.target.value)}
+                  className="w-full bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors pr-9"
+                  placeholder="Base58 private key..."
+                />
+                <button type="button" onClick={() => setShowAdminKey(!showAdminKey)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                  {showAdminKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </Field>
+          </div>
+        )}
+      </Section>
+
+      {/* Jito bundle */}
+      <Section title="Jito Bundle" icon={Zap} sub="All launch transactions submitted as a single atomic Jito bundle">
+        <Field label="Jito Tip (lamports)" tooltip="Tip paid to Jito block engine for bundle inclusion. Higher tip = higher priority. Default: 100,000 (0.0001 SOL).">
+          <div className="flex items-center gap-3">
+            <input type="number" min={1000} step={10000} value={jitoTip}
+              onChange={(e) => setJitoTip(e.target.value)}
+              className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors" />
+            <span className="text-sm text-muted-foreground">
+              = {(parseInt(jitoTip) / 1e9).toFixed(6) || "0"} SOL
+            </span>
+          </div>
+        </Field>
+        <Toggle checked={dryRun} onChange={setDryRun}
+          label="Dry Run Mode"
+          sub="DRY_RUN=true — simulates the full launch without sending any real transactions" />
+      </Section>
+
+      {/* Validation errors */}
+      {errors.length > 0 && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 flex flex-col gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-destructive">
+            <AlertCircle className="w-4 h-4" /> Fix these errors before launching
+          </div>
+          {errors.map((e) => (
+            <p key={e} className="text-sm text-destructive/80 pl-5">• {e}</p>
+          ))}
+        </div>
+      )}
+
+      {/* Launch API error */}
+      {launchError && (
+        <div className="flex items-center gap-2 p-3 rounded-lg border border-destructive/30 bg-destructive/5 text-sm text-destructive">
+          <AlertCircle className="w-4 h-4 shrink-0" />{launchError}
+        </div>
+      )}
+
+      {/* Result */}
+      {result && (
+        <div className="rounded-lg border border-buy/30 bg-buy/5 p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-buy">
+            <CheckCircle className="w-4 h-4" />
+            {dryRun ? "Dry Run Complete" : "Launch Submitted"}
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3 text-sm">
+            <div className="p-3 rounded-md bg-background border border-border">
+              <p className="text-muted-foreground mb-1">Mint Address</p>
+              <p className="font-mono text-foreground break-all">{result.mintAddress}</p>
+            </div>
+            {result.poolId && (
+              <div className="p-3 rounded-md bg-background border border-border">
+                <p className="text-muted-foreground mb-1">Pool ID</p>
+                <p className="font-mono text-foreground break-all">{result.poolId}</p>
+              </div>
+            )}
+            <div className="p-3 rounded-md bg-background border border-border">
+              <p className="text-muted-foreground mb-1">Bundle Status</p>
+              <p className="font-mono text-foreground">{result.bundleStatus}</p>
+            </div>
+            <div className="p-3 rounded-md bg-background border border-border">
+              <p className="text-muted-foreground mb-1">Snipe Wallets</p>
+              <p className="font-mono text-foreground">{result.snipeCount} wallets filled</p>
+            </div>
+            {result.bundleId && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Bundle ID</p>
+                <p className="font-mono text-foreground break-all">{result.bundleId}</p>
+              </div>
+            )}
+            {result.note && (
+              <div className="p-3 rounded-md bg-primary/5 border border-primary/20 col-span-full">
+                <p className="text-muted-foreground mb-1">Note</p>
+                <p className="font-mono text-sm text-foreground break-all">{result.note}</p>
+              </div>
+            )}
+          </div>
+          <div className="flex items-start gap-2 p-3 rounded-md bg-yellow-400/5 border border-yellow-400/20 text-sm text-yellow-400">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            Save your mint keypair — it is required for post-launch operations and cannot be recovered.
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3 pt-1">
+            <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`}
+              className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
+              Push Volume <ChevronRight className="w-4 h-4" />
+            </Link>
+            <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`}
+              className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
+              Manage Freeze Authority
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Launch button */}
+      {!result && (
+        <div className="flex items-center justify-between pt-2">
+          <p className="text-sm text-muted-foreground">
+            {dryRun ? (
+              <span className="text-amber">Dry run — no real transactions will be sent</span>
+            ) : (
+              <>Admin wallet must hold enough SOL for liquidity + snipe + fees + Jito tip</>
+            )}
+          </p>
+          <button
+            onClick={handleLaunch}
+            disabled={launching}
+            className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50 shrink-0"
+          >
+            {launching ? (
+              <><Loader2 className="w-4 h-4 animate-spin" /> Launching...</>
+            ) : (
+              <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : `Launch on ${mode === "pumpfun" ? "pump.fun" : "Raydium"}`}</>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

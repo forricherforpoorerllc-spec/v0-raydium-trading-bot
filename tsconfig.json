@@ -1,12 +1,13 @@
 {
   "compilerOptions": {
-    "target": "es2016",
+    "target": "ES2017",
     "lib": [
-      "es6"
+      "dom",
+      "dom.iterable",
+      "esnext"
     ],
-    "module": "commonjs",
-    "rootDir": "src",
-    "moduleResolution": "node",
+    "module": "esnext",
+    "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "allowJs": true,
     "outDir": "build",
@@ -19,6 +20,9 @@
     "incremental": true,
     "isolatedModules": true,
     "jsx": "preserve",
+    "paths": {
+      "@/*": ["./*"]
+    },
     "plugins": [
       {
         "name": "next"
@@ -28,10 +32,16 @@
   "include": [
     "next-env.d.ts",
     ".next/types/**/*.ts",
-    "**/*.ts",
-    "**/*.tsx"
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "lib/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "src",
+    "SOLBOT - Genesis",
+    "Freeze Bot",
+    "build",
+    "build-bot"
   ]
 }

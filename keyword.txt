@@ -1,0 +1,216 @@
+Keyword	Currency	Avg. monthly searches	Three month change	YoY change	Competition	Competition (indexed value)	Top of page bid (low range)	Top of page bid (high range)
+dexscreener	USD	500000	-90%	-90%	Low	2	2.54	10.75
+snipe	USD	500000	0%	0%	High	99	0.05	0.37
+raydium	USD	50000	0%	-90%	Low	9	4.79	26.01
+pump fun	USD	50000	0%	0%	Low	2	4.16	31.82
+dex screener	USD	50000	0%	0%	Low	4	2.55	9.98
+snipe bird	USD	50000	0%	0%	Low	0		
+snipe hunts	USD	50000	0%	0%	Low	0		
+pump swap	USD	5000	0%	-90%	Low	4	1.97	8.25
+common snipe	USD	5000	0%	0%	Low	0		
+dexscreener com	USD	5000	-90%	0%	Low	4	2.55	7.34
+snipe animal	USD	5000	0%	0%	Low	0		
+snipe eels	USD	5000	0%	0%	Low	0		
+the snipe	USD	5000	0%	0%	Low	0		
+wilson snipes	USD	5000	0%	0%	Low	0		
+volume bot	USD	500	0%	-90%	Low	7	0.58	3.67
+ls swap fuel pump	USD	500	900%	0%	High	100	0.37	1.00
+lml cp3	USD	500	0%	0%	High	100	0.72	2.77
+ls swap inline fuel pump	USD	500	0%	0%	High	100	0.38	0.90
+cp3 swap lml	USD	500	0%	0%	High	100	0.38	1.37
+external fuel pump for ls swap	USD	500	900%	0%	High	100	0.35	0.78
+lml cp3 swap	USD	500	0%	0%	High	100	0.67	2.13
+in tank fuel pump for ls swap	USD	500	0%	0%	High	100	0.44	1.18
+ls swap in tank fuel pump	USD	500	0%	0%	High	100	0.44	1.18
+in line fuel pump for ls swap	USD	500	0%	0%	High	100	0.38	0.90
+cp3 swap	USD	500	0%	0%	High	94	0.40	1.33
+raydium exchange	USD	500	0%	-90%	Low	15	3.91	16.30
+raydium crypto	USD	500	0%	-90%	Low	21	4.06	16.55
+ls swap fuel pump in tank	USD	500	0%	0%	High	100	0.44	1.18
+24v p pump swap	USD	500	0%	0%	High	100	1.07	6.57
+a snipe	USD	500	0%	0%	Low	0		
+big snipe	USD	500	0%	0%	Low	0		
+dexscreener app	USD	500	0%	0%	Low	21	4.61	16.72
+dexscreener crypto	USD	500	0%	9900%	Low	1	4.07	25.79
+giant snipe	USD	500	0%	0%	Low	0		
+golden backed snipe fly	USD	500	0%	0%	Low	0		
+great snipes	USD	500	0%	0%	Low	0		
+imperial snipe	USD	500	0%	0%	Low	0		
+jack snipe	USD	500	-90%	0%	Low	1		
+painted snipe	USD	500	0%	0%	Low	0		
+raydium coin	USD	500	-90%	-90%	Low	10	1.15	11.33
+raydium dex	USD	500	900%	900%	Low	0		
+raydium price	USD	500	0%	0%	Low	2		
+raydiumswap	USD	500	-90%	-90%	Low	2		
+snipe bird sound	USD	500	0%	0%	Low	0		
+snipe creature	USD	500	0%	-90%	Low	0		
+snipe decoys	USD	500	-90%	0%	Low	3		
+snipe duck	USD	500	-90%	0%	Low	0		
+snipe nest	USD	500	0%	0%	Low	0		
+snipe rodent	USD	500	0%	-90%	Low	0		
+snipe sounds	USD	500	0%	0%	Low	0		
+wood snipe	USD	500	0%	0%	Low	8		
+ls inline fuel pump	USD	50	0%	-90%	High	100	0.37	0.93
+c10 ls swap fuel pump	USD	50	0%	0%	High	100	0.54	1.32
+cp3 swap lml duramax	USD	50	-90%	0%	High	100	0.58	2.10
+obs ls swap fuel pump	USD	50	0%	0%	High	100	0.48	1.13
+best in tank fuel pump for ls swap	USD	50	0%	0%	High	100	0.34	0.98
+best fuel pump for ls swap	USD	50	0%	0%	High	99	0.33	1.05
+snipes pet	USD	50	0%	0%	Unknown			
+g body ls swap fuel pump	USD	50	0%	0%	High	100	0.33	0.76
+ls swap water pump	USD	50	0%	0%	High	100	0.28	0.86
+best inline fuel pump for ls swap	USD	50	0%	0%	High	100	0.44	1.06
+ls external fuel pump	USD	50	0%	0%	High	100	0.42	1.15
+s10 ls swap fuel pump	USD	50	0%	0%	High	100	0.38	1.60
+73 87 c10 ls swap fuel pump	USD	50	0%	0%	High	100	0.47	1.04
+walbro 255 inline fuel pump for ls swap	USD	50	0%	0%	High	100		
+ls in tank fuel pump	USD	50	0%	0%	High	100	0.46	0.83
+holley lt oil pan	USD	50	0%	0%	High	100	0.57	1.23
+5.3 ls swap fuel pump	USD	50	0%	0%	High	100		
+ls swap in tank fuel pump walbro	USD	50	0%	0%	High	75		
+hotsplash heat pump 3.5 kw	USD	50	0%	0%	Unknown			
+inline ls fuel pump	USD	50	0%	0%	High	100	0.38	0.59
+walbro ls swap fuel pump	USD	50	-90%	0%	High	96	0.33	0.67
+holley ls swap fuel pump	USD	50	0%	0%	High	100	0.33	1.00
+cp3 swap cummins	USD	50	0%	0%	High	100		
+12v p pump swap	USD	50	0%	0%	High	100		
+1987 c10 ls swap fuel pump	USD	50	0%	0%	High	100		
+1st gen cummins p pump swap	USD	50	0%	0%	Medium	43		
+2019 cummins cp3 swap	USD	50	0%	0%	High	100		
+24 valve cummins p pump swap	USD	50	0%	0%	High	100		
+24 valve p pump swap	USD	50	0%	0%	High	91		
+24v cummins p pump swap	USD	50	0%	0%	High	100	1.37	6.66
+5.3 swap fuel pump	USD	50	0%	0%	Medium	50		
+88 98 c1500 ls swap fuel pump	USD	50	-100%	-100%	Unknown			
+88 98 chevy truck ls swap fuel pump	USD	50	∞	∞	High	100		
+african snipe	USD	50	0%	0%	Low	0		
+australian painted snipe	USD	50	0%	0%	Low	0		
+bbc electric water pump on ls	USD	50	0%	0%	Medium	40		
+belt driven fuel pump ls	USD	50	0%	0%	High	76		
+best external fuel pump for ls swap	USD	50	0%	0%	High	100	0.18	0.45
+best ls swap fuel pump	USD	50	0%	0%	High	100	0.45	0.99
+binance volume bot	USD	50	0%	0%	Low	0		
+bird called snipe	USD	50	0%	0%	Low	0		
+black snipe bird	USD	50	0%	0%	Low	0		
+bosch 044 fuel pump ls swap	USD	50	-100%	0%	Unknown			
+bot volume	USD	50	-100%	0%	Unknown			
+c10 ls swap in tank fuel pump	USD	50	-100%	-100%	Unknown			
+c1500 ls swap fuel pump	USD	50	0%	0%	High	100		
+canto dexscreener	USD	50	0%	0%	Unknown			
+coinbase raydium	USD	50	0%	0%	Low	0		
+corvette fuel pump ls swap	USD	50	0%	0%	High	100		
+cp3 swap duramax	USD	50	0%	0%	High	100	0.38	1.48
+cp4 to cp3 swap	USD	50	0%	0%	Medium	60		
+crypto raydium	USD	50	0%	0%	Low	0		
+crypto volume bot	USD	50	0%	0%	Low	1		
+cummins p pump swap	USD	50	0%	0%	Low	25		
+dex raydium	USD	50	0%	0%	Low	31	2.09	12.27
+dexscreener avax	USD	50	0%	0%	Low	0		
+dexscreener safemoon	USD	50	0%	-100%	Unknown			
+dirty dingo water pump spacers	USD	50	0%	0%	High	89		
+downlooker snipe fly	USD	50	0%	0%	Low	0		
+dt360 p pump swap	USD	50	0%	0%	Low	0		
+efi swap fuel pump	USD	50	0%	0%	High	100		
+electric fuel pump for ls swap	USD	50	0%	0%	High	100		
+ep381 fuel pump ls swap	USD	50	∞	0%	High	71		
+first gen cummins p pump swap	USD	50	0%	0%	Low	0		
+first gen p pump swap	USD	50	0%	0%	High	89		
+fuel pump for ls1 swap	USD	50	0%	0%	High	100		
+g body ls fuel pump	USD	50	0%	0%	High	100		
+g body ls swap in tank fuel pump	USD	50	0%	0%	High	100	0.29	0.64
+himalayan snipe	USD	50	0%	0%	Low	0		
+inline fuel pump ls swap	USD	50	0%	0%	High	100		
+jeep yj ls swap fuel pump	USD	50	0%	0%	High	100		
+k swap fuel pump	USD	50	0%	0%	High	100		
+k20z3 oil pump swap	USD	50	0%	0%	Low	29		
+k24 oil pump swap	USD	50	-100%	-100%	Unknown			
+kemso fuel pump for ls swap	USD	50	0%	0%	Unknown			
+l76 water pump	USD	50	0%	0%	High	86		
+ls carb swap fuel pump	USD	50	0%	0%	High	100		
+ls engine swap fuel pump	USD	50	0%	0%	High	100		
+ls remote water pump adapters	USD	50	0%	0%	High	100		
+ls swap c10 fuel pump	USD	50	0%	0%	High	100		
+ls swap fuel pump walbro	USD	50	0%	0%	High	100		
+ls swap inline fuel filter	USD	50	0%	0%	High	100		
+ls swap walbro fuel pump	USD	50	0%	0%	High	100	0.29	0.87
+ls1 external fuel pump	USD	50	-100%	-100%	Unknown			
+ls1 inline fuel pump	USD	50	0%	0%	High	100		
+lt1 swap fuel pump	USD	50	0%	0%	High	100		
+magic dexscreener	USD	50	-100%	-100%	Unknown			
+msd ls swap fuel pump	USD	50	0%	0%	High	100		
+noble snipe	USD	50	0%	0%	Low	0		
+om606 mechanical pump swap	USD	50	0%	0%	Low	0		
+p pump swap	USD	50	0%	0%	High	100	0.74	1.45
+p pump swap 12v	USD	50	0%	0%	High	100		
+p pump swap 24 valve	USD	50	0%	0%	High	100		
+p pump swap 24v	USD	50	900%	900%	High	100	0.78	4.98
+p pump swap first gen	USD	50	0%	0%	Medium	51		
+p pump swap on first gen	USD	50	0%	0%	High	89		
+pancakeswap volume bot	USD	50	∞	∞	Low	0		
+pantanal snipe	USD	50	0%	0%	Low	0		
+pet snipes	USD	50	0%	0%	Low	0		
+pintail snipe	USD	50	0%	-90%	Low	0		
+radiumswap	USD	50	-100%	-100%	Unknown			
+raydium app	USD	50	0%	-90%	Low	21	3.56	16.81
+raydium binance	USD	50	-100%	-100%	Unknown			
+raydium coin news	USD	50	0%	0%	Low	0		
+raydium coin price	USD	50	0%	0%	Low	0		
+raydium coinbase	USD	50	-100%	-100%	Unknown			
+raydium coingecko	USD	50	0%	0%	Low	0		
+raydium crypto exchange	USD	50	0%	0%	Low	3		
+raydium crypto news	USD	50	0%	0%	Low	2		
+raydium crypto price	USD	50	0%	0%	Low	7		
+raydium crypto where to buy	USD	50	0%	-100%	Unknown			
+raydium defi	USD	50	0%	0%	Low	0		
+raydium ftx	USD	50	0%	-100%	Unknown			
+raydium github	USD	50	0%	-90%	Low	0		
+raydium market	USD	50	0%	0%	Low	0		
+raydium news	USD	50	0%	0%	Low	0		
+raydium protocol	USD	50	0%	0%	Low	1		
+raydium ray	USD	50	0%	0%	Medium	43		
+raydium semiconductor	USD	50	0%	0%	Low	0		
+raydium semiconductor corporation	USD	50	0%	0%	Low	0		
+raydium token	USD	50	0%	-90%	Low	0		
+raydium token price	USD	50	0%	0%	Low	0		
+raydium v2	USD	50	0%	0%	Low	0		
+red snipe	USD	50	0%	0%	Medium	43		
+sea snipe	USD	50	0%	0%	Low	1		
+show me a snipe	USD	50	0%	0%	Low	0		
+snipe and woodcock	USD	50	0%	900%	Low	0		
+snipe catching	USD	50	0%	0%	Low	0		
+snipe eggs	USD	50	0%	0%	Low	0		
+snipe feed	USD	50	0%	0%	Low	0		
+snipe habitat	USD	50	0%	0%	Low	0		
+snipe hari	USD	50	0%	0%	Unknown			
+snipe identification	USD	50	0%	0%	Low	2		
+snipe monster	USD	50	0%	0%	Low	0		
+snipe noise	USD	50	0%	0%	Low	0		
+snipes bike	USD	50	∞	0%	Low	0		
+solitary snipe	USD	50	0%	0%	Low	0		
+subantarctic snipe	USD	50	0%	0%	Low	0		
+trading volume bot	USD	50	-100%	-100%	Unknown			
+traydium	USD	50	0%	-100%	Unknown			
+turbo ls inline fuel pump	USD	50	0%	0%	High	100		
+types of snipes	USD	50	0%	0%	Low	0		
+ve to p pump swap	USD	50	0%	0%	Medium	54		
+volume bot crypto	USD	50	0%	0%	Low	10		
+volume trading bot	USD	50	0%	0%	High	86		
+vp44 to common rail swap	USD	50	0%	0%	Low	11		
+walbro 255 for ls swap	USD	50	0%	0%	High	100	0.31	3.99
+walbro 255 fuel pump ls swap	USD	50	0%	0%	High	83		
+walbro 255 ls swap	USD	50	0%	0%	High	100		
+walbro fuel pump for ls swap	USD	50	-90%	0%	High	96	0.33	0.67
+walbro fuel pump ls swap	USD	50	-90%	0%	High	96	0.33	0.67
+woodcock and snipe	USD	50	0%	0%	Low	0		
+woodsnipe	USD	50	0%	0%	Low	0		
+cubo dexscreener	USD	0	0%	0%	Unknown			
+dexscreener svn	USD	0	0%	0%	Unknown			
+dust raydium	USD	0	0%	0%	Unknown			
+metf dexscreener	USD	0	0%	0%	Unknown			
+pip token raydium	USD	0	0%	0%	Unknown			
+polar dexscreener	USD	0	0%	0%	Unknown			
+snipe vogel	USD	0	0%	0%	Unknown			
+svn dexscreener	USD	0	0%	0%	Unknown			
+thermotec eco fun	USD	0	0%	0%	Unknown			
+vpnd dexscreener	USD	0	0%	-100%	Unknown			
+spl token launch	USD		--	--	Unknown			

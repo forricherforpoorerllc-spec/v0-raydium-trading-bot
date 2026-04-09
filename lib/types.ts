@@ -1,0 +1,144 @@
+// ─── Shared types between API routes and frontend ────────────────────────────
+
+export type SessionStatus = 'idle' | 'running' | 'paused' | 'completed' | 'error'
+export type Strategy = 'INCREASE_MAKERS_VOLUME' | 'INCREASE_VOLUME_ONLY'
+export type SwapDirection = 'buy' | 'sell'
+
+export interface TokenInfo {
+  name: string
+  symbol: string
+  address: string
+  price: string
+  volume24h: string
+  priceChange24h: string
+  buys24h: number
+  sells24h: number
+  imageUrl?: string
+}
+
+export interface PoolInfo {
+  poolId: string
+  poolType: 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap'
+  pumpStage?: 'bonding-curve' | 'graduated'
+  baseMint: string
+  quoteMint: string
+  lpMint?: string
+}
+
+export interface WalletInfo {
+  number: number
+  address: string
+  privateKey?: string // only included in server-side, never sent to client
+  role: 'admin' | 'trading'
+  generationTimestamp?: string
+}
+
+export interface WalletBalance extends WalletInfo {
+  sol: number
+  tokens: number
+  tokenSymbol: string
+  txCount: number
+}
+
+export interface SessionSummary {
+  id: string
+  fileName: string
+  token: string
+  symbol: string
+  tokenAddress: string
+  strategy: Strategy
+  status: SessionStatus
+  walletCount: number
+  lap: number
+  buys: number
+  sells: number
+  totalVolumeSol: number
+  adminWallet: string
+  startedAt: string
+  timestamp: string
+}
+
+export interface SessionDetail extends SessionSummary {
+  poolInfo: PoolInfo | null
+  wallets: WalletInfo[]
+}
+
+export interface SwapEvent {
+  type: SwapDirection
+  wallet: number
+  amount: string
+  token: string
+  tx: string
+  ts: number
+  sessionId: string
+}
+
+export interface LapEvent {
+  lap: number
+  lapPnlSol: number
+  sessionPnlSol: number
+  sessionId: string
+  ts: number
+}
+
+export interface SessionEvent {
+  kind: 'swap' | 'lap' | 'status' | 'error' | 'pnl'
+  data: SwapEvent | LapEvent | { status: SessionStatus; sessionId: string } | { message: string; sessionId: string }
+  ts: number
+}
+
+export interface BotSettings {
+  rpcUrl: string
+  rpcUrlFallback1: string
+  rpcUrlFallback2: string
+  slippagePercent: number
+  minBuyPct: number
+  maxBuyPct: number
+  minSellPct: number
+  maxSellPct: number
+  buyDuration: number
+  sellDuration: number
+  loopInterval: number
+  maxRetries: number
+  maxLamports: number
+  poolSearchMaxRetries: number
+  poolSearchRetryInterval: number
+  rentExemptFee: number
+  tokenTransferThreshold: number
+  sessionDir: string
+  jitoEnabled: boolean
+  jitoBlockEngineUrl: string
+  jitoTipLamports: number
+  distJitterPercent: number
+  lapDurationJitterPercent: number
+  dustHolderPercent: number
+  dustRetainPercent: number
+  coldWalletAddress: string
+  coldWalletMinKeepSol: number
+  coldWalletSweepEveryNLaps: number
+  alertWebhookUrl: string
+  dryRun: boolean
+  logLevel: string
+  logDir: string
+  sessionEncryptionKey: string
+  minPoolLiquiditySol: number
+}
+
+export interface CreateSessionRequest {
+  tokenAddress: string
+  tokenName: string
+  tokenSymbol: string
+  strategy: Strategy
+  walletCount: number
+  adminKeyMode: 'generate' | 'import'
+  adminPrivateKey?: string
+  solToDistribute: number
+  distributeTokens: boolean
+  poolInfo: PoolInfo
+}
+
+export interface ApiResponse<T = unknown> {
+  ok: boolean
+  data?: T
+  error?: string
+}

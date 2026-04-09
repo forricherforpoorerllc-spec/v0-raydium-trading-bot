@@ -1,150 +1,545 @@
+import { Connection, PublicKey, Keypair, VersionedTransaction } from '@solana/web3.js';
 import {
-  Connection, PublicKey, Keypair, VersionedTransaction, TransactionMessage
-} from '@solana/web3.js';
-import {
-  Liquidity, LiquidityPoolKeys, TokenAccount, Token, TokenAmount, TOKEN_PROGRAM_ID, Percent, SPL_ACCOUNT_LAYOUT
-} from '@raydium-io/raydium-sdk';
-import { Wallet } from '@coral-xyz/anchor';
+  Raydium,
+  TxVersion,
+  CurveCalculator,
+  PoolUtils,
+  ApiV3PoolInfoStandardItem,
+  ApiV3PoolInfoConcentratedItem,
+  ApiV3PoolInfoStandardItemCpmm,
+} from '@raydium-io/raydium-sdk-v2';
+import BN from 'bn.js';
+import Decimal from 'decimal.js';
 import bs58 from 'bs58';
+import fetch from 'node-fetch';
+import { swapConfig } from './swapConfig';
+
+// ── RPC connection with automatic failover ───────────────────────────────────
+// Builds a Connection, testing each endpoint in order. Falls back to the next
+// URL if the primary times out or returns a non-200. Exported so index.ts can
+// use the same logic for the admin-level connection.
+export async function createConnection(): Promise<Connection> {
+  const candidates = [
+    swapConfig.RPC_URL,
+    swapConfig.RPC_URL_FALLBACK_1,
+    swapConfig.RPC_URL_FALLBACK_2,
+  ].filter(Boolean) as string[];
+
+  let lastErr: Error | null = null;
+  for (const url of candidates) {
+    try {
+      const conn = new Connection(url, { commitment: 'confirmed' });
+      await conn.getLatestBlockhash('confirmed'); // live probe
+      return conn;
+    } catch (err) {
+      process.stdout.write(`\x1b[33m[RPC] ${url.slice(0, 40)}… failed, trying next\x1b[0m\n`);
+      lastErr = err as Error;
+    }
+  }
+  throw new Error(`All RPC endpoints failed. Last error: ${lastErr?.message}`);
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap';
+
+const WSOL = 'So11111111111111111111111111111111111111112';
+const COMPUTE_UNITS = 600_000;
+const MICRO_LAMPORTS = 50_000;
+const TX_CONFIRM_TIMEOUT_MS = 60_000; // treat tx as dropped if unconfirmed after 60 s
+
+// Wraps the SDK execute function with:
+//   1. A hard 60-second timeout — guards against RPC hangs and dropped txs
+//      where sendAndConfirm never resolves (blockhash expiry, connection loss).
+//   2. A post-confirmation status check — surfaces on-chain execution errors
+//      the SDK may swallow (slippage exceeded, insufficient funds on-chain, etc).
+async function executeWithTimeout(
+  fn: () => Promise<{ txId: string }>,
+  connection: Connection
+): Promise<string> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Transaction timed out after 60 s — blockhash may have expired')),
+      TX_CONFIRM_TIMEOUT_MS
+    );
+  });
+
+  const result = await Promise.race([fn(), timeout]);
+  clearTimeout(timer!);
+
+  if (!result.txId) {
+    throw new Error('SDK returned no transaction ID');
+  }
+
+  // Verify the tx actually landed — surface on-chain errors to the retry loop
+  const status = await connection.getSignatureStatus(result.txId);
+  if (status.value?.err) {
+    throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.value.err)}`);
+  }
+
+  return result.txId;
+}
+
+// ── Dry-run simulation state ─────────────────────────────────────────────────
+// Keyed by wallet public key. Balances are seeded once from the real chain,
+// then updated in-memory on every simulated swap. Never touches the network
+// after the initial seed fetch.
+interface SimWallet {
+  sol: number;
+  tokens: Map<string, number>; // mintAddress → uiAmount
+  solSeeded: boolean;
+}
+const _simState = new Map<string, SimWallet>();
+let _simTxCounter = 0;
+
+function _getSimWallet(pubkey: string): SimWallet {
+  if (!_simState.has(pubkey)) {
+    _simState.set(pubkey, { sol: 0, tokens: new Map(), solSeeded: false });
+  }
+  return _simState.get(pubkey)!;
+}
+// ─────────────────────────────────────────────────────────────────────────────
 
 class RaydiumSwap {
   connection: Connection;
-  wallet: Wallet;
-  tokenDecimals: { [key: string]: number } = {};
+  keypair: Keypair;
+  private raydium: Raydium | null = null;
+  tokenDecimals: Record<string, number> = {};
 
-  constructor(RPC_URL: string, WALLET_PRIVATE_KEY: string) {
-    this.connection = new Connection(RPC_URL, { commitment: 'confirmed' });
-    this.wallet = new Wallet(Keypair.fromSecretKey(Uint8Array.from(bs58.decode(WALLET_PRIVATE_KEY))));
+  // rpcUrl is still accepted for callers that already have a confirmed connection
+  // URL (e.g. after failover). Pass swapConfig.RPC_URL as the default.
+  constructor(rpcUrl: string, privateKey: string) {
+    this.connection = new Connection(rpcUrl, { commitment: 'confirmed' });
+    this.keypair = Keypair.fromSecretKey(bs58.decode(privateKey));
   }
 
-  async getOwnerTokenAccounts(): Promise<TokenAccount[]> {
-    const walletTokenAccount = await this.connection.getTokenAccountsByOwner(this.wallet.publicKey, {
-      programId: TOKEN_PROGRAM_ID,
-    });
+  // Async factory that probes RPC endpoints in order (primary + fallbacks) and
+  // returns a RaydiumSwap instance on a confirmed-live connection.
+  // Used by callers that need failover from the start, not just for admin-level ops.
+  static async create(privateKey: string): Promise<RaydiumSwap> {
+    const connection = await createConnection();
+    const instance = new RaydiumSwap(swapConfig.RPC_URL, privateKey);
+    instance.connection = connection; // replace with the live-probed connection
+    return instance;
+  }
 
-    return walletTokenAccount.value.map((i) => ({
-      pubkey: i.pubkey,
-      programId: i.account.owner,
-      accountInfo: SPL_ACCOUNT_LAYOUT.decode(i.account.data),
-    })) as TokenAccount[];
+  private async getSDK(): Promise<Raydium> {
+    if (this.raydium) return this.raydium;
+    this.raydium = await Raydium.load({
+      owner: this.keypair,
+      connection: this.connection,
+      cluster: 'mainnet',
+      disableFeatureCheck: true,
+      disableLoadToken: true,
+      blockhashCommitment: 'confirmed', // 'finalized' adds ~400ms per tx; 'confirmed' is safe and 2-3x faster
+    });
+    return this.raydium;
   }
 
   async getTokenDecimals(mintAddress: string): Promise<number> {
-    if (this.tokenDecimals[mintAddress] === undefined) {
-      const tokenInfo = await this.connection.getParsedAccountInfo(new PublicKey(mintAddress));
-      if (tokenInfo.value && 'parsed' in tokenInfo.value.data) {
-        const decimals = tokenInfo.value.data.parsed.info.decimals;
-        if (decimals !== undefined) {
-          this.tokenDecimals[mintAddress] = decimals;
-        } else {
-          throw new Error(`Unable to fetch token decimals for ${mintAddress}`);
-        }
-      } else {
-        throw new Error(`Unable to parse token account info for ${mintAddress}`);
-      }
+    if (this.tokenDecimals[mintAddress] !== undefined) return this.tokenDecimals[mintAddress];
+    const info = await this.connection.getParsedAccountInfo(new PublicKey(mintAddress));
+    if (info.value && 'parsed' in info.value.data) {
+      const decimals = info.value.data.parsed.info.decimals;
+      this.tokenDecimals[mintAddress] = decimals;
+      return decimals;
     }
-    return this.tokenDecimals[mintAddress];
+    throw new Error(`Unable to fetch token decimals for ${mintAddress}`);
   }
 
-  async getSwapTransaction(
-    toToken: string,
+  async getTokenBalance(mintAddress: string): Promise<number> {
+    const pubkey = this.keypair.publicKey.toBase58();
+    if (swapConfig.DRY_RUN) {
+      const sim = _getSimWallet(pubkey);
+      if (!sim.tokens.has(mintAddress)) {
+        // Seed once from chain, then track in-memory
+        try {
+          const accounts = await this.connection.getTokenAccountsByOwner(this.keypair.publicKey, {
+            mint: new PublicKey(mintAddress),
+          });
+          if (accounts.value.length > 0) {
+            const balance = await this.connection.getTokenAccountBalance(accounts.value[0].pubkey);
+            sim.tokens.set(mintAddress, Number(balance.value.uiAmount) || 0);
+          } else {
+            sim.tokens.set(mintAddress, 0);
+          }
+        } catch {
+          sim.tokens.set(mintAddress, 0);
+        }
+      }
+      return sim.tokens.get(mintAddress) ?? 0;
+    }
+    try {
+      const accounts = await this.connection.getTokenAccountsByOwner(this.keypair.publicKey, {
+        mint: new PublicKey(mintAddress),
+      });
+      if (accounts.value.length === 0) return 0;
+      const balance = await this.connection.getTokenAccountBalance(accounts.value[0].pubkey);
+      return Number(balance.value.uiAmount) || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  async getBalance(): Promise<number> {
+    const pubkey = this.keypair.publicKey.toBase58();
+    if (swapConfig.DRY_RUN) {
+      const sim = _getSimWallet(pubkey);
+      if (!sim.solSeeded) {
+        const lamports = await this.connection.getBalance(this.keypair.publicKey);
+        sim.sol = lamports / 1e9;
+        sim.solSeeded = true;
+      }
+      return sim.sol;
+    }
+    const lamports = await this.connection.getBalance(this.keypair.publicKey);
+    return lamports / 1e9;
+  }
+
+  async swap(
+    direction: 'buy' | 'sell',
     amount: number,
-    poolKeys: LiquidityPoolKeys,
-    maxLamports: number = 100000,
-    fixedSide: 'in' | 'out' = 'in'
-  ): Promise<VersionedTransaction> {
-    const directionIn = poolKeys.quoteMint.toString() == toToken;
-    const { minAmountOut, amountIn } = await this.calcAmountOut(poolKeys, amount, directionIn);
-    const userTokenAccounts = await this.getOwnerTokenAccounts();
-    const swapTransaction = await Liquidity.makeSwapInstructionSimple({
-      connection: this.connection,
-      makeTxVersion: 0,
-      poolKeys: { ...poolKeys },
-      userKeys: {
-        tokenAccounts: userTokenAccounts,
-        owner: this.wallet.publicKey,
-      },
-      amountIn: amountIn,
-      amountOut: minAmountOut,
-      fixedSide: fixedSide,
-      config: {
-        bypassAssociatedCheck: false,
-      },
-      computeBudgetConfig: {
-        microLamports: maxLamports,
-      },
-    });
+    tokenAddress: string,
+    poolInfo: any,
+    poolType: PoolType,
+    slippage: number = 0.05
+  ): Promise<string> {
+    // ── Dry-run interception ─────────────────────────────────────────────────
+    // Must be FIRST — skips SDK load, no RPC calls, no transactions.
+    if (swapConfig.DRY_RUN) {
+      const pubkey = this.keypair.publicKey.toBase58();
+      const sim = _getSimWallet(pubkey);
+      const price = swapConfig.SIM_TOKEN_PRICE_SOL;
+      const slipFactor = 1 - slippage;
+      const fakeTxid = `DRY${String(++_simTxCounter).padStart(4, '0')}_${Date.now().toString(36)}`;
 
-    const recentBlockhashForSwap = await this.connection.getLatestBlockhash();
-    const instructions = swapTransaction.innerTransactions[0].instructions.filter(Boolean);
+      if (direction === 'buy') {
+        const tokensOut = (amount / price) * slipFactor;
+        sim.sol = Math.max(0, sim.sol - amount);
+        sim.tokens.set(tokenAddress, (sim.tokens.get(tokenAddress) ?? 0) + tokensOut);
+        process.stdout.write(
+          `\x1b[90m[DRY-RUN] BUY  ${pubkey.slice(0, 8)}…  -${amount.toFixed(6)} SOL  +${tokensOut.toFixed(2)} tokens  SOL=${sim.sol.toFixed(6)}  tx=${fakeTxid}\x1b[0m\n`
+        );
+      } else {
+        const solOut = amount * price * slipFactor;
+        sim.tokens.set(tokenAddress, Math.max(0, (sim.tokens.get(tokenAddress) ?? 0) - amount));
+        sim.sol += solOut;
+        process.stdout.write(
+          `\x1b[90m[DRY-RUN] SELL ${pubkey.slice(0, 8)}…  -${amount.toFixed(2)} tokens  +${solOut.toFixed(6)} SOL  SOL=${sim.sol.toFixed(6)}  tx=${fakeTxid}\x1b[0m\n`
+        );
+      }
+      return fakeTxid;
+    }
+    // ── PumpSwap (pump.fun bonding curve + graduated AMM) ───────────────────
+    // pumpportal.fun builds and returns a signed VersionedTransaction that we
+    // sign with the wallet keypair and broadcast. pool:"pump" auto-routes to
+    // the bonding curve pre-graduation and the PumpSwap AMM post-graduation.
+    if (poolType === 'PumpSwap') {
+      return this._swapViaPumpPortal(direction, amount, tokenAddress);
+    }
 
-    const versionedTransaction = new VersionedTransaction(
-      new TransactionMessage({
-        payerKey: this.wallet.publicKey,
-        recentBlockhash: recentBlockhashForSwap.blockhash,
-        instructions: instructions,
-      }).compileToV0Message()
+    // ── Real swap ────────────────────────────────────────────────────────────
+    const raydium = await this.getSDK();
+    await raydium.account.fetchWalletTokenAccounts();
+
+    const inputMint = direction === 'buy' ? WSOL : tokenAddress;
+    const decimals = direction === 'buy' ? 9 : await this.getTokenDecimals(tokenAddress);
+    const amountIn = new BN(Math.floor(amount * Math.pow(10, decimals)));
+    const computeBudgetConfig = { units: COMPUTE_UNITS, microLamports: MICRO_LAMPORTS };
+
+    // ── AMM v4 ──────────────────────────────────────────────────────────────
+    if (poolType === 'AMM') {
+      const typedPool = poolInfo as ApiV3PoolInfoStandardItem;
+
+      // getPoolInfoFromRpc returns poolInfo with programId as string (correct type)
+      const { poolInfo: computePoolInfo, poolKeys } =
+        await raydium.liquidity.getPoolInfoFromRpc({ poolId: typedPool.id });
+
+      const { minAmountOut } = raydium.liquidity.computeAmountOut({
+        poolInfo: computePoolInfo,
+        mintIn: inputMint,
+        mintOut: direction === 'buy' ? tokenAddress : WSOL,
+        amountIn,
+        slippage,
+      });
+
+      const { execute } = await raydium.liquidity.swap({
+        poolInfo: typedPool,
+        poolKeys,
+        amountIn,
+        amountOut: minAmountOut,
+        fixedSide: 'in',
+        inputMint,
+        txVersion: TxVersion.V0,
+        computeBudgetConfig,
+      });
+
+      return await executeWithTimeout(() => execute({ sendAndConfirm: true }), this.connection);
+    }
+
+    // ── CLMM (Concentrated Liquidity) ───────────────────────────────────────
+    if (poolType === 'CLMM') {
+      const typedPool = poolInfo as ApiV3PoolInfoConcentratedItem;
+
+      const { poolInfo: apiPoolInfo, poolKeys: clmmKeys, computePoolInfo, tickData } =
+        await raydium.clmm.getPoolInfoFromRpc(typedPool.id);
+
+      const epochInfo = await raydium.fetchEpochInfo();
+
+      const { minAmountOut, remainingAccounts } = PoolUtils.computeAmountOut({
+        poolInfo: computePoolInfo,
+        tickArrayCache: tickData[typedPool.id],
+        baseMint: new PublicKey(inputMint),
+        epochInfo,
+        amountIn,
+        slippage,
+        priceLimit: new Decimal(0),
+        catchLiquidityInsufficient: false,
+      });
+
+      const { execute } = await raydium.clmm.swap({
+        poolInfo: apiPoolInfo,
+        poolKeys: clmmKeys,
+        inputMint,
+        amountIn,
+        amountOutMin: minAmountOut.amount,
+        remainingAccounts,
+        observationId: new PublicKey(clmmKeys.observationId),
+        ownerInfo: { useSOLBalance: true },
+        txVersion: TxVersion.V0,
+        computeBudgetConfig,
+      });
+
+      return await executeWithTimeout(() => execute({ sendAndConfirm: true }), this.connection);
+    }
+
+    // ── CPMM (Constant Product) ──────────────────────────────────────────────
+    const typedPool = poolInfo as ApiV3PoolInfoStandardItemCpmm;
+
+    const { poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, rpcData } =
+      await raydium.cpmm.getPoolInfoFromRpc(typedPool.id);
+
+    const baseIn = inputMint === cpmmPoolInfo.mintA.address;
+
+    const swapResult = CurveCalculator.swapBaseInput(
+      amountIn,
+      baseIn ? rpcData.baseReserve : rpcData.quoteReserve,
+      baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
+      rpcData.configInfo!.tradeFeeRate,
+      rpcData.configInfo!.creatorFeeRate,
+      rpcData.configInfo!.protocolFeeRate,
+      rpcData.configInfo!.fundFeeRate,
+      rpcData.enableCreatorFee,
     );
 
-    versionedTransaction.sign([this.wallet.payer]);
+    const { execute } = await raydium.cpmm.swap({
+      poolInfo: cpmmPoolInfo,
+      poolKeys: cpmmKeys,
+      inputAmount: amountIn,
+      swapResult,
+      slippage,
+      baseIn,
+      txVersion: TxVersion.V0,
+      computeBudgetConfig,
+    });
 
-    return versionedTransaction;
+    return await executeWithTimeout(() => execute({ sendAndConfirm: true }), this.connection);
   }
 
-  async sendVersionedTransaction(tx: VersionedTransaction, maxRetries?: number) {
-    const recentBlockhash = await this.connection.getLatestBlockhash();
-    tx.message.recentBlockhash = recentBlockhash.blockhash;
+  // ── buildTx — for Jito bundling ──────────────────────────────────────────
+  // Identical swap-building logic as swap(), but calls execute({ sendAndConfirm: false })
+  // to obtain the signed VersionedTransaction WITHOUT broadcasting it.
+  // The caller (bundledBuyPhase) collects txs from all wallets, groups them
+  // into bundles of 4, appends a tip tx, and POSTs to Jito's block engine.
+  async buildTx(
+    direction: 'buy' | 'sell',
+    amount: number,
+    tokenAddress: string,
+    poolInfo: any,
+    poolType: PoolType,
+    slippage: number = 0.05
+  ): Promise<VersionedTransaction> {
+    // PumpSwap — builds via pumpportal API (no Raydium SDK needed)
+    if (poolType === 'PumpSwap') {
+      return this._buildPumpPortalTx(direction, amount, tokenAddress);
+    }
+
+    const raydium = await this.getSDK();
+    await raydium.account.fetchWalletTokenAccounts();
+
+    const inputMint = direction === 'buy' ? WSOL : tokenAddress;
+    const decimals = direction === 'buy' ? 9 : await this.getTokenDecimals(tokenAddress);
+    const amountIn = new BN(Math.floor(amount * Math.pow(10, decimals)));
+    const computeBudgetConfig = { units: COMPUTE_UNITS, microLamports: MICRO_LAMPORTS };
+
+    let execute: (params: { sendAndConfirm: boolean }) => Promise<any>;
+
+    if (poolType === 'AMM') {
+      const typedPool = poolInfo as ApiV3PoolInfoStandardItem;
+      const { poolInfo: computePoolInfo, poolKeys } =
+        await raydium.liquidity.getPoolInfoFromRpc({ poolId: typedPool.id });
+      const { minAmountOut } = raydium.liquidity.computeAmountOut({
+        poolInfo: computePoolInfo,
+        mintIn: inputMint,
+        mintOut: direction === 'buy' ? tokenAddress : WSOL,
+        amountIn,
+        slippage,
+      });
+      ({ execute } = await raydium.liquidity.swap({
+        poolInfo: typedPool, poolKeys, amountIn, amountOut: minAmountOut,
+        fixedSide: 'in', inputMint, txVersion: TxVersion.V0, computeBudgetConfig,
+      }));
+    } else if (poolType === 'CLMM') {
+      const typedPool = poolInfo as ApiV3PoolInfoConcentratedItem;
+      const { poolInfo: apiPoolInfo, poolKeys: clmmKeys, computePoolInfo, tickData } =
+        await raydium.clmm.getPoolInfoFromRpc(typedPool.id);
+      const epochInfo = await raydium.fetchEpochInfo();
+      const { minAmountOut, remainingAccounts } = PoolUtils.computeAmountOut({
+        poolInfo: computePoolInfo, tickArrayCache: tickData[typedPool.id],
+        baseMint: new PublicKey(inputMint), epochInfo, amountIn, slippage,
+        priceLimit: new Decimal(0), catchLiquidityInsufficient: false,
+      });
+      ({ execute } = await raydium.clmm.swap({
+        poolInfo: apiPoolInfo, poolKeys: clmmKeys, inputMint, amountIn,
+        amountOutMin: minAmountOut.amount, remainingAccounts,
+        observationId: new PublicKey(clmmKeys.observationId),
+        ownerInfo: { useSOLBalance: true }, txVersion: TxVersion.V0, computeBudgetConfig,
+      }));
+    } else {
+      const typedPool = poolInfo as ApiV3PoolInfoStandardItemCpmm;
+      const { poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, rpcData } =
+        await raydium.cpmm.getPoolInfoFromRpc(typedPool.id);
+      const baseIn = inputMint === cpmmPoolInfo.mintA.address;
+      const swapResult = CurveCalculator.swapBaseInput(
+        amountIn,
+        baseIn ? rpcData.baseReserve : rpcData.quoteReserve,
+        baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
+        rpcData.configInfo!.tradeFeeRate, rpcData.configInfo!.creatorFeeRate,
+        rpcData.configInfo!.protocolFeeRate, rpcData.configInfo!.fundFeeRate,
+        rpcData.enableCreatorFee,
+      );
+      ({ execute } = await raydium.cpmm.swap({
+        poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, inputAmount: amountIn,
+        swapResult, slippage, baseIn, txVersion: TxVersion.V0, computeBudgetConfig,
+      }));
+    }
+
+    // sendAndConfirm: false → SDK signs and returns the tx without broadcasting
+    const result = await execute({ sendAndConfirm: false });
+    const signedTx = (result as any).signedTx;
+    if (!signedTx) {
+      throw new Error(
+        'RaydiumSwap.buildTx: SDK did not return signedTx with sendAndConfirm:false. ' +
+        'Ensure raydium-sdk-v2 >= 0.2.39-alpha.'
+      );
+    }
+    return signedTx as VersionedTransaction;
+  }
+
+  // ── PumpSwap swap via pumpportal.fun ─────────────────────────────────────
+  // pumpportal returns raw VersionedTransaction bytes (unsigned). We sign and
+  // broadcast. pool:"pump" handles both bonding curve and graduated AMM.
+  // Confirmation uses signature polling — NOT getLatestBlockhash+confirmTransaction
+  // because pumpportal bakes its own blockhash into the tx, so any blockhash we
+  // fetch afterward belongs to a different block and gives the wrong lastValidBlockHeight.
+  private async _swapViaPumpPortal(
+    direction: 'buy' | 'sell',
+    amount: number,
+    tokenAddress: string,
+  ): Promise<string> {
+    // pumpportal expects `denominatedInSol` as the string literal 'true'/'false',
+    // not a boolean — their API JSON-parses it as a string field.
+    const body: Record<string, string | number> = {
+      publicKey:        this.keypair.publicKey.toBase58(),
+      action:           direction,
+      mint:             tokenAddress,
+      amount:           String(amount),
+      denominatedInSol: direction === 'buy' ? 'true' : 'false',
+      slippage:         swapConfig.SLIPPAGE_PERCENT,
+      priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
+      pool:             'pump',
+    };
+
+    const response = await fetch(swapConfig.PUMPPORTAL_URL, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`PumpPortal API ${response.status}: ${errText.slice(0, 300)}`);
+    }
+
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const tx = VersionedTransaction.deserialize(bytes);
+    tx.sign([this.keypair]);
 
     const txid = await this.connection.sendTransaction(tx, {
       skipPreflight: true,
-      maxRetries: maxRetries,
+      maxRetries:    3,
     });
 
-    return txid;
+    // Poll for confirmation — avoids the blockhash mismatch problem that occurs
+    // when calling getLatestBlockhash() after the fact (different block, wrong
+    // lastValidBlockHeight for the blockhash actually embedded in the tx).
+    const POLL_INTERVAL_MS = 2_000;
+    const POLL_TIMEOUT_MS  = 60_000;
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const status = await this.connection.getSignatureStatus(txid, {
+        searchTransactionHistory: false,
+      });
+      const conf = status.value?.confirmationStatus;
+      if (conf === 'confirmed' || conf === 'finalized') {
+        if (status.value?.err) {
+          throw new Error(`PumpSwap tx failed on-chain: ${JSON.stringify(status.value.err)}`);
+        }
+        return txid;
+      }
+      await new Promise<void>(r => setTimeout(r, POLL_INTERVAL_MS));
+    }
+    throw new Error(`PumpSwap tx ${txid} not confirmed within 60s`);
   }
 
-  async calcAmountOut(poolKeys: LiquidityPoolKeys, rawAmountIn: number, swapInDirection: boolean) {
-    const poolInfo = await Liquidity.fetchInfo({ connection: this.connection, poolKeys });
+  // PumpSwap buildTx — same request to pumpportal but returns signed tx without
+  // broadcasting, for Jito bundling code paths.
+  // NOTE: Jito bundles of PumpSwap txs will be rejected if txs have different
+  // blockhashes (pumpportal bakes one per request). This path is only safe when
+  // the caller ensures all pumpportal txs share one blockhash, which requires a
+  // custom co-sign flow not yet supported. The bundledBuyPhase in startTrading.ts
+  // bypasses Jito for PumpSwap for this reason. This method exists for future use.
+  private async _buildPumpPortalTx(
+    direction: 'buy' | 'sell',
+    amount: number,
+    tokenAddress: string,
+  ): Promise<VersionedTransaction> {
+    const body: Record<string, string | number> = {
+      publicKey:        this.keypair.publicKey.toBase58(),
+      action:           direction,
+      mint:             tokenAddress,
+      amount:           String(amount),
+      denominatedInSol: direction === 'buy' ? 'true' : 'false',
+      slippage:         swapConfig.SLIPPAGE_PERCENT,
+      priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
+      pool:             'pump',
+    };
 
-    let currencyInMint = poolKeys.baseMint;
-    let currencyInDecimals = poolInfo.baseDecimals;
-    let currencyOutMint = poolKeys.quoteMint;
-    let currencyOutDecimals = poolInfo.quoteDecimals;
+    const response = await fetch(swapConfig.PUMPPORTAL_URL, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify(body),
+    });
 
-    if (!swapInDirection) {
-      currencyInMint = poolKeys.quoteMint;
-      currencyInDecimals = poolInfo.quoteDecimals;
-      currencyOutMint = poolKeys.baseMint;
-      currencyOutDecimals = poolInfo.baseDecimals;
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`PumpPortal API ${response.status}: ${errText.slice(0, 300)}`);
     }
 
-    const currencyIn = new Token(TOKEN_PROGRAM_ID, currencyInMint, currencyInDecimals);
-    const amountIn = new TokenAmount(currencyIn, rawAmountIn, false);
-    const currencyOut = new Token(TOKEN_PROGRAM_ID, currencyOutMint, currencyOutDecimals);
-    const slippage = new Percent(25, 100); // 5% slippage
-
-    const { amountOut, minAmountOut, currentPrice, executionPrice, priceImpact, fee } = Liquidity.computeAmountOut({
-      poolKeys,
-      poolInfo,
-      amountIn,
-      currencyOut,
-      slippage,
-    });
-
-    return {
-      amountIn,
-      amountOut,
-      minAmountOut,
-      currentPrice,
-      executionPrice,
-      priceImpact,
-      fee,
-    };
-  }
-
-  async getBalance() {
-    const balance = await this.connection.getBalance(this.wallet.publicKey);
-    return balance / Math.pow(10, 9); // Convert lamports to SOL
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const tx = VersionedTransaction.deserialize(bytes);
+    tx.sign([this.keypair]);
+    return tx;
   }
 }
 

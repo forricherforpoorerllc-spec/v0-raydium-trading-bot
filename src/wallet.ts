@@ -10,11 +10,10 @@ class WalletWithNumber {
   public generationTimestamp?: string; // Add the generationTimestamp property
 
   constructor() {
-    console.log(chalk.white(`Generating wallet instance. Counter: ${WalletWithNumber.counter}`));
     this.keypair = Keypair.generate();
     this.number = WalletWithNumber.counter++;
     this.privateKey = bs58.encode(this.keypair.secretKey);
-    console.log(chalk.bgBlueBright(`Generated Wallet ${this.number}: publicKey=${chalk.white(this.publicKey)}, privateKey=${chalk.white(this.privateKey)}`));
+    console.log(chalk.bgBlueBright(`Generated Wallet ${this.number}: publicKey=${chalk.white(this.publicKey)}`));
   }
 
 

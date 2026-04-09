@@ -1,27 +1,137 @@
 "use client"
 
-import { useState } from "react"
-import { Zap, LayoutDashboard, PlayCircle, History, Wallet, Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink, Bell } from "lucide-react"
+import { useState, useEffect } from "react"
+import {
+  Zap, LayoutDashboard, Rocket, Coins, Droplets, TrendingUp, Snowflake,
+  Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink,
+  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy
+} from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 
-const NAV_ITEMS = [
-  { href: "/dashboard", icon: LayoutDashboard, label: "Overview" },
-  { href: "/dashboard/new-session", icon: PlayCircle, label: "New Session" },
-  { href: "/dashboard/sessions", icon: History, label: "Sessions" },
-  { href: "/dashboard/wallets", icon: Wallet, label: "Wallets" },
-  { href: "/dashboard/settings", icon: Settings, label: "Settings" },
+/* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
+const NAV_SECTIONS = [
+  {
+    label: "pump.fun",
+    items: [
+      { href: "/dashboard/pumpfun",      icon: Rocket,     label: "Launch Token",       sub: "Bonding curve + Jito snipe" },
+    ],
+  },
+  {
+    label: "Raydium",
+    items: [
+      { href: "/dashboard/create-token",  icon: Coins,      label: "Create Token",       sub: "Mint SPL token on Solana" },
+      { href: "/dashboard/create-pool",   icon: Droplets,   label: "Create Pool",        sub: "Raydium CPMM liquidity" },
+    ],
+  },
+  {
+    label: "Grow",
+    items: [
+      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Any token, any pool type" },
+    ],
+  },
+  {
+    label: "Protect",
+    items: [
+      { href: "/dashboard/freeze",        icon: Snowflake,  label: "Freeze Authority",   sub: "Scan + freeze holders" },
+    ],
+  },
+  {
+    label: "Manage",
+    items: [
+      { href: "/dashboard/sessions",      icon: ListOrdered, label: "Sessions",           sub: "Browse & control sessions" },
+      { href: "/dashboard/wallets",        icon: Wallet,      label: "Wallets",            sub: "Balances & fund management" },
+      { href: "/dashboard/recover",        icon: LifeBuoy,    label: "Recover",            sub: "Sweep, close & resume" },
+    ],
+  },
+]
+
+const BOTTOM_NAV = [
+  { href: "/dashboard",              icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/dashboard/settings",     icon: Settings,        label: "Settings" },
+]
+
+const ALL_NAV = [...NAV_SECTIONS.flatMap(s => s.items), ...BOTTOM_NAV]
+
+const SUBTITLES: Record<string, string> = {
+  "/dashboard":              "Active operations & bot status",
+  "/dashboard/pumpfun":      "Launch a bonding curve token on pump.fun",
+  "/dashboard/create-token": "Mint a new SPL token on Solana",
+  "/dashboard/create-pool":  "Create a Raydium CPMM liquidity pool",
+  "/dashboard/volume":       "Generate volume on any Solana token",
+  "/dashboard/freeze":       "Freeze, thaw & monitor token holders",
+  "/dashboard/settings":     "RPC, Jito, alerts & advanced config",
+  "/dashboard/sessions":     "Browse, control & restart sessions",
+  "/dashboard/wallets":      "Wallet balances & fund management",
+  "/dashboard/recover":      "Close accounts, sweep funds, resume sessions",
+  // Legacy routes still reachable
+  "/dashboard/launch":       "Launch a new token on pump.fun or Raydium",
+  "/dashboard/new-session":  "Configure & launch a new volume session",
+}
+
+/* ── Live SOL price hook ───────────────────────────────────────────────────── */
+function useSolPrice() {
+  const [data, setData] = useState<{ price: number; change: number } | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    fetch("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd&include_24hr_change=true", { signal: ctrl.signal })
+      .then(r => r.json())
+      .then((d: Record<string, Record<string, number>>) => {
+        if (d?.solana) setData({ price: d.solana.usd, change: d.solana.usd_24h_change })
+      })
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [])
+  return data
+}
+
+/* ── Live TPS hook ─────────────────────────────────────────────────────────── */
+function useTps() {
+  const [tps, setTps] = useState<number | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    fetch("https://api.mainnet-beta.solana.com", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getRecentPerformanceSamples", params: [4] }),
+      signal: ctrl.signal,
+    })
+      .then(r => r.json())
+      .then((d: { result?: Array<{ numTransactions: number; samplePeriodSecs: number }> }) => {
+        const s = d?.result
+        if (s?.length) setTps(Math.round(s.reduce((a, x) => a + x.numTransactions / x.samplePeriodSecs, 0) / s.length))
+      })
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [])
+  return tps
+}
+
+/* ── Mobile bottom tab config ──────────────────────────────────────────────── */
+const MOBILE_TABS = [
+  { href: "/dashboard",              icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/dashboard/pumpfun",      icon: Rocket,          label: "Launch" },
+  { href: "/dashboard/volume",       icon: TrendingUp,      label: "Volume" },
+  { href: "/dashboard/freeze",       icon: Snowflake,       label: "Freeze" },
+  { href: "/dashboard/settings",     icon: Settings,        label: "More" },
 ]
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const pathname = usePathname()
+  const sol = useSolPrice()
+  const tps = useTps()
+
+  const isActive = (href: string) => {
+    if (href === "/dashboard") return pathname === "/dashboard"
+    return pathname.startsWith(href)
+  }
 
   const SidebarContent = () => (
     <div className="flex flex-col h-full">
       {/* Logo */}
-      <div className="flex items-center gap-2.5 px-4 py-4 border-b border-border">
+      <Link href="/" className="flex items-center gap-2.5 px-4 py-4 border-b border-border hover:bg-secondary/30 transition-colors">
         <div className="w-7 h-7 rounded bg-primary flex items-center justify-center shrink-0">
           <Zap className="w-4 h-4 text-primary-foreground" />
         </div>
@@ -34,119 +144,166 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </div>
         )}
-      </div>
+      </Link>
 
-      {/* Nav */}
-      <nav className="flex-1 px-2 py-4 flex flex-col gap-1">
-        {NAV_ITEMS.map((item) => {
-          const active = pathname === item.href
+      {/* Nav sections */}
+      <nav className="flex-1 px-2 py-3 flex flex-col gap-3 overflow-y-auto">
+        {NAV_SECTIONS.map((section) => (
+          <div key={section.label}>
+            {!collapsed && (
+              <p className="px-2.5 mb-1.5 text-xs font-bold text-muted-foreground/50 uppercase tracking-[0.15em]">{section.label}</p>
+            )}
+            <div className="flex flex-col gap-0.5">
+              {section.items.map((item) => {
+                const active = isActive(item.href)
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileOpen(false)}
+                    title={collapsed ? item.label : undefined}
+                    className={`group flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-150 ${
+                      active
+                        ? "bg-primary/10 text-primary border border-primary/20 shadow-sm shadow-primary/5"
+                        : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+                    }`}
+                  >
+                    <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-primary" : "group-hover:text-foreground"}`} />
+                    {!collapsed && (
+                      <div className="flex flex-col min-w-0">
+                        <span className="truncate font-medium text-sm">{item.label}</span>
+                        <span className="text-xs text-muted-foreground/60 truncate">{item.sub}</span>
+                      </div>
+                    )}
+                  </Link>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* Bottom nav items + branding */}
+      <div className="px-2 pb-3 border-t border-border pt-3 flex flex-col gap-1">
+        {BOTTOM_NAV.map((item) => {
+          const active = isActive(item.href)
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 px-2.5 py-2 rounded-md text-sm transition-colors ${
+              title={collapsed ? item.label : undefined}
+              className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-150 ${
                 active
                   ? "bg-primary/10 text-primary border border-primary/20"
-                  : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
               }`}
             >
               <item.icon className="w-4 h-4 shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
+              {!collapsed && <span className="font-medium text-sm">{item.label}</span>}
             </Link>
           )
         })}
-      </nav>
-
-      {/* Bottom */}
-      <div className="px-2 pb-4 border-t border-border pt-4 flex flex-col gap-2">
         {!collapsed && (
-          <div className="px-2.5 py-3 rounded-md bg-primary/5 border border-primary/15">
-            <p className="text-xs text-primary font-medium mb-1">Pro Session Active</p>
-            <p className="text-xs text-muted-foreground">1.5 SOL charged</p>
+          <div className="px-2.5 py-2.5 mt-1 rounded-lg bg-primary/5 border border-primary/10">
+            <p className="text-xs text-primary font-semibold uppercase tracking-wider">Free Forever</p>
+            <p className="text-xs text-muted-foreground mt-0.5">Only pay Solana gas + Jito tips</p>
           </div>
         )}
-        <a
-          href="https://solscan.io"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted-foreground hover:text-foreground rounded-md hover:bg-secondary transition-colors"
-        >
-          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-          {!collapsed && <span>Solscan Explorer</span>}
-        </a>
       </div>
     </div>
   )
+
+  const currentPage = ALL_NAV.find((n) => isActive(n.href))
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
       {/* Sidebar — desktop */}
       <aside
-        className={`hidden md:flex flex-col border-r border-border bg-card transition-all duration-200 shrink-0 relative ${
-          collapsed ? "w-14" : "w-56"
+        className={`hidden md:flex flex-col border-r border-border bg-card/80 backdrop-blur-sm transition-all duration-200 shrink-0 relative ${
+          collapsed ? "w-[52px]" : "w-60"
         }`}
       >
         <SidebarContent />
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className="absolute top-16 -right-3 w-6 h-6 rounded-full border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors z-20 shadow-sm"
+          className="absolute top-[68px] -right-3 w-6 h-6 rounded-full border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors z-20 shadow-sm"
         >
-          {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+          {collapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronLeft className="w-3 h-3" />}
         </button>
       </aside>
 
       {/* Sidebar — mobile overlay */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute left-0 top-0 bottom-0 w-64 bg-card border-r border-border">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+          <aside className="absolute left-0 top-0 bottom-0 w-64 bg-card border-r border-border shadow-2xl">
             <SidebarContent />
           </aside>
         </div>
       )}
 
-      {/* Main */}
+      {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Topbar */}
-        <header className="h-14 border-b border-border bg-card/50 flex items-center justify-between px-4 sm:px-6 shrink-0">
+        <header className="h-14 border-b border-border bg-card/50 backdrop-blur-sm flex items-center justify-between px-4 sm:px-6 shrink-0">
           <div className="flex items-center gap-3">
-            <button
-              className="md:hidden text-muted-foreground hover:text-foreground"
-              onClick={() => setMobileOpen(true)}
-            >
+            <button className="md:hidden text-muted-foreground hover:text-foreground" onClick={() => setMobileOpen(true)}>
               <Menu className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-sm font-semibold">
-                {NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "Dashboard"}
-              </h1>
-              <p className="text-xs text-muted-foreground hidden sm:block">
-                {pathname === "/dashboard" && "Session overview and bot status"}
-                {pathname === "/dashboard/new-session" && "Configure and launch a new bot session"}
-                {pathname === "/dashboard/sessions" && "Browse and resume past sessions"}
-                {pathname === "/dashboard/wallets" && "Wallet balances and fund management"}
-                {pathname === "/dashboard/settings" && "RPC, slippage, and timing configuration"}
-              </p>
+              <h1 className="text-lg font-semibold">{currentPage?.label ?? "Dashboard"}</h1>
+              <p className="text-sm text-muted-foreground hidden sm:block">{SUBTITLES[pathname] || ""}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1.5 bg-background">
-              <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />
-              <span className="font-mono">Connected</span>
+          <div className="flex items-center gap-2">
+            {/* SOL Price */}
+            {sol && (
+              <div className="hidden sm:flex items-center gap-1.5 text-sm border border-border rounded-md px-2.5 py-1.5 bg-background font-mono">
+                <span className="text-muted-foreground">SOL</span>
+                <span className="font-semibold">${sol.price.toFixed(2)}</span>
+                <span className={sol.change >= 0 ? "text-buy" : "text-sell"}>
+                  {sol.change >= 0 ? "+" : ""}{sol.change.toFixed(1)}%
+                </span>
+              </div>
+            )}
+            {/* TPS + Network */}
+            <div className="hidden lg:flex items-center gap-1.5 text-sm border border-border rounded-md px-2.5 py-1.5 bg-background">
+              <span className={`w-1.5 h-1.5 rounded-full ${tps && tps > 1000 ? "bg-buy" : tps ? "bg-amber" : "bg-muted-foreground"} animate-pulse`} />
+              <span className="font-mono text-muted-foreground">{tps ? `${tps.toLocaleString()} TPS` : "..."}</span>
             </div>
-            <button className="relative text-muted-foreground hover:text-foreground transition-colors">
-              <Bell className="w-4.5 h-4.5" />
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-primary rounded-full" />
-            </button>
+            {/* Network badge */}
+            <div className="flex items-center gap-1.5 text-sm text-muted-foreground border border-border rounded-md px-2.5 py-1.5 bg-background">
+              <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />
+              <span className="font-mono hidden sm:inline">Mainnet</span>
+            </div>
           </div>
         </header>
 
         {/* Page content */}
-        <main className="flex-1 overflow-y-auto">
+        <main className="flex-1 overflow-y-auto pb-16 md:pb-0">
           {children}
         </main>
+
+        {/* Mobile bottom tabs */}
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-card/95 backdrop-blur-md border-t border-border flex items-center justify-around h-14 z-40">
+          {MOBILE_TABS.map((tab) => {
+            const active = isActive(tab.href)
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                className={`flex flex-col items-center gap-0.5 px-2 py-1.5 text-xs transition-colors ${
+                  active ? "text-primary" : "text-muted-foreground"
+                }`}
+              >
+                <tab.icon className="w-5 h-5" />
+                <span>{tab.label}</span>
+              </Link>
+            )
+          })}
+        </nav>
       </div>
     </div>
   )

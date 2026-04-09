@@ -1,6 +1,0 @@
-{
-    "watch": ["src", "freeze.env"],
-    "ext": "ts,js,json,env",
-    "exec": "node --loader ts-node/esm src/index.ts"
-  }
-  

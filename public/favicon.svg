@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- RayVolume icon: 3 ascending volume bars, cyan on near-black -->
+  <rect width="32" height="32" rx="7" fill="#0a0a0a"/>
+  <rect x="5"    y="21" width="5" height="7"  rx="1" fill="#00ffff"/>
+  <rect x="13.5" y="15" width="5" height="13" rx="1" fill="#00ffff"/>
+  <rect x="22"   y="9"  width="5" height="19" rx="1" fill="#00ffff"/>
+</svg>

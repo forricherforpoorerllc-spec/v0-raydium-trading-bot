@@ -4,9 +4,9 @@ import { Connection, PublicKey } from '@solana/web3.js';
 import chalk from 'chalk';
 import promptSync from 'prompt-sync';
 import { closeTokenAccountsAndSendBalance } from './addedOptions';
-import { getPoolKeysForTokenAddress, getMarketIdForTokenAddress } from './pool-keys';
+import { getPoolInfoForToken } from './pool-keys';
 import { swapConfig } from './swapConfig';
-import RaydiumSwap from './RaydiumSwap';
+import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
   formatTimestampToEST,
   distributeSol,
@@ -21,6 +21,26 @@ import { dynamicTrade } from './dynamicTrade';
 import axios from 'axios';
 import { getTokenBalance } from './startTrading';
 import WalletWithNumber from './wallet';
+import { runWithAutoRestart as runWithAutoRestartGeneric } from './restartRunner';
+import {
+  launchConfig,
+  validateLaunchConfig,
+  launchPumpfun,
+  launchRaydium,
+  runPostLaunch,
+  getTokenHolders,
+  freezeAccount,
+  thawAccount,
+  freezeAllHolders,
+  thawAllHolders,
+  freezeByThreshold,
+  filterWhales,
+  printHolderTable,
+  monitorAndFreeze,
+} from './launch';
+import { installShutdownHandlers, onShutdown } from './shutdown';
+import { alertCrash, alertShutdown } from './alerts';
+import { closeLogStream } from './logger';
 
 const prompt = promptSync();
 const { SESSION_DIR, RPC_URL } = swapConfig;
@@ -54,10 +74,10 @@ interface SessionData {
 
 const log = (message: string, color: string = 'white') => console.log(chalk[color](message));
 
-// Initialize connection
+// Initialize connection — probes primary then fallbacks in order
 async function getProvider(): Promise<Connection> {
-  connection = new Connection(RPC_URL, 'confirmed');
-  log(`Connected to provider: ${RPC_URL}`);
+  connection = await createConnection();
+  log(`Connected to provider`);
   return connection;
 }
 
@@ -72,8 +92,76 @@ async function getDexscreenerData(tokenAddress: string): Promise<any> {
   }
 }
 
+// Verify a token mint exists on-chain (works for any SPL token, including fresh pump.fun launches)
+async function verifyMintOnChain(mintAddress: string): Promise<boolean> {
+  try {
+    const pubkey = new PublicKey(mintAddress);
+    const info = await connection.getAccountInfo(pubkey);
+    // SPL Token mint accounts are owned by the Token Program
+    if (info && info.owner.toBase58() === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA') {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+// ── Auto-restart wrapper ───────────────────────────────────────────────────────
+// If dynamicTrade() throws (RPC outage, unhandled chain error, etc.), the bot
+// automatically retries up to MAX_AUTO_RESTARTS times with an increasing cooldown.
+// The globalTradingFlag is created fresh each attempt so state doesn't bleed over.
+const MAX_AUTO_RESTARTS = 3;
+const AUTO_RESTART_COOLDOWN_MS = 10_000;
+
+async function runWithAutoRestart(
+  admin: WalletWithNumber,
+  wallets: WalletWithNumber[],
+  token: string,
+  strategy: string,
+  conn: Connection,
+  timestamp: string,
+  name: string,
+  sessionFileName?: string
+): Promise<void> {
+  await runWithAutoRestartGeneric({
+    initialState: {
+      admin,
+      wallets,
+      token,
+      strategy,
+      conn,
+      timestamp,
+      name,
+    },
+    maxAttempts: MAX_AUTO_RESTARTS,
+    cooldownBaseMs: AUTO_RESTART_COOLDOWN_MS,
+    log,
+    reloadState: async () => {
+      if (!sessionFileName) return undefined;
+      const reloaded = await loadSession(sessionFileName);
+      if (!reloaded) return undefined;
+      return {
+        admin: createWalletWithNumber(reloaded.admin.privateKey, reloaded.admin.number),
+        wallets: reloaded.wallets.map(wallet => createWalletWithNumber(wallet.privateKey, wallet.number)),
+        token: reloaded.tokenAddress,
+        strategy,
+        conn,
+        timestamp: reloaded.timestamp,
+        name: reloaded.tokenName,
+      };
+    },
+    run: async (state, flag) => {
+      await dynamicTrade(state.admin, state.wallets, state.token, state.strategy, state.conn, state.timestamp, state.name, flag);
+    },
+  });
+}
+
 async function main() {
   try {
+    // ── Install graceful shutdown handlers ──────────────────────────────────
+    installShutdownHandlers();
+
     log('Initializing provider...', 'cyanBright');
     connection = await getProvider();
     log('Provider initialized.', 'cyanBright');
@@ -82,7 +170,9 @@ async function main() {
 
     console.log(chalk.blueBright('Choose option:\n' +
       chalk.white('[1] Start a new session\n') +
-      chalk.white('[2] Restart session from a specific point')));
+      chalk.white('[2] Restart session from a specific point\n') +
+      chalk.white('[3] Launch a new token\n') +
+      chalk.white('[4] Freeze / Thaw token accounts')));
     let sessionOpt = parseInt(prompt('Choose Number: '), 10);
 
     let currentSessionFileName: string | undefined;
@@ -91,34 +181,50 @@ async function main() {
       console.log(chalk.blueBright('Enter token address:'));
       tokenAddress = prompt('Token address: ');
 
-      // Fetch token data
+      // Fetch token data — DexScreener first, on-chain mint check for fresh launches
       const tokenData = await getDexscreenerData(tokenAddress);
+      let hasDexscreenerData = false;
+      let pair: any = null;
+
       if (tokenData && tokenData.pairs && tokenData.pairs.length > 0) {
-        const pair = tokenData.pairs[0];
+        pair = tokenData.pairs[0];
         tokenName = pair.baseToken.name;
         tokenSymbol = pair.baseToken.symbol;
+        hasDexscreenerData = true;
         log(`Token Confirmed: ${tokenName} (${tokenSymbol})`, 'green');
+      } else {
+        // DexScreener doesn't have this token yet — common for fresh pump.fun launches.
+        // Verify the mint exists on-chain before proceeding.
+        log('Token not found on DexScreener — checking on-chain...', 'yellow');
+        const mintExists = await verifyMintOnChain(tokenAddress);
+        if (!mintExists) {
+          log('Token mint does not exist on-chain. Check the address and try again.', 'red');
+          return;
+        }
+        log('Token mint verified on-chain (fresh launch — not yet indexed by DexScreener)', 'green');
 
+        // Ask user for name/symbol since DexScreener can't provide them
+        tokenName = prompt('Enter token name: ');
+        tokenSymbol = prompt('Enter token symbol: ');
+        log(`Using: ${tokenName} (${tokenSymbol})`, 'green');
+      }
+
+      {
         const now = new Date();
         sessionTimestamp = now.toISOString();
 
-        // Fetch market ID and pool keys
+        // Discover which DEX the token is on — supports pump.fun, Raydium AMM/CLMM/CPMM
         try {
-          const marketId = await getMarketIdForTokenAddress(connection, tokenAddress);
-          if (!marketId) {
-            log('Market ID not found.', 'red');
+          log('Auto-detecting DEX and pool...', 'yellow');
+          poolKeys = await getPoolInfoForToken(tokenAddress);
+          if (poolKeys) {
+            log(`Pool confirmed: ${(poolKeys as any).poolType} pool (${(poolKeys as any).poolId})${(poolKeys as any).pumpStage ? ` — ${(poolKeys as any).pumpStage}` : ''}`, 'green');
+          } else {
+            log('No pool found for this token on any supported DEX. Check the address and try again.', 'red');
             return;
           }
-
-          log('Fetching pool keys...', 'yellow');
-          poolKeys = await getPoolKeysForTokenAddress(connection, tokenAddress);
-          if (poolKeys) {
-            log('Pool keys confirmed', 'green');
-          } else {
-            log('Pool keys not found', 'red');
-          }
         } catch (error) {
-          log(`Error fetching pool keys: ${error.message}`, 'red');
+          log(`Error fetching pool info: ${error.message}`, 'red');
           return;
         }
 
@@ -146,16 +252,18 @@ async function main() {
           return;
         }
 
-        console.log(chalk.blueBright('Would you like to view additional token information?'));
-        console.log(chalk.green('[1] Yes'));
-        console.log(chalk.red('[2] No'));
-        const viewInfo = prompt('').toLowerCase();
-        if (viewInfo === '1') {    
-          console.log(chalk.cyanBright(`Price: ${pair.priceUsd} USD`));
-          console.log(chalk.cyanBright(`24h Volume: ${pair.volume.h24}`));
-          console.log(chalk.cyanBright(`24h Price Change: ${pair.priceChange.h24}%`));
-          console.log(chalk.cyanBright(`24h Buys: ${pair.txns.h24.buys}`));
-          console.log(chalk.cyanBright(`24h Sells: ${pair.txns.h24.sells}`));
+        if (hasDexscreenerData && pair) {
+          console.log(chalk.blueBright('Would you like to view additional token information?'));
+          console.log(chalk.green('[1] Yes'));
+          console.log(chalk.red('[2] No'));
+          const viewInfo = prompt('').toLowerCase();
+          if (viewInfo === '1') {    
+            console.log(chalk.cyanBright(`Price: ${pair.priceUsd} USD`));
+            console.log(chalk.cyanBright(`24h Volume: ${pair.volume.h24}`));
+            console.log(chalk.cyanBright(`24h Price Change: ${pair.priceChange.h24}%`));
+            console.log(chalk.cyanBright(`24h Buys: ${pair.txns.h24.buys}`));
+            console.log(chalk.cyanBright(`24h Sells: ${pair.txns.h24.sells}`));
+          }
         }
 
         console.log(chalk.blueBright('Would you like to import an admin wallet?'));
@@ -223,7 +331,7 @@ async function main() {
         log(`Successfully loaded ${successWallets.length} wallets.`, 'green');
 
         const adminWalletKey = process.env.ADMIN_WALLET_PRIVATE_KEY;
-        const adminTokenBalance = await getTokenBalance(new RaydiumSwap(process.env.RPC_URL!, adminWallet.privateKey), tokenAddress);
+        const adminTokenBalance = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey), tokenAddress);
 
         if (adminTokenBalance > 0) {
           console.log(chalk.blueBright(`Do you want to transfer ${tokenSymbol} to the wallets?`));
@@ -249,11 +357,7 @@ async function main() {
 
         log('Trading initiated .....', 'cyanBright');
 
-        const globalTradingFlag = { value: true }; // Define global trading flag here
-        await dynamicTrade(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, globalTradingFlag);
-      } else {
-        log('Token not found or invalid response from Dexscreener. Please check the address and try again.', 'red');
-        return;
+        await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);
       }
     } else if (sessionOpt === 2) {
       const sessionFiles = fs.readdirSync(SESSION_DIR).filter(file => file.endsWith('_session.json'));
@@ -354,12 +458,12 @@ async function main() {
       if (restartOpt === 4) {
         try {
           const adminWalletKey = process.env.ADMIN_WALLET_PRIVATE_KEY;
-          const adminTokenBalance = await getTokenBalance(new RaydiumSwap(process.env.RPC_URL!, adminWalletKey), tokenAddress);
+          const adminTokenBalance = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWalletKey), tokenAddress);
           const adminSolBalance = await getSolBalance(adminWallet, connection);
           console.log(chalk.greenBright(`Admin Wallet SOL: ${chalk.white(adminSolBalance.toFixed(6))}, ${tokenName}: ${chalk.white(adminTokenBalance)}`));
 
           for (const wallet of tradingWallets) {
-            const walletRaydiumSwap = new RaydiumSwap(process.env.RPC_URL, wallet.privateKey);
+            const walletRaydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, wallet.privateKey);
             const walletSolBalance = await getSolBalance(wallet, connection);
             const walletTokenBalance = await getTokenBalance(walletRaydiumSwap, tokenAddress);
             console.log(chalk.greenBright(`Trading Wallet (${chalk.cyan(wallet.number)}) SOL: ${chalk.white(walletSolBalance.toFixed(6))}, ${tokenName}: ${chalk.white(walletTokenBalance)}`));
@@ -371,8 +475,7 @@ async function main() {
                 const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
           const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
 
-          const globalTradingFlag = { value: true }; // Define global trading flag here
-          await dynamicTrade(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, globalTradingFlag);
+          await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);
         } catch (error) {
           log(`Error in restart point 4: ${error.message}`, 'red');
           return;
@@ -382,7 +485,7 @@ async function main() {
       if (restartOpt === 5) {
         try {
           const adminWalletKey = process.env.ADMIN_WALLET_PRIVATE_KEY;
-          const adminTokenBalance = await getTokenBalance(new RaydiumSwap(process.env.RPC_URL!, adminWalletKey), tokenAddress);
+          const adminTokenBalance = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWalletKey), tokenAddress);
 
           if (adminTokenBalance > 0) {
             const amountPerWallet = adminTokenBalance / tradingWallets.length;
@@ -398,8 +501,7 @@ async function main() {
           const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
           const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
 
-          const globalTradingFlag = { value: true }; // Define global trading flag here
-          await dynamicTrade(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, globalTradingFlag);
+          await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);
         } catch (error) {
           log(`Error in restart point 5: ${error.message}`, 'red');
           return;
@@ -415,17 +517,473 @@ async function main() {
         }
       }
 
+    } else if (sessionOpt === 3) {
+      // ── OPTION 3: Launch a new token ──────────────────────────────────────
+      console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
+      console.log(chalk.bold.white('║  TOKEN LAUNCH — CREATE + BUNDLED SNIPE + VOLUME TRADE       ║'));
+      console.log(chalk.bold.white('╚══════════════════════════════════════════════════════════════╝\n'));
+
+      // Validate launch config
+      const configErrors = validateLaunchConfig();
+      if (configErrors.length > 0) {
+        log('Launch config errors:', 'red');
+        configErrors.forEach(e => log(`  • ${e}`, 'red'));
+        log('\nSet the required values in src/.env and try again.', 'yellow');
+        return;
+      }
+
+      // Show launch plan
+      const mode = launchConfig.LAUNCH_MODE;
+      console.log(chalk.cyan(`  Launch mode:    ${mode.toUpperCase()}`));
+      console.log(chalk.cyan(`  Token:          ${launchConfig.TOKEN_NAME} (${launchConfig.TOKEN_SYMBOL})`));
+      console.log(chalk.cyan(`  Supply:         ${launchConfig.TOKEN_TOTAL_SUPPLY.toLocaleString()}`));
+      console.log(chalk.cyan(`  Snipe wallets:  ${launchConfig.SNIPE_WALLET_COUNT} × ${launchConfig.SNIPE_SOL_PER_WALLET} SOL`));
+      if (mode === 'pumpfun') {
+        console.log(chalk.cyan(`  Dev buy:        ${launchConfig.PUMPFUN_DEV_BUY_SOL} SOL`));
+      } else {
+        console.log(chalk.cyan(`  LP:             ${launchConfig.INITIAL_LIQUIDITY_SOL} SOL + ${launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT}% of supply`));
+      }
+      console.log(chalk.cyan(`  Jito tip:       ${launchConfig.LAUNCH_TIP_LAMPORTS} lamports`));
+      console.log(chalk.cyan(`  Revoke mint:    ${launchConfig.REVOKE_MINT_AUTHORITY}`));
+      console.log(chalk.cyan(`  Revoke freeze:  ${launchConfig.REVOKE_FREEZE_AUTHORITY}`));
+      if (mode === 'raydium') {
+        console.log(chalk.cyan(`  Burn LP:        ${launchConfig.BURN_LP}`));
+      }
+
+      console.log(chalk.blueBright('\nProceed with launch?'));
+      console.log(chalk.green('[1] Yes'));
+      console.log(chalk.red('[2] No'));
+      const proceedOpt = prompt('Choose Number: ');
+      if (proceedOpt !== '1') {
+        log('Launch cancelled.', 'yellow');
+        return;
+      }
+
+      // ── Admin wallet setup ──────────────────────────────────────────────
+      console.log(chalk.blueBright('\nAdmin wallet:'));
+      console.log(chalk.white('[1] Import existing wallet'));
+      console.log(chalk.white('[2] Generate new wallet'));
+      const adminOpt = prompt('Choose Number: ');
+
+      if (adminOpt === '1') {
+        const adminPrivateKey = prompt('Enter admin wallet private key: ');
+        adminWallet = createWalletWithNumber(adminPrivateKey, 0);
+        log(`Admin wallet imported: ${adminWallet.publicKey}`, 'green');
+      } else {
+        adminWallet = new WalletWithNumber();
+        log(`Admin wallet generated: ${adminWallet.publicKey}`, 'green');
+        log('Deposit funds to the admin wallet and press enter...', 'blueBright');
+        prompt('');
+      }
+
+      const adminSolBal = await getSolBalance(adminWallet, connection);
+      log(`Admin wallet SOL: ${adminSolBal.toFixed(6)}`, 'yellow');
+
+      // Estimate required SOL
+      const snipeTotal = launchConfig.SNIPE_WALLET_COUNT * launchConfig.SNIPE_SOL_PER_WALLET;
+      const launchCosts = mode === 'raydium'
+        ? launchConfig.INITIAL_LIQUIDITY_SOL + snipeTotal + 0.05 // pool creation fee ~0.05
+        : launchConfig.PUMPFUN_DEV_BUY_SOL + snipeTotal + 0.02;
+      if (adminSolBal < launchCosts) {
+        log(`Warning: admin has ${adminSolBal.toFixed(4)} SOL but launch needs ~${launchCosts.toFixed(4)} SOL`, 'red');
+        if (!swapConfig.DRY_RUN) {
+          log('Fund the admin wallet before proceeding.', 'red');
+          return;
+        }
+      }
+
+      // ── Generate snipe wallets ──────────────────────────────────────────
+      const snipeWallets: WalletWithNumber[] = [];
+      for (let i = 0; i < launchConfig.SNIPE_WALLET_COUNT; i++) {
+        snipeWallets.push(new WalletWithNumber());
+      }
+      log(`Generated ${snipeWallets.length} snipe wallets`, 'magentaBright');
+
+      // Fund snipe wallets
+      if (snipeWallets.length > 0) {
+        const fundPerWallet = launchConfig.SNIPE_SOL_PER_WALLET + 0.005; // +0.005 for fees
+        const totalFunding = fundPerWallet * snipeWallets.length;
+        log(`Funding snipe wallets: ${totalFunding.toFixed(4)} SOL total...`, 'yellow');
+        const { successWallets } = await distributeSol(adminWallet, snipeWallets, totalFunding, connection);
+        if (successWallets.length < snipeWallets.length) {
+          log(`Warning: only ${successWallets.length}/${snipeWallets.length} wallets funded`, 'red');
+        }
+      }
+
+      // ── Execute launch ──────────────────────────────────────────────────
+      let mintAddress: string;
+      let lpMintAddress: string | null = null;
+
+      if (mode === 'pumpfun') {
+        const result = await launchPumpfun(adminWallet, snipeWallets, connection);
+        mintAddress = result.mintAddress;
+
+        if (result.bundleResult.status !== 'landed') {
+          log(`Launch bundle ${result.bundleResult.status} — aborting. Check on-chain.`, 'red');
+          return;
+        }
+      } else {
+        const result = await launchRaydium(adminWallet, snipeWallets, connection);
+        mintAddress = result.mintAddress;
+        lpMintAddress = result.lpMint !== 'unknown' ? result.lpMint : null;
+
+        if (result.bundleResult.status !== 'landed') {
+          log(`Launch bundle ${result.bundleResult.status} — aborting. Check on-chain.`, 'red');
+          return;
+        }
+      }
+
+      tokenAddress = mintAddress;
+      tokenName = launchConfig.TOKEN_NAME;
+      tokenSymbol = launchConfig.TOKEN_SYMBOL;
+
+      // ── Post-launch operations (revoke, burn) ───────────────────────────
+      await runPostLaunch(adminWallet, mintAddress, lpMintAddress, connection);
+
+      // ── Save session ────────────────────────────────────────────────────
+      sessionTimestamp = new Date().toISOString();
+      const currentSessionFileName = `${tokenName}_${formatTimestampToEST(new Date(sessionTimestamp))}_session.json`;
+
+      // Discover pool for the new token
+      log('\nDiscovering pool for the new token...', 'yellow');
+      let retries = 0;
+      const maxPoolRetries = 15;
+      while (retries < maxPoolRetries) {
+        try {
+          poolKeys = await getPoolInfoForToken(tokenAddress);
+          if (poolKeys) {
+            log(`Pool confirmed: ${(poolKeys as any).poolType} pool (${(poolKeys as any).poolId})`, 'green');
+            break;
+          }
+        } catch { /* retry */ }
+        retries++;
+        if (retries < maxPoolRetries) {
+          log(`Pool not indexed yet, retrying (${retries}/${maxPoolRetries})...`, 'yellow');
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      }
+      if (!poolKeys) {
+        log('Pool not found after retries. Save session for manual restart.', 'red');
+      }
+
+      if (!await saveSession(adminWallet, snipeWallets, SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
+        log('Error saving session. Continuing to trading...', 'red');
+      }
+
+      // ── Transition to volume trading ────────────────────────────────────
+      console.log(chalk.blueBright('\nProceed to volume trading?'));
+      console.log(chalk.white('[1] Yes — start trading now'));
+      console.log(chalk.white('[2] No — exit'));
+      const tradeOpt = prompt('Choose Number: ');
+
+      if (tradeOpt === '1') {
+        // Merge snipe wallets as trading wallets or generate new ones
+        console.log(chalk.blueBright('Use snipe wallets for trading, or create fresh ones?'));
+        console.log(chalk.white('[1] Use snipe wallets (already funded)'));
+        console.log(chalk.white('[2] Generate new trading wallets'));
+        const walletOpt = prompt('Choose Number: ');
+
+        if (walletOpt === '2') {
+          console.log(chalk.blueBright('How many wallets do you want to create?'));
+          const numWallets = parseInt(prompt('Number of wallets: '), 10);
+          const solToSend = parseFloat(prompt('Enter total SOL to distribute: '));
+
+          const newWallets = Array.from({ length: numWallets }, () => new WalletWithNumber());
+          tradingWallets = newWallets;
+
+          if (!await appendWalletsToSession(tradingWallets, path.join(SESSION_DIR, currentSessionFileName))) {
+            log('Error saving new wallets to session.', 'red');
+          }
+
+          const { successWallets } = await distributeSol(adminWallet, tradingWallets, solToSend, connection);
+          tradingWallets = successWallets;
+          log(`Loaded ${successWallets.length} trading wallets.`, 'green');
+        } else {
+          tradingWallets = snipeWallets;
+          log(`Using ${snipeWallets.length} snipe wallets for trading.`, 'green');
+        }
+
+        console.log(chalk.blueBright('Choose trading strategy:\n' +
+          chalk.white('[1] Increase Makers + Volume\n') +
+          chalk.white('[2] Increase Volume Only')));
+        const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
+        const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
+
+        log('Trading initiated.....', 'cyanBright');
+        await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);
+      } else {
+        log('Session saved. Restart with option 2 to resume.', 'green');
+      }
+
+    } else if (sessionOpt === 4) {
+      // ── OPTION 4: Freeze / Thaw token accounts ──────────────────────────
+      console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
+      console.log(chalk.bold.white('║  FREEZE / THAW TOKEN ACCOUNTS                              ║'));
+      console.log(chalk.bold.white('╚══════════════════════════════════════════════════════════════╝\n'));
+
+      // Admin wallet
+      console.log(chalk.blueBright('Enter freeze-authority wallet private key:'));
+      const freezePrivKey = prompt('Private key: ');
+      adminWallet = createWalletWithNumber(freezePrivKey, 0);
+      log(`Freeze authority wallet: ${adminWallet.publicKey}`, 'green');
+
+      console.log(chalk.blueBright('Enter token mint address:'));
+      const freezeMint = prompt('Mint address: ');
+
+      // Validate mint address format
+      let mintPubkey: PublicKey;
+      try {
+        mintPubkey = new PublicKey(freezeMint);
+      } catch {
+        log('Invalid mint address format. Must be a valid base58 public key.', 'red');
+        return;
+      }
+
+      // Verify freeze authority on-chain before showing menu
+      if (!swapConfig.DRY_RUN) {
+        try {
+          const { getMint } = await import('@solana/spl-token');
+          const mintInfo = await getMint(connection, mintPubkey).catch(() => null);
+          if (!mintInfo) {
+            log('Mint not found on-chain. Check the address and RPC.', 'red');
+            return;
+          }
+          if (mintInfo.freezeAuthority === null) {
+            log('This mint has NO freeze authority — it was revoked. Cannot freeze accounts.', 'red');
+            return;
+          }
+          if (mintInfo.freezeAuthority.toBase58() !== adminWallet.publicKey) {
+            log(`Freeze authority mismatch!\n  Mint freeze authority: ${mintInfo.freezeAuthority.toBase58()}\n  Your wallet:           ${adminWallet.publicKey}`, 'red');
+            return;
+          }
+          log('Freeze authority verified ✓', 'green');
+        } catch (err: any) {
+          log(`Warning: Could not verify freeze authority: ${err.message}`, 'yellow');
+        }
+      }
+
+      let freezeRunning = true;
+      while (freezeRunning) {
+        console.log(chalk.blueBright('\nFreeze/Thaw menu:'));
+        console.log(chalk.white('[1] List all token holders (with supply %)'));
+        console.log(chalk.white('[2] Freeze a single account'));
+        console.log(chalk.white('[3] Thaw a single account'));
+        console.log(chalk.white('[4] Freeze ALL holders (excludes your wallet)'));
+        console.log(chalk.white('[5] Thaw ALL frozen accounts'));
+        console.log(chalk.white('[6] Freeze whales by min token balance'));
+        console.log(chalk.white('[7] Freeze whales by % of supply'));
+        console.log(chalk.white('[8] Auto-monitor & freeze whales (real-time)'));
+        console.log(chalk.white('[9] Exit'));
+        const freezeOpt = parseInt(prompt('Choose Number: '), 10);
+
+        if (freezeOpt === 1) {
+          // ── List holders with supply % ───────────────────────────────────
+          log('Fetching token holders...', 'yellow');
+          const holders = await getTokenHolders(freezeMint, connection);
+          if (holders.length === 0) {
+            log('No token accounts found for this mint.', 'red');
+          } else {
+            console.log(chalk.cyan(`\n  Found ${holders.length} token account(s):\n`));
+            printHolderTable(holders);
+          }
+
+        } else if (freezeOpt === 2) {
+          // ── Freeze single ────────────────────────────────────────────────
+          console.log(chalk.blueBright('Enter the token account address to freeze:'));
+          const ata = prompt('Token account: ');
+          try {
+            const sig = await freezeAccount(adminWallet, freezeMint, ata, connection);
+            log(`Frozen — tx: ${sig}`, 'green');
+          } catch (err: any) {
+            log(`Freeze failed: ${err.message}`, 'red');
+          }
+
+        } else if (freezeOpt === 3) {
+          // ── Thaw single ─────────────────────────────────────────────────
+          console.log(chalk.blueBright('Enter the token account address to thaw:'));
+          const ata = prompt('Token account: ');
+          try {
+            const sig = await thawAccount(adminWallet, freezeMint, ata, connection);
+            log(`Thawed — tx: ${sig}`, 'green');
+          } catch (err: any) {
+            log(`Thaw failed: ${err.message}`, 'red');
+          }
+
+        } else if (freezeOpt === 4) {
+          // ── Freeze all ──────────────────────────────────────────────────
+          console.log(chalk.yellow('This will freeze ALL holders except your wallet.'));
+          console.log(chalk.blueBright('Are you sure? [1] Yes  [2] No'));
+          const confirm = prompt('Choose Number: ');
+          if (confirm === '1') {
+            const result = await freezeAllHolders(adminWallet, freezeMint, connection);
+            log(`Done: ${result.frozen.length} frozen, ${result.skipped.length} skipped, ${result.failed.length} failed`, 'green');
+          } else {
+            log('Cancelled.', 'yellow');
+          }
+
+        } else if (freezeOpt === 5) {
+          // ── Thaw all ────────────────────────────────────────────────────
+          console.log(chalk.yellow('This will thaw ALL frozen holders.'));
+          console.log(chalk.blueBright('Are you sure? [1] Yes  [2] No'));
+          const confirm = prompt('Choose Number: ');
+          if (confirm === '1') {
+            const result = await thawAllHolders(adminWallet, freezeMint, connection);
+            log(`Done: ${result.thawed.length} thawed, ${result.skipped.length} skipped, ${result.failed.length} failed`, 'green');
+          } else {
+            log('Cancelled.', 'yellow');
+          }
+
+        } else if (freezeOpt === 6) {
+          // ── Freeze by min balance ───────────────────────────────────────
+          console.log(chalk.blueBright('Enter minimum token balance to freeze (raw amount, e.g. 1000000):'));
+          const minBalStr = prompt('Min balance: ');
+          let minBalance: bigint;
+          try {
+            minBalance = BigInt(minBalStr);
+          } catch {
+            log('Invalid input. Enter a whole number.', 'red');
+            continue;
+          }
+          if (minBalance <= BigInt(0)) {
+            log('Invalid balance. Must be > 0.', 'red');
+            continue;
+          }
+
+          log('Scanning holders...', 'yellow');
+          const holders = await getTokenHolders(freezeMint, connection);
+          const targets = filterWhales(holders, adminWallet.publicKey, { minBalance });
+
+          if (targets.length === 0) {
+            log('No holders exceed that threshold.', 'yellow');
+            continue;
+          }
+
+          console.log(chalk.yellow(`\n  ${targets.length} account(s) hold ≥ ${minBalStr} tokens:`));
+          printHolderTable(holders, targets.map((t) => t.owner));
+
+          console.log(chalk.blueBright('Freeze these accounts? [1] Yes  [2] No'));
+          const confirm = prompt('Choose Number: ');
+          if (confirm === '1') {
+            const result = await freezeByThreshold(adminWallet, freezeMint, connection, { minBalance });
+            log(`Done: ${result.frozen.length} frozen, ${result.failed.length} failed`, 'green');
+          } else {
+            log('Cancelled.', 'yellow');
+          }
+
+        } else if (freezeOpt === 7) {
+          // ── Freeze by % of supply ───────────────────────────────────────
+          console.log(chalk.blueBright('Enter minimum % of supply to freeze (e.g. 2 = holders with ≥2%):'));
+          const pctStr = prompt('Min %: ');
+          const minPct = parseFloat(pctStr);
+          if (isNaN(minPct) || minPct <= 0 || minPct > 100) {
+            log('Invalid percentage. Must be between 0 and 100.', 'red');
+            continue;
+          }
+
+          log('Scanning holders...', 'yellow');
+          const holders = await getTokenHolders(freezeMint, connection);
+          const targets = filterWhales(holders, adminWallet.publicKey, { minSupplyPercent: minPct });
+
+          if (targets.length === 0) {
+            log(`No holders own ≥ ${minPct}% of supply.`, 'yellow');
+            continue;
+          }
+
+          console.log(chalk.yellow(`\n  ${targets.length} account(s) hold ≥ ${minPct}% of supply:`));
+          printHolderTable(holders, targets.map((t) => t.owner));
+
+          console.log(chalk.blueBright('Freeze these accounts? [1] Yes  [2] No'));
+          const confirm = prompt('Choose Number: ');
+          if (confirm === '1') {
+            const result = await freezeByThreshold(adminWallet, freezeMint, connection, { minSupplyPercent: minPct });
+            log(`Done: ${result.frozen.length} frozen, ${result.failed.length} failed`, 'green');
+          } else {
+            log('Cancelled.', 'yellow');
+          }
+
+        } else if (freezeOpt === 8) {
+          // ── Auto-monitor & freeze ───────────────────────────────────────
+          console.log(chalk.bold.yellow('\n  === AUTO-MONITOR & FREEZE ==='));
+          console.log(chalk.white('  This will continuously scan for new large holders and'));
+          console.log(chalk.white('  automatically freeze them. Press Enter to stop.\n'));
+
+          console.log(chalk.blueBright('Set threshold type:'));
+          console.log(chalk.white('  [1] Min token balance'));
+          console.log(chalk.white('  [2] Min % of supply'));
+          const threshType = parseInt(prompt('Choose Number: '), 10);
+
+          let monitorMinBalance: bigint | undefined;
+          let monitorMinPct: number | undefined;
+
+          if (threshType === 1) {
+            console.log(chalk.blueBright('Enter min token balance to auto-freeze:'));
+            try {
+              monitorMinBalance = BigInt(prompt('Min balance: '));
+            } catch {
+              log('Invalid input. Enter a whole number.', 'red');
+              continue;
+            }
+            if (monitorMinBalance <= BigInt(0)) {
+              log('Invalid. Must be > 0.', 'red');
+              continue;
+            }
+          } else if (threshType === 2) {
+            console.log(chalk.blueBright('Enter min % of supply to auto-freeze:'));
+            monitorMinPct = parseFloat(prompt('Min %: '));
+            if (isNaN(monitorMinPct) || monitorMinPct <= 0) {
+              log('Invalid. Must be > 0.', 'red');
+              continue;
+            }
+          } else {
+            log('Invalid option.', 'red');
+            continue;
+          }
+
+          console.log(chalk.blueBright('Poll interval in seconds (min 30, default 30):'));
+          const pollStr = prompt('Seconds: ') || '30';
+          const pollMs = Math.max(30_000, parseInt(pollStr, 10) * 1000);
+
+          let frozenCount = 0;
+          const monitor = monitorAndFreeze(adminWallet, freezeMint, connection, {
+            minBalance: monitorMinBalance,
+            minSupplyPercent: monitorMinPct,
+            pollIntervalMs: pollMs,
+            onFreeze: (holder, sig) => {
+              frozenCount++;
+              log(`  [${frozenCount}] Whale frozen: ${holder.owner.slice(0, 16)}... (${holder.balance.toString()} tokens)`, 'green');
+            },
+          });
+
+          const threshLabel = monitorMinBalance
+            ? `≥ ${monitorMinBalance.toString()} tokens`
+            : `≥ ${monitorMinPct}% of supply`;
+          console.log(chalk.green(`\n  Monitor ACTIVE — threshold: ${threshLabel}, polling every ${pollMs / 1000}s`));
+          console.log(chalk.gray('  Press Enter to stop monitoring...\n'));
+          prompt('');
+          monitor.stop();
+          log(`Monitor stopped. ${frozenCount} account(s) were auto-frozen.`, 'yellow');
+
+        } else {
+          freezeRunning = false;
+        }
+      }
+
     } else {
-      log('Failed to load session. Exiting...', 'red');
+      log('Invalid option. Exiting...', 'red');
       return;
     }
   } catch (error) {
     log('Unhandled error in main function', 'redBright');
     log(error, 'redBright');
+    alertCrash(error instanceof Error ? error : new Error(String(error)), 'main').catch(() => {});
+  } finally {
+    closeLogStream();
   }
 }
 
 main().catch(error => {
   log('Unhandled error in main function', 'redBright');
   log(error, 'redBright');
+  alertCrash(error instanceof Error ? error : new Error(String(error)), 'main:uncaught').catch(() => {});
+  closeLogStream();
 });

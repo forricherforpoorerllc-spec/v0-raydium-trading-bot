@@ -1,140 +1,210 @@
-import { Market } from "@openbook-dex/openbook";
-import {
-  Liquidity,
-  MAINNET_PROGRAM_ID,
-  LIQUIDITY_STATE_LAYOUT_V4,
-  LiquidityPoolKeys
-} from '@raydium-io/raydium-sdk';
-import {
-  Connection,
-  PublicKey
-} from '@solana/web3.js';
+/**
+ * pool-keys.ts — Pool discovery with auto-DEX detection.
+ *
+ * Detection order:
+ *   1. DexScreener API  — identifies the DEX (pump.fun vs Raydium)
+ *   2. Raydium API v3   — used when DexScreener says Raydium or is unavailable
+ *
+ * Supported pool types:
+ *   AMM      — Raydium AMM v4  (675kPX9M...)
+ *   CLMM     — Concentrated Liquidity (CAMMCzo5...)
+ *   CPMM     — Constant Product, no orderbook (CPMMoo8L...)
+ *   PumpSwap — pump.fun bonding curve + graduated PumpSwap AMM
+ *              Swaps are routed via pumpportal.fun/api/trade-local with pool:"pump"
+ *              which automatically handles both pre- and post-graduation routing.
+ */
+
+import axios from 'axios';
+import chalk from 'chalk';
+import { Connection, PublicKey } from '@solana/web3.js';
 import { swapConfig } from './swapConfig';
 
-export async function getMarketIdForTokenAddress(connection: Connection, tokenaddress: string): Promise<PublicKey | null> {
-  const poolid = await getPoolID(tokenaddress, connection)
-  if (poolid) {
-    return await getMarketIdFromPool(poolid, connection);
-  }
-  return null;
+const RAYDIUM_API     = 'https://api-v3.raydium.io';
+const DEXSCREENER_API = 'https://api.dexscreener.com/latest/dex/tokens';
+const WSOL            = 'So11111111111111111111111111111111111111112';
+
+export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap';
+
+export interface PoolState {
+  poolId:     string;
+  poolType:   PoolType;
+  poolInfo:   any;  // Raw pool object passed directly to swap methods
+  /** Only set when poolType === 'PumpSwap'. Used to detect graduation events. */
+  pumpStage?: 'bonding-curve' | 'graduated';
 }
 
-export async function getPoolKeysForTokenAddress(connection: Connection, tokenaddress: string): Promise<LiquidityPoolKeys | null> {
-  let foundMarketId = null;
+const RAYDIUM_POOL_TYPE_MAP: Record<string, PoolType> = {
+  Standard:     'AMM',
+  Concentrated: 'CLMM',
+  StandardCpmm: 'CPMM',
+};
 
-  const poolid = await getPoolID(tokenaddress, connection)
-  if (poolid) {
-    foundMarketId = await getMarketIdFromPool(poolid, connection);
-  }
-  if (foundMarketId != null) {
-    const { decoded } = await Market.load(
-      connection,
-      foundMarketId,
-      { commitment: "confirmed", skipPreflight: true },
-      MAINNET_PROGRAM_ID.OPENBOOK_MARKET
+// DexScreener dexId values that indicate a pump.fun / PumpSwap pool.
+// Normalized (dots/underscores → dashes, lower-cased) before comparison.
+const PUMP_DEX_IDS = new Set(['pumpfun', 'pump-fun', 'pump-amm', 'pumpswap']);
+
+// Pump.fun program ID — used to derive bonding curve PDA for on-chain detection.
+const PUMP_FUN_PROGRAM = new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
+
+// ── Pump.fun bonding curve on-chain check ────────────────────────────────────
+// Derives the bonding curve PDA for a token mint and checks if the account
+// exists on-chain. This is the ONLY detection method that works for fresh
+// launches before DexScreener/Raydium have indexed the token.
+async function _checkPumpFunBondingCurve(tokenAddress: string): Promise<PoolState | null> {
+  try {
+    const connection = new Connection(swapConfig.RPC_URL, { commitment: 'confirmed' });
+    const mintPubkey = new PublicKey(tokenAddress);
+    const [bondingCurvePDA] = PublicKey.findProgramAddressSync(
+      [Buffer.from('bonding-curve'), mintPubkey.toBuffer()],
+      PUMP_FUN_PROGRAM
     );
 
-    const {
-      baseVault,
-      quoteVault,
-      bids,
-      asks,
-      eventQueue,
-    } = decoded;
+    const accountInfo = await connection.getAccountInfo(bondingCurvePDA);
+    if (accountInfo && accountInfo.owner.equals(PUMP_FUN_PROGRAM)) {
+      console.log(chalk.green(
+        `Detected pump.fun bonding curve on-chain — PDA: ${bondingCurvePDA.toBase58().slice(0, 20)}…`
+      ));
+      return {
+        poolId:    bondingCurvePDA.toBase58(),
+        poolType:  'PumpSwap',
+        poolInfo:  {
+          type:        'PumpSwap',
+          mint:        tokenAddress,
+          pairAddress: bondingCurvePDA.toBase58(),
+          dexId:       'pumpfun',
+        },
+        pumpStage: 'bonding-curve',
+      };
+    }
+    return null;
+  } catch (err: any) {
+    console.log(chalk.yellow(`Pump.fun on-chain check failed: ${err.message}`));
+    return null;
+  }
+}
 
-    const poolKeys = Liquidity.getAssociatedPoolKeys({
-      version: 4,
-      marketVersion: 3,
-      marketId: foundMarketId,
-      baseMint: new PublicKey(tokenaddress),
-      quoteMint: new PublicKey('So11111111111111111111111111111111111111112'),
-      baseDecimals: 9,
-      quoteDecimals: 9,
-      programId: MAINNET_PROGRAM_ID.AmmV4,
-      marketProgramId: MAINNET_PROGRAM_ID.OPENBOOK_MARKET,
-    });
+// ── Raydium pool lookup (internal) ───────────────────────────────────────────
+async function _getRaydiumPool(tokenAddress: string): Promise<PoolState | null> {
+  try {
+    const url = `${RAYDIUM_API}/pools/info/mint?mint1=${tokenAddress}&mint2=${WSOL}&poolType=all&poolSortField=liquidity&sortType=desc&pageSize=5&page=1`;
+    const response = await axios.get(url, { timeout: 10000 });
 
-    const liquidityPoolKeys = {
-      ...poolKeys,
-      marketAsks: asks,
-      marketBids: bids,
-      marketEventQueue: eventQueue,
-      marketQuoteVault: quoteVault,
-      marketBaseVault: baseVault,
-    };
-    return liquidityPoolKeys;
+    if (!response.data?.success) {
+      console.log(chalk.red('Raydium API returned an unsuccessful response.'));
+      return null;
+    }
+
+    let pools: any[] = response.data.data?.data || [];
+
+    // Retry with mints flipped (some pools are registered WSOL/token instead of token/WSOL)
+    if (pools.length === 0) {
+      const url2 = `${RAYDIUM_API}/pools/info/mint?mint1=${WSOL}&mint2=${tokenAddress}&poolType=all&poolSortField=liquidity&sortType=desc&pageSize=5&page=1`;
+      const r2 = await axios.get(url2, { timeout: 10000 });
+      pools = r2.data?.data?.data || [];
+    }
+
+    if (pools.length === 0) return null;
+
+    const pool     = pools[0];
+    const poolType = RAYDIUM_POOL_TYPE_MAP[pool.type];
+
+    if (!poolType) {
+      console.log(chalk.yellow(`Unknown Raydium pool type: ${pool.type}`));
+      return null;
+    }
+
+    return { poolId: pool.id, poolType, poolInfo: pool };
+  } catch (err: any) {
+    console.log(chalk.red(`Raydium API error: ${err.message}`));
+    return null;
+  }
+}
+
+/**
+ * Auto-detect which DEX the token is trading on, then return its pool state.
+ *
+ * Flow:
+ *   1. Query DexScreener for the token → check dexId
+ *   2. If pump.fun (bonding curve or PumpSwap AMM) → return PumpSwap pool state
+ *   3. If Raydium → query Raydium API for full pool data
+ *   4. If DexScreener unavailable or returns no match → fall through to Raydium API
+ */
+export async function getPoolInfoForToken(tokenAddress: string): Promise<PoolState | null> {
+  // Step 1 — DexScreener: fast DEX identification
+  try {
+    const res = await axios.get(`${DEXSCREENER_API}/${tokenAddress}`, { timeout: 8000 });
+    const pairs: any[] = res.data?.pairs ?? [];
+
+    if (pairs.length > 0) {
+      // Pick the pair with the highest USD liquidity
+      const sorted = [...pairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
+      const top    = sorted[0];
+
+      // Normalize dexId: lower-case, replace dots/underscores/spaces with dashes
+      const rawDexId      = (top.dexId as string) ?? '';
+      const normalDexId   = rawDexId.toLowerCase().replace(/[._\s]/g, '-');
+
+      // ── PumpSwap / pump.fun ──────────────────────────────────────────────
+      if (PUMP_DEX_IDS.has(normalDexId) || normalDexId.includes('pump')) {
+        // "pump-amm" / "pumpswap" = graduated to PumpSwap AMM
+        // everything else = still on bonding curve
+        const pumpStage: 'bonding-curve' | 'graduated' =
+          normalDexId === 'pump-amm' || normalDexId === 'pumpswap'
+            ? 'graduated'
+            : 'bonding-curve';
+
+        console.log(chalk.green(
+          `Detected pump.fun pool — stage: ${pumpStage} ` +
+          `(dexId: ${rawDexId}, pair: ${top.pairAddress ?? 'n/a'})`
+        ));
+
+        return {
+          poolId:    top.pairAddress ?? tokenAddress,
+          poolType:  'PumpSwap',
+          poolInfo:  {
+            type:        'PumpSwap',
+            mint:        tokenAddress,
+            pairAddress: top.pairAddress,
+            dexId:       rawDexId,
+          },
+          pumpStage,
+        };
+      }
+
+      // ── Raydium ──────────────────────────────────────────────────────────
+      if (normalDexId === 'raydium') {
+        const pool = await _getRaydiumPool(tokenAddress);
+        if (pool) return pool;
+        // Fall through if Raydium API hasn't indexed it yet
+      }
+    }
+  } catch (err: any) {
+    console.log(chalk.yellow(`DexScreener unavailable — falling back to direct detection: ${err.message}`));
   }
 
+  // Step 2 — Raydium API fallback (token not yet on DexScreener, or DexScreener failed)
+  const raydiumPool = await _getRaydiumPool(tokenAddress);
+  if (raydiumPool) return raydiumPool;
+
+  // Step 3 — Pump.fun on-chain fallback: check if the token has a bonding curve PDA.
+  // This is the ONLY detection path that works for tokens launched on pump.fun
+  // before DexScreener indexes them (first few minutes after launch).
+  return _checkPumpFunBondingCurve(tokenAddress);
+}
+
+// ── Backward-compatible aliases ──────────────────────────────────────────────
+export async function getPoolKeysForTokenAddress(
+  _connection: any,
+  tokenAddress: string
+): Promise<PoolState | null> {
+  return getPoolInfoForToken(tokenAddress);
+}
+
+/** @deprecated Pool discovery now uses DexScreener + Raydium API. */
+export async function getMarketIdForTokenAddress(
+  _connection: any,
+  _tokenAddress: string
+): Promise<string | null> {
   return null;
 }
 
-async function getPoolID(tokenaddress: string, connection: Connection) {
-let base = new PublicKey(tokenaddress);
-const quote = new PublicKey(swapConfig.WSOL_ADDRESS);
-const commitment = "confirmed";
-
-  try {
-    const baseAccounts = await connection.getProgramAccounts(new PublicKey(swapConfig.RAYDIUM_LIQUIDITY_POOL_V4_ADDRESS), {
-      commitment,
-      filters: [
-        { dataSize: LIQUIDITY_STATE_LAYOUT_V4.span },
-        {
-          memcmp: {
-            offset: LIQUIDITY_STATE_LAYOUT_V4.offsetOf("baseMint"),
-            bytes: base.toBase58(),
-          },
-        },
-        {
-          memcmp: {
-            offset: LIQUIDITY_STATE_LAYOUT_V4.offsetOf("quoteMint"),
-            bytes: quote.toBase58(),
-          },
-        },
-      ],
-    });
-
-    if (baseAccounts.length > 0) {
-      const { pubkey } = baseAccounts[0];
-      return pubkey.toString();
-    }
-
-    const quoteAccounts = await connection.getProgramAccounts(new PublicKey(swapConfig.RAYDIUM_LIQUIDITY_POOL_V4_ADDRESS), {
-      commitment,
-      filters: [
-        { dataSize: LIQUIDITY_STATE_LAYOUT_V4.span },
-        {
-          memcmp: {
-            offset: LIQUIDITY_STATE_LAYOUT_V4.offsetOf("baseMint"),
-            bytes: quote.toBase58(),
-          },
-        },
-        {
-          memcmp: {
-            offset: LIQUIDITY_STATE_LAYOUT_V4.offsetOf("quoteMint"),
-            bytes: base.toBase58(),
-          },
-        },
-      ],
-    });
-
-    if (quoteAccounts.length > 0) {
-      const { pubkey } = quoteAccounts[0];
-      return pubkey.toString();
-    }
-
-    return null;
-  } catch (error) {
-    console.error("Error fetching Market accounts:", error);
-    return null;
-  }
-}
-
-async function getMarketIdFromPool(poolId: string, connection: Connection): Promise<PublicKey | null> {
-  const version = 4;
-
-  const account = await connection.getAccountInfo(new PublicKey(poolId));
-  const { state: LiquidityStateLayout } = Liquidity.getLayouts(version);
-
-  const poolState = account?.data ? LiquidityStateLayout.decode(account.data) : null;
-  return poolState ? poolState.marketId : null;
-}

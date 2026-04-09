@@ -1,90 +1,24 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import {
-  Activity, TrendingUp, Wallet, BarChart3, ArrowUpRight, ExternalLink,
-  PlayCircle, RefreshCw, Zap, Clock, ChevronRight, Repeat2, Flame
+  Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
+  PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
+  TrendingUp, TrendingDown, PauseCircle, StopCircle, XCircle, X,
+  AlertTriangle, Coins, RotateCcw, Droplets, Loader2,
 } from "lucide-react"
 import Link from "next/link"
-
-// Based on real session data from actual session files
-const SESSIONS = [
-  {
-    id: "SimSol_07.02.2024_07.23.50pm",
-    token: "SimSol",
-    symbol: "SIMSOL",
-    address: "8NA9qCzenHTb1mp85yCazu5iMzZgUpXZUeufxFBWRu9t",
-    strategy: "INCREASE_MAKERS_VOLUME",
-    wallets: 8,
-    lap: 3,
-    status: "completed",
-    totalVolumeSol: "4.82",
-    buys: 1824,
-    sells: 1592,
-    startedAt: "Jul 2, 2024 7:23 PM",
-    adminWallet: "3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ",
-  },
-  {
-    id: "GameSol_07.05.2024_09.00.00pm",
-    token: "GameSol",
-    symbol: "GAMESOL",
-    address: "DxNsdHVjjd7trpeXo3eojww73ZpjrwU5rmgQBU9XfB2M",
-    strategy: "INCREASE_VOLUME_ONLY",
-    wallets: 6,
-    lap: 1,
-    status: "running",
-    totalVolumeSol: "1.34",
-    buys: 312,
-    sells: 288,
-    startedAt: "Jul 5, 2024 9:00 PM",
-    adminWallet: "EAJ8mmeaoHRX97db5GZ9d7rMLQgKC58kzbuzhmtxmXmB",
-  },
-  {
-    id: "BunnyOnSOL_07.07.2024_04.51.23pm",
-    token: "BunnyOnSOL",
-    symbol: "BUNNY",
-    address: "J5DQKPBtJcgEhVWWMDzGVhEeqyVy1KBoreYStqb8P6Tc",
-    strategy: "INCREASE_MAKERS_VOLUME",
-    wallets: 10,
-    lap: 2,
-    status: "paused",
-    totalVolumeSol: "7.12",
-    buys: 2812,
-    sells: 2641,
-    startedAt: "Jul 7, 2024 4:51 PM",
-    adminWallet: "9VqiQ6JGTxGrhmvtUzHbm5ovwBftgfuWS9fytTU79BtG",
-  },
-  {
-    id: "MercuryBridge_07.07.2024_02.46.24pm",
-    token: "Mercury Bridge",
-    symbol: "MERC",
-    address: "GCR9vfZJyFKdxr5yPN6kFsKoZXetuqp9n6P9x4sy5Hme",
-    strategy: "INCREASE_VOLUME_ONLY",
-    wallets: 4,
-    lap: 1,
-    status: "completed",
-    totalVolumeSol: "0.98",
-    buys: 142,
-    sells: 138,
-    startedAt: "Jul 7, 2024 2:46 PM",
-    adminWallet: "AYV6ZkP6MqdGPoVBZ79AQnDWHmTt5ieXcqCNW7XbDHYS",
-  },
-]
-
-// Simulated live activity for the running session
-const SEED_LOGS = [
-  { type: "buy",  wallet: 3, amount: "0.142831", tx: "4xDz3bay5BeV4HLs", ts: Date.now() - 2000  },
-  { type: "sell", wallet: 7, amount: "2841.22",  tx: "5LUv1ttC4tFfnQBS", ts: Date.now() - 4000  },
-  { type: "buy",  wallet: 1, amount: "0.088420", tx: "crSpzCzu6TjF4qAv", ts: Date.now() - 8000  },
-  { type: "sell", wallet: 4, amount: "1122.50",  tx: "3BDfJpzbf38XUKFm", ts: Date.now() - 12000 },
-  { type: "buy",  wallet: 2, amount: "0.211000", tx: "36Wn81uvTcjWTGBR", ts: Date.now() - 16000 },
-  { type: "sell", wallet: 5, amount: "4200.00",  tx: "3oUVixX2R7YNWuud", ts: Date.now() - 20000 },
-]
+import { useSessions, useEventStream } from "@/lib/hooks"
+import { toast } from "@/lib/components"
+import * as api from "@/lib/api-client"
+import type { SessionEvent, SwapEvent, SessionSummary, WalletBalance } from "@/lib/types"
 
 const STATUS: Record<string, string> = {
   running:   "text-buy   bg-buy/10   border-buy/20",
   completed: "text-muted-foreground bg-muted/40 border-border",
   paused:    "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
+  idle:      "text-muted-foreground bg-muted/40 border-border",
+  error:     "text-destructive bg-destructive/10 border-destructive/20",
 }
 
 function fmtAge(ts: number) {
@@ -94,19 +28,23 @@ function fmtAge(ts: number) {
 }
 
 function StatCard({
-  icon: Icon, label, value, sub, accent = false,
-}: { icon: React.ElementType; label: string; value: string; sub: string; accent?: boolean }) {
+  icon: Icon, label, value, sub, accent = false, trend,
+}: { icon: React.ElementType; label: string; value: string; sub: string; accent?: boolean; trend?: "up" | "down" | null }) {
   return (
-    <div className={`p-4 rounded-lg border bg-card flex flex-col gap-3 ${accent ? "border-primary/30 glow-cyan-sm" : "border-border"}`}>
+    <div className={`p-4 rounded-lg border bg-card flex flex-col gap-3 transition-all hover:-translate-y-0.5 duration-200 ${accent ? "border-primary/30 glow-cyan-sm" : "border-border hover:border-primary/20"}`}>
       <div className="flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">{label}</span>
+        <span className="text-sm text-muted-foreground">{label}</span>
         <div className={`w-7 h-7 rounded flex items-center justify-center ${accent ? "bg-primary/20" : "bg-primary/10"}`}>
           <Icon className="w-3.5 h-3.5 text-primary" />
         </div>
       </div>
       <div>
-        <span className={`text-2xl font-bold font-mono ${accent ? "text-primary" : ""}`}>{value}</span>
-        <p className="text-xs text-muted-foreground mt-0.5">{sub}</p>
+        <div className="flex items-center gap-2">
+          <span className={`text-2xl font-bold font-mono ${accent ? "text-primary" : ""}`}>{value}</span>
+          {trend === "up" && <TrendingUp className="w-4 h-4 text-buy" />}
+          {trend === "down" && <TrendingDown className="w-4 h-4 text-sell" />}
+        </div>
+        <p className="text-sm text-muted-foreground mt-0.5">{sub}</p>
       </div>
     </div>
   )
@@ -149,61 +87,336 @@ function LapCycleIndicator() {
   )
 }
 
+function SessionCard({
+  session, actionLoading, onPause, onResume, onStop, onClose, onResumeCrashed,
+}: {
+  session: SessionSummary
+  actionLoading: string | null
+  onPause: () => void
+  onResume: () => void
+  onStop: () => void
+  onClose: () => void
+  onResumeCrashed: () => void
+}) {
+  const [showChart, setShowChart] = useState(false)
+  const [showWallets, setShowWallets] = useState(false)
+  const [wallets, setWallets] = useState<WalletBalance[] | null>(null)
+  const [walletsLoading, setWalletsLoading] = useState(false)
+
+  const fetchWallets = async () => {
+    if (wallets !== null) { setShowWallets(v => !v); return }
+    setWalletsLoading(true)
+    setShowWallets(true)
+    try {
+      const res = await api.getWalletBalances(session.id)
+      setWallets((res.data as WalletBalance[]) ?? [])
+    } catch (e: any) {
+      setWallets([])
+      toast(e.message || "Failed to load wallet balances", "error")
+    } finally { setWalletsLoading(false) }
+  }
+
+  const busy = (key: string) => actionLoading === session.id + '_' + key
+  const anyBusy = !!actionLoading
+  const borderCls =
+    session.status === 'running' ? 'border-buy/30' :
+    session.status === 'paused'  ? 'border-yellow-500/30' :
+    session.status === 'error'   ? 'border-destructive/30' :
+    'border-border'
+
+  return (
+    <div className={`rounded-lg border bg-card overflow-hidden ${borderCls}`}>
+      {/* Header row */}
+      <div className="px-4 pt-3 pb-2 flex items-start gap-3 justify-between">
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-semibold truncate">{session.token}</span>
+            <span className="text-xs text-muted-foreground">{session.symbol}</span>
+            <span className={`text-xs px-1.5 py-0.5 rounded border shrink-0 ${STATUS[session.status] || STATUS.completed}`}>
+              {session.status === 'error' ? 'crashed' : session.status}
+              {session.status === 'running' && (
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-buy ml-1.5 animate-pulse" />
+              )}
+            </span>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {session.strategy === 'INCREASE_MAKERS_VOLUME' ? 'Makers + Volume' : 'Volume Only'}
+            {' · '}{session.walletCount} wallets · Lap {session.lap}
+          </p>
+          {session.tokenAddress && (
+            <p className="text-sm font-mono text-muted-foreground">
+              {session.tokenAddress.slice(0, 12)}…{session.tokenAddress.slice(-4)}
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+          {session.status === 'running' && (
+            <button onClick={onPause} disabled={anyBusy} title="Pause"
+              className="p-1.5 rounded hover:bg-yellow-500/10 hover:text-yellow-400 text-muted-foreground transition-colors disabled:opacity-40">
+              {busy('pause') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PauseCircle className="w-3.5 h-3.5" />}
+            </button>
+          )}
+          {session.status === 'paused' && (
+            <button onClick={onResume} disabled={anyBusy} title="Resume"
+              className="p-1.5 rounded hover:bg-buy/10 hover:text-buy text-muted-foreground transition-colors disabled:opacity-40">
+              {busy('resume') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />}
+            </button>
+          )}
+          {(session.status === 'running' || session.status === 'paused') && (
+            <button onClick={onStop} disabled={anyBusy} title="Stop"
+              className="p-1.5 rounded hover:bg-sell/10 hover:text-sell text-muted-foreground transition-colors disabled:opacity-40">
+              {busy('stop') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
+            </button>
+          )}
+          <button onClick={onClose} disabled={anyBusy} title="Close & burn"
+            className="p-1.5 rounded hover:bg-destructive/10 hover:text-destructive text-muted-foreground transition-colors disabled:opacity-40">
+            <XCircle className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Stats row */}
+      <div className="grid grid-cols-3 gap-px bg-border mx-4 mb-3 rounded overflow-hidden text-center">
+        {[
+          { label: 'Volume', v: `${(session.totalVolumeSol || 0).toFixed(2)} SOL` },
+          { label: 'Buys',   v: session.buys.toLocaleString() },
+          { label: 'Sells',  v: session.sells.toLocaleString() },
+        ].map(stat => (
+          <div key={stat.label} className="bg-card py-2">
+            <p className="text-sm font-mono font-semibold">{stat.v}</p>
+            <p className="text-sm text-muted-foreground">{stat.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Crashed: resume from checkpoint */}
+      {session.status === 'error' && (
+        <div className="px-4 pb-3">
+          <button onClick={onResumeCrashed} disabled={anyBusy}
+            className="w-full flex items-center justify-center gap-2 text-xs py-2 rounded-md border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary transition-colors disabled:opacity-40">
+            {busy('resume_crashed') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+            Resume from checkpoint (lap {session.lap})
+          </button>
+        </div>
+      )}
+
+      {/* DexScreener chart toggle */}
+      {session.tokenAddress && (
+        <div className="border-t border-border">
+          <button onClick={() => setShowChart(v => !v)}
+            className="w-full px-4 py-2 flex items-center justify-between text-xs text-muted-foreground hover:text-foreground hover:bg-secondary/20 transition-colors">
+            <span className="flex items-center gap-1.5"><Activity className="w-3 h-3" /> DexScreener Chart</span>
+            <ChevronRight className={`w-3 h-3 transition-transform duration-200 ${showChart ? 'rotate-90' : ''}`} />
+          </button>
+          {showChart && (
+            <iframe
+              src={`https://dexscreener.com/solana/${session.tokenAddress}?embed=1&theme=dark&trades=0&info=0`}
+              className="w-full border-0"
+              style={{ height: 260 }}
+              loading="lazy"
+              title={`DexScreener — ${session.token}`}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Wallet balances toggle */}
+      <div className="border-t border-border">
+        <button onClick={fetchWallets}
+          className="w-full px-4 py-2 flex items-center justify-between text-xs text-muted-foreground hover:text-foreground hover:bg-secondary/20 transition-colors">
+          <span className="flex items-center gap-1.5"><Coins className="w-3 h-3" /> Wallet Balances</span>
+          {walletsLoading
+            ? <Loader2 className="w-3 h-3 animate-spin" />
+            : <ChevronRight className={`w-3 h-3 transition-transform duration-200 ${showWallets ? 'rotate-90' : ''}`} />
+          }
+        </button>
+        {showWallets && wallets !== null && (
+          <div className="max-h-48 overflow-y-auto divide-y divide-border">
+            {wallets.length === 0 ? (
+              <p className="p-3 text-xs text-muted-foreground text-center">No wallet data</p>
+            ) : wallets.map((w) => (
+              <div key={w.address} className="px-4 py-2 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs text-muted-foreground shrink-0">#{w.number}</span>
+                  <span className="text-xs font-mono text-muted-foreground truncate">{w.address.slice(0, 10)}…{w.address.slice(-4)}</span>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-xs font-mono font-semibold">{w.sol.toFixed(4)} SOL</p>
+                  {w.tokens > 0 && <p className="text-xs text-muted-foreground">{w.tokens.toLocaleString()} {w.tokenSymbol}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function DashboardOverview() {
-  const [logs, setLogs] = useState(SEED_LOGS)
-  const [tick, setTick] = useState(0)
+  const { sessions, loading, refresh } = useSessions()
+  const [swapLogs, setSwapLogs] = useState<SwapEvent[]>([])
+  const [confirmClose, setConfirmClose] = useState<SessionSummary | null>(null)
+  const [actionLoading, setActionLoading] = useState<string | null>(null)
 
-  const runningSession = SESSIONS.find((s) => s.status === "running")
-  const totalVolume = SESSIONS.reduce((a, s) => a + parseFloat(s.totalVolumeSol), 0)
-  const totalTxns = SESSIONS.reduce((a, s) => a + s.buys + s.sells, 0)
-  const totalWallets = SESSIONS.reduce((a, s) => a + s.wallets, 0)
-  const totalLaps = SESSIONS.reduce((a, s) => a + s.lap, 0)
+  useEventStream(null, (event: SessionEvent) => {
+    if (event.kind === 'swap') {
+      setSwapLogs(prev => [event.data as SwapEvent, ...prev.slice(0, 11)])
+    }
+  })
 
-  useEffect(() => {
-    const t = setInterval(() => {
-      setTick((p) => p + 1)
-      if (Math.random() > 0.35) {
-        const type = Math.random() > 0.52 ? "buy" : "sell"
-        const wallet = Math.floor(Math.random() * 6) + 1
-        const amount = type === "buy"
-          ? (Math.random() * 0.2 + 0.04).toFixed(6)
-          : (Math.random() * 6000 + 80).toFixed(2)
-        const tx = Math.random().toString(36).substring(2, 19)
-        setLogs((prev) => [{ type, wallet, amount, tx, ts: Date.now() }, ...prev.slice(0, 11)])
-      }
-    }, 1800)
-    return () => clearInterval(t)
-  }, [])
+  const runningSession = sessions.find((s) => s.status === "running")
+  const totalVolume = sessions.reduce((a, s) => a + (s.totalVolumeSol || 0), 0)
+  const totalTxns = sessions.reduce((a, s) => a + s.buys + s.sells, 0)
+  const totalWallets = sessions.reduce((a, s) => a + s.walletCount, 0)
+  const totalLaps = sessions.reduce((a, s) => a + s.lap, 0)
+  const runningCount = sessions.filter(s => s.status === 'running').length
+  const pausedCount = sessions.filter(s => s.status === 'paused').length
+  const activeSessions = sessions.filter(s => s.status === 'running' || s.status === 'paused' || s.status === 'error')
+  const histSessions = sessions.filter(s => s.status !== 'running' && s.status !== 'paused' && s.status !== 'error')
+
+  const sessionAction = useCallback(async (fn: () => Promise<any>, id: string) => {
+    setActionLoading(id)
+    try { await fn() } catch (e: any) { toast(e.message || "Action failed", "error") } finally {
+      setActionLoading(null)
+      refresh()
+    }
+  }, [refresh])
+
+  const handleClose = async (s: SessionSummary) => {
+    await sessionAction(() => api.closeAndBurnSession(s.id), s.id + '_close')
+    setConfirmClose(null)
+  }
+
+  if (loading) {
+    return (
+      <div className="p-4 sm:p-6">
+        <div className="rounded-lg border border-border bg-card p-6 flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          Loading dashboard...
+        </div>
+      </div>
+    )
+  }
+
+  // ── First-visit welcome screen ──────────────────────────────────────────────
+  if (!loading && sessions.length === 0) {
+    return (
+      <div className="p-4 sm:p-8 flex flex-col items-center gap-8 max-w-3xl mx-auto">
+        <div className="text-center">
+          <h2 className="text-lg font-bold mb-1">Welcome to the Solana Volume Bot Dashboard</h2>
+          <p className="text-sm text-muted-foreground max-w-xs mx-auto">
+            Choose a pipeline to get started. You can always create more sessions later.
+          </p>
+        </div>
+        <div className="grid sm:grid-cols-3 gap-4 w-full">
+          {[
+            {
+              href: "/dashboard/pumpfun",
+              icon: Flame,
+              title: "pump.fun Launch",
+              desc: "Zero liquidity launch via pump.fun bonding curve. No SOL needed upfront.",
+              accent: "border-orange-500/30 hover:bg-orange-500/5",
+              iconCls: "text-orange-400 bg-orange-500/10",
+            },
+            {
+              href: "/dashboard/create-token",
+              icon: Droplets,
+              title: "Raydium Pool",
+              desc: "Mint a new SPL token and immediately deploy a Raydium CPMM pool.",
+              accent: "border-primary/30 hover:bg-primary/5",
+              iconCls: "text-primary bg-primary/10",
+            },
+            {
+              href: "/dashboard/volume",
+              icon: Activity,
+              title: "Have a Token?",
+              desc: "Already have a pool? Start the multi-wallet volume bot directly.",
+              accent: "border-buy/30 hover:bg-buy/5",
+              iconCls: "text-buy bg-buy/10",
+            },
+          ].map((card) => (
+            <Link
+              key={card.href}
+              href={card.href}
+              className={`p-5 rounded-xl border bg-card flex flex-col gap-3 transition-all hover:-translate-y-0.5 duration-200 group ${card.accent}`}
+            >
+              <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${card.iconCls}`}>
+                <card.icon className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold">{card.title}</p>
+                <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{card.desc}</p>
+              </div>
+              <ArrowUpRight className="w-4 h-4 text-muted-foreground group-hover:text-foreground self-end mt-auto transition-colors" />
+            </Link>
+          ))}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="p-4 sm:p-6 flex flex-col gap-6">
+      {/* Close session confirm modal */}
+      {confirmClose && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="w-full max-w-sm mx-4 rounded-xl border border-border bg-card p-5 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-destructive shrink-0" />
+                <p className="text-sm font-semibold">Close Session?</p>
+              </div>
+              <button onClick={() => setConfirmClose(null)} className="text-muted-foreground hover:text-foreground transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              This will close <span className="font-medium text-foreground">"{confirmClose.token}"</span> and burn all associated token accounts. This cannot be undone.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setConfirmClose(null)}
+                className="flex-1 text-xs py-2 rounded-md border border-border hover:bg-secondary transition-colors">
+                Cancel
+              </button>
+              <button
+                onClick={() => handleClose(confirmClose)}
+                className="flex-1 text-xs py-2 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 transition-colors font-semibold">
+                Close Session
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold">Dashboard Overview</h2>
-          <p className="text-xs text-muted-foreground">All sessions, wallet activity, and bot status</p>
+          <h1 className="text-lg font-semibold">Raydium and pump.fun Volume Bot Dashboard</h1>
+          <p className="text-sm text-muted-foreground">All sessions, wallet activity, and bot status</p>
         </div>
         <div className="flex items-center gap-2">
-          <button className="flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-3 py-1.5 hover:bg-secondary transition-colors">
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          <button onClick={refresh} className="flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-3 py-1.5 hover:bg-secondary transition-colors">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
-          <Link href="/dashboard/new-session"
+          <Link href="/dashboard/volume"
             className="flex items-center gap-1.5 text-xs bg-primary text-primary-foreground rounded-md px-3 py-1.5 hover:bg-primary/90 transition-colors font-semibold">
-            <PlayCircle className="w-3.5 h-3.5" /> New Session
+            <PlayCircle className="w-3.5 h-3.5" /> New Volume Session
           </Link>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard icon={Activity} label="Active Sessions" value="1"
-          sub="1 running · 1 paused" accent />
+        <StatCard icon={Activity} label="Active Sessions" value={String(runningCount + pausedCount)}
+          sub={`${runningCount} running · ${pausedCount} paused`} accent trend={runningCount > 0 ? "up" : null} />
         <StatCard icon={BarChart3} label="Total Volume" value={totalVolume.toFixed(2) + " SOL"}
-          sub={`${SESSIONS.length} sessions combined`} />
+          sub={`${sessions.length} sessions combined`} trend={totalVolume > 0 ? "up" : null} />
         <StatCard icon={Wallet} label="Trading Wallets" value={totalWallets.toString()}
           sub="across all sessions" />
         <StatCard icon={Repeat2} label="Laps Completed" value={totalLaps.toString()}
-          sub={`${totalTxns.toLocaleString()} total swaps`} />
+          sub={`${totalTxns.toLocaleString()} total swaps`} trend={totalLaps > 0 ? "up" : null} />
       </div>
 
       {/* Running session banner */}
@@ -219,11 +432,11 @@ export default function DashboardOverview() {
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {runningSession.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}
-                  {" · "}{runningSession.wallets} wallets{" · "}Lap {runningSession.lap}
+                  {" · "}{runningSession.walletCount} wallets{" · "}Lap {runningSession.lap}
                 </p>
               </div>
             </div>
-            <Link href="/dashboard/sessions"
+            <Link href="/dashboard/volume"
               className="text-xs text-primary hover:underline flex items-center gap-1 shrink-0">
               Manage <ExternalLink className="w-3 h-3" />
             </Link>
@@ -231,76 +444,60 @@ export default function DashboardOverview() {
           <LapCycleIndicator />
           <div className="grid grid-cols-3 gap-3 pt-1">
             {[
-              { label: "Volume", value: runningSession.totalVolumeSol + " SOL" },
-              { label: "Buys",   value: (runningSession.buys + tick * 2).toLocaleString() },
-              { label: "Sells",  value: (runningSession.sells + tick).toLocaleString() },
+              { label: "Volume", value: (runningSession.totalVolumeSol || 0).toFixed(2) + " SOL" },
+              { label: "Buys",   value: runningSession.buys.toLocaleString() },
+              { label: "Sells",  value: runningSession.sells.toLocaleString() },
             ].map((item) => (
               <div key={item.label} className="text-center">
                 <p className="text-sm font-bold font-mono">{item.value}</p>
-                <p className="text-xs text-muted-foreground">{item.label}</p>
+                <p className="text-sm text-muted-foreground">{item.label}</p>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* Two-column: sessions + live log */}
-      <div className="grid lg:grid-cols-2 gap-4">
-        {/* Sessions list */}
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-            <span className="text-xs font-semibold">Sessions</span>
-            <Link href="/dashboard/sessions" className="text-xs text-primary hover:underline flex items-center gap-1">
-              View all <ChevronRight className="w-3 h-3" />
-            </Link>
-          </div>
-          <div className="divide-y divide-border">
-            {SESSIONS.map((s) => (
-              <div key={s.id}
-                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-secondary/20 transition-colors">
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-medium">{s.token}</span>
-                    <span className={`text-xs px-1.5 py-0.5 rounded border ${STATUS[s.status]}`}>
-                      {s.status}
-                      {s.status === "running" && (
-                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-buy ml-1.5 animate-pulse" />
-                      )}
-                    </span>
-                    <span className="text-xs text-muted-foreground hidden sm:inline">
-                      {s.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers+Vol" : "Vol Only"}
-                    </span>
-                  </div>
-                  <span className="text-xs font-mono text-muted-foreground">
-                    {s.address.slice(0, 14)}...
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {s.wallets}W · Lap {s.lap} · {(s.buys + s.sells).toLocaleString()} txns
-                  </span>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="text-sm font-mono font-semibold">{s.totalVolumeSol} SOL</p>
-                  <p className="text-xs text-muted-foreground">{s.startedAt}</p>
-                </div>
-              </div>
+      {/* Active sessions */}
+      {activeSessions.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <p className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Active Sessions</p>
+          <div className="grid lg:grid-cols-2 gap-3">
+            {activeSessions.map((s) => (
+              <SessionCard
+                key={s.id}
+                session={s}
+                actionLoading={actionLoading}
+                onPause={() => sessionAction(() => api.pauseSession(s.id), s.id + '_pause')}
+                onResume={() => sessionAction(() => api.resumeSession(s.id), s.id + '_resume')}
+                onStop={() => sessionAction(() => api.stopSession(s.id), s.id + '_stop')}
+                onClose={() => setConfirmClose(s)}
+                onResumeCrashed={() => sessionAction(() => api.startSession(s.id, s.lap), s.id + '_resume_crashed')}
+              />
             ))}
           </div>
         </div>
+      )}
 
+      {/* Live log + history */}
+      <div className="grid lg:grid-cols-2 gap-4">
         {/* Live activity log */}
         <div className="rounded-lg border border-border bg-card overflow-hidden">
           <div className="px-4 py-3 border-b border-border flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold">Live Swap Log</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />
+              <span className="text-sm font-semibold">Live Swap Log</span>
+              {swapLogs.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />}
             </div>
             <div className="flex items-center gap-1.5">
               <Flame className="w-3 h-3 text-primary" />
-              <span className="text-xs font-mono text-muted-foreground">GameSol</span>
+              <span className="text-xs font-mono text-muted-foreground">{runningSession ? runningSession.token : ""}</span>
             </div>
           </div>
           <div className="divide-y divide-border overflow-hidden">
-            {logs.slice(0, 10).map((log, i) => (
+            {swapLogs.length === 0 ? (
+              <div className="p-8 text-center text-xs text-muted-foreground">
+                {runningSession ? "Waiting for swap events..." : "Start a session to see live swaps"}
+              </div>
+            ) : swapLogs.slice(0, 10).map((log, i) => (
               <div
                 key={i}
                 className={`px-4 py-2.5 flex items-center justify-between gap-3 transition-all ${i === 0 ? "bg-secondary/30" : "hover:bg-secondary/10"}`}
@@ -313,7 +510,7 @@ export default function DashboardOverview() {
                     <p className="text-xs font-mono font-medium">
                       {log.type === "buy"
                         ? `${log.amount} SOL`
-                        : `${parseFloat(log.amount).toLocaleString()} GAMESOL`}
+                          : `${parseFloat(String(log.amount)).toLocaleString()} ${log.token || ""}`}
                     </p>
                     <p className="text-xs text-muted-foreground">W#{log.wallet}</p>
                   </div>
@@ -329,22 +526,57 @@ export default function DashboardOverview() {
             ))}
           </div>
         </div>
+
+        {/* Session history */}
+        <div className="rounded-lg border border-border bg-card overflow-hidden">
+          <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+            <span className="text-sm font-semibold">History</span>
+            <Link href="/dashboard/sessions" className="text-xs text-primary hover:underline flex items-center gap-1">
+              View all <ChevronRight className="w-3 h-3" />
+            </Link>
+          </div>
+          {histSessions.length === 0 ? (
+            <div className="p-8 text-center text-xs text-muted-foreground">No completed sessions yet</div>
+          ) : (
+            <div className="divide-y divide-border">
+              {histSessions.slice(0, 6).map((s) => (
+                <div key={s.id}
+                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-secondary/20 transition-colors">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-medium">{s.token}</span>
+                      <span className={`text-xs px-1.5 py-0.5 rounded border ${STATUS[s.status] || STATUS.completed}`}>
+                        {s.status}
+                      </span>
+                    </div>
+                    <span className="text-xs text-muted-foreground">
+                      {s.walletCount}W · Lap {s.lap} · {(s.buys + s.sells).toLocaleString()} txns
+                    </span>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-mono font-semibold">{(s.totalVolumeSol || 0).toFixed(2)} SOL</p>
+                    <p className="text-xs text-muted-foreground">{s.startedAt || '—'}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Quick links */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Quick actions */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {[
-          { href: "/dashboard/new-session", icon: PlayCircle, label: "New Session",   desc: "Launch bot on a token" },
-          { href: "/dashboard/sessions",    icon: Activity,   label: "All Sessions", desc: "Manage & resume" },
-          { href: "/dashboard/wallets",     icon: Wallet,     label: "Wallets",      desc: "Balances & keys" },
-          { href: "/dashboard/settings",    icon: Zap,        label: "Config",       desc: "RPC & timing" },
+          { href: "/dashboard/pumpfun",     icon: Flame,     label: "New pump.fun Launch", desc: "Launch on bonding curve" },
+          { href: "/dashboard/volume",      icon: Activity,  label: "New Volume Bot",       desc: "Multi-wallet volume" },
+          { href: "/dashboard/create-pool", icon: Droplets,  label: "Create Pool",          desc: "Raydium CPMM deploy" },
         ].map((item) => (
           <Link key={item.href} href={item.href}
             className="p-4 rounded-lg border border-border bg-card hover:border-primary/30 hover:bg-primary/5 transition-colors group flex flex-col gap-2">
             <item.icon className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
             <div>
-              <p className="text-xs font-semibold">{item.label}</p>
-              <p className="text-xs text-muted-foreground">{item.desc}</p>
+              <p className="text-sm font-semibold">{item.label}</p>
+              <p className="text-sm text-muted-foreground">{item.desc}</p>
             </div>
             <ArrowUpRight className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors self-end mt-auto" />
           </Link>

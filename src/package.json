@@ -1,0 +1,38 @@
+{
+  "name": "raydium-volume-bot",
+  "version": "2.0.0",
+  "description": "Raydium multi-pool volume trading bot — supports AMM v4, CLMM, and CPMM pools",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node -r ts-node/register index.ts",
+    "dev": "nodemon --watch . --ext ts --ignore node_modules --exec \"node -r ts-node/register index.ts\"",
+    "test:preflight": "node -r ts-node/register preflight.ts",
+    "test:integration": "DRY_RUN=true node -r ts-node/register test-integration.ts"
+  },
+  "dependencies": {
+    "@raydium-io/raydium-sdk-v2": "0.2.39-alpha",
+    "@solana/spl-token": "^0.4.9",
+    "@solana/web3.js": "^1.98.0",
+    "axios": "^1.7.2",
+    "bn.js": "^5.2.1",
+    "bs58": "^5.0.0",
+    "chalk": "4.1.2",
+    "date-fns": "^3.6.0",
+    "date-fns-tz": "^3.2.0",
+    "decimal.js": "^10.4.3",
+    "dotenv": "^16.4.5",
+    "form-data": "^4.0.0",
+    "keypress": "^0.2.1",
+    "node-fetch": "^2.7.0",
+    "prompt-sync": "^4.2.0",
+    "typescript": "^5.4.5"
+  },
+  "devDependencies": {
+    "@types/bn.js": "^5.1.6",
+    "@types/node": "^20.11.30",
+    "@types/node-fetch": "^2.6.11",
+    "@types/prompt-sync": "^4.2.3",
+    "nodemon": "^3.1.4",
+    "ts-node": "^10.9.2"
+  }
+}

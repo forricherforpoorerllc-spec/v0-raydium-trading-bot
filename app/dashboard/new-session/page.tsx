@@ -4,18 +4,22 @@ import { useState, useEffect } from "react"
 import {
   Search, AlertCircle, CheckCircle, ChevronRight, Loader2, Info, Eye, EyeOff,
   ArrowRight, Zap, TrendingUp, Copy, ExternalLink, Wallet, Users, Coins,
-  ShieldCheck, RefreshCw, Terminal
+  ShieldCheck, Terminal
 } from "lucide-react"
+import { useRouter } from "next/navigation"
+import * as api from "@/lib/api-client"
+import { toast } from "@/lib/components"
+import { Keypair } from "@solana/web3.js"
+import bs58 from "bs58"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type Step = "token" | "strategy" | "wallets" | "fund" | "payment" | "confirm"
+type Step = "token" | "strategy" | "wallets" | "fund" | "confirm"
 
 const STEPS: { id: Step; label: string }[] = [
   { id: "token",    label: "Token"    },
   { id: "strategy", label: "Strategy" },
   { id: "wallets",  label: "Wallets"  },
   { id: "fund",     label: "Funding"  },
-  { id: "payment",  label: "Fee"      },
   { id: "confirm",  label: "Launch"   },
 ]
 
@@ -24,13 +28,12 @@ interface TokenData {
   volume24h: string; priceChange24h: string; buys24h: number; sells24h: number
 }
 
-const FEE_WALLET = "3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ"
-
-const PLAN_COSTS: Record<string, { sol: string; walletLimit: number; laps: string }> = {
-  starter:   { sol: "0.5",  walletLimit: 5,  laps: "1 lap"       },
-  pro:       { sol: "1.5",  walletLimit: 20, laps: "Unlimited"   },
-  unlimited: { sol: "4.0",  walletLimit: 999, laps: "Unlimited"  },
+interface PoolData {
+  poolId: string; poolType: string; baseMint: string; quoteMint: string
+  dex?: string; priceUsd?: string; volume24h?: number; liquidity?: number; fdv?: number
 }
+
+
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 function Field({ label, tooltip, children }: { label: string; tooltip?: string; children: React.ReactNode }) {
@@ -97,6 +100,7 @@ function PoolDetectionStatus({ done }: { done: boolean }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function NewSessionPage() {
+  const router = useRouter()
   const [step, setStep] = useState<Step>("token")
 
   // Step 1 — Token
@@ -114,25 +118,62 @@ export default function NewSessionPage() {
   const [walletCount, setWalletCount] = useState(5)
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminKey, setAdminKey] = useState("")
+  const [adminPubkey, setAdminPubkey] = useState("")
   const [showKey, setShowKey] = useState(false)
-  const [generatedAdminKey, setGeneratedAdminKey] = useState("")
   const [showGenKey, setShowGenKey] = useState(false)
+  const [nsGenPubkey, setNsGenPubkey] = useState("")
+  const [nsGenPrivkey, setNsGenPrivkey] = useState("")
+  const [nsKeySaved, setNsKeySaved] = useState(false)
+  const [nsKeyCopied, setNsKeyCopied] = useState(false)
+  const [nsAddrCopied, setNsAddrCopied] = useState(false)
 
   // Step 4 — Funding
   const [solToDistribute, setSolToDistribute] = useState("2.0")
   const [distributeTokens, setDistributeTokens] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  // Step 5 — Payment
-  const [plan, setPlan] = useState("pro")
-  const [feeHash, setFeeHash] = useState("")
-  const [feeCopied, setFeeCopied] = useState(false)
+  // Pool data from lookup
+  const [poolData, setPoolData] = useState<PoolData | null>(null)
+
+  // Launch state
+  const [launching, setLaunching] = useState(false)
 
   const currentIdx = STEPS.findIndex((s) => s.id === step)
   const goNext = () => { if (currentIdx < STEPS.length - 1) setStep(STEPS[currentIdx + 1].id) }
   const goBack = () => { if (currentIdx > 0) setStep(STEPS[currentIdx - 1].id) }
 
-  // Simulate Dexscreener lookup + pool detection (mirrors index.ts behaviour)
+  const generateAdminWallet = () => {
+    const kp = Keypair.generate()
+    const pub = kp.publicKey.toBase58()
+    const priv = bs58.encode(kp.secretKey)
+    setNsGenPubkey(pub)
+    setNsGenPrivkey(priv)
+    setAdminKey(priv)
+    setAdminPubkey(pub)
+    setNsKeySaved(false)
+    setNsKeyCopied(false)
+    setNsAddrCopied(false)
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const derive = async () => {
+      if (adminKeyMode !== "import" || adminKey.trim().length < 32) {
+        if (adminKeyMode !== "generate" || !nsGenPubkey) setAdminPubkey("")
+        return
+      }
+      try {
+        const res = await api.walletPreflight(adminKey.trim(), 0)
+        if (!cancelled) setAdminPubkey(res.data?.address || "")
+      } catch {
+        if (!cancelled) setAdminPubkey("")
+      }
+    }
+    void derive()
+    return () => { cancelled = true }
+  }, [adminKeyMode, adminKey])
+
+  // Real DexScreener + pool lookup via API
   const handleValidate = async () => {
     if (tokenAddress.length < 32) {
       setTokenError("Enter a valid Solana mint address (32–44 characters).")
@@ -141,40 +182,64 @@ export default function NewSessionPage() {
     setTokenError("")
     setTokenData(null)
     setPoolFound(false)
+    setPoolData(null)
     setTokenLoading(true)
-    await new Promise((r) => setTimeout(r, 1100))
-    setTokenLoading(false)
-    setTokenData({
-      name: "SimSol", symbol: "SIMSOL", price: "0.000142",
-      volume24h: "84,210", priceChange24h: "+12.4", buys24h: 1823, sells24h: 1412,
-    })
-    // Simulate pool detection retry loop
-    setPoolLoading(true)
-    await new Promise((r) => setTimeout(r, 3200))
-    setPoolLoading(false)
-    setPoolFound(true)
+
+    try {
+      const res = await api.lookupToken(tokenAddress)
+      setTokenLoading(false)
+
+      if (res.data?.token) {
+        const t = res.data.token
+        const p = res.data.pool
+        setTokenData({
+          name: t.name,
+          symbol: t.symbol,
+          price: p?.priceUsd || "0",
+          volume24h: p?.volume24h ? p.volume24h.toLocaleString() : "0",
+          priceChange24h: p?.priceChange24h ? String(p.priceChange24h) : "—",
+          buys24h: p?.txns?.buys ?? 0,
+          sells24h: p?.txns?.sells ?? 0,
+        })
+
+        // Pool detection
+        setPoolLoading(true)
+        await new Promise((r) => setTimeout(r, 800))
+        setPoolLoading(false)
+        if (p?.poolId) {
+          setPoolFound(true)
+          setPoolData({
+            poolId: p.poolId,
+            poolType: p.poolType || "AMM",
+            baseMint: p.baseMint || tokenAddress,
+            quoteMint: p.quoteMint || "So11111111111111111111111111111111111111112",
+            dex: p.dex,
+            priceUsd: p.priceUsd,
+            volume24h: p.volume24h,
+            liquidity: p.liquidity,
+            fdv: p.fdv,
+          })
+        } else {
+          setTokenError("No Raydium pool found for this token.")
+        }
+      }
+    } catch (err: any) {
+      setTokenLoading(false)
+      setTokenError(err.message || "Token lookup failed.")
+    }
   }
 
-  // Generate a mock admin wallet key
-  const handleGenerateAdmin = () => {
-    const chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-    const key = Array.from({ length: 88 }, () => chars[Math.floor(Math.random() * chars.length)]).join("")
-    setGeneratedAdminKey(key)
-  }
+  // Session creation result — holds the real admin key returned by the API
+  const [createdAdminKey, setCreatedAdminKey] = useState<string | null>(null)
+  const [createdSessionId, setCreatedSessionId] = useState<string | null>(null)
 
   const handleCopyAdmin = () => {
-    navigator.clipboard.writeText(generatedAdminKey || adminKey)
+    navigator.clipboard.writeText(adminKey)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
-  const handleCopyFeeWallet = () => {
-    navigator.clipboard.writeText(FEE_WALLET)
-    setFeeCopied(true)
-    setTimeout(() => setFeeCopied(false), 1500)
-  }
 
   const perWalletSol = ((parseFloat(solToDistribute) || 0) / walletCount).toFixed(4)
-  const feePaid = feeHash.length > 40
 
   // Strategy details — maps to dynamicTrade.ts config
   const STRATEGIES = [
@@ -207,7 +272,6 @@ export default function NewSessionPage() {
   ]
 
   const selectedStrategy = STRATEGIES.find((s) => s.id === strategy)!
-  const planData = PLAN_COSTS[plan]
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
@@ -398,7 +462,7 @@ export default function NewSessionPage() {
           <Field label="Admin Wallet" tooltip="The admin wallet funds all trading wallets via distributeSol(). After each lap it collects back all SOL + tokens.">
             <div className="flex gap-2 mb-3">
               {(["generate", "import"] as const).map((m) => (
-                <button key={m} onClick={() => { setAdminKeyMode(m); setGeneratedAdminKey("") }}
+                <button key={m} onClick={() => { setAdminKeyMode(m) }}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${adminKeyMode === m ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"}`}>
                   {m === "generate" ? "Generate new wallet" : "Import existing wallet"}
                 </button>
@@ -417,35 +481,66 @@ export default function NewSessionPage() {
             )}
 
             {adminKeyMode === "generate" && (
-              <div className="flex flex-col gap-2">
-                {!generatedAdminKey ? (
-                  <button onClick={handleGenerateAdmin}
-                    className="flex items-center gap-2 px-3 py-2 rounded-md text-xs font-semibold bg-secondary border border-border hover:bg-secondary/80 transition-colors w-fit">
-                    <RefreshCw className="w-3.5 h-3.5" /> Generate Wallet Now
-                  </button>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    <div className="p-3 rounded-md bg-background border border-border">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs text-muted-foreground uppercase tracking-wide">Private Key</span>
-                        <div className="flex items-center gap-2">
-                          <button onClick={() => setShowGenKey(!showGenKey)} className="text-muted-foreground hover:text-foreground transition-colors">
-                            {showGenKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                          <button onClick={handleCopyAdmin} className="text-muted-foreground hover:text-primary transition-colors">
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          {copied && <span className="text-xs text-buy">Copied!</span>}
-                        </div>
-                      </div>
-                      <p className="text-xs font-mono text-foreground break-all">
-                        {showGenKey ? generatedAdminKey : generatedAdminKey.slice(0, 16) + "••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••" + generatedAdminKey.slice(-8)}
+              <div className="flex flex-col gap-3">
+                {!nsGenPubkey ? (
+                  <>
+                    <div className="p-4 rounded-lg border border-border bg-background flex flex-col gap-2">
+                      <p className="text-sm font-semibold">What is an admin wallet?</p>
+                      <p className="text-sm text-muted-foreground leading-relaxed">
+                        A fresh Solana wallet used only for this session. It receives SOL from your main wallet, funds the trading sub-wallets, and collects profits after each lap.
                       </p>
+                      <div className="mt-1 flex flex-col gap-1.5 text-sm text-muted-foreground">
+                        <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Click Generate — creates a wallet in your browser</div>
+                        <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">2.</span> Copy the address and send SOL to it from Phantom</div>
+                        <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">3.</span> Save the private key — it controls those funds</div>
+                        <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">4.</span> Click Continue — private key is stored locally in the session file</div>
+                      </div>
                     </div>
-                    <div className="flex items-start gap-2 p-3 rounded-md bg-yellow-400/5 border border-yellow-400/20 text-xs text-yellow-400">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      Save this private key — it controls all session funds. You will need it to recover the session.
+                    <button type="button" onClick={generateAdminWallet}
+                      className="flex items-center gap-2 w-fit px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+                      Generate New Wallet
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {/* Address */}
+                    <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Wallet Address — send SOL here before launching</p>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono break-all flex-1 text-foreground">{nsGenPubkey}</span>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(nsGenPubkey); setNsAddrCopied(true); setTimeout(() => setNsAddrCopied(false), 2000) }}
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          {nsAddrCopied ? <CheckCircle className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                        <a href={`https://solscan.io/account/${nsGenPubkey}`} target="_blank" rel="noopener noreferrer"
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
                     </div>
+                    {/* Private key */}
+                    <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Private Key — save before continuing</p>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs font-mono break-all flex-1 ${showGenKey ? "text-foreground" : "blur-sm select-none"}`}>{nsGenPrivkey}</span>
+                        <button type="button" onClick={() => setShowGenKey(!showGenKey)}
+                          className="shrink-0 text-muted-foreground hover:text-foreground">
+                          {showGenKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(nsGenPrivkey); setNsKeyCopied(true); setTimeout(() => setNsKeyCopied(false), 2000) }}
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          {nsKeyCopied ? <CheckCircle className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer mt-1">
+                        <input type="checkbox" checked={nsKeySaved} onChange={(e) => setNsKeySaved(e.target.checked)} className="accent-primary w-4 h-4" />
+                        <span className="text-xs font-medium">I have saved my private key somewhere safe</span>
+                      </label>
+                    </div>
+                    <button type="button" onClick={generateAdminWallet}
+                      className="flex items-center gap-1.5 w-fit text-xs text-muted-foreground hover:text-foreground transition-colors">
+                      Generate a different wallet
+                    </button>
                   </div>
                 )}
               </div>
@@ -455,7 +550,7 @@ export default function NewSessionPage() {
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
             <button onClick={goNext}
-              disabled={adminKeyMode === "import" && adminKey.length < 32}
+              disabled={adminKey.length < 32 || (adminKeyMode === "generate" && !nsKeySaved)}
               className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-40">
               Continue <ArrowRight className="w-4 h-4" />
             </button>
@@ -469,7 +564,7 @@ export default function NewSessionPage() {
           <div>
             <h2 className="text-lg font-semibold mb-1">Fund the Session</h2>
             <p className="text-sm text-muted-foreground">
-              Deposit SOL into your admin wallet, then set how much to distribute across trading wallets. This is your trading capital — separate from the session fee.
+              Set how much SOL to distribute across your trading wallets.
             </p>
           </div>
 
@@ -484,9 +579,9 @@ export default function NewSessionPage() {
             </p>
             <div className="flex items-center gap-2 p-2.5 rounded-md bg-background border border-border">
               <span className="text-xs font-mono break-all flex-1 text-foreground">
-                {adminKeyMode === "generate" ? (generatedAdminKey.slice(0, 8) || "Will be shown after generation") + "..." : adminKey.slice(0, 8) + "..."}
+                {adminPubkey || (adminKeyMode === "generate" ? "—" : "Invalid private key")}
               </span>
-              <a href="https://solscan.io" target="_blank" rel="noopener noreferrer"
+              <a href={adminPubkey ? `https://solscan.io/account/${adminPubkey}` : "https://solscan.io"} target="_blank" rel="noopener noreferrer"
                 className="text-muted-foreground hover:text-primary transition-colors shrink-0">
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
@@ -541,83 +636,7 @@ export default function NewSessionPage() {
         </div>
       )}
 
-      {/* ── STEP 5: PAYMENT ───────────────────────────────────────────────── */}
-      {step === "payment" && (
-        <div className="flex flex-col gap-6">
-          <div>
-            <h2 className="text-lg font-semibold mb-1">Pay Session Fee</h2>
-            <p className="text-sm text-muted-foreground">
-              Send the session fee to the RayVolume fee wallet. This is separate from your trading capital.
-            </p>
-          </div>
-
-          {/* Plan selection */}
-          <Field label="Select Plan">
-            <div className="grid grid-cols-3 gap-2">
-              {Object.entries(PLAN_COSTS).map(([key, data]) => (
-                <button key={key} onClick={() => setPlan(key)}
-                  className={`p-3 rounded-lg border text-left transition-colors ${plan === key ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"}`}>
-                  <p className="text-xs text-muted-foreground capitalize mb-1">{key}</p>
-                  <p className="text-xl font-bold font-mono">{data.sol}</p>
-                  <p className="text-xs text-muted-foreground">SOL / session</p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {data.walletLimit < 999 ? `≤${data.walletLimit} wallets` : "Unlimited wallets"}
-                  </p>
-                  <p className="text-xs text-primary mt-0.5">{data.laps}</p>
-                </button>
-              ))}
-            </div>
-          </Field>
-
-          {/* Fee wallet */}
-          <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground uppercase tracking-wide">Fee Wallet Address</span>
-              <span className="text-sm font-mono font-bold text-primary">{planData.sol} SOL</span>
-            </div>
-            <div className="flex items-center gap-2 p-3 rounded-md bg-background border border-border">
-              <span className="text-xs font-mono text-foreground flex-1 break-all">{FEE_WALLET}</span>
-              <button onClick={handleCopyFeeWallet} className="text-muted-foreground hover:text-primary transition-colors shrink-0">
-                <Copy className="w-3.5 h-3.5" />
-              </button>
-              {feeCopied && <span className="text-xs text-buy">Copied!</span>}
-              <a href={`https://solscan.io/account/${FEE_WALLET}`} target="_blank" rel="noopener noreferrer"
-                className="text-muted-foreground hover:text-primary transition-colors shrink-0">
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Send exactly <strong className="text-foreground font-mono">{planData.sol} SOL</strong> to the address above. Paste the transaction signature below to unlock the session.
-            </p>
-          </div>
-
-          {/* Tx hash input */}
-          <Field label="Payment Transaction Signature"
-            tooltip="The Solana transaction hash (signature) from your fee payment. 88 base58 characters.">
-            <input
-              className="bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors w-full"
-              placeholder="Paste transaction signature (88 chars)..."
-              value={feeHash}
-              onChange={(e) => setFeeHash(e.target.value)}
-            />
-            {feePaid && (
-              <div className="flex items-center gap-2 text-xs text-buy mt-1">
-                <CheckCircle className="w-3.5 h-3.5" /> Payment hash recorded.
-              </div>
-            )}
-          </Field>
-
-          <div className="flex justify-between">
-            <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
-            <button onClick={goNext} disabled={!feePaid}
-              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-40">
-              Continue <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── STEP 6: CONFIRM ───────────────────────────────────────────────── */}
+      {/* ── STEP 5: CONFIRM ───────────────────────────────────────────────── */}
       {step === "confirm" && (
         <div className="flex flex-col gap-6">
           <div>
@@ -641,7 +660,6 @@ export default function NewSessionPage() {
             <ConfigRow label="Token Distribution" value={distributeTokens ? "Yes — split evenly" : "No"} />
             <ConfigRow label="Buy Range" value="5% – 15% of SOL balance" />
             <ConfigRow label="Sell Range" value="50% – 100% of token balance" />
-            <ConfigRow label="Plan" value={plan.charAt(0).toUpperCase() + plan.slice(1) + " — " + planData.sol + " SOL"} />
           </div>
 
           {/* Bot execution flow preview */}
@@ -684,10 +702,84 @@ export default function NewSessionPage() {
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
             <button
-              className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm"
-              onClick={() => alert("Session queued. In production this would start the bot process.")}
+              className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50"
+              disabled={launching}
+              onClick={async () => {
+                setLaunching(true)
+                try {
+                  const res = await api.createSession({
+                    tokenAddress,
+                    tokenName: tokenData?.name || "",
+                    tokenSymbol: tokenData?.symbol || "",
+                    strategy,
+                    walletCount,
+                    adminKeyMode: adminKey.length >= 32 ? "import" : adminKeyMode,
+                    adminPrivateKey: adminKey.length >= 32 ? adminKey : undefined,
+                    solToDistribute: parseFloat(solToDistribute) || 0.5,
+                    distributeTokens,
+                    poolInfo: poolData || {
+                      poolId: "",
+                      poolType: "AMM",
+                      baseMint: tokenAddress,
+                      quoteMint: "So11111111111111111111111111111111111111112",
+                    },
+                  })
+                  if (res.data?.sessionId) {
+                    router.push("/dashboard/sessions")
+                  }
+                } catch (err: any) {
+                  toast(err.message || "Session creation failed", "error")
+                  setLaunching(false)
+                }
+              }}
             >
-              <Zap className="w-4 h-4" /> Launch Session
+              <Zap className="w-4 h-4" /> {launching ? "Creating..." : "Launch Session"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Admin key reveal modal — shown once after session creation */}
+      {createdAdminKey && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-lg border border-primary/30 bg-card p-6 flex flex-col gap-4 shadow-2xl">
+            <div className="flex items-center gap-2">
+              <CheckCircle className="w-5 h-5 text-buy" />
+              <h3 className="text-sm font-bold">Session Created</h3>
+            </div>
+
+            <div className="flex items-start gap-2 p-3 rounded-md bg-yellow-400/5 border border-yellow-400/20 text-xs text-yellow-400">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold mb-1">Save your admin private key now</p>
+                <p className="text-yellow-400/80">This key controls all session funds. It will NOT be shown again.</p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-md bg-background border border-border">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs text-muted-foreground uppercase tracking-wide">Admin Private Key</span>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setShowGenKey(!showGenKey)} className="text-muted-foreground hover:text-foreground transition-colors">
+                    {showGenKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                  <button onClick={() => { navigator.clipboard.writeText(createdAdminKey); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
+                    className="text-muted-foreground hover:text-primary transition-colors">
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  {copied && <span className="text-xs text-buy">Copied!</span>}
+                </div>
+              </div>
+              <p className="text-xs font-mono text-foreground break-all">
+                {showGenKey ? createdAdminKey : createdAdminKey.slice(0, 16) + "••••••••••••••••••••••" + createdAdminKey.slice(-8)}
+              </p>
+            </div>
+
+            <button
+              onClick={() => router.push("/dashboard/sessions")}
+              className="w-full flex items-center justify-center gap-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors"
+            >
+              I&apos;ve saved my key — Continue <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>

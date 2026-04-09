@@ -41,7 +41,7 @@ export async function closeTokenAccountsAndSendBalance(
     console.log(chalk.magentaBright(`Processing wallet #${chalk.cyan(walletNumber)}: ${chalk.blue(wallet.publicKey)}`));
 
     try {
-      const raydiumSwap = new RaydiumSwap(process.env.RPC_URL!, wallet.privateKey);
+      const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, wallet.privateKey);
       const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
 
       if (tokenBalance > 0) {
@@ -77,11 +77,11 @@ export async function closeTokenAccountsAndSendBalance(
         console.log(chalk.yellow(`No tokens to burn for wallet ${chalk.blue(wallet.publicKey)}`));
       }
 
-      // Send SOL balance to admin wallet
+      // Send SOL balance to admin wallet — reserve 5000 lamports for the tx base fee
       const solBalance = await getSolBalance(wallet, connection);
-      if (solBalance > 0) {
-        const lamportsToSend = Math.floor(solBalance * LAMPORTS_PER_SOL);
-
+      const TX_BASE_FEE = 5000; // lamports
+      const lamportsToSend = Math.floor(solBalance * LAMPORTS_PER_SOL) - TX_BASE_FEE;
+      if (lamportsToSend > 0) {
         await retryOperation(async () => {
           const transferTransaction = new Transaction().add(
             SystemProgram.transfer({
@@ -92,7 +92,7 @@ export async function closeTokenAccountsAndSendBalance(
           );
 
           const transferTxHash = await sendAndConfirmTransaction(connection, transferTransaction, [walletKeypair, adminKeypair]);
-          console.log(chalk.green(`Transferred ${chalk.white(solBalance)} SOL from wallet ${chalk.blue(wallet.publicKey)} to admin wallet. Transaction hash: ${chalk.white(transferTxHash)}`));
+          console.log(chalk.green(`Transferred ${chalk.white((lamportsToSend / LAMPORTS_PER_SOL).toFixed(6))} SOL from wallet ${chalk.blue(wallet.publicKey)} to admin wallet. Transaction hash: ${chalk.white(transferTxHash)}`));
         }, maxRetries, retryInterval);
       } else {
         console.log(chalk.yellow(`No SOL to transfer for wallet ${chalk.blue(wallet.publicKey)}`));

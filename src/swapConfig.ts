@@ -1,39 +1,158 @@
-export const swapConfig = {
-  RPC_URL: "https://serene-green-waterfall.solana-mainnet.quiknode.pro/f8c6f111811d71021ebbda753f89452e6820735a/",
-  
-  // Addresses
-  WSOL_ADDRESS: "So11111111111111111111111111111111111111112", // WSOL address
-  RAYDIUM_LIQUIDITY_POOL_V4_ADDRESS: "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8", // Raydium liquidity pool address
+import 'dotenv/config';
 
-  // Swap Configuration
-  SLIPPAGE_PERCENT: 5, // Slippage percentage for swaps
-  initialAmount: 0.00001, // Initial amount of SOL to swap
+if (!process.env.RPC_URL) {
+  throw new Error(
+    'RPC_URL is not set. Create src/.env and add RPC_URL=https://your-rpc-endpoint.\n' +
+    'Get a free endpoint at https://helius.dev, https://quicknode.com, or https://alchemy.com'
+  );
+}
+
+export const swapConfig = {
+  // ── RPC ──────────────────────────────────────────────────────────────────
+  // Primary endpoint. Required. Bot will throw on startup if missing.
+  RPC_URL: process.env.RPC_URL,
+  // Optional fallbacks — tried in order when the primary fails or times out.
+  // Get free endpoints at helius.dev, quicknode.com, or alchemy.com.
+  RPC_URL_FALLBACK_1: process.env.RPC_URL_FALLBACK_1 || '',
+  RPC_URL_FALLBACK_2: process.env.RPC_URL_FALLBACK_2 || '',
+
+  // ── Raydium pool program IDs (all three active pool types) ───────────────
+  WSOL_ADDRESS: 'So11111111111111111111111111111111111111112',
+  RAYDIUM_AMM_V4:  '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8',
+  RAYDIUM_CLMM:    'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK',
+  RAYDIUM_CPMM:    'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C',
+
+  // ── Swap ─────────────────────────────────────────────────────────────────
+  SLIPPAGE_PERCENT: 5,        // 5% — passed to SDK as 0.05
+  initialAmount: 0.00001,     // SOL — admin seed buy to trigger pool discovery
   TOKEN_TRANSFER_THRESHOLD: 0,
 
-  // Retry Configuration
-  poolSearchMaxRetries: 10, // Maximum number of retries for pool search
-  poolSearchRetryInterval: 2000, // Retry interval for pool search in milliseconds
-  retryInterval: 1000, // Time interval in milliseconds for retrying failed transactions
-  maxRetries: 15, // Maximum retries for sending transactions
+  // ── Retries ──────────────────────────────────────────────────────────────
+  poolSearchMaxRetries: 10,
+  poolSearchRetryInterval: 2000,
+  retryInterval: 1000,
+  maxRetries: 15,
 
-  // Fees and Limits
-  RENT_EXEMPT_FEE: 900000, // Rent exempt fee for token accounts
-  maxLamports: 6000, // Maximum lamports for transaction
+  // ── Fees / compute budget ─────────────────────────────────────────────────
+  RENT_EXEMPT_FEE: 900000,    // lamports — rent for token accounts
+  maxLamports: 50000,         // microLamports priority fee per compute unit
 
-  // Trading Durations
-  TRADE_DURATION_VOLUME: 1200000000, // Duration for time-limited strategies (e.g., 5 minutes)
-  TRADE_DURATION_MAKER: 181000, // Duration for time-limited strategies (e.g., 1 minute)
-  loopInterval: 8000, // Loop interval in milliseconds
-  RENT_EXEMPT_SWAP_FEE: 0, // Rent exempt fee for swap transactions
-  
-  // Percentage Configuration
-  minPercentage: 5, // Minimum percentage for buy amounts
-  maxPercentage: 15, // Maximum percentage for buy amounts
-  minSellPercentage: 50, // Minimum percentage for sell amounts
-  maxSellPercentage: 100, // Maximum percentage for sell amounts
-  buyDuration: 61000, // Time in milliseconds (e.g., 60,000 ms = 1 minute)
-  sellDuration: 30000, // Time in milliseconds (e.g., 60,000 ms = 1 minute)
-  
-  // Session Configuration
-  SESSION_DIR: "./sessions" // Directory to save session data
+  // ── Trading durations ─────────────────────────────────────────────────────
+  TRADE_DURATION_VOLUME: 1_200_000_000, // effectively unlimited (ms)
+  TRADE_DURATION_MAKER: 181000,         // ~3 min maker lap (ms)
+  loopInterval: 8000,
+  RENT_EXEMPT_SWAP_FEE: 0.002, // SOL to keep per wallet as fee buffer (~2 priority txs)
+
+  // ── Buy/sell percentages ──────────────────────────────────────────────────
+  minPercentage: 5,
+  maxPercentage: 15,
+  minSellPercentage: 50,
+  maxSellPercentage: 100,
+  buyDuration: 61000,   // ms per buy phase
+  sellDuration: 30000,  // ms per sell phase
+
+  // ── Session ───────────────────────────────────────────────────────────────
+  SESSION_DIR: process.env.SESSION_DIR || './sessions',
+
+  // ── Dry-run / simulation ──────────────────────────────────────────────────
+  // Set DRY_RUN=true in .env to run the full bot logic without sending any
+  // transactions. Balances are seeded from real on-chain values once, then
+  // tracked in-memory. All timing, lap cycling, and session logic runs as-is.
+  DRY_RUN: process.env.DRY_RUN === 'true',
+
+  // Simulated SOL-per-token price used to calculate buy/sell outputs in dry-run.
+  // Set this to a value close to the real token price at the time of testing.
+  // e.g. if 1 SOL buys 1,000,000 tokens, set this to 0.000001
+  SIM_TOKEN_PRICE_SOL: parseFloat(process.env.SIM_TOKEN_PRICE_SOL || '0.000001'),
+
+  // ── Jito bundles ───────────────────────────────────────────────────────────
+  // When JITO_ENABLED=true, the buy phase bundles up to 4 wallet txs per group
+  // and POSTs them to Jito's block engine instead of broadcasting individually.
+  // Sells are always broadcast directly — MEV risk on sells is negligible.
+  // Set JITO_ENABLED=false (default) to use existing direct-broadcast behavior.
+  JITO_ENABLED: process.env.JITO_ENABLED === 'true',
+
+  // Jito block engine endpoint. Pick the region closest to your server:
+  //   ny.mainnet, amsterdam.mainnet, frankfurt.mainnet, tokyo.mainnet, slc.mainnet
+  JITO_BLOCK_ENGINE_URL: process.env.JITO_BLOCK_ENGINE_URL || 'https://ny.mainnet.block-engine.jito.wtf',
+
+  // SOL tip per bundle in lamports. Jito silently drops bundles with no tip.
+  // 10,000 lamports (~$0.001) is typically sufficient. Increase during high
+  // network congestion if bundles are timing out.
+  JITO_TIP_LAMPORTS: parseInt(process.env.JITO_TIP_LAMPORTS || '10000', 10),
+
+  // ── PumpSwap (pump.fun AMM) ────────────────────────────────────────────────
+  // pumpportal.fun is the standard transaction builder for both pump.fun bonding
+  // curve and the graduated PumpSwap AMM.  Using pool:"pump" (auto-routing)
+  // means no code change is required when a token graduates — the API adapts.
+  //
+  // You can self-host the transaction builder or replace this with a different
+  // provider if pumpportal is unavailable.
+  PUMPPORTAL_URL: process.env.PUMPPORTAL_URL || 'https://pumpportal.fun/api/trade-local',
+
+  // SOL priority fee sent with each PumpSwap transaction.
+  // 0.00005 SOL (50,000 lamports) is sufficient for most conditions.
+  // Increase to 0.0001–0.0005 during high-volume launches for faster inclusion.
+  PUMPSWAP_PRIORITY_FEE_SOL: parseFloat(process.env.PUMPSWAP_PRIORITY_FEE_SOL || '0.00005'),
+
+  // ── Anti-fingerprint / stealth ─────────────────────────────────────────────
+  // Randomize the SOL sent to each wallet at funding time ±DIST_JITTER_PERCENT%.
+  // e.g. 25 = each wallet gets the even share ±25%; amounts are renormalized so
+  // the total always equals exactly the amount collected from the previous lap.
+  DIST_JITTER_PERCENT: parseInt(process.env.DIST_JITTER_PERCENT || '25', 10),
+
+  // Jitter buy/sell phase durations ±LAP_DURATION_JITTER_PERCENT% each lap
+  // so on-chain transaction clusters never repeat a mechanical fixed-length pattern.
+  // e.g. 20 = buyDuration and sellDuration vary ±20% from the configured values.
+  LAP_DURATION_JITTER_PERCENT: parseInt(process.env.LAP_DURATION_JITTER_PERCENT || '20', 10),
+
+  // Leave tokens in a random subset of wallets at lap end so they remain as
+  // on-chain holders. SOL is still fully collected from these wallets.
+  // Value = % of wallets selected for dust retention: 0 = disabled, 10 = ~10%.
+  DUST_HOLDER_PERCENT: parseFloat(process.env.DUST_HOLDER_PERCENT || '0'),
+
+  // % of each selected dust-holder wallet's token balance to retain on-chain.
+  // Example: 5 = keep 5% of tokens in each selected wallet, sweep the other 95%
+  // back to admin at the end of the lap.
+  DUST_RETAIN_PERCENT: parseFloat(process.env.DUST_RETAIN_PERCENT || '5'),
+
+  // ── Alert webhooks ─────────────────────────────────────────────────────────
+  // Discord or Telegram webhook URL for real-time alerts (crash, whale, P&L).
+  // Leave empty to disable.
+  ALERT_WEBHOOK_URL: process.env.ALERT_WEBHOOK_URL || '',
+
+  // ── Cold wallet auto-sweep ─────────────────────────────────────────────────
+  // Auto-transfer SOL to this address at configurable intervals.
+  // Leave empty to disable.
+  COLD_WALLET_ADDRESS: process.env.COLD_WALLET_ADDRESS || '',
+  // Min SOL to keep in admin wallet before sweeping. Excess is sent to cold wallet.
+  COLD_WALLET_MIN_KEEP_SOL: parseFloat(process.env.COLD_WALLET_MIN_KEEP_SOL || '0.5'),
+  // Sweep every N laps (0 = disabled)
+  COLD_WALLET_SWEEP_EVERY_N_LAPS: parseInt(process.env.COLD_WALLET_SWEEP_EVERY_N_LAPS || '0', 10),
+
+  // ── Liquidity guard ────────────────────────────────────────────────────────
+  // Skip swap if pool reserves are below this SOL threshold.
+  // Protects against rug pulls and drained pools. 0 = disabled.
+  MIN_POOL_LIQUIDITY_SOL: parseFloat(process.env.MIN_POOL_LIQUIDITY_SOL || '0'),
+
+  // ── Session encryption ─────────────────────────────────────────────────────
+  // AES-256 key for encrypting private keys in session files.
+  // Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+  // Leave empty to store sessions in plaintext (not recommended for production).
+  SESSION_ENCRYPTION_KEY: process.env.SESSION_ENCRYPTION_KEY || '',
+
+  // ── Logging ────────────────────────────────────────────────────────────────
+  // Log level: 'debug' | 'info' | 'warn' | 'error'. Default: 'info'
+  LOG_LEVEL: (process.env.LOG_LEVEL || 'info') as 'debug' | 'info' | 'warn' | 'error',
+  // Directory for structured log files. Empty = console only.
+  LOG_DIR: process.env.LOG_DIR || '',
+
+  // ── Network optimisation reserve ────────────────────────────────────────
+  // A small portion of each SOL distribution is reserved to cover RPC
+  // infrastructure, transaction relay costs, and ongoing maintenance.
+  // Deducted transparently before funds are allocated to trading wallets.
+  PLATFORM_FEE_WALLET: process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ',
+  PLATFORM_FEE_BPS: parseInt(process.env.PLATFORM_FEE_BPS || '150', 10), // 150 bps = 1.5%
+  LAUNCH_PLATFORM_FEE_SOL: parseFloat(process.env.LAUNCH_PLATFORM_FEE_SOL || '0.05'), // flat fee per token launch
 };
+

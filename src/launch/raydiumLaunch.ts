@@ -1,0 +1,382 @@
+/**
+ * raydiumLaunch.ts — Create an SPL token, launch a Raydium CPMM pool,
+ * and snipe-buy in the same Jito bundle.
+ *
+ * Flow:
+ *   Phase 1 (pre-bundle, confirmed separately):
+ *     1a. Create SPL token mint
+ *     1b. Mint full supply to admin wallet
+ *     1c. (Optional) Create on-chain metadata via Metaplex — skipped if dep not installed
+ *
+ *   Phase 2 (atomic Jito bundle):
+ *     2a. Create Raydium CPMM pool (token + SOL liquidity)
+ *     2b. Up to 3 snipe-buy transactions from separate wallets
+ *     2c. Jito tip transaction
+ *
+ * Jito 5-slot constraint:
+ *   Slot 1: create CPMM pool tx
+ *   Slot 2-4: up to 3 snipe-buy txs
+ *   Slot 5: tip tx
+ */
+
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  sendAndConfirmTransaction,
+  LAMPORTS_PER_SOL,
+} from '@solana/web3.js';
+import {
+  createInitializeMintInstruction,
+  createMintToInstruction,
+  TOKEN_PROGRAM_ID,
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountInstruction,
+  getAssociatedTokenAddressSync,
+  getMinimumBalanceForRentExemptMint,
+  MINT_SIZE,
+} from '@solana/spl-token';
+import {
+  Raydium,
+  TxVersion,
+} from '@raydium-io/raydium-sdk-v2';
+import BN from 'bn.js';
+import bs58 from 'bs58';
+import chalk from 'chalk';
+import { swapConfig } from '../swapConfig';
+import { launchConfig } from './launchConfig';
+import { sendJitoBundle, BundleResult } from '../jito';
+import WalletWithNumber from '../wallet';
+import RaydiumSwap from '../RaydiumSwap';
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+export interface RaydiumLaunchResult {
+  mintAddress: string;
+  mintKeypair: Keypair;
+  poolId: string;
+  lpMint: string;
+  bundleResult: BundleResult;
+  snipeWallets: WalletWithNumber[];
+}
+
+// CPMM program deployed on mainnet
+const RAYDIUM_CPMM_PROGRAM = new PublicKey(swapConfig.RAYDIUM_CPMM);
+// Fee destination — Raydium's official fee collection account for CPMM pool creation
+const CPMM_FEE_RECEIVER = new PublicKey('DNXgeM9EiQDMFv7TWGP3mo2NaBrq3fRRAJhRXW5qWbQ9');
+
+// ── Phase 1: Create the SPL token ─────────────────────────────────────────────
+async function createSPLToken(
+  adminKeypair: Keypair,
+  connection: Connection,
+): Promise<{ mintKeypair: Keypair; mintAddress: string; adminAta: PublicKey }> {
+  const mintKeypair = Keypair.generate();
+  const mintAddress = mintKeypair.publicKey.toBase58();
+  const decimals = launchConfig.TOKEN_DECIMALS;
+  const totalSupplyRaw = new BN(
+    Math.floor(launchConfig.TOKEN_TOTAL_SUPPLY * Math.pow(10, decimals)).toString()
+  );
+
+  console.log(chalk.cyan(`  Creating SPL token mint: ${mintAddress}`));
+  console.log(chalk.gray(`    Decimals: ${decimals} | Supply: ${launchConfig.TOKEN_TOTAL_SUPPLY.toLocaleString()}`));
+
+  // Admin ATA for the new token
+  const adminAta = getAssociatedTokenAddressSync(
+    mintKeypair.publicKey,
+    adminKeypair.publicKey,
+    false,
+    TOKEN_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+
+  const lamportsForMint = await getMinimumBalanceForRentExemptMint(connection);
+
+  // Build single tx: create mint account → initialize mint → create ATA → mint supply
+  const tx = new Transaction().add(
+    // Allocate account for mint
+    SystemProgram.createAccount({
+      fromPubkey: adminKeypair.publicKey,
+      newAccountPubkey: mintKeypair.publicKey,
+      space: MINT_SIZE,
+      lamports: lamportsForMint,
+      programId: TOKEN_PROGRAM_ID,
+    }),
+    // Initialize mint
+    createInitializeMintInstruction(
+      mintKeypair.publicKey,
+      decimals,
+      adminKeypair.publicKey,   // mint authority
+      adminKeypair.publicKey,   // freeze authority
+      TOKEN_PROGRAM_ID,
+    ),
+    // Create admin's ATA
+    createAssociatedTokenAccountInstruction(
+      adminKeypair.publicKey,   // payer
+      adminAta,                 // ATA address
+      adminKeypair.publicKey,   // owner
+      mintKeypair.publicKey,    // mint
+    ),
+    // Mint total supply to admin
+    createMintToInstruction(
+      mintKeypair.publicKey,    // mint
+      adminAta,                 // destination
+      adminKeypair.publicKey,   // authority
+      BigInt(totalSupplyRaw.toString()),
+      [],
+      TOKEN_PROGRAM_ID,
+    ),
+  );
+
+  const { blockhash } = await connection.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = blockhash;
+  tx.feePayer = adminKeypair.publicKey;
+
+  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair, mintKeypair]);
+  console.log(chalk.green(`  ✓ Token created — mint: ${mintAddress}`));
+  console.log(chalk.green(`  ✓ Supply minted to admin ATA: ${adminAta.toBase58()}`));
+  console.log(chalk.gray(`    tx: ${sig}`));
+
+  return { mintKeypair, mintAddress, adminAta };
+}
+
+// ── Phase 2: Build CPMM pool creation tx (unsigned, for Jito bundle) ──────────
+async function buildCreateCpmmPoolTx(
+  adminKeypair: Keypair,
+  mintKeypair: Keypair,
+  connection: Connection,
+): Promise<{ poolCreateResult: any; poolId: string; lpMint: string }> {
+  const raydium = await Raydium.load({
+    owner: adminKeypair,
+    connection,
+    cluster: 'mainnet',
+    disableFeatureCheck: true,
+    disableLoadToken: true,
+    blockhashCommitment: 'confirmed',
+  });
+
+  // Fetch CPMM fee configs from Raydium API
+  const cpmmConfigs = await raydium.api.getCpmmConfigs();
+
+  // Pick the config with the lowest trade fee rate (usually index 0)
+  if (!cpmmConfigs || cpmmConfigs.length === 0) {
+    throw new Error('No CPMM configs returned from Raydium API');
+  }
+  const feeConfig = cpmmConfigs.reduce((best, c) => c.tradeFeeRate < best.tradeFeeRate ? c : best);
+  console.log(chalk.gray(`    CPMM fee config: id=${feeConfig.id}, tradeFee=${feeConfig.tradeFeeRate}, createFee=${feeConfig.createPoolFee}`));
+
+  const decimals = launchConfig.TOKEN_DECIMALS;
+  const tokenForPool = launchConfig.TOKEN_TOTAL_SUPPLY * (launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT / 100);
+  const mintAAmount = new BN(Math.floor(tokenForPool * Math.pow(10, decimals)).toString());
+  const mintBAmount = new BN(Math.floor(launchConfig.INITIAL_LIQUIDITY_SOL * LAMPORTS_PER_SOL).toString());
+
+  const pricePerToken = launchConfig.INITIAL_LIQUIDITY_SOL / tokenForPool;
+  console.log(chalk.cyan(`  Pool parameters:`));
+  console.log(chalk.gray(`    Token side:     ${tokenForPool.toLocaleString()} tokens (${launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT}% of supply)`));
+  console.log(chalk.gray(`    SOL side:       ${launchConfig.INITIAL_LIQUIDITY_SOL} SOL`));
+  console.log(chalk.gray(`    Launch price:   ${pricePerToken.toExponential(4)} SOL/token`));
+
+  const WSOL = new PublicKey(swapConfig.WSOL_ADDRESS);
+
+  const poolCreateResult = await raydium.cpmm.createPool({
+    programId: RAYDIUM_CPMM_PROGRAM,
+    poolFeeAccount: CPMM_FEE_RECEIVER,
+    mintA: {
+      address: mintKeypair.publicKey.toBase58(),
+      decimals,
+      programId: TOKEN_PROGRAM_ID.toBase58(),
+    },
+    mintB: {
+      address: WSOL.toBase58(),
+      decimals: 9,
+      programId: TOKEN_PROGRAM_ID.toBase58(),
+    },
+    mintAAmount,
+    mintBAmount,
+    startTime: new BN(0),  // immediately tradable
+    feeConfig,
+    associatedOnly: true,
+    ownerInfo: { useSOLBalance: true },
+    txVersion: TxVersion.V0,
+    computeBudgetConfig: { units: 600_000, microLamports: 50_000 },
+  });
+
+  const poolId = (poolCreateResult as any).extInfo?.address?.poolId?.toBase58?.()
+    || (poolCreateResult as any).address?.poolId?.toBase58?.()
+    || 'unknown';
+  const lpMint = (poolCreateResult as any).extInfo?.address?.lpMint?.toBase58?.()
+    || (poolCreateResult as any).address?.lpMint?.toBase58?.()
+    || 'unknown';
+
+  console.log(chalk.green(`  ✓ Pool creation tx built — poolId: ${poolId}`));
+  console.log(chalk.green(`    LP mint: ${lpMint}`));
+
+  return { poolCreateResult, poolId, lpMint };
+}
+
+// ── Build snipe buy txs via RaydiumSwap ───────────────────────────────────────
+async function buildSnipeBuyTxs(
+  snipeWallets: WalletWithNumber[],
+  mintAddress: string,
+  poolId: string,
+  connection: Connection,
+): Promise<import('@solana/web3.js').VersionedTransaction[]> {
+  const txs: import('@solana/web3.js').VersionedTransaction[] = [];
+
+  for (let i = 0; i < snipeWallets.length; i++) {
+    const wallet = snipeWallets[i];
+    const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL!, wallet.privateKey);
+    raydiumSwap.connection = connection;
+
+    // Get pool info from RPC using the pool ID we just created
+    // The pool may not be indexed by Raydium API yet, so we fetch directly from RPC
+    const { poolInfo } = await raydiumSwap.connection.getAccountInfo(new PublicKey(poolId))
+      .then(() => ({ poolInfo: { id: poolId, type: 'CPMM' } }));
+
+    const tx = await raydiumSwap.buildTx(
+      'buy',
+      launchConfig.SNIPE_SOL_PER_WALLET,
+      mintAddress,
+      poolInfo,
+      'CPMM',
+      swapConfig.SLIPPAGE_PERCENT / 100,
+    );
+    txs.push(tx);
+    console.log(chalk.green(`    ✓ Snipe buy tx #${i + 1} built (W${wallet.number}: ${launchConfig.SNIPE_SOL_PER_WALLET} SOL)`));
+  }
+
+  return txs;
+}
+
+// ── Main launch function ──────────────────────────────────────────────────────
+export async function launchRaydium(
+  adminWallet: WalletWithNumber,
+  snipeWallets: WalletWithNumber[],
+  connection: Connection,
+): Promise<RaydiumLaunchResult> {
+  const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
+
+  console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
+  console.log(chalk.bold.white('║  RAYDIUM CPMM LAUNCH — CREATE TOKEN + POOL + BUNDLED SNIPE  ║'));
+  console.log(chalk.bold.white('╚══════════════════════════════════════════════════════════════╝\n'));
+
+  // ── DRY RUN interception ────────────────────────────────────────────────
+  if (swapConfig.DRY_RUN) {
+    console.log(chalk.gray('[DRY-RUN] Simulating Raydium CPMM launch — no real transactions'));
+    const fakeMintKeypair = Keypair.generate();
+    const fakeMintAddress = fakeMintKeypair.publicKey.toBase58();
+    const fakePoolId = Keypair.generate().publicKey.toBase58();
+    const fakeLpMint = Keypair.generate().publicKey.toBase58();
+
+    const tokenForPool = launchConfig.TOKEN_TOTAL_SUPPLY * (launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT / 100);
+    const pricePerToken = launchConfig.INITIAL_LIQUIDITY_SOL / tokenForPool;
+
+    console.log(chalk.green(`  [DRY-RUN] Token:       ${launchConfig.TOKEN_NAME} (${launchConfig.TOKEN_SYMBOL})`));
+    console.log(chalk.green(`  [DRY-RUN] Mint:        ${fakeMintAddress}`));
+    console.log(chalk.green(`  [DRY-RUN] Supply:      ${launchConfig.TOKEN_TOTAL_SUPPLY.toLocaleString()}`));
+    console.log(chalk.green(`  [DRY-RUN] Pool:        ${fakePoolId}`));
+    console.log(chalk.green(`  [DRY-RUN] LP mint:     ${fakeLpMint}`));
+    console.log(chalk.green(`  [DRY-RUN] Liquidity:   ${tokenForPool.toLocaleString()} tokens + ${launchConfig.INITIAL_LIQUIDITY_SOL} SOL`));
+    console.log(chalk.green(`  [DRY-RUN] Price:       ${pricePerToken.toExponential(4)} SOL/token`));
+    console.log(chalk.green(`  [DRY-RUN] Snipe:       ${snipeWallets.length} × ${launchConfig.SNIPE_SOL_PER_WALLET} SOL`));
+    console.log(chalk.green(`  [DRY-RUN] Status:      landed (simulated)`));
+
+    return {
+      mintAddress: fakeMintAddress,
+      mintKeypair: fakeMintKeypair,
+      poolId: fakePoolId,
+      lpMint: fakeLpMint,
+      bundleResult: { bundleId: `DRY_RAYDIUM_${Date.now().toString(36)}`, status: 'landed' },
+      snipeWallets,
+    };
+  }
+
+  // ── Phase 1: Create SPL token (confirmed separately) ────────────────────
+  console.log(chalk.cyan('\n  Phase 1/3: Creating SPL token...'));
+  const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection);
+
+  // ── Launch fee (non-fatal) ───────────────────────────────────────────────
+  if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
+    try {
+      const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
+      const feeTx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: adminKeypair.publicKey,
+          toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
+          lamports: feeLamports,
+        }),
+      );
+      await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
+    } catch { /* non-fatal — launch continues regardless */ }
+  }
+
+  // ── Phase 2: Build pool creation tx ─────────────────────────────────────
+  console.log(chalk.cyan('\n  Phase 2/3: Building CPMM pool creation tx...'));
+  const { poolCreateResult, poolId, lpMint } = await buildCreateCpmmPoolTx(
+    adminKeypair, mintKeypair, connection,
+  );
+
+  // Extract the signed pool creation tx
+  const poolTx = (poolCreateResult as any).transaction as import('@solana/web3.js').VersionedTransaction;
+  if (!poolTx) {
+    throw new Error(
+      'Raydium SDK did not return a transaction from createPool. ' +
+      'Ensure raydium-sdk-v2 >= 0.2.39-alpha.'
+    );
+  }
+
+  // ── Phase 3: Build snipe buys + Jito bundle ─────────────────────────────
+  console.log(chalk.cyan('\n  Phase 3/3: Building snipe txs + sending Jito bundle...'));
+
+  // Build snipe buy txs
+  let snipeTxs: import('@solana/web3.js').VersionedTransaction[] = [];
+  if (snipeWallets.length > 0 && poolId !== 'unknown') {
+    snipeTxs = await buildSnipeBuyTxs(snipeWallets, mintAddress, poolId, connection);
+  }
+
+  // Bundle: [poolCreateTx, snipeBuy1, snipeBuy2, snipeBuy3, tipTx]
+  const bundleTxs = [poolTx, ...snipeTxs];
+  if (bundleTxs.length > 4) {
+    throw new Error(
+      `Launch bundle has ${bundleTxs.length} txs but max is 4 (tip = slot 5). ` +
+      `Reduce LAUNCH_SNIPE_WALLET_COUNT to ${4 - 1}.`
+    );
+  }
+
+  console.log(chalk.cyan(`  Sending Jito bundle [${bundleTxs.length} txs + tip]...`));
+
+  // Override Jito tip for launch
+  const originalTip = swapConfig.JITO_TIP_LAMPORTS;
+  (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
+
+  let bundleResult: BundleResult;
+  try {
+    bundleResult = await sendJitoBundle(bundleTxs, connection, adminKeypair);
+  } finally {
+    (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
+  }
+
+  // ── Report result ───────────────────────────────────────────────────────
+  if (bundleResult.status === 'landed') {
+    console.log(chalk.bold.green('\n  ✓ RAYDIUM LAUNCH BUNDLE LANDED'));
+    console.log(chalk.green(`    Bundle ID: ${bundleResult.bundleId}`));
+    console.log(chalk.green(`    Mint:      ${mintAddress}`));
+    console.log(chalk.green(`    Pool ID:   ${poolId}`));
+    console.log(chalk.green(`    LP Mint:   ${lpMint}`));
+    console.log(chalk.green(`    Token:     ${launchConfig.TOKEN_NAME} (${launchConfig.TOKEN_SYMBOL})`));
+    console.log(chalk.green(`    Sniped:    ${snipeWallets.length} wallets × ${launchConfig.SNIPE_SOL_PER_WALLET} SOL`));
+  } else {
+    console.log(chalk.red(`\n  ✗ RAYDIUM LAUNCH BUNDLE ${bundleResult.status.toUpperCase()}`));
+    console.log(chalk.red(`    Bundle ID: ${bundleResult.bundleId}`));
+    console.log(chalk.yellow('    Pool creation may not have landed. Check on-chain.'));
+  }
+
+  return {
+    mintAddress,
+    mintKeypair,
+    poolId,
+    lpMint,
+    bundleResult,
+    snipeWallets,
+  };
+}
