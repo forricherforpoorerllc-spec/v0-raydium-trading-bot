@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/auth'
 
 export async function POST(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
+  const contentType = req.headers.get('content-type') || ''
+  if (!contentType.includes('multipart/form-data')) {
+    return NextResponse.json({ ok: false, error: 'Missing file upload' }, { status: 400 })
+  }
+
   try {
     const form = await req.formData()
     const file = form.get('file')

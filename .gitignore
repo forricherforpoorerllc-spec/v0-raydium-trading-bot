@@ -6,5 +6,11 @@ __v0_jsx-dev-runtime.ts
 # Common ignores
 node_modules
 .next/
-.env*.local
+.env
+.env.*
+!.env.example
 .DS_Store
+
+# Runtime data — contains user private keys and session files. NEVER commit.
+sessions/
+data/

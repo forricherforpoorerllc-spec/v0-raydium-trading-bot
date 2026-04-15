@@ -1,13 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionManager } from '@/lib/session-manager'
+import { requireAuth } from '@/lib/auth'
+import { getUserId } from '@/lib/user'
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
   try {
     const { id } = await params
+    const userId = getUserId(req)
+    if (!userId) return NextResponse.json({ ok: false, error: 'User identity required' }, { status: 401 })
     const mgr = getSessionManager()
+    if (!mgr.checkOwnership(id, userId)) {
+      return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+    }
     const ok = await mgr.pauseSession(id)
     if (!ok) {
       return NextResponse.json({ ok: false, error: 'Cannot pause session' }, { status: 400 })

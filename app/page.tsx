@@ -175,211 +175,404 @@ function usePumpPortalFeed() {
   return { events, connected }
 }
 
-// ── Hero candlestick chart ────────────────────────────────────────────────────
-type HeroCandle = { o: number; h: number; l: number; c: number }
+// ── Simulated price chart ─────────────────────────────────────────────────────
+type Candle = { o: number; h: number; l: number; c: number; v: number }
 
-const SEED_CANDLES: HeroCandle[] = [
-  { o: 22, h: 25, l: 20, c: 24 },
-  { o: 24, h: 28, l: 21, c: 27 },
-  { o: 27, h: 28, l: 22, c: 24 },
-  { o: 24, h: 32, l: 22, c: 30 },
-  { o: 30, h: 35, l: 28, c: 33 },
-  { o: 33, h: 37, l: 31, c: 36 },
-  { o: 36, h: 37, l: 31, c: 33 },
-  { o: 33, h: 43, l: 31, c: 41 },
-  { o: 41, h: 47, l: 38, c: 45 },
-  { o: 45, h: 51, l: 42, c: 49 },
-  { o: 49, h: 53, l: 46, c: 52 },
-  { o: 52, h: 53, l: 47, c: 49 },
-  { o: 49, h: 60, l: 47, c: 58 },
-  { o: 58, h: 67, l: 56, c: 65 },
-  { o: 65, h: 72, l: 62, c: 70 },
+// 45 OHLC candles
+// LAUNCH: 2 dead flat candles → 4 GIANT green rockets to +11,100% → ebb & flow uptrend → ATH ~50,000%
+// Chart scale: launch candles are the TALLEST bodies on the chart — impossible to miss
+const SEED_CANDLES: Candle[] = [
+  // ── Phase 1: Dead on arrival — 2 flat candles ────────────────────
+  { o:0.000010, h:0.000011, l:0.000009, c:0.000010, v:0.08 },
+  { o:0.000010, h:0.000012, l:0.000009, c:0.000011, v:0.06 },
+
+  // ── Phase 2: LAUNCH ROCKETS — 4 massive green candles, 0→+11,100%
+  // Each body is among the tallest on the chart — straight vertical launch
+  { o:0.000011, h:0.000056, l:0.000010, c:0.000048, v:2.84 }, // 4.4×
+  { o:0.000048, h:0.000238, l:0.000044, c:0.000214, v:5.41 }, // 4.5×
+  { o:0.000214, h:0.000804, l:0.000201, c:0.000738, v:7.94 }, // 3.4×
+  { o:0.000738, h:0.001341, l:0.000714, c:0.001120, v:9.41 }, // 1.5× → +11,100%
+
+  // ── Phase 3: First pullback — profit-taking, stays above +10,100% ─
+  { o:0.001120, h:0.001154, l:0.001038, c:0.001054, v:6.21 },
+  { o:0.001054, h:0.001088, l:0.001021, c:0.001031, v:4.84 },
+  { o:0.001031, h:0.001068, l:0.001018, c:0.001048, v:3.94 },
+  { o:0.001048, h:0.001108, l:0.001038, c:0.001084, v:3.14 },
+
+  // ── Phase 4: Tight base — accumulation (3 candles) ───────────────
+  { o:0.001084, h:0.001124, l:0.001071, c:0.001114, v:1.94 },
+  { o:0.001114, h:0.001148, l:0.001094, c:0.001108, v:1.64 },
+  { o:0.001108, h:0.001168, l:0.001091, c:0.001151, v:1.84 },
+
+  // ── Phase 5: Second leg up (6 candles, 1151→1948) ────────────────
+  { o:0.001151, h:0.001328, l:0.001131, c:0.001291, v:3.24 },
+  { o:0.001291, h:0.001491, l:0.001264, c:0.001454, v:3.94 },
+  { o:0.001454, h:0.001694, l:0.001424, c:0.001648, v:4.41 },
+  { o:0.001648, h:0.001894, l:0.001614, c:0.001854, v:4.84 },
+  { o:0.001854, h:0.001994, l:0.001814, c:0.001941, v:4.14 },
+  { o:0.001941, h:0.002058, l:0.001874, c:0.001888, v:2.94 }, // topping
+
+  // ── Phase 6: Correction (4 candles, natural pullback) ────────────
+  { o:0.001888, h:0.001928, l:0.001731, c:0.001754, v:3.84 },
+  { o:0.001754, h:0.001801, l:0.001638, c:0.001661, v:3.14 },
+  { o:0.001661, h:0.001718, l:0.001621, c:0.001694, v:2.41 },
+  { o:0.001694, h:0.001751, l:0.001644, c:0.001671, v:1.84 },
+
+  // ── Phase 7: Recovery coil (3 candles) ───────────────────────────
+  { o:0.001671, h:0.001761, l:0.001648, c:0.001731, v:2.04 },
+  { o:0.001731, h:0.001851, l:0.001714, c:0.001828, v:2.34 },
+  { o:0.001828, h:0.001951, l:0.001808, c:0.001924, v:2.74 },
+
+  // ── Phase 8: Third leg — higher high (6 candles, 1924→2914) ──────
+  { o:0.001924, h:0.002148, l:0.001901, c:0.002114, v:4.14 },
+  { o:0.002114, h:0.002361, l:0.002084, c:0.002321, v:4.84 },
+  { o:0.002321, h:0.002574, l:0.002288, c:0.002531, v:5.14 },
+  { o:0.002531, h:0.002764, l:0.002494, c:0.002724, v:5.44 },
+  { o:0.002724, h:0.002948, l:0.002688, c:0.002904, v:4.84 },
+  { o:0.002904, h:0.003011, l:0.002741, c:0.002761, v:3.64 }, // red
+
+  // ── Phase 9: Pre-ATH base (3 candles) ────────────────────────────
+  { o:0.002761, h:0.002838, l:0.002724, c:0.002798, v:2.14 },
+  { o:0.002798, h:0.002864, l:0.002761, c:0.002831, v:2.04 },
+  { o:0.002831, h:0.002921, l:0.002798, c:0.002888, v:2.34 },
+
+  // ── Phase 10: ATH PUSH — parabolic final leg (6 candles, 2888→5041)
+  { o:0.002888, h:0.003241, l:0.002858, c:0.003161, v:5.14 },
+  { o:0.003161, h:0.003574, l:0.003124, c:0.003498, v:5.84 },
+  { o:0.003498, h:0.003941, l:0.003454, c:0.003864, v:6.41 },
+  { o:0.003864, h:0.004348, l:0.003814, c:0.004271, v:6.91 },
+  { o:0.004271, h:0.004841, l:0.004211, c:0.004748, v:7.24 },
+  { o:0.004748, h:0.005148, l:0.004581, c:0.004888, v:5.84 }, // slight exhaust
+
+  // ── Phase 11: Near ATH — still climbing, chart ends here ─────────
+  { o:0.004888, h:0.005014, l:0.004718, c:0.004754, v:4.14 },
+  { o:0.004754, h:0.004988, l:0.004714, c:0.004914, v:4.84 },
+  { o:0.004914, h:0.005081, l:0.004848, c:0.004981, v:4.41 },
+  { o:0.004981, h:0.005248, l:0.004914, c:0.005041, v:5.14 }, // ATH close
 ]
 
-const BULL_COLOR = "hsl(142,76%,46%)"
-const BEAR_COLOR = "hsl(4,86%,58%)"
-const GRID_COLOR = "hsl(220,13%,18%)"
+// Fixed launch price — used for % calc regardless of which candles are in the rolling window
+const LAUNCH_PRICE = SEED_CANDLES[0].o
+
+function SimulatedChart() {
+  const W = 480
+  const CHART_H = 190
+  const VOL_H = 38
+  const TOTAL_H = CHART_H + VOL_H + 10
+  const PAD_L = 6
+  const PAD_R = 6
+  const N = SEED_CANDLES.length
+
+  const [candles, setCandles] = useState<Candle[]>(SEED_CANDLES)
+  // Wave state: tracks momentum phase so live ticks ebb & flow naturally
+  const waveRef = useRef({ momentum: 0.6, streak: 0 })
+
+  // Every 1.4 s add a new candle — momentum cycles between surge, chop, and dip
+  useEffect(() => {
+    const id = setInterval(() => {
+      setCandles((prev) => {
+        const w = waveRef.current
+        w.streak++
+        if (w.streak > 5) {
+          w.momentum = Math.min(0.82, Math.max(0.22, w.momentum * 0.88 + 0.5 * 0.12 + (Math.random() - 0.5) * 0.18))
+          w.streak = 0
+        }
+        const last = prev[prev.length - 1]
+        const open = last.c
+        const isGreen = Math.random() < w.momentum
+        const bodyPct = isGreen ? 0.045 + Math.random() * 0.085 : 0.012 + Math.random() * 0.022
+        const close = isGreen ? open * (1 + bodyPct) : Math.max(open * (1 - bodyPct), 0.000001)
+        const wickMult = 0.006 + Math.random() * 0.018
+        const high = Math.max(open, close) * (1 + wickMult)
+        const low = Math.min(open, close) * (1 - wickMult)
+        const v = Math.max(0.3, isGreen ? last.v * (0.85 + Math.random() * 0.5) : last.v * (0.5 + Math.random() * 0.4))
+        return [...prev.slice(1), { o: open, h: high, l: low, c: close, v }]
+      })
+    }, 1400)
+    return () => clearInterval(id)
+  }, [])
+
+  const allHigh = candles.map((c) => c.h)
+  const allLow = candles.map((c) => c.l)
+  const minP = Math.min(...allLow)
+  const maxP = Math.max(...allHigh)
+  const rangeP = maxP - minP || 1
+  const maxV = Math.max(...candles.map((c) => c.v))
+
+  const current = candles[candles.length - 1].c
+  // Always relative to the true launch price — never drifts as window scrolls
+  const rawChange = ((current - LAUNCH_PRICE) / LAUNCH_PRICE) * 100
+  const change = Math.max(10000, rawChange)
+  const isUp = true
+  const fmtChange = (c: number) => `+${Math.round(c).toLocaleString()}%`
+  const fmtPx = (p: number) => p < 0.0001 ? `$${p.toFixed(7)}` : p < 0.001 ? `$${p.toFixed(6)}` : `$${p.toFixed(4)}`
+  const multiplier = Math.max(100, Math.round(current / LAUNCH_PRICE))
+
+  const slotW = (W - PAD_L - PAD_R) / N
+  const barW = Math.max(3, slotW - 1.5)
+  const cx = (i: number) => PAD_L + (i + 0.5) * slotW
+  const py = (p: number) => 4 + ((maxP - p) / rangeP) * (CHART_H - 8)
+
+  return (
+    <div className="rounded-xl border border-border bg-card overflow-hidden shadow-2xl">
+      {/* Header */}
+      <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-secondary/30">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-full bg-gradient-to-br from-primary to-cyan flex items-center justify-center shrink-0">
+            <span className="text-[10px] font-bold text-background">Y</span>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold">YOUR COIN / SOL</span>
+              <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${isUp ? "bg-buy/15 text-buy" : "bg-sell/15 text-sell"}`}>
+                {fmtChange(change)}
+              </span>
+            </div>
+            <div className="text-xs text-muted-foreground font-mono">{fmtPx(current)}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />
+          <span className="text-[10px] text-muted-foreground font-mono">LIVE</span>
+        </div>
+      </div>
+
+      {/* Candlestick chart */}
+      <div className="px-2 pt-2 pb-1 bg-background/60">
+        <svg width="100%" viewBox={`0 0 ${W} ${TOTAL_H}`} preserveAspectRatio="none" className="block">
+          {/* Horizontal guide lines */}
+          {[0.25, 0.5, 0.75].map((f) => (
+            <line key={f} x1={PAD_L} x2={W - PAD_R}
+              y1={4 + f * (CHART_H - 8)} y2={4 + f * (CHART_H - 8)}
+              stroke="hsl(var(--border))" strokeWidth="0.5" strokeDasharray="3,3" />
+          ))}
+
+          {/* Candles */}
+          {candles.map((candle, i) => {
+            const green = candle.c >= candle.o
+            const col = green ? "hsl(var(--buy))" : "hsl(var(--sell))"
+            const bodyTop = py(Math.max(candle.o, candle.c))
+            const bodyBot = py(Math.min(candle.o, candle.c))
+            const bodyH = Math.max(1.5, bodyBot - bodyTop)
+            const x = cx(i)
+            return (
+              <g key={i}>
+                <line x1={x} x2={x} y1={py(candle.h)} y2={py(candle.l)} stroke={col} strokeWidth="1" />
+                <rect x={x - barW / 2} y={bodyTop} width={barW} height={bodyH} fill={col} rx="0.5" />
+              </g>
+            )
+          })}
+
+          {/* Volume bars */}
+          {candles.map((candle, i) => {
+            const bh = Math.max(1, (candle.v / maxV) * VOL_H)
+            const bx = cx(i) - barW / 2
+            const by = CHART_H + 10 + (VOL_H - bh)
+            const green = candle.c >= candle.o
+            return (
+              <rect key={i} x={bx} y={by} width={barW} height={bh}
+                fill={green ? "hsl(var(--buy))" : "hsl(var(--sell))"}
+                fillOpacity="0.5" rx="0.5" />
+            )
+          })}
+        </svg>
+      </div>
+
+      {/* Footer stats */}
+      <div className="grid grid-cols-3 divide-x divide-border border-t border-border">
+        {[
+          { label: "Holders", value: "4,128", highlight: false },
+          { label: "Buy Pressure", value: "91%", highlight: true },
+          { label: "Peak ROI", value: `×${multiplier}`, highlight: true },
+        ].map(({ label, value, highlight }) => (
+          <div key={label} className="px-3 py-2 text-center">
+            <div className={`text-xs font-mono font-semibold ${highlight ? "text-buy" : "text-foreground"}`}>{value}</div>
+            <div className="text-[10px] text-muted-foreground">{label}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ── Bot terminal animation ────────────────────────────────────────────────────
+type TerminalLine = {
+  ts: string
+  kind: "info" | "buy" | "sell" | "confirm" | "lap" | "warn" | "system"
+  text: string
+}
+
+function fmtTs(base: number, offset: number) {
+  const d = new Date(base + offset * 1000)
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`
+}
+
+const WALLETS = ["7xKm…q9fP", "Dex3…8nWr", "9wBn…mR4x", "Hy5q…nT8c", "Pump…k2Lv",
+  "4jTr…v2Bx", "RayD…m9Lw", "ZnP8…a3Qe", "8fKw…r7Ys", "Lm2X…h5Nt"]
+
+const SOL_AMTS = [0.038, 0.041, 0.047, 0.033, 0.052, 0.044, 0.039, 0.056, 0.031, 0.049]
+const TOK_AMTS = [85432, 92847, 105_318, 73_901, 116_440, 98_760, 87_234, 125_008, 70_442, 109_891]
+const TX_IDS = ["a4b2…9f3c", "2c7e…4a1d", "f7d1…b8e2", "3a9c…5f0d", "e1b4…7c2a",
+  "9f3e…1d6b", "c8a2…3e9f", "5b7d…8c4a", "1e4f…9b3c", "d3c6…2a7e"]
+
+function buildScript(base: number): TerminalLine[] {
+  const lines: TerminalLine[] = []
+  let t = 0
+  const push = (kind: TerminalLine["kind"], text: string, dt = 1) => {
+    lines.push({ ts: fmtTs(base, t), kind, text })
+    t += dt
+  }
+
+  push("system", "RayVolume v2.0 — session initialising", 0)
+  push("info", "Token: NOVO/SOL · Pool: Raydium CPMM · Wallets: 20", 1)
+  push("info", "Admin: 7xKm…q9fP · Balance: 4.82 SOL", 1)
+  push("info", "Distributing SOL to 20 wallets with ±25% jitter…", 2)
+  for (let i = 0; i < 5; i++) {
+    push("confirm", `✓ wallet_${String(i + 1).padStart(2, "0")} funded — ${SOL_AMTS[i]} SOL`, 0)
+  }
+  push("info", "…+15 more wallets funded", 1)
+
+  // lap 1
+  push("lap", "── Lap 1 started — 18 wallets active ──────────────────", 1)
+  for (let i = 0; i < 4; i++) {
+    const w = WALLETS[i % WALLETS.length]
+    const sol = SOL_AMTS[i]
+    const tok = TOK_AMTS[i].toLocaleString()
+    push("buy", `BUY  ${sol} SOL → ${tok} NOVO  [${w}]`, 1)
+    push("confirm", `  ✓ ${TX_IDS[i]}  (slot 287,442,${891 + i})`, 0)
+  }
+  for (let i = 0; i < 3; i++) {
+    const w = WALLETS[(i + 4) % WALLETS.length]
+    const tok = Math.round(TOK_AMTS[i] * 0.77).toLocaleString()
+    const sol = (SOL_AMTS[i] * 0.96).toFixed(3)
+    push("sell", `SELL ${tok} NOVO → ${sol} SOL  [${w}]`, 1)
+    push("confirm", `  ✓ ${TX_IDS[i + 4]}  (slot 287,442,${902 + i})`, 0)
+  }
+  push("lap", "── Lap 1 complete — vol: 0.84 SOL · makers: 18 ────────", 1)
+  push("info", "Collecting from 18 wallets…", 1)
+  push("confirm", "✓ Swept 0.79 SOL back to admin", 1)
+
+  // lap 2
+  push("lap", "── Lap 2 started — jitter +14.2% — 20 wallets ─────────", 1)
+  for (let i = 4; i < 8; i++) {
+    const w = WALLETS[i % WALLETS.length]
+    const sol = SOL_AMTS[i % SOL_AMTS.length]
+    const tok = TOK_AMTS[i % TOK_AMTS.length].toLocaleString()
+    push("buy", `BUY  ${sol} SOL → ${tok} NOVO  [${w}]`, 1)
+    push("confirm", `  ✓ ${TX_IDS[(i + 1) % TX_IDS.length]}`, 0)
+  }
+  push("info", "Pool type stable — CPMM · no graduation detected", 1)
+  push("lap", "── Lap 2 complete — vol: 1.21 SOL · makers: 37 ────────", 1)
+  push("info", "Auto-restarting lap 3 with new wallet subset…", 1)
+
+  return lines
+}
 
 function TerminalPreview() {
-  const [tick, setTick] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
-  const inView = useInView(ref, { once: true, margin: "-100px" })
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const inView = useInView(ref, { once: true, margin: "-80px" })
+  const [visibleCount, setVisibleCount] = useState(0)
+  const [baseTime] = useState(() => Date.now())
+  const script = useRef<TerminalLine[]>([])
+
+  useEffect(() => {
+    script.current = buildScript(baseTime)
+  }, [baseTime])
 
   useEffect(() => {
     if (!inView) return
-    const iv = setInterval(() => setTick((v) => v + 1), 700)
+    setVisibleCount(0)
+    let i = 0
+    const total = script.current.length
+
+    const tick = () => {
+      i++
+      if (i >= total) {
+        // restart loop after a pause
+        setTimeout(() => {
+          script.current = buildScript(Date.now())
+          setVisibleCount(0)
+          i = 0
+          iv = setInterval(tick, 110)
+        }, 2200)
+        return
+      }
+      setVisibleCount(i)
+    }
+
+    let iv = setInterval(tick, 110)
     return () => clearInterval(iv)
   }, [inView])
 
-  // Live candle builds upward in a cycle, then resets and a new one forms
-  const CYCLE = 22
-  const phase = tick % CYCLE
-  const cycleCount = Math.floor(tick / CYCLE)
-  const liveO = 70 + cycleCount * 5
-  const liveC = liveO + 1.5 + (phase / CYCLE) * 9 + Math.sin(phase * 0.5) * 1.5
-  const liveH = liveC + 1.5 + Math.abs(Math.sin(phase * 0.9)) * 1.5
-  const liveL = liveO - 1 - Math.abs(Math.sin(phase * 0.3)) * 0.8
+  // Auto-scroll to bottom
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }, [visibleCount])
 
-  const allCandles: HeroCandle[] = [...SEED_CANDLES, { o: liveO, h: liveH, l: liveL, c: liveC }]
+  const lines = script.current.slice(0, visibleCount)
 
-  // SVG layout constants
-  const CW = 11
-  const GAP = 3
-  const STRIDE = CW + GAP
-  const CHART_H = 82
-  const VOL_H = 16
-  const TOTAL_H = CHART_H + 6 + VOL_H
-  const CHART_W = allCandles.length * STRIDE + 4
-
-  const allPrices = allCandles.flatMap((c) => [c.h, c.l])
-  const minP = Math.min(...allPrices) - 3
-  const maxP = Math.max(...allPrices) + 3
-  const range = maxP - minP
-  const toY = (p: number) => (1 - (p - minP) / range) * CHART_H
-
-  const maxVol = Math.max(...allCandles.map((c) => Math.abs(c.c - c.o) * 2 + Math.abs(c.h - c.l)))
-  const pctGain = (((liveC - SEED_CANDLES[0].o) / SEED_CANDLES[0].o) * 100).toFixed(1)
+  const kindStyle: Record<TerminalLine["kind"], string> = {
+    system:  "text-primary font-semibold",
+    info:    "text-muted-foreground",
+    buy:     "text-buy",
+    sell:    "text-sell",
+    confirm: "text-cyan",
+    lap:     "text-amber font-semibold",
+    warn:    "text-yellow-400",
+  }
 
   return (
-    <div ref={ref} className="relative rounded-xl border border-border bg-[hsl(220,16%,4%)] overflow-hidden glow-cyan noise">
-      {/* Header */}
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border bg-card/60">
-        <TrendingUp className="w-3.5 h-3.5 text-buy" />
-        <span className="text-[11px] text-foreground font-bold tracking-widest">NOVO / SOL</span>
-        <span className="text-[12px] font-mono text-buy font-bold ml-1">{liveC.toFixed(4)}</span>
-        <span className="ml-auto flex items-center gap-1.5">
+    <div ref={ref} className="relative rounded-xl border border-border bg-[hsl(220,16%,4%)] overflow-hidden glow-cyan">
+      {/* Title bar */}
+      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border bg-card/60 select-none">
+        <div className="flex gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-[hsl(4,86%,58%)]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[hsl(40,86%,58%)]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[hsl(142,76%,46%)]" />
+        </div>
+        <span className="text-[10px] text-muted-foreground font-mono mx-auto tracking-widest">
+          rayvolume — session · NOVO/SOL
+        </span>
+        <span className="flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />
           <span className="text-[10px] text-muted-foreground font-mono">LIVE</span>
         </span>
       </div>
 
-      <div className="p-3 h-[340px] flex flex-col gap-3">
-        {/* Metrics */}
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { label: "24h Change", value: `+${pctGain}%`, color: "text-buy" },
-            { label: "Makers", value: `${120 + tick}`, color: "text-primary" },
-            { label: "Volume", value: `$${(2.1 + tick * 0.04).toFixed(2)}M`, color: "text-amber" },
-          ].map((m) => (
-            <div key={m.label} className="rounded-lg border border-border bg-card/40 p-2">
-              <div className="text-[9px] text-muted-foreground uppercase tracking-wider">{m.label}</div>
-              <div className={`text-[13px] font-mono font-bold ${m.color}`}>{m.value}</div>
-            </div>
-          ))}
-        </div>
-
-        {/* Candlestick chart */}
-        <div className="relative flex-1 rounded-lg border border-border bg-[hsl(220,16%,3%)] overflow-hidden">
-          <svg
-            viewBox={`0 0 ${CHART_W + 32} ${TOTAL_H}`}
-            className="w-full h-full"
-            preserveAspectRatio="xMidYMid meet"
-          >
-            <defs>
-              <filter id="glowBuy" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur stdDeviation="1.5" result="coloredBlur" />
-                <feMerge>
-                  <feMergeNode in="coloredBlur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
-
-            {/* Horizontal grid */}
-            {[0, 0.25, 0.5, 0.75, 1].map((t) => (
-              <line
-                key={t}
-                x1="0" y1={t * CHART_H}
-                x2={CHART_W + 32} y2={t * CHART_H}
-                stroke={GRID_COLOR} strokeWidth="0.5"
-              />
-            ))}
-
-            {/* Right-axis price labels */}
-            {[0.2, 0.5, 0.8].map((t) => {
-              const price = maxP - t * range
-              return (
-                <text
-                  key={t}
-                  x={CHART_W + 4} y={t * CHART_H + 3}
-                  style={{ fontSize: 4.5, fill: "hsl(215,15%,50%)", fontFamily: "monospace" }}
-                >
-                  {price.toFixed(0)}
-                </text>
-              )
-            })}
-
-            {/* Candles */}
-            {allCandles.map((c, i) => {
-              const bull = c.c >= c.o
-              const color = bull ? BULL_COLOR : BEAR_COLOR
-              const x = 4 + i * STRIDE
-              const bTop = toY(Math.max(c.o, c.c))
-              const bBot = toY(Math.min(c.o, c.c))
-              const bH = Math.max(1, bBot - bTop)
-              const isLive = i === allCandles.length - 1
-              return (
-                <g key={i} filter={isLive ? "url(#glowBuy)" : undefined}>
-                  <line
-                    x1={x + CW / 2} y1={toY(c.h)}
-                    x2={x + CW / 2} y2={toY(c.l)}
-                    stroke={color} strokeWidth="0.8"
-                  />
-                  <rect
-                    x={x} y={bTop} width={CW} height={bH}
-                    fill={bull ? color : "none"}
-                    stroke={color} strokeWidth="0.8"
-                    rx="0.8"
-                  />
-                </g>
-              )
-            })}
-
-            {/* Current price dashed line */}
-            <line
-              x1="0" y1={toY(liveC)}
-              x2={CHART_W} y2={toY(liveC)}
-              stroke={BULL_COLOR} strokeWidth="0.5"
-              strokeDasharray="2,2" opacity="0.55"
-            />
-
-            {/* Price tag */}
-            <rect x={CHART_W} y={toY(liveC) - 4} width={30} height={8} fill={BULL_COLOR} rx="2" />
-            <text
-              x={CHART_W + 15} y={toY(liveC) + 2.8}
-              style={{ fontSize: 4.5, fill: "hsl(220,15%,5%)", fontFamily: "monospace", fontWeight: "bold" }}
-              textAnchor="middle"
-            >
-              {liveC.toFixed(2)}
-            </text>
-
-            {/* Volume bars */}
-            {allCandles.map((c, i) => {
-              const bull = c.c >= c.o
-              const vol = Math.abs(c.c - c.o) * 2 + Math.abs(c.h - c.l)
-              const vH = Math.max(1, (vol / maxVol) * VOL_H)
-              const x = 4 + i * STRIDE
-              return (
-                <rect
-                  key={i}
-                  x={x} y={CHART_H + 6 + VOL_H - vH}
-                  width={CW} height={vH}
-                  fill={bull ? BULL_COLOR : BEAR_COLOR}
-                  opacity="0.35" rx="0.5"
-                />
-              )
-            })}
-          </svg>
-        </div>
-
-        {/* Order flow row */}
-        <div className="rounded-lg border border-border bg-card/40 px-3 py-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-buy">▲ Buys&nbsp;{34 + tick}</span>
-            <span className="text-muted-foreground text-[9px] tracking-widest">ORDER FLOW</span>
-            <span className="text-sell">▼ Sells&nbsp;{12 + (tick % 8)}</span>
+      {/* Terminal body */}
+      <div
+        ref={scrollRef}
+        className="h-[340px] overflow-hidden p-4 font-mono text-[11px] leading-[1.6] flex flex-col gap-0"
+      >
+        {lines.map((line, i) => (
+          <div key={i} className="flex gap-2 items-start whitespace-pre-wrap break-all">
+            <span className="text-[10px] text-muted-foreground/50 shrink-0 mt-px w-[52px]">{line.ts}</span>
+            <span className={kindStyle[line.kind]}>{line.text}</span>
           </div>
+        ))}
+        {/* blinking cursor */}
+        <div className="flex gap-2 items-center mt-0.5">
+          <span className="w-[52px] shrink-0" />
+          <span className="w-2 h-3.5 bg-primary/80 animate-pulse" />
         </div>
+      </div>
+
+      {/* Stats footer */}
+      <div className="border-t border-border px-4 py-2 flex items-center gap-4 bg-card/40 select-none">
+        {[
+          { label: "Vol", value: `${(0.84 + visibleCount * 0.006).toFixed(2)} SOL`, color: "text-buy" },
+          { label: "Makers", value: String(18 + Math.floor(visibleCount / 4)), color: "text-primary" },
+          { label: "Lap", value: visibleCount > 35 ? "2" : "1", color: "text-amber" },
+        ].map((m) => (
+          <div key={m.label} className="flex items-center gap-1.5">
+            <span className="text-[9px] text-muted-foreground uppercase tracking-wider">{m.label}</span>
+            <span className={`text-[11px] font-mono font-bold ${m.color}`}>{m.value}</span>
+          </div>
+        ))}
+        <span className="ml-auto text-[9px] font-mono text-muted-foreground/60">CPMM · Jito ✓</span>
       </div>
     </div>
   )
@@ -778,7 +971,7 @@ export default function LandingPage() {
 
             <FadeIn delay={0.3} y={0}>
               <div className="lg:ml-auto w-full max-w-xl animate-float" style={{ animationDuration: "6s" }}>
-                <TerminalPreview />
+                <SimulatedChart />
               </div>
             </FadeIn>
           </div>

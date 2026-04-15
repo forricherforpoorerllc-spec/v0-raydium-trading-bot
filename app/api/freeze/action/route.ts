@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  Connection,
+  type Connection,
   Keypair,
   PublicKey,
   Transaction,
@@ -15,12 +15,8 @@ import {
   MintLayout,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
-
-function getConnection(): Connection {
-  const url = process.env.RPC_URL || ''
-  if (!url) throw new Error('RPC_URL not configured in .env')
-  return new Connection(url, 'confirmed')
-}
+import { requireAuth } from '@/lib/auth'
+import { getConnectionWithFallback } from '@/lib/rpc'
 
 type Action = 'freeze' | 'thaw' | 'freeze_all' | 'thaw_all' | 'freeze_whales'
 
@@ -54,6 +50,8 @@ async function getHolders(mint: PublicKey, connection: Connection) {
 
 // POST /api/freeze/action
 export async function POST(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
   let body: ActionBody
   try {
     body = await req.json()
@@ -92,7 +90,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const connection = getConnection()
+    const connection = await getConnectionWithFallback()
 
     // ── Validate freeze authority before any operation ─────────────────────────
     try {

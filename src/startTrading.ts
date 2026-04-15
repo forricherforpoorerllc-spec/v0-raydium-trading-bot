@@ -15,6 +15,18 @@ import { sendJitoBundle, chunkArray } from './jito';
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
 const SWAP_BACKOFF_MAX_MS  = 16_000;  // capped at 16 s  (1→2→4→8→16)
 const MAX_SWAP_ATTEMPTS    = 4;
+
+// ── Event callback — set by sessionRunner for headless mode ─────────────────
+type SwapEventCallback = (type: 'buy' | 'sell', data: {
+  wallet: number; amount: string; tx: string; token: string;
+}) => void;
+let _swapEventCallback: SwapEventCallback | null = null;
+export function setTradingEventCallback(fn: SwapEventCallback): void {
+  _swapEventCallback = fn;
+}
+export function setTradingPaused(paused: boolean): void {
+  tradingPaused = paused;
+}
 const sleepMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 // ─────────────────────────────────────────────────────────────────────
 
@@ -37,7 +49,7 @@ let walletKeys: string[] = [];
 let adminWalletKey = '';
 let tokenAddress = process.env.TOKEN_ADDRESS || '';
 
-const loadTradingConfig = () => {
+export const loadTradingConfig = () => {
   walletKeys = getAllWalletKeys();
   adminWalletKey = process.env.ADMIN_WALLET_PRIVATE_KEY || '';
   tokenAddress = process.env.TOKEN_ADDRESS || tokenAddress;
@@ -104,25 +116,37 @@ const validateTokenAddress = async (tokenAddress: string): Promise<boolean> => {
 const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', amount: number, walletNumber: number): Promise<string | null> => {
   // ── Pool discovery (cached after first successful lookup) ───────────────────
   if (!poolInfoCache) {
-    try {
-      console.log(chalk.yellow(`Wallet ${walletNumber} — searching for pool (DEX auto-detect)...`));
-      let retries = 0;
-      while (retries < swapConfig.poolSearchMaxRetries) {
-        poolInfoCache = await getPoolInfoForToken(tokenAddress);
-        if (poolInfoCache) {
-          console.log(chalk.green(`Pool found: ${poolInfoCache.poolType} pool (${poolInfoCache.poolId})${poolInfoCache.pumpStage ? ` — ${poolInfoCache.pumpStage}` : ''}`));
-          poolInfoReady = true;
-          await sleepMs(3000);
-          break;
+    // DRY_RUN: skip real pool discovery — swap() intercepts before touching pool info
+    if (swapConfig.DRY_RUN) {
+      poolInfoCache = {
+        poolType: 'AMM' as any,
+        poolId: `DRY_RUN_POOL_${tokenAddress.slice(0, 8)}`,
+        poolInfo: {} as any,
+        pumpStage: null,
+      } as any;
+      poolInfoReady = true;
+      console.log(chalk.gray(`[DRY-RUN] Synthetic pool assigned for ${tokenAddress.slice(0, 12)}…`));
+    } else {
+      try {
+        console.log(chalk.yellow(`Wallet ${walletNumber} — searching for pool (DEX auto-detect)...`));
+        let retries = 0;
+        while (retries < swapConfig.poolSearchMaxRetries) {
+          poolInfoCache = await getPoolInfoForToken(tokenAddress);
+          if (poolInfoCache) {
+            console.log(chalk.green(`Pool found: ${poolInfoCache.poolType} pool (${poolInfoCache.poolId})${poolInfoCache.pumpStage ? ` — ${poolInfoCache.pumpStage}` : ''}`));
+            poolInfoReady = true;
+            await sleepMs(3000);
+            break;
+          }
+          retries++;
+          console.log(chalk.yellow(`Pool not found, retrying... (${retries}/${swapConfig.poolSearchMaxRetries})`));
+          await sleepMs(swapConfig.poolSearchRetryInterval);
         }
-        retries++;
-        console.log(chalk.yellow(`Pool not found, retrying... (${retries}/${swapConfig.poolSearchMaxRetries})`));
-        await sleepMs(swapConfig.poolSearchRetryInterval);
+        if (!poolInfoCache) throw new Error('Pool not found after maximum retries');
+      } catch (err: any) {
+        console.error(chalk.red(`Wallet ${walletNumber} — pool discovery failed: ${err.message}`));
+        return null;
       }
-      if (!poolInfoCache) throw new Error('Pool not found after maximum retries');
-    } catch (err: any) {
-      console.error(chalk.red(`Wallet ${walletNumber} — pool discovery failed: ${err.message}`));
-      return null;
     }
   }
 
@@ -218,6 +242,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         if (buyTxHash) {
           const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+          _swapEventCallback?.('buy', { wallet: walletNumber, amount: buyAmount.toFixed(6), tx: buyTxHash, token: tokenAddress });
           console.log(chalk.green(`Wallet ${chalk.cyan(walletNumber)} Buy ${chalk.yellow(buyAmount.toFixed(6))} SOL - Balance ${chalk.yellow(tokenBalance.toFixed(6))} ${chalk.yellow(tokenSymbol)}`));
           console.log(chalk.green(`Successful Buy https://solscan.io/tx/${buyTxHash}`));
         }
@@ -234,6 +259,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         if (buyTxHashSecond) {
           const tokenBalanceSecond = await getTokenBalance(raydiumSwap, tokenAddress);
+          _swapEventCallback?.('buy', { wallet: walletNumber, amount: buyAmountSecond.toFixed(6), tx: buyTxHashSecond, token: tokenAddress });
           console.log(chalk.green(`Wallet ${chalk.cyan(walletNumber)} Buy ${chalk.yellow(buyAmountSecond.toFixed(6))} SOL - Balance ${chalk.yellow(tokenBalanceSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)}`));
           console.log(chalk.green(`Successful Buy https://solscan.io/tx/${buyTxHashSecond}`));
         }
@@ -253,6 +279,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
           const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
           if (sellTxHash) {
             const solBalance = await raydiumSwap.getBalance();
+            _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
             console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
             console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
           }
@@ -265,6 +292,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
             const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
             if (sellTxHashSecond) {
               const solBalanceSecond = await raydiumSwap.getBalance();
+              _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
               console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
               console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
             }
@@ -302,6 +330,7 @@ const sellPhase = async (
       const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
       if (sellTxHash) {
         const solBalance = await raydiumSwap.getBalance();
+        _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
         console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
         console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
       }
@@ -312,6 +341,7 @@ const sellPhase = async (
         const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
         if (sellTxHashSecond) {
           const solBalanceSecond = await raydiumSwap.getBalance();
+          _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
           console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
           console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
         }
@@ -389,6 +419,7 @@ const bundledBuyPhase = async (
           );
           const txid = await performSwap(swap, 'buy', amount, number);
           if (txid) {
+            _swapEventCallback?.('buy', { wallet: number, amount: amount.toFixed(6), tx: txid, token: tokenAddress });
             console.log(chalk.green(`[PumpSwap] Wallet ${number} Buy ${amount.toFixed(6)} SOL → https://solscan.io/tx/${txid}`));
           }
         })
@@ -458,6 +489,7 @@ const bundledBuyPhase = async (
         if (status === 'landed') {
           console.log(chalk.green(`[JITO] Bundle ${bundleId.slice(0, 8)}… landed | ${labels} | tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports`));
           for (const b of group) {
+            _swapEventCallback?.('buy', { wallet: b.number, amount: b.amount.toFixed(6), tx: bundleId, token: tokenAddress });
             console.log(chalk.green(`  Wallet ${chalk.cyan(b.number)} Buy ${chalk.yellow(b.amount.toFixed(6))} SOL`));
           }
         } else {
@@ -502,7 +534,10 @@ const jitoTradingLoop = async (
 };
 // ──────────────────────────────────────────────────────────────────────────────────
 
-const sellAllTokens = async () => {
+export const sellAllTokens = async () => {
+  loadTradingConfig();
+  // Ensure sell-all uses fresh pool discovery (handles bonding-curve -> PumpSwap graduation)
+  clearPoolCache();
   console.log('Selling all tokens...');
 
   for (let index = 0; index < walletKeys.length; index++) {
@@ -569,6 +604,9 @@ const handleUserOptions = async () => {
 };
 
 export const listenForPauseCommand = () => {
+  // Guard: subprocess stdin is not a TTY (spawned with stdio: ['ignore', ...])
+  if (!process.stdin.isTTY) return;
+
   keypress(process.stdin);
 
   process.stdin.on('keypress', async (ch, key) => {

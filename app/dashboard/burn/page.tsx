@@ -1,0 +1,298 @@
+"use client"
+
+import { Suspense, useState, useEffect } from "react"
+import { useSearchParams } from "next/navigation"
+import {
+  Flame, AlertCircle, CheckCircle, Loader2, Eye, EyeOff, Copy,
+  ExternalLink, AlertTriangle, X, Info,
+} from "lucide-react"
+import * as api from "@/lib/api-client"
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function fmtBal(n: number) {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(2)}K`
+  return n.toFixed(4)
+}
+
+function ConfirmModal({
+  title, body, confirmLabel, onConfirm, onCancel,
+}: {
+  title: string; body: string; confirmLabel: string
+  onConfirm: () => void; onCancel: () => void
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div className="w-full max-w-sm mx-4 rounded-xl border border-border bg-card p-5 shadow-2xl flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-destructive" />
+            <p className="text-sm font-semibold">{title}</p>
+          </div>
+          <button onClick={onCancel} className="text-muted-foreground hover:text-foreground shrink-0"><X className="w-4 h-4" /></button>
+        </div>
+        <p className="text-sm text-muted-foreground leading-relaxed">{body}</p>
+        <div className="flex gap-3">
+          <button onClick={onCancel} className="flex-1 px-4 py-2.5 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">Cancel</button>
+          <button
+            onClick={() => { onConfirm(); onCancel() }}
+            className="flex-1 px-4 py-2 rounded-lg text-sm font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90 transition-colors"
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Main component ────────────────────────────────────────────────────────────
+function BurnPageInner() {
+  const searchParams = useSearchParams()
+  const prefilledToken = searchParams.get("token") || ""
+
+  const [mintAddress, setMintAddress] = useState(prefilledToken)
+  const [adminKey, setAdminKey] = useState("")
+  const [showKey, setShowKey] = useState(false)
+  const [amount, setAmount] = useState("")
+  const [burnAll, setBurnAll] = useState(false)
+
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [result, setResult] = useState<{
+    burned: number; mint: string; wallet: string; tx: string
+    remainingBalance?: number; dryRun?: boolean
+  } | null>(null)
+
+  const [tokenCard, setTokenCard] = useState<any | null>(null)
+  const [showConfirm, setShowConfirm] = useState(false)
+
+  // Auto-fetch token metadata
+  useEffect(() => {
+    const mint = mintAddress.trim()
+    if (mint.length < 32) { setTokenCard(null); return }
+    const t = setTimeout(async () => {
+      try {
+        const res = await api.lookupToken(mint)
+        setTokenCard(res.data)
+      } catch { setTokenCard(null) }
+    }, 350)
+    return () => clearTimeout(t)
+  }, [mintAddress])
+
+  const handleBurn = async () => {
+    setError(""); setResult(null); setLoading(true)
+    try {
+      const res = await api.burnTokens({
+        mint: mintAddress.trim(),
+        adminPrivateKey: adminKey.trim(),
+        ...(burnAll ? { burnAll: true } : { amount: parseFloat(amount) }),
+      })
+      setResult(res.data)
+    } catch (e: any) {
+      setError(e.message || "Burn failed")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const copyTx = () => {
+    if (result?.tx) navigator.clipboard.writeText(result.tx).catch(() => {})
+  }
+
+  return (
+    <div className="p-4 sm:p-6 flex flex-col gap-6 max-w-2xl">
+      {/* Confirm modal */}
+      {showConfirm && (
+        <ConfirmModal
+          title="Burn Tokens?"
+          body={burnAll
+            ? `This will permanently burn ALL tokens in your wallet for this mint. This action cannot be undone.`
+            : `This will permanently burn ${parseFloat(amount).toLocaleString()} tokens. This action cannot be undone.`}
+          confirmLabel="Burn Tokens"
+          onConfirm={handleBurn}
+          onCancel={() => setShowConfirm(false)}
+        />
+      )}
+
+      {/* Header */}
+      <div>
+        <div className="flex items-center gap-2 mb-1">
+          <Flame className="w-5 h-5 text-destructive" />
+          <h1 className="text-lg font-semibold">Burn Tokens</h1>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Permanently burn SPL tokens from your wallet. Burned tokens are removed from circulation forever.
+        </p>
+      </div>
+
+      {/* Step 1: Token Address */}
+      <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">1</div>
+          <label className="text-sm font-semibold">Token Mint Address</label>
+        </div>
+        <p className="text-sm text-muted-foreground -mt-1">Paste the Solana token address you want to burn.</p>
+        <input
+          className="w-full bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
+          placeholder="e.g. EPjFWdd5AufqSSqeM2qN1xz..."
+          value={mintAddress}
+          onChange={(e) => { setMintAddress(e.target.value); setError(""); setResult(null) }}
+        />
+      </div>
+
+      {/* Token card */}
+      {tokenCard?.token && (
+        <div className="rounded-lg border border-border bg-card p-3 flex items-center gap-3">
+          {tokenCard.token.logoUrl && (
+            <img src={tokenCard.token.logoUrl} alt={tokenCard.token.symbol} className="w-9 h-9 rounded-full border border-border shrink-0" />
+          )}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-base font-semibold">{tokenCard.token.name}</span>
+              <span className="text-sm font-mono text-primary">${tokenCard.token.symbol}</span>
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono text-sm text-muted-foreground">{mintAddress.slice(0, 8)}…{mintAddress.slice(-4)}</span>
+              <a href={`https://solscan.io/token/${mintAddress}`} target="_blank" rel="noopener noreferrer" className="text-muted-foreground hover:text-primary transition-colors">
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Step 2: Private Key */}
+      <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">2</div>
+          <label className="text-sm font-semibold">Wallet Private Key</label>
+        </div>
+        <p className="text-sm text-muted-foreground -mt-1">
+          The wallet holding the tokens you want to burn.
+        </p>
+        <div className="relative">
+          <input
+            type={showKey ? "text" : "password"}
+            className="w-full bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors pr-10"
+            placeholder="Base58 private key"
+            value={adminKey}
+            onChange={(e) => setAdminKey(e.target.value)}
+          />
+          <button type="button" onClick={() => setShowKey(!showKey)}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
+            {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Step 3: Amount */}
+      <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">3</div>
+          <label className="text-sm font-semibold">Burn Amount</label>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={burnAll}
+              onChange={(e) => setBurnAll(e.target.checked)}
+              className="w-4 h-4 rounded border-border accent-destructive"
+            />
+            <span className="text-sm font-medium">Burn entire balance</span>
+          </label>
+        </div>
+
+        {!burnAll && (
+          <input
+            type="number"
+            min={0}
+            step="any"
+            className="w-full bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
+            placeholder="Amount to burn (human-readable, e.g. 1000000)"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+        )}
+      </div>
+
+      {/* Warning */}
+      <div className="flex items-start gap-2 p-4 rounded-lg border border-amber-500/20 bg-amber-500/5 text-sm text-amber-400">
+        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+        <div>
+          <p className="font-semibold">This action is irreversible</p>
+          <p className="text-muted-foreground mt-0.5">Burned tokens are permanently removed from circulation. They cannot be recovered.</p>
+        </div>
+      </div>
+
+      {/* Burn button */}
+      <button
+        onClick={() => setShowConfirm(true)}
+        disabled={loading || !mintAddress.trim() || !adminKey.trim() || (!burnAll && (!amount || parseFloat(amount) <= 0))}
+        className="flex items-center justify-center gap-2 py-3 rounded-lg bg-destructive text-destructive-foreground font-semibold text-sm hover:bg-destructive/90 transition-colors disabled:opacity-50"
+      >
+        {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Flame className="w-4 h-4" />}
+        {loading ? "Burning..." : "Burn Tokens"}
+      </button>
+
+      {/* Error */}
+      {error && (
+        <div className="flex items-center gap-2 text-sm text-destructive">
+          <AlertCircle className="w-4 h-4 shrink-0" />{error}
+        </div>
+      )}
+
+      {/* Result */}
+      {result && (
+        <div className="rounded-lg border border-buy/20 bg-buy/5 p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle className="w-5 h-5 text-buy" />
+            <p className="text-sm font-semibold text-buy">
+              {result.dryRun ? "Burn simulated (DRY_RUN)" : "Tokens burned successfully"}
+            </p>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3 text-sm">
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Burned</p>
+              <p className="font-mono font-semibold">{fmtBal(result.burned)} tokens</p>
+            </div>
+            {result.remainingBalance !== undefined && (
+              <div>
+                <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Remaining</p>
+                <p className="font-mono font-semibold">{fmtBal(result.remainingBalance)} tokens</p>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <p className="text-xs text-muted-foreground uppercase tracking-wide mb-1">Transaction</p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-xs font-mono bg-input rounded px-2 py-1.5 text-foreground truncate">{result.tx}</code>
+              <button onClick={copyTx} className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors">
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              {!result.dryRun && (
+                <a href={`https://solscan.io/tx/${result.tx}`} target="_blank" rel="noopener noreferrer"
+                  className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors">
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function BurnPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading...</div>}>
+      <BurnPageInner />
+    </Suspense>
+  )
+}

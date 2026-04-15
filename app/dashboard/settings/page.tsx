@@ -1,17 +1,109 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { AlertCircle, CheckCircle, ChevronDown, Loader2, RotateCcw, Save } from "lucide-react"
+import { AlertCircle, CheckCircle, ChevronDown, Loader2, RotateCcw, Save, Shield, Zap, TrendingUp, Eye, SlidersHorizontal } from "lucide-react"
 import { useSettings } from "@/lib/hooks"
 import { toast } from "@/lib/components"
+import * as api from "@/lib/api-client"
 
 type TabId = "connection" | "alerts" | "advanced"
 type LogLevel = "debug" | "info" | "warn" | "error"
+type PresetId = "conservative" | "moderate" | "aggressive" | "stealth" | "custom"
 
 const TAB_LABELS: Record<TabId, string> = {
   connection: "Connection",
   alerts: "Alerts",
   advanced: "Advanced",
+}
+
+/* ── Preset-controlled keys (trading / stealth / timing) ─────────────────── */
+type PresetKeys = {
+  minBuyPct: number
+  maxBuyPct: number
+  minSellPct: number
+  maxSellPct: number
+  distJitterPercent: number
+  lapDurationJitterPercent: number
+  dustHolderPercent: number
+  dustRetainPercent: number
+  buyDuration: number
+  sellDuration: number
+  loopInterval: number
+  slippagePercent: number
+  maxLamports: number
+  maxRetries: number
+}
+
+const PRESET_VALUES: Record<Exclude<PresetId, "custom">, PresetKeys> = {
+  conservative: {
+    minBuyPct: 3, maxBuyPct: 10,
+    minSellPct: 60, maxSellPct: 100,
+    distJitterPercent: 35, lapDurationJitterPercent: 30,
+    dustHolderPercent: 10, dustRetainPercent: 5,
+    buyDuration: 90000, sellDuration: 45000, loopInterval: 12000,
+    slippagePercent: 3, maxLamports: 30000, maxRetries: 20,
+  },
+  moderate: {
+    minBuyPct: 5, maxBuyPct: 15,
+    minSellPct: 50, maxSellPct: 100,
+    distJitterPercent: 25, lapDurationJitterPercent: 20,
+    dustHolderPercent: 0, dustRetainPercent: 5,
+    buyDuration: 61000, sellDuration: 30000, loopInterval: 8000,
+    slippagePercent: 5, maxLamports: 50000, maxRetries: 15,
+  },
+  aggressive: {
+    minBuyPct: 10, maxBuyPct: 25,
+    minSellPct: 80, maxSellPct: 100,
+    distJitterPercent: 10, lapDurationJitterPercent: 10,
+    dustHolderPercent: 0, dustRetainPercent: 0,
+    buyDuration: 30000, sellDuration: 15000, loopInterval: 5000,
+    slippagePercent: 8, maxLamports: 80000, maxRetries: 10,
+  },
+  stealth: {
+    minBuyPct: 2, maxBuyPct: 8,
+    minSellPct: 40, maxSellPct: 90,
+    distJitterPercent: 45, lapDurationJitterPercent: 40,
+    dustHolderPercent: 20, dustRetainPercent: 10,
+    buyDuration: 120000, sellDuration: 60000, loopInterval: 15000,
+    slippagePercent: 4, maxLamports: 40000, maxRetries: 25,
+  },
+}
+
+const PRESET_META: Record<PresetId, { label: string; desc: string; icon: typeof Shield; color: string; stats?: string[] }> = {
+  conservative: {
+    label: "Conservative",
+    desc: "Slower cadence, high randomization. Safe for new tokens.",
+    icon: Shield,
+    color: "text-buy",
+    stats: ["3-10% buys", "90s phases", "35% jitter"],
+  },
+  moderate: {
+    label: "Moderate",
+    desc: "Balanced speed and stealth. Good all-around default.",
+    icon: TrendingUp,
+    color: "text-primary",
+    stats: ["5-15% buys", "61s phases", "25% jitter"],
+  },
+  aggressive: {
+    label: "Aggressive",
+    desc: "Fast execution, minimal randomization. Maximum throughput.",
+    icon: Zap,
+    color: "text-amber",
+    stats: ["10-25% buys", "30s phases", "10% jitter"],
+  },
+  stealth: {
+    label: "Stealth",
+    desc: "Maximum anti-fingerprint. Slow but very hard to detect.",
+    icon: Eye,
+    color: "text-purple-400",
+    stats: ["2-8% buys", "120s phases", "45% jitter"],
+  },
+  custom: {
+    label: "Custom",
+    desc: "Full manual control over every parameter.",
+    icon: SlidersHorizontal,
+    color: "text-muted-foreground",
+  },
 }
 
 const DEFAULTS = {
@@ -65,6 +157,15 @@ const DEFAULTS = {
   tokenTransferThreshold: 0,
   minPoolLiquiditySol: 0,
   sessionDir: "./sessions",
+}
+
+/* Detect which preset (if any) matches the current config */
+function detectPreset(cfg: Config): PresetId {
+  for (const [id, vals] of Object.entries(PRESET_VALUES) as [Exclude<PresetId, "custom">, PresetKeys][]) {
+    const match = (Object.keys(vals) as (keyof PresetKeys)[]).every((k) => cfg[k] === vals[k])
+    if (match) return id
+  }
+  return "custom"
 }
 
 type Config = typeof DEFAULTS
@@ -220,6 +321,7 @@ export default function SettingsPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [activePreset, setActivePreset] = useState<PresetId>("moderate")
 
   const [openStealth, setOpenStealth] = useState(true)
   const [openTiming, setOpenTiming] = useState(true)
@@ -290,15 +392,32 @@ export default function SettingsPage() {
 
     setCfg(next)
     setInitialCfg(next)
+    setActivePreset(detectPreset(next))
   }, [settings])
 
   const set = <K extends keyof Config>(key: K, value: Config[K]) => {
-    setCfg((p) => ({ ...p, [key]: value }))
+    setCfg((p) => {
+      const updated = { ...p, [key]: value }
+      setActivePreset(detectPreset(updated))
+      return updated
+    })
+    setSaved(false)
+  }
+
+  const applyPreset = (id: PresetId) => {
+    if (id === "custom") {
+      setActivePreset("custom")
+      return
+    }
+    const vals = PRESET_VALUES[id]
+    setCfg((p) => ({ ...p, ...vals }))
+    setActivePreset(id)
     setSaved(false)
   }
 
   const reset = () => {
     setCfg(DEFAULTS)
+    setActivePreset("moderate")
     setSaved(false)
     setErrors([])
   }
@@ -335,8 +454,7 @@ export default function SettingsPage() {
     ].filter(Boolean).join(",")
 
     try {
-      const { updateSettings } = await import("@/lib/api-client")
-      await updateSettings({
+      await api.updateSettings({
         RPC_URL: cfg.rpcUrl,
         RPC_URL_FALLBACK_1: cfg.rpcFallback1,
         RPC_URL_FALLBACK_2: cfg.rpcFallback2,
@@ -402,8 +520,8 @@ export default function SettingsPage() {
     <div className="p-4 sm:p-6 max-w-3xl flex flex-col gap-6">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold">Raydium Bot Configuration and pump.fun Settings</h1>
-          <p className="text-sm text-muted-foreground">Three-tab settings: connection, alerts, and advanced execution controls.</p>
+          <h1 className="text-lg font-semibold">Settings</h1>
+          <p className="text-sm text-muted-foreground">Pick a trading profile or go custom. Configure connection and alerts below.</p>
           {isDirty && (
             <p className="text-sm text-amber mt-1 flex items-center gap-1">
               <AlertCircle className="w-3 h-3" /> Unsaved changes
@@ -421,6 +539,44 @@ export default function SettingsPage() {
           Failed to load saved settings — showing defaults. {loadError}
         </div>
       )}
+
+      {/* ── Preset Selector ──────────────────────────────────────────────── */}
+      <div className="flex flex-col gap-2">
+        <p className="text-sm font-medium text-muted-foreground uppercase tracking-wide">Trading Profile</p>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {(Object.keys(PRESET_META) as PresetId[]).map((id) => {
+            const meta = PRESET_META[id]
+            const Icon = meta.icon
+            const active = activePreset === id
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => applyPreset(id)}
+                className={`relative flex flex-col items-start gap-1.5 p-3 rounded-lg border text-left transition-all ${
+                  active
+                    ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                    : "border-border bg-card hover:border-primary/40 hover:bg-secondary/30"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Icon className={`w-4 h-4 ${active ? meta.color : "text-muted-foreground"}`} />
+                  <span className={`text-sm font-semibold ${active ? "text-foreground" : "text-muted-foreground"}`}>{meta.label}</span>
+                </div>
+                <p className="text-[11px] leading-tight text-muted-foreground">{meta.desc}</p>
+                {meta.stats && (
+                  <div className="flex flex-wrap gap-1 mt-0.5">
+                    {meta.stats.map((s) => (
+                      <span key={s} className={`text-[10px] px-1.5 py-0.5 rounded-full ${active ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground"}`}>{s}</span>
+                    ))}
+                  </div>
+                )}
+                {active && <div className="absolute top-2 right-2 w-2 h-2 rounded-full bg-primary" />}
+              </button>
+            )
+          })}
+        </div>
+      </div>
 
       <div className="grid grid-cols-3 gap-2">
         {(["connection", "alerts", "advanced"] as TabId[]).map((id) => (

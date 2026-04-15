@@ -1,7 +1,8 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import * as api from "@/lib/api-client"
 import {
   AlertCircle,
@@ -85,6 +86,7 @@ function StepIndicator({ step }: { step: number }) {
 }
 
 export default function CreateTokenPage() {
+  const router = useRouter()
   const [step, setStep] = useState(1)
 
   const [name, setName] = useState("")
@@ -105,7 +107,9 @@ export default function CreateTokenPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState("")
-  const [result, setResult] = useState<{ mintAddress: string; adminWallet?: string } | null>(null)
+  const [result, setResult] = useState<{ mintAddress: string; adminWallet?: string; generatedPrivateKey?: string } | null>(null)
+  const [countdown, setCountdown] = useState(5)
+  const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
 
   const validateStep1 = () => {
     const errs: string[] = []
@@ -160,10 +164,36 @@ export default function CreateTokenPage() {
         adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : undefined,
       })
 
+      const mintAddr = json.data?.mintAddress || ""
+      const wallet = json.data?.adminWallet || ""
+      const generatedKey = json.data?.generatedPrivateKey
+
+      // Guard: if we asked the server to generate a key, it MUST come back
+      if (adminKeyMode === "generate" && !generatedKey) {
+        throw new Error("Server did not return a generated private key. Please retry.")
+      }
+
+      const effectiveKey = adminKeyMode === "import" ? adminPrivateKey.trim() : generatedKey || ""
+
       setResult({
-        mintAddress: json.data?.mintAddress || "",
-        adminWallet: json.data?.adminWallet,
+        mintAddress: mintAddr,
+        adminWallet: wallet,
+        generatedPrivateKey: generatedKey,
       })
+
+      // Store pipeline context so create-pool can auto-fill admin key.
+      // Written here AND re-written on every step-4 render (see useEffect below)
+      // so that a page refresh never loses the handoff.
+      if (effectiveKey && mintAddr) {
+        try {
+          sessionStorage.setItem("pipeline", JSON.stringify({
+            adminPrivateKey: effectiveKey,
+            mintAddress: mintAddr,
+            adminWallet: wallet,
+          }))
+        } catch { /* sessionStorage may not be available */ }
+      }
+
       setStep(4)
     } catch (e: any) {
       setMintError(e.message || "Mint failed")
@@ -175,6 +205,32 @@ export default function CreateTokenPage() {
   const copyMint = () => {
     if (result?.mintAddress) navigator.clipboard.writeText(result.mintAddress).catch(() => {})
   }
+
+  // Re-persist pipeline on every step-4 render so a hard refresh doesn't lose it
+  useEffect(() => {
+    if (step !== 4 || !result?.mintAddress) return
+    const effectiveKey = result.generatedPrivateKey || adminPrivateKey.trim()
+    if (!effectiveKey) return
+    try {
+      sessionStorage.setItem("pipeline", JSON.stringify({
+        adminPrivateKey: effectiveKey,
+        mintAddress: result.mintAddress,
+        adminWallet: result.adminWallet || "",
+      }))
+    } catch { /* ignored */ }
+  }, [step, result, adminPrivateKey])
+
+  // Auto-redirect to create-pool after mint success
+  useEffect(() => {
+    if (step !== 4 || !result?.mintAddress || autoRedirectPaused) return
+    if (result.generatedPrivateKey) return // User must save generated key before continuing
+    if (countdown <= 0) {
+      router.push(`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`)
+      return
+    }
+    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [step, result, countdown, autoRedirectPaused, router])
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
@@ -366,17 +422,69 @@ export default function CreateTokenPage() {
             )}
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
-              Create Pool <ChevronRight className="w-4 h-4" />
-            </Link>
-            <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
-              Volume Bot
-            </Link>
-            <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
-              <Snowflake className="w-4 h-4" /> Freeze Authority
-            </Link>
-          </div>
+          {/* Generated admin key — user must save before continuing */}
+          {result.generatedPrivateKey && (
+            <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <p className="text-sm font-semibold text-amber-400">Save your admin wallet key</p>
+              </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                This wallet holds your entire token supply. Save this private key securely — it will not be shown again.
+              </p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-xs font-mono bg-input rounded px-2 py-1.5 text-foreground break-all select-all">{result.generatedPrivateKey}</code>
+                <button
+                  onClick={() => navigator.clipboard.writeText(result.generatedPrivateKey!).catch(() => {})}
+                  className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <Link
+                href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`}
+                className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
+              >
+                I saved my key — continue to Pool + Volume <ChevronRight className="w-4 h-4" />
+              </Link>
+            </div>
+          )}
+
+          {/* Auto-progress (import mode only — generated key requires manual continue) */}
+          {!result.generatedPrivateKey && !autoRedirectPaused && (
+            <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-center">
+              <div className="flex items-center justify-center gap-2 mb-2">
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                <p className="text-sm font-semibold">Continuing to Pool + Volume in {countdown}s</p>
+              </div>
+              <div className="h-1 rounded-full bg-secondary overflow-hidden mx-auto max-w-xs">
+                <div className="h-full rounded-full bg-primary transition-all duration-1000 ease-linear" style={{ width: `${((5 - countdown) / 5) * 100}%` }} />
+              </div>
+              <button
+                onClick={() => setAutoRedirectPaused(true)}
+                className="text-xs text-muted-foreground hover:text-foreground mt-2 transition-colors"
+              >
+                Cancel auto-redirect
+              </button>
+            </div>
+          )}
+
+          {/* Manual CTAs (fallback or if auto-redirect paused/generated key) */}
+          {(autoRedirectPaused || result.generatedPrivateKey) && (
+            <div className="grid sm:grid-cols-3 gap-3">
+              {!result.generatedPrivateKey && (
+                <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
+                  Pool + Volume <ChevronRight className="w-4 h-4" />
+                </Link>
+              )}
+              <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
+                Pool Only
+              </Link>
+              <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
+                <Snowflake className="w-4 h-4" /> Freeze Authority
+              </Link>
+            </div>
+          )}
         </div>
       )}
     </div>

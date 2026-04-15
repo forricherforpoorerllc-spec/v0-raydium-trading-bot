@@ -1,10 +1,15 @@
 import 'dotenv/config';
 
 if (!process.env.RPC_URL) {
-  throw new Error(
-    'RPC_URL is not set. Create src/.env and add RPC_URL=https://your-rpc-endpoint.\n' +
-    'Get a free endpoint at https://helius.dev, https://quicknode.com, or https://alchemy.com'
-  );
+  if (process.env.DRY_RUN === 'true') {
+    // DRY_RUN mode: fall back to public Solana endpoint for pool discovery / balance seeding
+    process.env.RPC_URL = 'https://api.mainnet-beta.solana.com';
+  } else {
+    throw new Error(
+      'RPC_URL is not set. Create src/.env and add RPC_URL=https://your-rpc-endpoint.\n' +
+      'Get a free endpoint at https://helius.dev, https://quicknode.com, or https://alchemy.com'
+    );
+  }
 }
 
 export const swapConfig = {
@@ -39,17 +44,17 @@ export const swapConfig = {
 
   // ── Trading durations ─────────────────────────────────────────────────────
   TRADE_DURATION_VOLUME: 1_200_000_000, // effectively unlimited (ms)
-  TRADE_DURATION_MAKER: 181000,         // ~3 min maker lap (ms)
-  loopInterval: 8000,
+  TRADE_DURATION_MAKER: parseInt(process.env.TRADE_DURATION_MAKER_MS || '181000', 10),  // ~3 min maker lap (ms)
+  loopInterval: parseInt(process.env.LOOP_INTERVAL_MS || '8000', 10),
   RENT_EXEMPT_SWAP_FEE: 0.002, // SOL to keep per wallet as fee buffer (~2 priority txs)
 
-  // ── Buy/sell percentages ──────────────────────────────────────────────────
+  // ── Buy/sell percentages ──────────────────────────────────────────────────────
   minPercentage: 5,
   maxPercentage: 15,
   minSellPercentage: 50,
   maxSellPercentage: 100,
-  buyDuration: 61000,   // ms per buy phase
-  sellDuration: 30000,  // ms per sell phase
+  buyDuration: parseInt(process.env.BUY_DURATION_MS || '61000', 10),   // ms per buy phase
+  sellDuration: parseInt(process.env.SELL_DURATION_MS || '30000', 10),  // ms per sell phase
 
   // ── Session ───────────────────────────────────────────────────────────────
   SESSION_DIR: process.env.SESSION_DIR || './sessions',

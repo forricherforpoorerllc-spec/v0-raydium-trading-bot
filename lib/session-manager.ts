@@ -4,12 +4,16 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js'
+import { spawn, ChildProcess } from 'child_process'
+import { Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js'
 import bs58 from 'bs58'
 import type {
   SessionStatus, SessionSummary, SessionDetail, SessionEvent,
   SwapEvent, Strategy, WalletInfo, PoolInfo, BotSettings,
 } from './types'
+import { buildSubprocessEnv } from './user-settings'
+import { getConnection, getConnectionWithFallback } from './rpc'
+import { backupWallets } from './wallet-recovery'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
 type Listener = (event: SessionEvent) => void
@@ -35,13 +39,13 @@ class EventBus {
 interface LiveSession {
   id: string
   fileName: string
+  userId: string
   status: SessionStatus
   strategy: Strategy
   token: string
   symbol: string
   tokenAddress: string
   adminWallet: string
-  adminPrivateKey: string
   wallets: WalletInfo[]
   poolInfo: PoolInfo | null
   lap: number
@@ -59,25 +63,61 @@ function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
 }
 
-function getRpcUrl(): string {
-  return process.env.RPC_URL || ''
-}
-
-function getConnection(): Connection | null {
-  const url = getRpcUrl()
-  if (!url) return null
-  return new Connection(url, 'confirmed')
+// ── Per-session key encryption (AES-256-GCM, mirrors src/sessionEncryption.ts) ──
+// Encrypts private keys in session files when SESSION_ENCRYPTION_KEY is set.
+// Returns the value unchanged if no encryption key is configured.
+function encryptKey(plaintext: string): string {
+  const hex = process.env.SESSION_ENCRYPTION_KEY
+  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) return plaintext
+  const { createCipheriv, randomBytes } = require('crypto') as typeof import('crypto')
+  const key = new Uint8Array(Buffer.from(hex, 'hex'))
+  const iv  = randomBytes(16)
+  const cipher = createCipheriv('aes-256-gcm', key, new Uint8Array(iv))
+  let enc = cipher.update(plaintext, 'utf8', 'hex')
+  enc += cipher.final('hex')
+  const tag = cipher.getAuthTag().toString('hex')
+  return `${iv.toString('hex')}:${tag}:${enc}`
 }
 
 // ─── Session Manager ──────────────────────────────────────────────────────
 class SessionManager {
   private sessions: Map<string, LiveSession> = new Map()
+  private processes: Map<string, ChildProcess> = new Map()
+  private sessionLocks: Map<string, Promise<void>> = new Map()
   readonly events = new EventBus()
 
-  // Load all session files from disk
-  async listSessions(): Promise<SessionSummary[]> {
+  private async withSessionLock<T>(fileName: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.sessionLocks.get(fileName) || Promise.resolve()
+    let release: () => void = () => {}
+    const current = new Promise<void>((resolve) => { release = resolve })
+    this.sessionLocks.set(fileName, prev.then(() => current))
+
+    await prev
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (this.sessionLocks.get(fileName) === current) {
+        this.sessionLocks.delete(fileName)
+      }
+    }
+  }
+
+  // Load all session files from disk, filtered by userId
+  async listSessions(userId?: string): Promise<SessionSummary[]> {
     const dir = getSessionDir()
     if (!fs.existsSync(dir)) return []
+
+    // Cleanup orphan sell-all flags from crashed/terminated processes
+    for (const flag of fs.readdirSync(dir).filter(f => f.endsWith('_sellall.flag'))) {
+      const sessionId = flag.replace('_sellall.flag', '')
+      const fileName = `${sessionId}_session.json`
+      const proc = this.processes.get(fileName)
+      // Only delete if no live process AND no active session tracking
+      if (!proc?.pid && !this.sessions.has(fileName)) {
+        try { fs.unlinkSync(path.join(dir, flag)) } catch { /* ignore */ }
+      }
+    }
 
     const files = fs.readdirSync(dir).filter(f => f.endsWith('_session.json'))
     const summaries: SessionSummary[] = []
@@ -85,6 +125,10 @@ class SessionManager {
     for (const file of files) {
       try {
         const raw = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8'))
+        // Filter by userId if provided
+        const fileUserId = raw.userId || ''
+        if (userId && fileUserId !== userId) continue
+
         const live = this.sessions.get(file)
         summaries.push({
           id: file.replace('_session.json', ''),
@@ -178,14 +222,23 @@ class SessionManager {
     adminPrivateKey?: string
     solToDistribute: number
     poolInfo: PoolInfo
-  }): Promise<{ sessionId: string; adminWallet: string; adminPrivateKey: string; wallets: WalletInfo[] }> {
+    userId: string
+  }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
     const dir = getSessionDir()
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
 
     // Admin wallet
     let adminKeypair: Keypair
     if (params.adminKeyMode === 'import' && params.adminPrivateKey) {
-      adminKeypair = Keypair.fromSecretKey(bs58.decode(params.adminPrivateKey))
+      try {
+        const decoded = bs58.decode(params.adminPrivateKey)
+        if (decoded.length !== 64) {
+          throw new Error('adminPrivateKey must decode to 64 bytes')
+        }
+        adminKeypair = Keypair.fromSecretKey(decoded)
+      } catch (e: any) {
+        throw new Error(e.message?.includes('64 bytes') ? e.message : 'Invalid adminPrivateKey format')
+      }
     } else {
       adminKeypair = Keypair.generate()
     }
@@ -210,15 +263,16 @@ class SessionManager {
     const sessionId = fileName.replace('_session.json', '')
 
     const sessionData = {
+      userId: params.userId,
       admin: {
         number: 0,
         address: adminKeypair.publicKey.toBase58(),
-        privateKey: bs58.encode(adminKeypair.secretKey),
+        privateKey: encryptKey(bs58.encode(adminKeypair.secretKey)),
       },
       wallets: wallets.map(w => ({
         number: w.number,
         address: w.address,
-        privateKey: w.privateKey,
+        privateKey: encryptKey(w.privateKey!),
         generationTimestamp: w.generationTimestamp,
       })),
       tokenAddress: params.tokenAddress,
@@ -227,19 +281,47 @@ class SessionManager {
       timestamp,
     }
 
-    fs.writeFileSync(path.join(dir, fileName), JSON.stringify(sessionData, null, 2))
+    const sessionPath = path.join(dir, fileName)
+    fs.writeFileSync(sessionPath, JSON.stringify(sessionData, null, 2))
+    try { fs.chmodSync(sessionPath, 0o600) } catch { /* best-effort */ }
+
+    // Back up admin + initial trading wallets (lap 0) so we can recover funds
+    // even if the session file is lost or corrupted.
+    const createdAt = now.toISOString()
+    backupWallets([
+      {
+        sessionId,
+        userId: params.userId,
+        lap: 0,
+        role: 'admin',
+        publicKey: adminKeypair.publicKey.toBase58(),
+        privateKey: bs58.encode(adminKeypair.secretKey),
+        tokenAddress: params.tokenAddress,
+        createdAt,
+      },
+      ...wallets.map(w => ({
+        sessionId,
+        userId: params.userId,
+        lap: 0,
+        role: 'trading' as const,
+        publicKey: w.address,
+        privateKey: w.privateKey!,
+        tokenAddress: params.tokenAddress,
+        createdAt: w.generationTimestamp || createdAt,
+      })),
+    ])
 
     // Register in memory
     const live: LiveSession = {
       id: sessionId,
       fileName,
+      userId: params.userId,
       status: 'idle',
       strategy: params.strategy,
       token: params.tokenName,
       symbol: params.tokenSymbol,
       tokenAddress: params.tokenAddress,
       adminWallet: adminKeypair.publicKey.toBase58(),
-      adminPrivateKey: bs58.encode(adminKeypair.secretKey),
       wallets,
       poolInfo: params.poolInfo,
       lap: 0,
@@ -263,110 +345,166 @@ class SessionManager {
     return {
       sessionId,
       adminWallet: adminKeypair.publicKey.toBase58(),
-      adminPrivateKey: bs58.encode(adminKeypair.secretKey),
       wallets: wallets.map(({ privateKey, ...rest }) => rest),
     }
   }
 
   // Start trading for a session
   async startSession(sessionId: string, checkpoint?: number): Promise<boolean> {
-    const live = this.findLive(sessionId)
+    const live = this.ensureLive(sessionId)
     if (!live) return false
-    if (live.status === 'running') return true
+    return this.withSessionLock(live.fileName, async () => {
+      if (live.status === 'running') return true
 
-    if (Number.isFinite(checkpoint) && (checkpoint as number) > 0) {
-      live.lap = Math.floor(checkpoint as number)
-    }
+      if (Number.isFinite(checkpoint) && (checkpoint as number) > 0) {
+        live.lap = Math.floor(checkpoint as number)
+      }
 
-    live.status = 'running'
-    live.tradingFlag.value = true
-    live.pauseFlag.value = false
+      live.status = 'running'
+      live.tradingFlag.value = true
+      live.pauseFlag.value = false
 
-    this.events.emit(sessionId, {
-      kind: 'status',
-      data: { status: 'running', sessionId },
-      ts: Date.now(),
+      this.events.emit(sessionId, {
+        kind: 'status',
+        data: { status: 'running', sessionId },
+        ts: Date.now(),
+      })
+
+      // Spawn the real trading subprocess
+      this.spawnTrading(live)
+      return true
     })
-
-    // Start simulated trading loop (real implementation would call dynamicTrade)
-    this.runTradingLoop(live)
-    return true
   }
 
   // Pause trading
   async pauseSession(sessionId: string): Promise<boolean> {
-    const live = this.findLive(sessionId)
-    if (!live || live.status !== 'running') return false
+    const live = this.ensureLive(sessionId)
+    if (!live) return false
 
-    live.status = 'paused'
-    live.pauseFlag.value = true
+    return this.withSessionLock(live.fileName, async () => {
+      if (live.status === 'paused') return true
 
-    this.events.emit(sessionId, {
-      kind: 'status',
-      data: { status: 'paused', sessionId },
-      ts: Date.now(),
+      const proc = this.processes.get(live.fileName)
+      if (live.status === 'completed' && !proc?.pid) {
+        return true
+      }
+
+      live.status = 'paused'
+      live.pauseFlag.value = true
+
+      // Signal the subprocess to pause
+      if (proc?.pid) {
+        try { process.kill(proc.pid, 'SIGUSR1') } catch { /* process may have already exited */ }
+      }
+
+      this.events.emit(sessionId, {
+        kind: 'status',
+        data: { status: 'paused', sessionId },
+        ts: Date.now(),
+      })
+      return true
     })
-    return true
   }
 
   // Resume from pause
   async resumeSession(sessionId: string): Promise<boolean> {
-    const live = this.findLive(sessionId)
-    if (!live || live.status !== 'paused') return false
+    const live = this.ensureLive(sessionId)
+    if (!live) return false
 
-    live.status = 'running'
-    live.pauseFlag.value = false
+    return this.withSessionLock(live.fileName, async () => {
+      if (live.status === 'running') return true
 
-    this.events.emit(sessionId, {
-      kind: 'status',
-      data: { status: 'running', sessionId },
-      ts: Date.now(),
+      live.status = 'running'
+      live.pauseFlag.value = false
+      live.tradingFlag.value = true
+
+      // Signal the subprocess to resume, or respawn if it died
+      const proc = this.processes.get(live.fileName)
+      if (proc?.pid) {
+        try { process.kill(proc.pid, 'SIGUSR2') } catch { /* process may have already exited */ }
+      } else {
+        // Process not running — respawn from current lap
+        this.spawnTrading(live)
+      }
+
+      this.events.emit(sessionId, {
+        kind: 'status',
+        data: { status: 'running', sessionId },
+        ts: Date.now(),
+      })
+      return true
     })
-
-    this.runTradingLoop(live)
-    return true
   }
 
   // Stop trading and collect
   async stopSession(sessionId: string): Promise<boolean> {
-    const live = this.findLive(sessionId)
+    const live = this.ensureLive(sessionId)
     if (!live) return false
 
-    live.tradingFlag.value = false
-    live.pauseFlag.value = false
-    live.status = 'completed'
+    return this.withSessionLock(live.fileName, async () => {
+      live.tradingFlag.value = false
+      live.pauseFlag.value = false
 
-    this.events.emit(sessionId, {
-      kind: 'status',
-      data: { status: 'completed', sessionId },
-      ts: Date.now(),
+      // SIGTERM the subprocess — it will clean up and exit
+      const proc = this.processes.get(live.fileName)
+      if (live.status === 'completed' && !proc?.pid) {
+        return true
+      }
+
+      if (proc?.pid) {
+        try { process.kill(proc.pid, 'SIGTERM') } catch { /* process may have already exited */ }
+      } else {
+        // No subprocess running, mark completed immediately
+        live.status = 'completed'
+        this.events.emit(sessionId, {
+          kind: 'status',
+          data: { status: 'completed', sessionId },
+          ts: Date.now(),
+        })
+      }
+      return true
     })
-    return true
   }
 
-  // Emergency liquidation flow for dashboard Sell All.
-  // The simulation backend cannot submit real swaps here, but this distinct
-  // endpoint allows the UI and API lifecycle to treat it as a dedicated action.
+  // Emergency liquidation flow — stops trading and sells all token holdings.
   async sellAllSession(sessionId: string): Promise<boolean> {
-    const live = this.findLive(sessionId)
+    const live = this.ensureLive(sessionId)
     if (!live) return false
 
-    live.tradingFlag.value = false
-    live.pauseFlag.value = false
-    live.status = 'completed'
+    return this.withSessionLock(live.fileName, async () => {
+      // Write the sell-all flag file so the subprocess knows to sell before stopping
+      const sellAllFlag = path.join(getSessionDir(), `${live.id}_sellall.flag`)
+      try { fs.writeFileSync(sellAllFlag, '') } catch { /* non-fatal */ }
 
-    this.events.emit(sessionId, {
-      kind: 'error',
-      data: { message: 'Emergency Sell All requested. Session halted.', sessionId },
-      ts: Date.now(),
-    })
+      live.tradingFlag.value = false
+      live.pauseFlag.value = false
 
-    this.events.emit(sessionId, {
-      kind: 'status',
-      data: { status: 'completed', sessionId },
-      ts: Date.now(),
+      const proc = this.processes.get(live.fileName)
+      if (live.status === 'completed' && !proc?.pid) {
+        try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
+        return true
+      }
+
+      if (proc?.pid) {
+        // Send SIGTERM — subprocess checks for the flag and sells all before exiting
+        try { process.kill(proc.pid, 'SIGTERM') } catch { /* process may have already exited */ }
+      } else {
+        // No subprocess running — clean up flag and emit completed
+        try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
+        live.status = 'completed'
+        this.events.emit(sessionId, {
+          kind: 'error',
+          data: { message: 'Sell All: no active trading process found.', sessionId },
+          ts: Date.now(),
+        })
+        this.events.emit(sessionId, {
+          kind: 'status',
+          data: { status: 'completed', sessionId },
+          ts: Date.now(),
+        })
+      }
+      return true
     })
-    return true
   }
 
   // Get on-chain balances for a session's wallets
@@ -377,10 +515,9 @@ class SessionManager {
     const detail = await this.getSession(sessionId)
     if (!detail) return []
 
-    const conn = getConnection()
-    const balances = []
-
-    // Resolve token mint for SPL balance lookups
+    // Use getConnectionWithFallback so we always get a live RPC node
+    let conn: Awaited<ReturnType<typeof getConnectionWithFallback>> | null = null
+    try { conn = await getConnectionWithFallback() } catch { /* all RPC endpoints down */ }
     let mintPubkey: PublicKey | null = null
     if (detail.tokenAddress) {
       try {
@@ -388,18 +525,18 @@ class SessionManager {
       } catch { /* invalid address, skip token lookups */ }
     }
 
-    for (const w of detail.wallets) {
-      let sol = 0
-      let tokens = 0
+    // Fetch all wallet balances in parallel — reduces latency from O(n) serial to O(1)
+    const results = await Promise.allSettled(
+      detail.wallets.map(async (w) => {
+        let sol = 0
+        let tokens = 0
 
-      if (conn) {
         try {
-          const lamports = await conn.getBalance(new PublicKey(w.address))
+          const lamports = conn ? await conn.getBalance(new PublicKey(w.address)) : 0
           sol = lamports / LAMPORTS_PER_SOL
         } catch { /* RPC failure, default to 0 */ }
 
-        // Query SPL token balance for this wallet
-        if (mintPubkey) {
+        if (mintPubkey && conn) {
           try {
             const accounts = await conn.getTokenAccountsByOwner(
               new PublicKey(w.address),
@@ -411,20 +548,22 @@ class SessionManager {
             }
           } catch { /* no token account or RPC failure */ }
         }
-      }
 
-      balances.push({
-        address: w.address,
-        number: w.number,
-        role: w.role,
-        sol,
-        tokens,
-        tokenSymbol: detail.symbol,
-        txCount: 0,
+        return {
+          address: w.address,
+          number: w.number,
+          role: w.role,
+          sol,
+          tokens,
+          tokenSymbol: detail.symbol,
+          txCount: 0,
+        }
       })
-    }
+    )
 
-    return balances
+    return results
+      .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
+      .map(r => r.value)
   }
 
   // Get session status for a specific session
@@ -439,81 +578,225 @@ class SessionManager {
     return this.sessions.get(fileName)
   }
 
-  // Trading loop simulation — generates realistic swap events
-  // In production, this would delegate to dynamicTrade() from src/
-  private runTradingLoop(live: LiveSession) {
-    const BUY_DURATION = 61000
-    const SELL_DURATION = 30000
-    let phase: 'buy' | 'sell' = 'buy'
-    let phaseStart = Date.now()
-    live.lap += 1
+  private ensureLive(sessionId: string): LiveSession | undefined {
+    const existing = this.findLive(sessionId)
+    if (existing) return existing
 
-    const loop = setInterval(() => {
-      if (!live.tradingFlag.value || live.status !== 'running') {
-        clearInterval(loop)
-        return
+    const dir = getSessionDir()
+    const fileName = sessionId.endsWith('_session.json') ? sessionId : `${sessionId}_session.json`
+    const filePath = path.join(dir, fileName)
+    if (!fs.existsSync(filePath)) return undefined
+
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+      const live: LiveSession = {
+        id: fileName.replace('_session.json', ''),
+        fileName,
+        userId: raw.userId || '',
+        status: 'idle',
+        strategy: 'INCREASE_MAKERS_VOLUME',
+        token: raw.tokenName || '',
+        symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+        tokenAddress: raw.tokenAddress || '',
+        adminWallet: raw.admin?.address || '',
+        wallets: (raw.wallets || []).map((wallet: any, index: number) => ({
+          number: wallet.number ?? index + 1,
+          address: wallet.address,
+          role: 'trading' as const,
+          generationTimestamp: wallet.generationTimestamp,
+        })),
+        poolInfo: raw.poolKeys ? {
+          poolId: raw.poolKeys.id || raw.poolKeys.poolId || '',
+          poolType: raw.poolKeys.poolType || 'AMM',
+          baseMint: raw.poolKeys.baseMint || '',
+          quoteMint: raw.poolKeys.quoteMint || '',
+        } : null,
+        lap: 0,
+        buys: 0,
+        sells: 0,
+        totalVolumeSol: 0,
+        startedAt: raw.timestamp || new Date().toISOString(),
+        timestamp: raw.timestamp || '',
+        tradingFlag: { value: false },
+        pauseFlag: { value: false },
       }
 
-      if (live.pauseFlag.value) return
+      this.sessions.set(fileName, live)
+      return live
+    } catch {
+      return undefined
+    }
+  }
 
-      const elapsed = Date.now() - phaseStart
+  /** Check if a session belongs to a given userId. Reads from live state or disk. */
+  checkOwnership(sessionId: string, userId: string | null | undefined): boolean {
+    if (!userId || typeof userId !== 'string' || userId.trim().length === 0) return false
+    const live = this.findLive(sessionId)
+    if (live) return live.userId === userId
+    // Fallback: read from disk
+    const dir = getSessionDir()
+    const fileName = sessionId.endsWith('_session.json') ? sessionId : `${sessionId}_session.json`
+    const filePath = path.join(dir, fileName)
+    if (!fs.existsSync(filePath)) return false
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+      return raw.userId === userId
+    } catch { return false }
+  }
 
-      // Phase switching
-      if (phase === 'buy' && elapsed > BUY_DURATION) {
-        phase = 'sell'
-        phaseStart = Date.now()
-      } else if (phase === 'sell' && elapsed > SELL_DURATION) {
-        // Lap complete
-        const pnl = (Math.random() - 0.45) * 0.02
-        live.lap += 1
+  // ─── Real trading subprocess ────────────────────────────────────────────
+  private spawnTrading(live: LiveSession): void {
+    // Kill any existing process for this session before spawning a new one
+    const existing = this.processes.get(live.fileName)
+    if (existing?.pid) {
+      try { process.kill(existing.pid, 'SIGTERM') } catch { /* ignore */ }
+    }
 
+    const botDir = path.join(process.cwd(), 'src')
+    // Locate ts-node: check src/node_modules first, then root node_modules (most common after npm install)
+    const tsCandidates = [
+      path.join(botDir, 'node_modules', '.bin', 'ts-node'),
+      path.join(process.cwd(), 'node_modules', '.bin', 'ts-node'),
+    ]
+    const tsNodeBin = tsCandidates.find(p => fs.existsSync(p)) ?? tsCandidates[0]!
+    const tsConfig  = path.join(botDir, 'tsconfig.json')
+    const runner    = path.join(botDir, 'sessionRunner.ts')
+
+    const args = [
+      '--project', tsConfig,
+      runner,
+      '--session-file', live.fileName,
+      '--strategy', live.strategy,
+    ]
+    if (live.lap > 0) {
+      args.push('--lap', String(live.lap))
+    }
+
+    const proc = spawn(tsNodeBin, args, {
+      cwd: process.cwd(),
+      env: buildSubprocessEnv(live.userId) as NodeJS.ProcessEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+
+    // Guard against startup hangs (ts-node/module resolution deadlocks)
+    const startupTimeout = setTimeout(() => {
+      try { proc.kill('SIGKILL') } catch { /* ignore */ }
+    }, 15_000)
+    proc.on('spawn', () => clearTimeout(startupTimeout))
+    proc.on('exit', () => clearTimeout(startupTimeout))
+
+    // Prevent unhandled 'error' events (e.g. ENOENT when ts-node is missing)
+    // from crashing the server process.
+    proc.on('error', (err) => {
+      clearTimeout(startupTimeout)
+      this.processes.delete(live.fileName)
+      if (live.status === 'running' || live.status === 'paused') {
+        const errMsg = err.message.includes('ENOENT')
+          ? 'Trading engine not found — run: npm install (in root and src/ directories).'
+          : `Failed to start trading process: ${err.message}`
         this.events.emit(live.id, {
-          kind: 'lap',
-          data: {
-            lap: live.lap,
-            lapPnlSol: pnl,
-            sessionPnlSol: pnl * live.lap,
-            sessionId: live.id,
-            ts: Date.now(),
-          },
+          kind: 'error',
+          data: { message: errMsg, sessionId: live.id },
           ts: Date.now(),
         })
-
-        phase = 'buy'
-        phaseStart = Date.now()
-      }
-
-      // Generate swap event
-      if (Math.random() > 0.3) {
-        const walletNum = Math.floor(Math.random() * (live.wallets.length || 5)) + 1
-        const amount = phase === 'buy'
-          ? (Math.random() * 0.15 + 0.03).toFixed(6)
-          : (Math.random() * 5000 + 100).toFixed(2)
-
-        const tx = Array.from({ length: 16 }, () =>
-          '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'[Math.floor(Math.random() * 62)]
-        ).join('')
-
-        const event: SwapEvent = {
-          type: phase,
-          wallet: walletNum,
-          amount,
-          token: live.symbol,
-          tx,
+        live.status = 'completed'
+        live.tradingFlag.value = false
+        this.events.emit(live.id, {
+          kind: 'status',
+          data: { status: 'completed', sessionId: live.id },
           ts: Date.now(),
-          sessionId: live.id,
-        }
+        })
+      }
+      process.stderr.write(`[Session ${live.id}] Subprocess error: ${err.message}\n`)
+    })
 
-        if (phase === 'buy') {
+    this.processes.set(live.fileName, proc)
+
+    // Buffer for incomplete lines
+    let lineBuffer = ''
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      lineBuffer += chunk.toString()
+      const lines = lineBuffer.split('\n')
+      lineBuffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.startsWith('BOT_EVENT:')) continue
+        try {
+          const ev = JSON.parse(line.slice('BOT_EVENT:'.length))
+          this.applyBotEvent(live, ev)
+        } catch (e) {
+          process.stderr.write(`[Session ${live.id}] Malformed event: ${line.slice(0, 200)}\n`)
+        }
+      }
+    })
+
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      process.stderr.write(`[Session ${live.id}] ${chunk.toString()}`)
+    })
+
+    proc.on('exit', (code) => {
+      this.processes.delete(live.fileName)
+      if (live.status === 'running' || live.status === 'paused') {
+        // Non-zero exit means the trading process crashed — surface this to the UI
+        if (code !== null && code !== 0) {
+          this.events.emit(live.id, {
+            kind: 'error',
+            data: { message: `Trading process exited unexpectedly (code ${code}). Restart the session to resume.`, sessionId: live.id },
+            ts: Date.now(),
+          })
+        }
+        live.status = 'completed'
+        live.tradingFlag.value = false
+        this.events.emit(live.id, {
+          kind: 'status',
+          data: { status: 'completed', sessionId: live.id },
+          ts: Date.now(),
+        })
+      }
+    })
+  }
+
+  private applyBotEvent(live: LiveSession, ev: any): void {
+    switch (ev.kind) {
+      case 'status': {
+        const s: string = ev.data?.status ?? ''
+        if (s === 'paused') {
+          live.status = 'paused'
+          live.pauseFlag.value = true
+        } else if (s === 'running' || s === 'selling') {
+          live.status = 'running'
+          live.pauseFlag.value = false
+        } else if (s === 'completed') {
+          live.status = 'completed'
+          live.tradingFlag.value = false
+        }
+        this.events.emit(live.id, { kind: 'status', data: { status: s as SessionStatus, sessionId: live.id }, ts: ev.ts ?? Date.now() })
+        break
+      }
+      case 'swap': {
+        const swap = ev.data ?? {}
+        if (swap.type === 'buy') {
           live.buys++
-          live.totalVolumeSol += parseFloat(amount)
+          live.totalVolumeSol += parseFloat(swap.amount) || 0
         } else {
           live.sells++
         }
-
-        this.events.emit(live.id, { kind: 'swap', data: event, ts: Date.now() })
+        this.events.emit(live.id, { kind: 'swap', data: { ...swap, sessionId: live.id }, ts: ev.ts ?? Date.now() })
+        break
       }
-    }, 2000 + Math.random() * 2000) // 2-4s between events
+      case 'lap': {
+        if (ev.data?.lap) live.lap = ev.data.lap
+        this.events.emit(live.id, { kind: 'lap', data: { ...ev.data, sessionId: live.id }, ts: ev.ts ?? Date.now() })
+        break
+      }
+      case 'error': {
+        this.events.emit(live.id, { kind: 'error', data: { ...ev.data, sessionId: live.id }, ts: ev.ts ?? Date.now() })
+        break
+      }
+      default: {
+        // Unknown event kinds — log for debugging
+        process.stderr.write(`[Session ${live.id}] Unknown bot event kind: ${ev.kind}\n`)
+      }
+    }
   }
 }
 

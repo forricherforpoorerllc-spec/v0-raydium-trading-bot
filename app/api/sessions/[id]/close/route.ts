@@ -2,22 +2,25 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as fs from 'fs'
 import * as path from 'path'
 import {
-  Connection, Keypair, PublicKey, Transaction, SystemProgram,
+  Keypair, PublicKey, Transaction, SystemProgram,
   sendAndConfirmTransaction, LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 import {
   getAssociatedTokenAddress, getAccount, burnChecked, closeAccount,
   TOKEN_PROGRAM_ID,
 } from '@solana/spl-token'
+
+// Vercel: allow up to 5 minutes for 100-wallet batch close operations
+export const maxDuration = 300
 import bs58 from 'bs58'
+import { decryptKey } from '@/lib/crypto'
+import { requireAuth } from '@/lib/auth'
+import { getUserId } from '@/lib/user'
+import { getSessionManager } from '@/lib/session-manager'
+import { getConnectionWithFallback } from '@/lib/rpc'
 
 const TX_FEE_BUFFER = 10_000 // lamports — keep reserve for fees
-
-function getConnection(): Connection {
-  const url = process.env.RPC_URL || ''
-  if (!url) throw new Error('RPC_URL not configured')
-  return new Connection(url, 'confirmed')
-}
+const RECOVERY_BATCH = 10   // wallets processed concurrently
 
 function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
@@ -31,19 +34,74 @@ function loadSessionFile(id: string): any {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'))
 }
 
+async function batchProcess<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += concurrency) {
+    await Promise.allSettled(items.slice(i, i + concurrency).map(fn))
+  }
+}
+
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown
+  for (let a = 1; a <= attempts; a++) {
+    try { return await fn() } catch (e) {
+      lastErr = e
+      if (a < attempts) await new Promise(r => setTimeout(r, 1000 * a))
+    }
+  }
+  throw lastErr
+}
+
 // POST /api/sessions/:id/close
 // Burns all token balances, closes SPL accounts, sweeps SOL back to admin
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
   const { id } = await params
+  const userId = getUserId(req)
+  if (!userId) return NextResponse.json({ ok: false, error: 'User identity required' }, { status: 401 })
+  const mgr = getSessionManager()
+  if (!mgr.checkOwnership(id, userId)) {
+    return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+  }
+
+  if (mgr.getStatus(id) === 'running') {
+    return NextResponse.json(
+      { ok: false, error: 'Stop the session before closing and recovering funds' },
+      { status: 409 },
+    )
+  }
+
+  // DRY_RUN mode: skip all on-chain ops, just delete the session file
+  if (process.env.DRY_RUN === 'true') {
+    const dir = getSessionDir()
+    const fileName = id.endsWith('_session.json') ? id : `${id}_session.json`
+    const filePath = path.join(dir, fileName)
+    if (fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath) } catch { /* non-fatal */ }
+    }
+    const flagPath = path.join(dir, `${id}_sellall.flag`)
+    if (fs.existsSync(flagPath)) {
+      try { fs.unlinkSync(flagPath) } catch { /* ignore */ }
+    }
+    return NextResponse.json({
+      ok: true,
+      data: { tokensBurned: 0, accountsClosed: 0, solRecovered: 0, txCount: 0, txs: [] },
+    })
+  }
 
   try {
     const session = loadSessionFile(id)
-    const connection = getConnection()
+    const connection = await getConnectionWithFallback()
 
-    const adminKeypair = Keypair.fromSecretKey(bs58.decode(session.admin.privateKey))
+    const adminKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
     const mintPubkey = session.tokenAddress ? new PublicKey(session.tokenAddress) : null
 
     const wallets: any[] = session.wallets || []
@@ -62,12 +120,19 @@ export async function POST(
       } catch { /* default to 9 */ }
     }
 
-    for (const w of wallets) {
-      if (!w.privateKey) continue
+    // Recover all wallets in parallel batches — RECOVERY_BATCH concurrent at a time.
+    // Each wallet burns its tokens, closes its ATA, then sweeps SOL (sequential within wallet).
+    // Between batches is fully sequential so totals accumulate safely.
+    const closeResults: { burned: number; closed: number; lamports: number; sigs: string[] }[] = []
+
+    await batchProcess(wallets, RECOVERY_BATCH, async (w) => {
+      if (!w.privateKey) return
       let walletKeypair: Keypair
       try {
-        walletKeypair = Keypair.fromSecretKey(bs58.decode(w.privateKey))
-      } catch { continue }
+        walletKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
+      } catch { return }
+
+      const result = { burned: 0, closed: 0, lamports: 0, sigs: [] as string[] }
 
       // Burn tokens and close ATA if mint is known
       if (mintPubkey) {
@@ -75,28 +140,28 @@ export async function POST(
           const ata = await getAssociatedTokenAddress(mintPubkey, walletKeypair.publicKey)
           const tokenAccount = await getAccount(connection, ata).catch(() => null)
           if (tokenAccount && tokenAccount.amount > BigInt(0)) {
-            const burnTx = await burnChecked(
-              connection,
-              adminKeypair,            // fee payer
-              ata,                     // token account
-              mintPubkey,              // mint
-              walletKeypair,           // owner
-              tokenAccount.amount,     // amount
-              tokenDecimals,
+            const burnTx = await withRetry(() =>
+              burnChecked(
+                connection,
+                adminKeypair,
+                ata,
+                mintPubkey!,
+                walletKeypair,
+                tokenAccount.amount,
+                tokenDecimals,
+              )
             )
-            tokensBurned += Number(tokenAccount.amount) / Math.pow(10, tokenDecimals)
-            txs.push(burnTx)
+            result.burned += Number(tokenAccount.amount) / Math.pow(10, tokenDecimals)
+            result.sigs.push(burnTx)
           }
           if (tokenAccount) {
-            const closeTx = await closeAccount(
-              connection,
-              adminKeypair,                  // fee payer
-              ata,                           // account to close
-              adminKeypair.publicKey,        // destination
-              walletKeypair,                 // owner
-            )
-            accountsClosed++
-            txs.push(closeTx)
+            try {
+              const closeTx = await withRetry(() =>
+                closeAccount(connection, adminKeypair, ata, adminKeypair.publicKey, walletKeypair)
+              )
+              result.closed++
+              result.sigs.push(closeTx)
+            } catch { /* may already be closed */ }
           }
         } catch { /* ATA may not exist — skip */ }
       }
@@ -106,18 +171,42 @@ export async function POST(
         const lamports = await connection.getBalance(walletKeypair.publicKey)
         const sendLamports = lamports - TX_FEE_BUFFER
         if (sendLamports > 0) {
-          const sweepTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: walletKeypair.publicKey,
-              toPubkey: adminKeypair.publicKey,
-              lamports: sendLamports,
-            }),
-          )
-          const sig = await sendAndConfirmTransaction(connection, sweepTx, [walletKeypair])
-          solRecoveredLamports += sendLamports
-          txs.push(sig)
+          const sig = await withRetry(() => {
+            const sweepTx = new Transaction().add(
+              SystemProgram.transfer({
+                fromPubkey: walletKeypair.publicKey,
+                toPubkey: adminKeypair.publicKey,
+                lamports: sendLamports,
+              }),
+            )
+            return sendAndConfirmTransaction(connection, sweepTx, [walletKeypair])
+          })
+          result.lamports += sendLamports
+          result.sigs.push(sig)
         }
       } catch { /* wallet may be empty */ }
+
+      closeResults.push(result)
+    })
+
+    for (const r of closeResults) {
+      tokensBurned += r.burned
+      accountsClosed += r.closed
+      solRecoveredLamports += r.lamports
+      txs.push(...r.sigs)
+    }
+
+    // Delete session file so the session is no longer accessible
+    const dir = getSessionDir()
+    const fileName = id.endsWith('_session.json') ? id : `${id}_session.json`
+    const filePath = path.join(dir, fileName)
+    if (fs.existsSync(filePath)) {
+      try { fs.unlinkSync(filePath) } catch { /* non-fatal */ }
+    }
+    // Clean up any flag files
+    const flagPath = path.join(dir, `${id}_sellall.flag`)
+    if (fs.existsSync(flagPath)) {
+      try { fs.unlinkSync(flagPath) } catch { /* ignore */ }
     }
 
     return NextResponse.json({

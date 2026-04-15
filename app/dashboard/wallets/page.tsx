@@ -109,6 +109,11 @@ export default function WalletsPage() {
 
   const runWalletAction = async (action: "distribute" | "collect") => {
     if (!currentSessionId) return
+    if (currentSession?.status === "running") {
+      setActionErr("Pause or stop the session before wallet fund operations.")
+      setActionMsg("")
+      return
+    }
     setActionErr("")
     setActionMsg("")
     if (action === "distribute") setDistributeLoading(true)

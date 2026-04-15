@@ -441,15 +441,22 @@ export default function NewSessionPage() {
           {/* Wallet count */}
           <Field label="Number of Trading Wallets"
             tooltip="Bot will call new WalletWithNumber() × N to generate fresh Keypairs. All wallets are saved to the session JSON file.">
-            <div className="flex flex-wrap gap-2">
-              {[2, 5, 10, 15, 20].map((n) => (
+            {/* Quick-select presets */}
+            <div className="flex flex-wrap gap-2 mb-3">
+              {[1, 3, 5, 8, 10, 15, 20, 25, 30, 40, 50, 75, 100].map((n) => (
                 <button key={n} onClick={() => setWalletCount(n)}
-                  className={`px-4 py-2 rounded-md text-sm font-mono font-semibold border transition-colors ${walletCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"}`}>
+                  className={`px-3 py-1.5 rounded-md text-xs font-mono font-semibold border transition-colors ${walletCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground"}`}>
                   {n}
                 </button>
               ))}
-              <input type="number" min={1} max={50} value={walletCount}
-                onChange={(e) => setWalletCount(Math.max(1, parseInt(e.target.value) || 1))}
+            </div>
+            {/* Slider + manual input */}
+            <div className="flex items-center gap-3">
+              <input type="range" min={1} max={100} step={1} value={walletCount}
+                onChange={(e) => setWalletCount(parseInt(e.target.value))}
+                className="flex-1 accent-primary cursor-pointer" />
+              <input type="number" min={1} max={100} value={walletCount}
+                onChange={(e) => setWalletCount(Math.min(100, Math.max(1, parseInt(e.target.value) || 1)))}
                 className="w-20 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono text-center focus:outline-none focus:border-primary transition-colors" />
             </div>
             <p className="text-xs text-muted-foreground">

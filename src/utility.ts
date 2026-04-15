@@ -51,7 +51,10 @@ export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicK
 async function retrySaveSession(fileName: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
   for (let i = 0; i < retries; i++) {
     try {
-      await fs.promises.writeFile(fileName, JSON.stringify(sessionData, null, 2));
+      const tmpFile = `${fileName}.tmp`;
+      await fs.promises.writeFile(tmpFile, JSON.stringify(sessionData, null, 2));
+      await fs.promises.rename(tmpFile, fileName);
+      try { await fs.promises.chmod(fileName, 0o600); } catch { /* best-effort */ }
       const savedData = JSON.parse(await fs.promises.readFile(fileName, 'utf-8'));
       if (JSON.stringify(savedData) === JSON.stringify(sessionData)) {
         return true;
@@ -72,14 +75,21 @@ async function retrySaveSession(fileName: string, sessionData: object, retries: 
 function updateEnvFile(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], tokenAddress: string) {
   try {
     const envFilePath = path.resolve('.env');
+    const encEnabled = !!swapConfig.SESSION_ENCRYPTION_KEY;
 
-    // Build .env content — preserve RPC_URL from environment, never hardcode it
+    // Build .env content — preserve RPC_URL from environment, never hardcode it.
+    // Do NOT write private keys to .env when session encryption is enabled;
+    // the session file is the source of truth and keys are stored encrypted there.
     let newEnvContent = `RPC_URL=${process.env.RPC_URL || ''}\n`;
-    newEnvContent += `ADMIN_WALLET_PRIVATE_KEY=${adminWallet.privateKey}\n`;
     newEnvContent += `TOKEN_ADDRESS=${tokenAddress}\n`;
-    newWallets.forEach((wallet, index) => {
-      newEnvContent += `WALLET_PRIVATE_KEY_${index + 1}=${wallet.privateKey}\n`;
-    });
+
+    if (!encEnabled) {
+      // Only write keys to .env in plaintext when encryption is off
+      newEnvContent += `ADMIN_WALLET_PRIVATE_KEY=${adminWallet.privateKey}\n`;
+      newWallets.forEach((wallet, index) => {
+        newEnvContent += `WALLET_PRIVATE_KEY_${index + 1}=${wallet.privateKey}\n`;
+      });
+    }
 
     fs.writeFileSync(envFilePath, newEnvContent);
 
@@ -149,7 +159,10 @@ export async function saveSession(
 async function retryAppendWalletsToSession(sessionFilePath: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
   for (let i = 0; i < retries; i++) {
     try {
-      await fs.promises.writeFile(sessionFilePath, JSON.stringify(sessionData, null, 2));
+      const tmpFile = `${sessionFilePath}.tmp`;
+      await fs.promises.writeFile(tmpFile, JSON.stringify(sessionData, null, 2));
+      await fs.promises.rename(tmpFile, sessionFilePath);
+      try { await fs.promises.chmod(sessionFilePath, 0o600); } catch { /* best-effort */ }
       const savedData = JSON.parse(await fs.promises.readFile(sessionFilePath, 'utf-8'));
       if (JSON.stringify(savedData) === JSON.stringify(sessionData)) {
         return true;
@@ -182,7 +195,11 @@ export async function appendWalletsToSession(
       privateKey: encrypt(wallet.privateKey),
       generationTimestamp: wallet.generationTimestamp || new Date().toISOString() // Handle optional generationTimestamp
     }));
-    sessionData.wallets.push(...newWalletData);
+    // Replace wallets with the new set — old wallets have already been fully
+    // collected before this point, so they are empty and don't need recovery.
+    // Accumulating them would grow the session file to N_laps × walletCount
+    // entries, making close/collect routes iterate thousands of empty wallets.
+    sessionData.wallets = newWalletData;
 
     const retries = 20;
     const delay = 500; // 1 second

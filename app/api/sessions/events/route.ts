@@ -1,9 +1,18 @@
 import { NextRequest } from 'next/server'
 import { getSessionManager } from '@/lib/session-manager'
+import { requireAuth } from '@/lib/auth'
+import { getUserId } from '@/lib/user'
 
 // GET /api/sessions/events — SSE stream for all session events
 export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
   const sessionId = req.nextUrl.searchParams.get('session') || undefined
+  const userId = getUserId(req)
+  if (!userId) {
+    return new Response('User identity required', { status: 401 })
+  }
 
   const encoder = new TextEncoder()
   const stream = new ReadableStream({
@@ -19,6 +28,12 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      // Always filter by ownership
+      const filteredSend = (event: any) => {
+        if (event.sessionId && !mgr.checkOwnership(event.sessionId, userId)) return
+        send(event)
+      }
+
       // Send heartbeat
       const heartbeat = setInterval(() => {
         try {
@@ -28,10 +43,14 @@ export async function GET(req: NextRequest) {
         }
       }, 15000)
 
-      // Subscribe
+      // Subscribe — specific session checks ownership first
+      if (sessionId && !mgr.checkOwnership(sessionId, userId)) {
+        controller.close()
+        return
+      }
       const unsubscribe = sessionId
         ? mgr.events.on(sessionId, send)
-        : mgr.events.onAll(send)
+        : mgr.events.onAll(filteredSend)
 
       // Cleanup when client disconnects
       req.signal.addEventListener('abort', () => {

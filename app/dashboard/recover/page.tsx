@@ -85,6 +85,10 @@ export default function RecoverPage() {
 
   const handleClose = async () => {
     if (!selectedId) return
+    if (sessionData?.status === "running") {
+      setCloseError("Stop the session before closing and recovering funds.")
+      return
+    }
     setClosing(true)
     setCloseError("")
     try {
@@ -111,6 +115,10 @@ export default function RecoverPage() {
 
   const handleSweep = async () => {
     if (!selectedId) return
+    if (sessionData?.status === "running") {
+      setSweepError("Stop the session before sweeping funds.")
+      return
+    }
     setSweeping(true)
     setSweepError("")
     try {
@@ -232,7 +240,7 @@ export default function RecoverPage() {
                 )}
                 <button
                   onClick={handleClose}
-                  disabled={closing}
+                  disabled={closing || sessionData.status === "running"}
                   className="flex items-center gap-2 bg-destructive/10 text-destructive border border-destructive/30 px-4 py-2.5 rounded-md text-sm font-semibold hover:bg-destructive/20 transition-colors disabled:opacity-50 w-fit"
                 >
                   {closing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Flame className="w-4 h-4" />}
@@ -300,7 +308,7 @@ export default function RecoverPage() {
               />
               <button
                 onClick={handleSweep}
-                disabled={sweeping}
+                disabled={sweeping || sessionData.status === "running"}
                 className="flex items-center gap-1.5 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50 shrink-0"
               >
                 {sweeping ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -326,6 +334,13 @@ export default function RecoverPage() {
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             Recovery operations send real transactions. Burning tokens is irreversible. Always verify the session file matches the correct token before proceeding.
           </div>
+
+          {sessionData.status === "running" && (
+            <div className="flex items-start gap-2 p-3 rounded-lg border border-primary/20 bg-primary/5 text-xs text-primary">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              This session is currently running. Pause or stop it before using Close or Sweep actions.
+            </div>
+          )}
         </>
       )}
     </div>

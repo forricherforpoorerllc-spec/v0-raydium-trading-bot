@@ -9,7 +9,7 @@ const KEY_LENGTH = 32; // 256 bits
 function getKey(): Buffer | null {
   const hex = swapConfig.SESSION_ENCRYPTION_KEY;
   if (!hex) return null;
-  if (hex.length !== 64) {
+  if (hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) {
     throw new Error(
       'SESSION_ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes). ' +
       'Generate one with: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"'

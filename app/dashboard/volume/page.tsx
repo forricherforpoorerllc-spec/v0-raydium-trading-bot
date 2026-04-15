@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, Suspense } from "react"
 import { useSearchParams } from "next/navigation"
 import {
   PlayCircle, Pause, Square, ChevronDown, ChevronUp,
@@ -107,7 +107,7 @@ interface TokenCard {
 }
 
 // ── Main component ─────────────────────────────────────────────────────────────
-export default function VolumeBotPage() {
+function VolumeBotPageInner() {
   // View state
   const [view, setView] = useState<"setup" | "starting" | "cockpit">("setup")
   const [bootstrapping, setBootstrapping] = useState(true)
@@ -321,9 +321,29 @@ export default function VolumeBotPage() {
           quoteMint: "So11111111111111111111111111111111111111112",
         },
       })
-      const session = createRes.data as any
-      await api.startSession(session.id)
-      setActiveSession(session)
+      const created = createRes.data as any
+      const sessionId = created?.id || created?.sessionId
+      if (!sessionId) throw new Error("Session created but no session ID returned")
+
+      await api.startSession(sessionId)
+
+      setActiveSession({
+        id: sessionId,
+        fileName: `${sessionId}_session.json`,
+        token: tokenCard.name,
+        symbol: tokenCard.symbol,
+        tokenAddress: tokenCard.address,
+        strategy,
+        status: "running",
+        walletCount,
+        lap: 0,
+        buys: 0,
+        sells: 0,
+        totalVolumeSol: 0,
+        adminWallet: created?.adminWallet || "",
+        startedAt: new Date().toISOString(),
+        timestamp: new Date().toISOString(),
+      })
       setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([])
       setView("cockpit")
     } catch (e: any) {
@@ -594,8 +614,8 @@ export default function VolumeBotPage() {
         {/* Wallet count */}
         <Field label="Wallet Count" tip="Number of trading wallets per lap. More wallets = more unique makers on DexScreener. Each wallet is a separate on-chain address.">
           <div className="flex flex-col gap-3">
-            <div className="flex gap-2">
-              {[10, 20, 30, 50].map((n) => (
+            <div className="flex flex-wrap gap-2">
+              {[1, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100].map((n) => (
                 <button
                   key={n}
                   type="button"
@@ -607,7 +627,7 @@ export default function VolumeBotPage() {
               ))}
             </div>
             <input
-              type="range" min={5} max={50} step={5} value={walletCount}
+              type="range" min={1} max={100} step={1} value={walletCount}
               onChange={(e) => setWalletCount(Number(e.target.value))}
               className="w-full accent-primary"
             />
@@ -1009,5 +1029,13 @@ export default function VolumeBotPage() {
         )}
       </div>
     </div>
+  )
+}
+
+export default function VolumeBotPage() {
+  return (
+    <Suspense>
+      <VolumeBotPageInner />
+    </Suspense>
   )
 }

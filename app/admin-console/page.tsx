@@ -1,0 +1,426 @@
+'use client'
+
+import { useState, useEffect, useCallback, useRef } from 'react'
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface UserRow {
+  safeId: string
+  userId: string
+  sessionCount: number
+  walletCount: number
+  lastActivity: string | null
+}
+
+interface WalletRow {
+  sessionId: string
+  userId: string
+  lap: number
+  role: 'admin' | 'trading'
+  publicKey: string
+  tokenAddress: string
+  createdAt: string
+  solBalance: number
+  _selected?: boolean
+}
+
+// ── Auth gate ─────────────────────────────────────────────────────────────────
+
+function useAdminToken() {
+  const [token, setToken] = useState<string | null>(null)
+  useEffect(() => {
+    const stored = sessionStorage.getItem('_adm')
+    if (stored) setToken(stored)
+  }, [])
+  const save = (t: string) => { sessionStorage.setItem('_adm', t); setToken(t) }
+  const clear = () => { sessionStorage.removeItem('_adm'); setToken(null) }
+  return { token, save, clear }
+}
+
+function LoginForm({ onLogin }: { onLogin: (t: string) => void }) {
+  const [input, setInput] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setLoading(true)
+    setError('')
+    try {
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: input }),
+      })
+      const json = await res.json()
+      if (json.ok) {
+        onLogin(input)
+      } else {
+        setError('Access denied.')
+        setInput('')
+      }
+    } catch {
+      setError('Network error.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0a0b0e] flex items-center justify-center">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-4 p-8 bg-[#111318] border border-white/10 rounded-xl">
+        <h1 className="text-white font-semibold text-lg tracking-tight">Admin Access</h1>
+        <input
+          type="password"
+          autoFocus
+          autoComplete="off"
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          placeholder="Access token"
+          className="w-full bg-[#1a1c24] border border-white/10 rounded-lg px-4 py-2.5 text-white text-sm focus:outline-none focus:border-emerald-500/60"
+        />
+        {error && <p className="text-red-400 text-xs">{error}</p>}
+        <button
+          type="submit"
+          disabled={loading || !input}
+          className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-semibold text-sm py-2.5 rounded-lg transition-colors"
+        >
+          {loading ? 'Verifying…' : 'Enter'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+// ── Main console ──────────────────────────────────────────────────────────────
+
+export default function AdminConsolePage() {
+  const { token, save, clear } = useAdminToken()
+
+  if (!token) return <LoginForm onLogin={save} />
+  return <AdminConsole token={token} onLogout={clear} />
+}
+
+function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void }) {
+  const headers = { 'x-admin-token': token }
+
+  // ── Users list ────────────────────────────────────────────────────────────
+  const [users, setUsers] = useState<UserRow[]>([])
+  const [usersLoading, setUsersLoading] = useState(false)
+  const [selectedUser, setSelectedUser] = useState<UserRow | null>(null)
+
+  const loadUsers = useCallback(async () => {
+    setUsersLoading(true)
+    try {
+      const res = await fetch('/api/admin/users', { headers })
+      if (res.status === 401) { onLogout(); return }
+      const json = await res.json()
+      if (json.ok) setUsers(json.data)
+    } finally {
+      setUsersLoading(false)
+    }
+  }, [token])
+
+  useEffect(() => { loadUsers() }, [loadUsers])
+
+  // ── Wallet list ───────────────────────────────────────────────────────────
+  const [wallets, setWallets] = useState<WalletRow[]>([])
+  const [walletsLoading, setWalletsLoading] = useState(false)
+  const [sessionFilter, setSessionFilter] = useState<string>('all')
+  const [checkingBalances, setCheckingBalances] = useState(false)
+
+  const loadWallets = useCallback(async (user: UserRow, session = 'all') => {
+    setWalletsLoading(true)
+    setWallets([])
+    try {
+      const qs = session !== 'all'
+        ? `?userId=${user.safeId}&sessionId=${encodeURIComponent(session)}`
+        : `?userId=${user.safeId}`
+      const res = await fetch(`/api/admin/wallets${qs}`, { headers })
+      if (res.status === 401) { onLogout(); return }
+      const json = await res.json()
+      if (json.ok) setWallets(json.data.map((w: WalletRow) => ({ ...w, _selected: false })))
+    } finally {
+      setWalletsLoading(false)
+    }
+  }, [token])
+
+  function selectUser(user: UserRow) {
+    setSelectedUser(user)
+    setSessionFilter('all')
+    setDestination('')
+    setSweepResult(null)
+    loadWallets(user, 'all')
+  }
+
+  // ── Selection ─────────────────────────────────────────────────────────────
+  const allSelected = wallets.length > 0 && wallets.every(w => w._selected)
+  const someSelected = wallets.some(w => w._selected)
+
+  function toggleAll() {
+    setWallets(ws => ws.map(w => ({ ...w, _selected: !allSelected })))
+  }
+  function toggleWallet(pk: string) {
+    setWallets(ws => ws.map(w => w.publicKey === pk ? { ...w, _selected: !w._selected } : w))
+  }
+
+  // ── Session filter list ───────────────────────────────────────────────────
+  const sessions = ['all', ...Array.from(new Set(wallets.map(w => w.sessionId)))]
+
+  function applySessionFilter(s: string) {
+    setSessionFilter(s)
+    if (selectedUser) loadWallets(selectedUser, s)
+  }
+
+  // ── Check balances (refresh) ──────────────────────────────────────────────
+  async function refreshBalances() {
+    if (!selectedUser) return
+    setCheckingBalances(true)
+    await loadWallets(selectedUser, sessionFilter)
+    setCheckingBalances(false)
+  }
+
+  // ── Sweep ─────────────────────────────────────────────────────────────────
+  const [destination, setDestination] = useState('')
+  const [sweeping, setSweeping] = useState(false)
+  const [sweepResult, setSweepResult] = useState<null | { ok: boolean; data?: any; error?: string }>(null)
+
+  async function executeSweep() {
+    if (!selectedUser || !destination) return
+    const selected = wallets.filter(w => w._selected)
+    if (selected.length === 0) return
+
+    const confirmed = window.confirm(
+      `Sweep ${selected.length} wallet${selected.length > 1 ? 's' : ''} → ${destination.slice(0, 12)}…?\n\nThis cannot be undone.`
+    )
+    if (!confirmed) return
+
+    setSweeping(true)
+    setSweepResult(null)
+    try {
+      const body: Record<string, any> = {
+        userId: selectedUser.safeId,
+        destination,
+        publicKeys: selected.map(w => w.publicKey),
+      }
+      if (sessionFilter !== 'all') body.sessionId = sessionFilter
+
+      const res = await fetch('/api/admin/sweep', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (res.status === 401) { onLogout(); return }
+      const json = await res.json()
+      setSweepResult(json)
+      if (json.ok) {
+        // Refresh balances after sweep
+        await loadWallets(selectedUser, sessionFilter)
+      }
+    } finally {
+      setSweeping(false)
+    }
+  }
+
+  // ── Non-zero balance totals ───────────────────────────────────────────────
+  const totalSOL = wallets.reduce((s, w) => s + w.solBalance, 0)
+  const nonEmpty = wallets.filter(w => w.solBalance > 0).length
+  const selectedSOL = wallets.filter(w => w._selected).reduce((s, w) => s + w.solBalance, 0)
+
+  // ── Render ────────────────────────────────────────────────────────────────
+  return (
+    <div className="min-h-screen bg-[#0a0b0e] text-white font-mono text-sm">
+      {/* Header */}
+      <div className="border-b border-white/10 px-6 py-3 flex items-center justify-between">
+        <span className="text-emerald-400 font-semibold tracking-widest text-xs uppercase">Admin Console</span>
+        <button onClick={onLogout} className="text-white/30 hover:text-white/70 text-xs transition-colors">
+          Sign out
+        </button>
+      </div>
+
+      <div className="flex h-[calc(100vh-49px)]">
+        {/* Users panel */}
+        <aside className="w-72 border-r border-white/10 flex flex-col">
+          <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+            <span className="text-white/50 text-xs uppercase tracking-wider">Users</span>
+            <button onClick={loadUsers} className="text-white/30 hover:text-emerald-400 text-xs transition-colors">
+              {usersLoading ? '…' : '↻'}
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            {usersLoading && (
+              <p className="text-white/30 text-xs px-4 py-3">Loading…</p>
+            )}
+            {!usersLoading && users.length === 0 && (
+              <p className="text-white/30 text-xs px-4 py-3">No recovery data found.</p>
+            )}
+            {users.map(u => (
+              <button
+                key={u.safeId}
+                onClick={() => selectUser(u)}
+                className={`w-full text-left px-4 py-3 border-b border-white/5 hover:bg-white/5 transition-colors ${selectedUser?.safeId === u.safeId ? 'bg-white/5 border-l-2 border-l-emerald-500' : ''}`}
+              >
+                <div className="text-white/80 text-xs truncate">{u.userId.slice(0, 20)}…</div>
+                <div className="text-white/30 text-[10px] mt-0.5">
+                  {u.sessionCount} session{u.sessionCount !== 1 ? 's' : ''} · {u.walletCount} wallets
+                </div>
+                {u.lastActivity && (
+                  <div className="text-white/20 text-[10px]">{new Date(u.lastActivity).toLocaleDateString()}</div>
+                )}
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        {/* Main panel */}
+        <main className="flex-1 flex flex-col min-w-0">
+          {!selectedUser ? (
+            <div className="flex-1 flex items-center justify-center text-white/20 text-xs">
+              Select a user to inspect their wallets
+            </div>
+          ) : (
+            <>
+              {/* Toolbar */}
+              <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center gap-3">
+                {/* Session filter */}
+                <select
+                  value={sessionFilter}
+                  onChange={e => applySessionFilter(e.target.value)}
+                  className="bg-[#1a1c24] border border-white/10 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500/60"
+                >
+                  {sessions.map(s => (
+                    <option key={s} value={s}>{s === 'all' ? 'All sessions' : s.slice(0, 30)}</option>
+                  ))}
+                </select>
+
+                {/* Refresh balances */}
+                <button
+                  onClick={refreshBalances}
+                  disabled={checkingBalances || walletsLoading}
+                  className="px-3 py-1.5 text-xs border border-white/10 rounded hover:border-emerald-500/40 hover:text-emerald-400 disabled:opacity-40 transition-colors"
+                >
+                  {checkingBalances ? 'Checking…' : '⟳ Check Balances'}
+                </button>
+
+                {/* Totals */}
+                <span className="text-white/40 text-xs ml-auto">
+                  {nonEmpty} non-empty · {totalSOL.toFixed(6)} SOL total
+                </span>
+              </div>
+
+              {/* Wallet table */}
+              <div className="flex-1 overflow-y-auto">
+                {walletsLoading ? (
+                  <p className="text-white/30 text-xs px-4 py-6">Loading wallets…</p>
+                ) : wallets.length === 0 ? (
+                  <p className="text-white/30 text-xs px-4 py-6">No wallets found.</p>
+                ) : (
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-white/30 text-[10px] uppercase">
+                        <th className="px-4 py-2 text-left w-8">
+                          <input
+                            type="checkbox"
+                            checked={allSelected}
+                            onChange={toggleAll}
+                            className="accent-emerald-500"
+                          />
+                        </th>
+                        <th className="px-4 py-2 text-left">Role</th>
+                        <th className="px-4 py-2 text-left">Public Key</th>
+                        <th className="px-4 py-2 text-left">Session</th>
+                        <th className="px-4 py-2 text-left">Lap</th>
+                        <th className="px-4 py-2 text-right">SOL Balance</th>
+                        <th className="px-4 py-2 text-left">Created</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {wallets.map(w => (
+                        <tr
+                          key={`${w.publicKey}-${w.lap}`}
+                          className={`border-b border-white/5 hover:bg-white/3 transition-colors cursor-pointer ${w._selected ? 'bg-emerald-500/5' : ''}`}
+                          onClick={() => toggleWallet(w.publicKey)}
+                        >
+                          <td className="px-4 py-2" onClick={e => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={!!w._selected}
+                              onChange={() => toggleWallet(w.publicKey)}
+                              className="accent-emerald-500"
+                            />
+                          </td>
+                          <td className="px-4 py-2">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${w.role === 'admin' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                              {w.role}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2">
+                            <a
+                              href={`https://solscan.io/account/${w.publicKey}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={e => e.stopPropagation()}
+                              className="text-white/60 hover:text-emerald-400 transition-colors"
+                            >
+                              {w.publicKey.slice(0, 8)}…{w.publicKey.slice(-6)}
+                            </a>
+                          </td>
+                          <td className="px-4 py-2 text-white/40 truncate max-w-[140px]">
+                            {w.sessionId.slice(0, 18)}…
+                          </td>
+                          <td className="px-4 py-2 text-white/40">{w.lap}</td>
+                          <td className={`px-4 py-2 text-right font-mono ${w.solBalance > 0 ? 'text-emerald-400' : 'text-white/20'}`}>
+                            {w.solBalance > 0 ? w.solBalance.toFixed(6) : '—'}
+                          </td>
+                          <td className="px-4 py-2 text-white/30">
+                            {new Date(w.createdAt).toLocaleDateString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              {/* Sweep bar */}
+              <div className="border-t border-white/10 px-4 py-3 space-y-3">
+                {sweepResult && (
+                  <div className={`text-xs px-3 py-2 rounded ${sweepResult.ok ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'}`}>
+                    {sweepResult.ok ? (
+                      <>
+                        ✓ Swept {sweepResult.data.totalSweptSol} SOL from {sweepResult.data.walletsSwiped} wallets
+                        {sweepResult.data.walletsSkipped > 0 && ` (${sweepResult.data.walletsSkipped} skipped)`}
+                        {' · '}{sweepResult.data.txCount} tx{sweepResult.data.txCount !== 1 ? 's' : ''}
+                      </>
+                    ) : sweepResult.error}
+                  </div>
+                )}
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={destination}
+                      onChange={e => setDestination(e.target.value)}
+                      placeholder="Destination Solana address"
+                      className="flex-1 bg-[#1a1c24] border border-white/10 rounded px-3 py-2 text-xs text-white placeholder-white/20 focus:outline-none focus:border-emerald-500/60 font-mono"
+                    />
+                  </div>
+                  <span className="text-white/30 text-xs whitespace-nowrap">
+                    {someSelected ? `${wallets.filter(w => w._selected).length} wallets · ${selectedSOL.toFixed(6)} SOL` : 'none selected'}
+                  </span>
+                  <button
+                    onClick={executeSweep}
+                    disabled={sweeping || !someSelected || !destination}
+                    className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 text-black font-semibold text-xs rounded transition-colors whitespace-nowrap"
+                  >
+                    {sweeping ? 'Sweeping…' : 'Sweep SOL'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}

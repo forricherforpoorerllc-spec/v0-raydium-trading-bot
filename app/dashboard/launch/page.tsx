@@ -189,7 +189,7 @@ export default function LaunchPage() {
       setResult({
         mintAddress: d.mintAddress,
         poolId: d.poolId,
-        bundleStatus: d.bundleStatus || d.bundleStatus,
+        bundleStatus: d.bundleStatus || 'unknown',
         snipeCount: d.snipeCount ?? snipeCount,
         bundleId: d.bundleId,
         note: d.note,

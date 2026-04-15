@@ -2,18 +2,17 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as fs from 'fs'
 import * as path from 'path'
 import {
-  Connection, Keypair, PublicKey, Transaction, SystemProgram,
+  Keypair, PublicKey, Transaction, SystemProgram,
   sendAndConfirmTransaction, LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 import bs58 from 'bs58'
+import { decryptKey } from '@/lib/crypto'
+import { requireAuth } from '@/lib/auth'
+import { getUserId } from '@/lib/user'
+import { getSessionManager } from '@/lib/session-manager'
+import { getConnectionWithFallback } from '@/lib/rpc'
 
 const TX_FEE_BUFFER = 10_000
-
-function getConnection(): Connection {
-  const url = process.env.RPC_URL || ''
-  if (!url) throw new Error('RPC_URL not configured')
-  return new Connection(url, 'confirmed')
-}
 
 function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
@@ -34,7 +33,23 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
   const { id } = await params
+  const userId = getUserId(req)
+  if (!userId) return NextResponse.json({ ok: false, error: 'User identity required' }, { status: 401 })
+  const mgr = getSessionManager()
+  if (!mgr.checkOwnership(id, userId)) {
+    return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+  }
+
+  if (mgr.getStatus(id) === 'running') {
+    return NextResponse.json(
+      { ok: false, error: 'Stop the session before sweeping funds' },
+      { status: 409 },
+    )
+  }
+
   let body: { target?: string }
   try {
     body = await req.json()
@@ -54,9 +69,9 @@ export async function POST(
 
   try {
     const session = loadSessionFile(id)
-    const connection = getConnection()
+    const connection = await getConnectionWithFallback()
 
-    const adminKeypair = Keypair.fromSecretKey(bs58.decode(session.admin.privateKey))
+    const adminKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
     const targetPubkey = explicitTarget ? new PublicKey(explicitTarget) : adminKeypair.publicKey
     const allWallets = [session.admin, ...(session.wallets || [])]
     let totalLamports = 0
@@ -66,7 +81,7 @@ export async function POST(
       if (!w.privateKey) continue
       let kp: Keypair
       try {
-        kp = Keypair.fromSecretKey(bs58.decode(w.privateKey))
+        kp = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
       } catch { continue }
 
       // Skip if this wallet IS the target

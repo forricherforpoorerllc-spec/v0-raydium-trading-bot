@@ -1,25 +1,48 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionManager } from '@/lib/session-manager'
+import { requireAuth } from '@/lib/auth'
+import { getUserId } from '@/lib/user'
 import type { CreateSessionRequest } from '@/lib/types'
+import bs58 from 'bs58'
 
-// GET /api/sessions — list all sessions
-export async function GET() {
+// GET /api/sessions — list sessions for the current user
+export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+  const userId = getUserId(req)!
   try {
     const mgr = getSessionManager()
-    const sessions = await mgr.listSessions()
+    const sessions = await mgr.listSessions(userId)
     return NextResponse.json({ ok: true, data: sessions })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e.message || 'Failed to list sessions' }, { status: 500 })
   }
 }
 
-// POST /api/sessions — create a new session
+// POST /api/sessions — create a new session owned by the current user
 export async function POST(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+  const userId = getUserId(req)!
   try {
     const body: CreateSessionRequest = await req.json()
 
     if (!body.tokenAddress || !body.tokenName) {
       return NextResponse.json({ ok: false, error: 'tokenAddress and tokenName required' }, { status: 400 })
+    }
+
+    if (body.adminKeyMode === 'import') {
+      if (!body.adminPrivateKey?.trim()) {
+        return NextResponse.json({ ok: false, error: 'adminPrivateKey required for import mode' }, { status: 400 })
+      }
+      try {
+        const decoded = bs58.decode(body.adminPrivateKey.trim())
+        if (decoded.length !== 64) {
+          return NextResponse.json({ ok: false, error: 'adminPrivateKey must decode to 64 bytes' }, { status: 400 })
+        }
+      } catch {
+        return NextResponse.json({ ok: false, error: 'Invalid adminPrivateKey format' }, { status: 400 })
+      }
     }
 
     const mgr = getSessionManager()
@@ -28,10 +51,11 @@ export async function POST(req: NextRequest) {
       tokenName: body.tokenName,
       tokenSymbol: body.tokenSymbol || body.tokenName.slice(0, 6).toUpperCase(),
       strategy: body.strategy || 'INCREASE_MAKERS_VOLUME',
-      walletCount: Math.min(body.walletCount ?? 10, 50), // cap at 50
+      walletCount: Math.min(body.walletCount ?? 10, 100), // cap at 100
       adminKeyMode: body.adminKeyMode || 'generate',
       adminPrivateKey: body.adminPrivateKey,
       solToDistribute: body.solToDistribute ?? 0.5,
+      userId,
       poolInfo: body.poolInfo || {
         poolId: '',
         poolType: 'AMM',
@@ -40,7 +64,15 @@ export async function POST(req: NextRequest) {
       },
     })
 
-    return NextResponse.json({ ok: true, data: result }, { status: 201 })
+    return NextResponse.json({
+      ok: true,
+      data: {
+        sessionId: result.sessionId,
+        adminWallet: result.adminWallet,
+        // adminPrivateKey intentionally omitted from response — never expose over the wire
+        wallets: result.wallets,
+      },
+    }, { status: 201 })
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
   }

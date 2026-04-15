@@ -25,6 +25,8 @@ const STATUS: Record<string, string> = {
   running:   "text-buy bg-buy/10 border-buy/20",
   completed: "text-muted-foreground bg-muted/40 border-border",
   paused:    "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
+  idle:      "text-muted-foreground bg-muted/40 border-border",
+  error:     "text-destructive bg-destructive/10 border-destructive/20",
 }
 
 function fmtAge(ts: number) {

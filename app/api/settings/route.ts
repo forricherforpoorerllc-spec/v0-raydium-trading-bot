@@ -1,32 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import * as fs from 'fs'
-import * as path from 'path'
-
-const ENV_PATH = path.join(process.cwd(), '.env')
-
-function parseEnvFile(): Record<string, string> {
-  if (!fs.existsSync(ENV_PATH)) return {}
-  const lines = fs.readFileSync(ENV_PATH, 'utf-8').split('\n')
-  const env: Record<string, string> = {}
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const eqIdx = trimmed.indexOf('=')
-    if (eqIdx === -1) continue
-    const key = trimmed.slice(0, eqIdx).trim()
-    let val = trimmed.slice(eqIdx + 1).trim()
-    // Strip surrounding quotes
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1)
-    }
-    env[key] = val
-  }
-  return env
-}
+import { requireAuth } from '@/lib/auth'
+import { getUserId } from '@/lib/user'
+import { loadUserSettings, saveUserSettings } from '@/lib/user-settings'
 
 // Allowed settings keys (whitelist)
 const ALLOWED_KEYS = [
-  // Connection
+  // Connection (user can bring their own RPC if they want)
   'RPC_URL', 'RPC_URL_FALLBACK_1', 'RPC_URL_FALLBACK_2',
   'JITO_ENABLED', 'JITO_TIP_LAMPORTS', 'JITO_BLOCK_ENGINE_URL',
 
@@ -47,40 +26,43 @@ const ALLOWED_KEYS = [
   'PUMPPORTAL_URL', 'PUMPSWAP_PRIORITY_FEE_SOL',
 
   // Additional runtime settings used by UI
-  'SLIPPAGE_PERCENT', 'maxLamports', 'maxRetries',
+  'BOT_MEMO', 'SLIPPAGE_PERCENT', 'maxLamports', 'maxRetries',
   'RENT_EXEMPT_FEE', 'TOKEN_TRANSFER_THRESHOLD',
-  'MIN_POOL_LIQUIDITY_SOL', 'SESSION_DIR',
+  'MIN_POOL_LIQUIDITY_SOL',
 ]
 
-// GET /api/settings — read current .env settings
-export async function GET() {
-  const env = parseEnvFile()
-  const settings: Record<string, string> = {}
-  for (const key of ALLOWED_KEYS) {
-    if (env[key] !== undefined) settings[key] = env[key]
-  }
+// GET /api/settings — read current user settings
+export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
+  const userId = getUserId(req)!
+
+  const settings = loadUserSettings(userId)
   return NextResponse.json({ ok: true, data: settings })
 }
 
-// PUT /api/settings — update .env settings
+// PUT /api/settings — update user settings
 export async function PUT(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
+  const userId = getUserId(req)!
+
   try {
     const body = await req.json()
-    const current = parseEnvFile()
+    const current = loadUserSettings(userId)
 
     // Only update allowed keys
     for (const [key, value] of Object.entries(body)) {
       if (ALLOWED_KEYS.includes(key) && typeof value === 'string') {
-        current[key] = value
+        // Sanitize: strip newlines and control characters
+        const safe = value.replace(/[\r\n\0]/g, '').trim()
+        current[key] = safe
       }
     }
 
-    // Write back
-    const content = Object.entries(current)
-      .map(([k, v]) => `${k}=${v}`)
-      .join('\n')
-    fs.writeFileSync(ENV_PATH, content + '\n')
-
+    saveUserSettings(userId, current)
     return NextResponse.json({ ok: true })
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 })

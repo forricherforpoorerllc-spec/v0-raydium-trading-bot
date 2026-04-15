@@ -152,19 +152,24 @@ class RaydiumSwap {
     if (swapConfig.DRY_RUN) {
       const sim = _getSimWallet(pubkey);
       if (!sim.tokens.has(mintAddress)) {
-        // Seed once from chain, then track in-memory
-        try {
-          const accounts = await this.connection.getTokenAccountsByOwner(this.keypair.publicKey, {
-            mint: new PublicKey(mintAddress),
-          });
-          if (accounts.value.length > 0) {
-            const balance = await this.connection.getTokenAccountBalance(accounts.value[0].pubkey);
-            sim.tokens.set(mintAddress, Number(balance.value.uiAmount) || 0);
-          } else {
+        // When SIM_INITIAL_SOL is set, skip chain query (test wallets are unfunded)
+        if (parseFloat(process.env.SIM_INITIAL_SOL || '0') > 0) {
+          sim.tokens.set(mintAddress, 0);
+        } else {
+          // Seed once from chain, then track in-memory
+          try {
+            const accounts = await this.connection.getTokenAccountsByOwner(this.keypair.publicKey, {
+              mint: new PublicKey(mintAddress),
+            });
+            if (accounts.value.length > 0) {
+              const balance = await this.connection.getTokenAccountBalance(accounts.value[0].pubkey);
+              sim.tokens.set(mintAddress, Number(balance.value.uiAmount) || 0);
+            } else {
+              sim.tokens.set(mintAddress, 0);
+            }
+          } catch {
             sim.tokens.set(mintAddress, 0);
           }
-        } catch {
-          sim.tokens.set(mintAddress, 0);
         }
       }
       return sim.tokens.get(mintAddress) ?? 0;
@@ -186,8 +191,14 @@ class RaydiumSwap {
     if (swapConfig.DRY_RUN) {
       const sim = _getSimWallet(pubkey);
       if (!sim.solSeeded) {
-        const lamports = await this.connection.getBalance(this.keypair.publicKey);
-        sim.sol = lamports / 1e9;
+        // When SIM_INITIAL_SOL is set, pre-seed instead of querying chain
+        const envSol = parseFloat(process.env.SIM_INITIAL_SOL || '0');
+        if (envSol > 0) {
+          sim.sol = envSol;
+        } else {
+          const lamports = await this.connection.getBalance(this.keypair.publicKey);
+          sim.sol = lamports / 1e9;
+        }
         sim.solSeeded = true;
       }
       return sim.sol;

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  Connection,
+  type Connection,
   Keypair,
   PublicKey,
   SystemProgram,
@@ -39,11 +39,7 @@ const JITO_TIP_ACCOUNTS = [
   'DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh',
 ]
 
-function getConnection(): Connection {
-  const url = process.env.RPC_URL || ''
-  if (!url) throw new Error('RPC_URL not configured in .env')
-  return new Connection(url, 'confirmed')
-}
+import { getConnection } from '@/lib/rpc'
 
 function randomTipAccount(): PublicKey {
   return new PublicKey(JITO_TIP_ACCOUNTS[Math.floor(Math.random() * JITO_TIP_ACCOUNTS.length)]!)
@@ -84,7 +80,7 @@ async function sendBundle(bundle: VersionedTransaction[]): Promise<string> {
 }
 
 async function pollBundle(bundleId: string): Promise<'landed' | 'failed' | 'invalid' | 'timeout'> {
-  const deadline = Date.now() + 30_000
+  const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 600))
     try {
@@ -303,9 +299,17 @@ interface LaunchBody {
   revokeFreeze?: boolean
   jitoTipLamports?: number
   dryRun?: boolean
+  // Auto-trade after launch
+  startTrading?: boolean
+  tradingStrategy?: 'INCREASE_MAKERS_VOLUME' | 'INCREASE_VOLUME_ONLY'
+  tradingWalletCount?: number
+  tradingSolToDistribute?: number
 }
 
 export async function POST(req: NextRequest) {
+  const authErr = (await import('@/lib/auth')).requireAuth(req)
+  if (authErr) return authErr
+
   let body: LaunchBody
   try {
     body = await req.json()
@@ -334,15 +338,44 @@ export async function POST(req: NextRequest) {
   if (dryRun) {
     const fakeMint = Keypair.generate().publicKey.toBase58()
     const shouldCreatePool = mode === 'raydium' ? body.createPool !== false : false
+
+    // Simulate auto-trade session creation in dry run
+    let tradingSession: { sessionId: string } | undefined
+    if (body.startTrading) {
+      const userId = (await import('@/lib/user')).getUserId(req)!
+      const mgr = (await import('@/lib/session-manager')).getSessionManager()
+      const result = await mgr.createSession({
+        tokenAddress: fakeMint,
+        tokenName: name,
+        tokenSymbol: symbol,
+        strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
+        walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
+        adminKeyMode: 'import',
+        adminPrivateKey: adminPrivateKey || bs58.encode(adminKeypair.secretKey),
+        solToDistribute: body.tradingSolToDistribute ?? 1,
+        userId,
+        poolInfo: {
+          poolId: shouldCreatePool ? `POOL_${fakeMint.slice(0, 8)}` : '',
+          poolType: mode === 'pumpfun' ? 'PumpSwap' : 'CPMM',
+          baseMint: fakeMint,
+          quoteMint: 'So11111111111111111111111111111111111111112',
+        },
+      })
+      await mgr.startSession(result.sessionId)
+      tradingSession = { sessionId: result.sessionId }
+    }
+
     return NextResponse.json({
       ok: true,
       data: {
         dryRun: true,
         adminWallet: adminKeypair.publicKey.toBase58(),
+        generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
         mintAddress: fakeMint,
         poolId: shouldCreatePool ? `POOL_${fakeMint.slice(0, 8)}` : undefined,
         bundleStatus: 'DRY RUN — no transactions sent',
         snipeCount: body.snipeCount || 0,
+        tradingSession,
       },
     })
   }
@@ -424,16 +457,46 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // ── Auto-trade after pumpfun launch ─────────────────────────────────
+      let tradingSession: { sessionId: string } | undefined
+      if (body.startTrading && (bundleStatus === 'landed' || bundleStatus === 'timeout')) {
+        try {
+          const userId = (await import('@/lib/user')).getUserId(req)!
+          const mgr = (await import('@/lib/session-manager')).getSessionManager()
+          const result = await mgr.createSession({
+            tokenAddress: mintAddress,
+            tokenName: name,
+            tokenSymbol: symbol,
+            strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
+            walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
+            adminKeyMode: 'import',
+            adminPrivateKey: bs58.encode(adminKeypair.secretKey),
+            solToDistribute: body.tradingSolToDistribute ?? 1,
+            userId,
+            poolInfo: {
+              poolId: '',
+              poolType: 'PumpSwap',
+              baseMint: mintAddress,
+              quoteMint: 'So11111111111111111111111111111111111111112',
+            },
+          })
+          await mgr.startSession(result.sessionId)
+          tradingSession = { sessionId: result.sessionId }
+        } catch { /* auto-trade failure is non-fatal — launch itself succeeded */ }
+      }
+
       return NextResponse.json({
         ok: true,
         data: {
           adminWallet: adminKeypair.publicKey.toBase58(),
+          generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
           mintAddress,
           bundleId,
           bundleStatus,
           snipeCount,
           metadataUri,
           postLaunchTxs,
+          tradingSession,
         },
       })
     }
@@ -592,10 +655,39 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // ── Auto-trade after raydium launch ────────────────────────────────
+      let tradingSession: { sessionId: string } | undefined
+      if (body.startTrading && (bundleStatus === 'landed' || bundleStatus === 'timeout')) {
+        try {
+          const userId = (await import('@/lib/user')).getUserId(req)!
+          const mgr = (await import('@/lib/session-manager')).getSessionManager()
+          const result = await mgr.createSession({
+            tokenAddress: mintAddress,
+            tokenName: name,
+            tokenSymbol: symbol,
+            strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
+            walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
+            adminKeyMode: 'import',
+            adminPrivateKey: bs58.encode(adminKeypair.secretKey),
+            solToDistribute: body.tradingSolToDistribute ?? 1,
+            userId,
+            poolInfo: {
+              poolId: poolId !== 'unknown' ? poolId : '',
+              poolType: 'CPMM',
+              baseMint: mintAddress,
+              quoteMint: 'So11111111111111111111111111111111111111112',
+            },
+          })
+          await mgr.startSession(result.sessionId)
+          tradingSession = { sessionId: result.sessionId }
+        } catch { /* auto-trade failure is non-fatal */ }
+      }
+
       return NextResponse.json({
         ok: true,
         data: {
           adminWallet: adminKeypair.publicKey.toBase58(),
+          generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
           mintAddress,
           poolId,
           lpMint,
@@ -603,6 +695,7 @@ export async function POST(req: NextRequest) {
           bundleId,
           bundleStatus,
           postLaunchTxs,
+          tradingSession,
         },
       })
     }

@@ -9,6 +9,7 @@ import {
   AccountLayout,
   MintLayout,
 } from '@solana/spl-token'
+import { requireAuth } from '@/lib/auth'
 
 function getConnection(): Connection {
   const url = process.env.RPC_URL || ''
@@ -18,6 +19,9 @@ function getConnection(): Connection {
 
 // GET /api/freeze/holders?mint=<address>
 export async function GET(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
   const mint = req.nextUrl.searchParams.get('mint')
   if (!mint) {
     return NextResponse.json({ ok: false, error: 'Missing mint parameter' }, { status: 400 })

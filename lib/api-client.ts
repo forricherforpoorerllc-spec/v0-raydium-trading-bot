@@ -4,17 +4,44 @@ import type { ApiResponse } from '@/lib/types'
 
 const BASE = ''
 
+// HTTP status codes that are safe to retry (transient server-side errors)
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504])
+
 async function apiFetch<T>(
   path: string,
   opts?: RequestInit,
+  _attempt = 1,
 ): Promise<ApiResponse<T>> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...opts?.headers },
-    ...opts,
-  })
-  const json = await res.json()
-  if (!json.ok) throw new Error(json.error || 'API error')
-  return json
+  const MAX_ATTEMPTS = 3
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 20_000)
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      credentials: 'include',
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...opts?.headers },
+      signal: controller.signal,
+    })
+    clearTimeout(timer)
+    const json = await res.json()
+    // Retry transient HTTP errors on read-only requests only (POSTs modify state)
+    const isReadOnly = !opts?.method || opts.method === 'GET'
+    if (!json.ok && RETRY_STATUS.has(res.status) && isReadOnly && _attempt < MAX_ATTEMPTS) {
+      await new Promise(r => setTimeout(r, 1_000 * _attempt))
+      return apiFetch<T>(path, opts, _attempt + 1)
+    }
+    if (!json.ok) throw new Error(json.error || 'API error')
+    return json
+  } catch (e: any) {
+    clearTimeout(timer)
+    // Retry on network errors / timeouts — safe for all methods since request never reached the server
+    const isNetworkErr = e instanceof TypeError || e.name === 'AbortError'
+    if (isNetworkErr && _attempt < MAX_ATTEMPTS) {
+      await new Promise(r => setTimeout(r, 1_000 * _attempt))
+      return apiFetch<T>(path, opts, _attempt + 1)
+    }
+    throw e
+  }
 }
 
 // ─── Token lookup ──────────────────────────────────────────────────────────
@@ -110,18 +137,24 @@ export async function launchToken(body: Record<string, unknown>) {
 export async function uploadImage(file: File) {
   const fd = new FormData()
   fd.append('file', file)
-  const res = await fetch('/api/launch/upload', { method: 'POST', body: fd })
+  const res = await fetch('/api/launch/upload', {
+    method: 'POST',
+    credentials: 'include',
+    body: fd,
+  })
   const json = await res.json()
-  if (!json.ok && !json.uri) throw new Error(json.error || 'Image upload failed')
+  if (!json.ok || !json.uri) throw new Error(json.error || 'Image upload failed')
   return json as { uri: string }
 }
 
 // ─── Freeze ────────────────────────────────────────────────────────────────
-export async function getHolders(mint: string) {
-  const res = await fetch(`/api/freeze/holders?mint=${encodeURIComponent(mint)}`)
-  const json = await res.json()
-  if (!json.ok) throw new Error(json.error || 'Failed to load holders')
-  return json as { ok: true; data: any[]; isToken2022?: boolean; freezeAuthority?: string | null }
+export async function getHolders(mint: string): Promise<{
+  ok: boolean
+  data: { tokenAccount: string; owner: string; balance: string; isFrozen: boolean }[]
+  isToken2022?: boolean
+  freezeAuthority?: string | null
+}> {
+  return apiFetch<any>(`/api/freeze/holders?mint=${encodeURIComponent(mint)}`) as any
 }
 
 export async function freezeAction(body: Record<string, unknown>) {
@@ -129,6 +162,19 @@ export async function freezeAction(body: Record<string, unknown>) {
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+// ─── Burn ──────────────────────────────────────────────────────────────────
+export async function burnTokens(body: { mint: string; adminPrivateKey: string; amount?: number; burnAll?: boolean }) {
+  return apiFetch<any>('/api/burn', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+// ─── Analytics ────────────────────────────────────────────────────────────
+export async function getAnalytics() {
+  return apiFetch<any>('/api/analytics')
 }
 
 // ─── Settings ──────────────────────────────────────────────────────────────

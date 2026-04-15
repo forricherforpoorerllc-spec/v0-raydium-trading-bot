@@ -28,6 +28,13 @@ export function onShutdown(cb: ShutdownCallback): void {
 }
 
 /**
+ * Programmatically request a graceful shutdown (e.g. from sessionRunner).
+ */
+export function requestShutdown(): void {
+  shutdownRequested = true;
+}
+
+/**
  * Install SIGTERM/SIGINT handlers. Call once at startup.
  * On first signal: sets shutdownRequested=true and runs all registered callbacks.
  * On second signal: forces immediate exit.

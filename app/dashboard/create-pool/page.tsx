@@ -5,25 +5,26 @@ import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
   AlertCircle,
+  BarChart3,
   CheckCircle,
   ChevronRight,
   Droplets,
   ExternalLink,
   Info,
   Loader2,
+  Snowflake,
+  TrendingUp,
+  Zap,
 } from "lucide-react"
 import * as api from "@/lib/api-client"
 
+/* ── Shared helpers ───────────────────────────────────────────────────────── */
 function Tip({ text }: { text: string }) {
   const [show, setShow] = useState(false)
   return (
     <div className="relative inline-block">
-      <button
-        type="button"
-        onMouseEnter={() => setShow(true)}
-        onMouseLeave={() => setShow(false)}
-        className="text-muted-foreground hover:text-foreground transition-colors"
-      >
+      <button type="button" onMouseEnter={() => setShow(true)} onMouseLeave={() => setShow(false)}
+        className="text-muted-foreground hover:text-foreground transition-colors">
         <Info className="w-3.5 h-3.5" />
       </button>
       {show && (
@@ -49,14 +50,22 @@ function Field({ label, tip, required, children }: { label: string; tip?: string
 }
 
 const INPUT_CLS = "bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors w-full"
-const STEP_LABELS = ["Token", "Liquidity", "Review & Deploy", "Success"]
 
-function StepIndicator({ step }: { step: number }) {
+type FlowMode = "pool" | "pool+volume"
+
+const STEP_MAP: Record<FlowMode, string[]> = {
+  "pool":        ["Token", "Pool Config", "Review", "Done"],
+  "pool+volume": ["Token", "Pool Config", "Volume Config", "Review", "Live"],
+}
+
+function StepIndicator({ step, mode }: { step: number; mode: FlowMode }) {
+  const labels = STEP_MAP[mode]
   return (
     <div className="flex items-center gap-0 mb-8">
-      {STEP_LABELS.map((label, i) => {
-        const isActive = i + 1 === step
-        const isDone = i + 1 < step
+      {labels.map((label, i) => {
+        const num = i + 1
+        const isActive = num === step
+        const isDone = num < step
         return (
           <div key={i} className="flex items-center flex-1 last:flex-none">
             <div className="flex flex-col items-center gap-1 shrink-0">
@@ -65,13 +74,13 @@ function StepIndicator({ step }: { step: number }) {
                 isActive ? "bg-primary/10 border-primary text-primary" :
                 "bg-card border-border text-muted-foreground"
               }`}>
-                {isDone ? <CheckCircle className="w-4 h-4" /> : i + 1}
+                {isDone ? <CheckCircle className="w-4 h-4" /> : num}
               </div>
               <span className={`text-xs hidden sm:block whitespace-nowrap ${isActive ? "text-foreground font-medium" : "text-muted-foreground"}`}>
                 {label}
               </span>
             </div>
-            {i < STEP_LABELS.length - 1 && (
+            {i < labels.length - 1 && (
               <div className={`flex-1 h-px mx-2 mb-3 transition-colors ${isDone ? "bg-primary" : "bg-border"}`} />
             )}
           </div>
@@ -81,70 +90,96 @@ function StepIndicator({ step }: { step: number }) {
   )
 }
 
+/* ── Main component ───────────────────────────────────────────────────────── */
 function CreatePoolInner() {
   const searchParams = useSearchParams()
   const prefilledToken = searchParams.get("token") || ""
+  const prefilledMode = searchParams.get("mode") as FlowMode | null
 
-  const [step, setStep] = useState(1)
+  // Flow mode: chosen before wizard starts
+  const [mode, setMode] = useState<FlowMode | null>(prefilledMode === "pool+volume" || prefilledMode === "pool" ? prefilledMode : null)
+  const [step, setStep] = useState(prefilledMode ? 1 : 0) // 0 = mode picker
+
+  // Step 1 — Token
   const [tokenAddress, setTokenAddress] = useState(prefilledToken)
   const [tokenLoading, setTokenLoading] = useState(false)
   const [tokenError, setTokenError] = useState("")
   const [tokenCard, setTokenCard] = useState<any | null>(null)
 
+  // Step 2 — Pool Config
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("5")
   const [snipeCount, setSnipeCount] = useState(0)
   const [burnLp, setBurnLp] = useState(true)
   const [liquidityTokenPct, setLiquidityTokenPct] = useState("20")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
 
+  // Step 3 (pool+volume only) — Volume Config
+  const [tradingStrategy, setTradingStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
+  const [tradingWalletCount, setTradingWalletCount] = useState(20)
+  const [tradingSol, setTradingSol] = useState("1")
+
+  // Deploy
   const [deploying, setDeploying] = useState(false)
   const [deployError, setDeployError] = useState("")
-  const [result, setResult] = useState<{ mintAddress: string; poolId: string } | null>(null)
+  const [result, setResult] = useState<{ mintAddress: string; poolId: string; tradingSession?: { sessionId: string } } | null>(null)
+  const [fromPipeline, setFromPipeline] = useState(false)
+
+  // Read pipeline context from sessionStorage (set by create-token page).
+  // We defer removal until AFTER the key is confirmed in React state so that
+  // a crash or refresh between read and state-set doesn't lose the key.
+  const pipelineConsumed = useState(false)
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("pipeline")
+      if (!raw) return
+      const ctx = JSON.parse(raw)
+      if (ctx.adminPrivateKey) {
+        setAdminPrivateKey(ctx.adminPrivateKey)
+        setFromPipeline(true)
+        pipelineConsumed[1](true)
+      }
+    } catch { /* sessionStorage may not be available */ }
+  }, [])
+
+  // Only clear pipeline from sessionStorage once the key is safely in state
+  // AND the user has progressed past the pool-config step (step >= 3).
+  useEffect(() => {
+    if (!pipelineConsumed[0] || !adminPrivateKey || step < 3) return
+    try { sessionStorage.removeItem("pipeline") } catch { /* ignored */ }
+  }, [pipelineConsumed[0], adminPrivateKey, step])
 
   useEffect(() => {
-    if (!prefilledToken) return
-    lookupToken(prefilledToken)
+    if (prefilledToken) lookupToken(prefilledToken)
   }, [prefilledToken])
 
   const lookupToken = async (address: string) => {
     if (!address || address.length < 32) return
-    setTokenLoading(true)
-    setTokenError("")
+    setTokenLoading(true); setTokenError("")
     try {
       const res = await api.lookupToken(address)
       setTokenCard(res.data)
     } catch (e: any) {
-      setTokenError(e.message || "Token lookup failed")
-      setTokenCard(null)
-    } finally {
-      setTokenLoading(false)
-    }
+      setTokenError(e.message || "Token lookup failed"); setTokenCard(null)
+    } finally { setTokenLoading(false) }
   }
 
-  const validateStep1 = () => {
-    if (!tokenAddress.trim()) {
-      setTokenError("Token address is required")
-      return false
-    }
+  const validateToken = () => {
+    if (!tokenAddress.trim()) { setTokenError("Token address is required"); return false }
     return true
   }
-
-  const validateStep2 = () => {
-    if (!adminPrivateKey.trim()) {
-      setDeployError("Admin private key is required")
-      return false
-    }
+  const validatePool = () => {
+    if (!adminPrivateKey.trim()) { setDeployError("Admin private key is required"); return false }
     const liq = Number(initialLiquiditySol)
-    if (!Number.isFinite(liq) || liq <= 0) {
-      setDeployError("SOL liquidity amount must be greater than zero")
-      return false
-    }
-    return true
+    if (!Number.isFinite(liq) || liq <= 0) { setDeployError("SOL liquidity must be > 0"); return false }
+    setDeployError(""); return true
   }
+
+  const startTrading = mode === "pool+volume"
+  const reviewStep = mode === "pool+volume" ? 4 : 3
+  const successStep = mode === "pool+volume" ? 5 : 4
 
   const handleDeploy = async () => {
-    setDeploying(true)
-    setDeployError("")
+    setDeploying(true); setDeployError("")
     try {
       const liq = Number(initialLiquiditySol)
       const pct = Number(liquidityTokenPct)
@@ -156,94 +191,143 @@ function CreatePoolInner() {
         createPool: true,
         existingMintAddress: tokenAddress.trim(),
         adminPrivateKey: adminPrivateKey.trim(),
-        name,
-        symbol,
+        name, symbol,
         description: `${name} Raydium pool launch`,
         initialLiquiditySol: liq,
         liquidityTokenPct: pct,
-        snipeCount,
-        burnLp,
+        snipeCount, burnLp,
+        startTrading,
+        tradingStrategy: startTrading ? tradingStrategy : undefined,
+        tradingWalletCount: startTrading ? tradingWalletCount : undefined,
+        tradingSolToDistribute: startTrading ? (parseFloat(tradingSol) || 1) : undefined,
       })
-
       setResult({
         mintAddress: json.data?.mintAddress || tokenAddress.trim(),
         poolId: json.data?.poolId || "",
+        tradingSession: json.data?.tradingSession,
       })
-      setStep(4)
+      setStep(successStep)
     } catch (e: any) {
       setDeployError(e.message || "Pool deployment failed")
-    } finally {
-      setDeploying(false)
-    }
+    } finally { setDeploying(false) }
   }
 
-  const tokenForPreview = tokenCard?.token || null
-  const initialPriceHint = tokenCard?.pool?.priceUsd
+  const tokenPreview = tokenCard?.token || null
+  const priceHint = tokenCard?.pool?.priceUsd
+  const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
+      {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">
           <Droplets className="w-4 h-4 text-primary" />
-          <h1 className="text-sm font-semibold">Raydium CPMM Liquidity Pool Creator</h1>
+          <h1 className="text-sm font-semibold">
+            {mode === "pool+volume" ? "Create Pool + Volume" : mode === "pool" ? "Create Liquidity Pool" : "Raydium Pool Creator"}
+          </h1>
         </div>
         <p className="text-xs text-muted-foreground">
-          Have a token? Paste address. Need one? <Link href="/dashboard/create-token" className="text-primary hover:underline">Create Solana Token</Link>
+          {mode === "pool+volume"
+            ? "Deploy pool, snipe, and start volume trading — all in one flow."
+            : mode === "pool"
+            ? "Deploy a Raydium CPMM pool for your token."
+            : "Choose your flow below, or "}
+          {!mode && <Link href="/dashboard/create-token" className="text-primary hover:underline">create a token first</Link>}
         </p>
       </div>
 
-      <StepIndicator step={step} />
+      {/* ── Step 0: Mode Picker ──────────────────────────────────────────── */}
+      {step === 0 && (
+        <div className="flex flex-col gap-4">
+          <p className="text-xs text-muted-foreground uppercase tracking-wide font-semibold">What do you want to do?</p>
 
+          <button
+            onClick={() => { setMode("pool+volume"); setStep(1) }}
+            className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all"
+          >
+            <div className="absolute top-3 right-3">
+              <span className="px-2 py-0.5 rounded-full bg-buy/15 text-buy text-[10px] font-bold uppercase tracking-wide">Recommended</span>
+            </div>
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-buy/10 flex items-center justify-center shrink-0">
+                <Zap className="w-5 h-5 text-buy" />
+              </div>
+              <div>
+                <p className="font-semibold text-sm mb-1">Create Pool + Volume</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Deploy liquidity pool → snipe → immediately start volume trading. One flow, fully automated. Most users choose this.
+                </p>
+              </div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => { setMode("pool"); setStep(1) }}
+            className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-secondary flex items-center justify-center shrink-0">
+                <Droplets className="w-5 h-5 text-muted-foreground" />
+              </div>
+              <div>
+                <p className="font-semibold text-sm mb-1">Create Pool Only</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Just deploy the CPMM liquidity pool. You can start the volume bot later from the dashboard.
+                </p>
+              </div>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {/* Step indicator (only after mode is chosen) */}
+      {step >= 1 && mode && <StepIndicator step={step} mode={mode} />}
+
+      {/* ── Step 1: Token Address ─────────────────────────────────────────── */}
       {step === 1 && (
         <div className="flex flex-col gap-5">
-          <Field label="Token Address" required tip="Paste a Solana mint address. Token metadata is auto-fetched when available.">
+          <Field label="Token Address" required tip="Paste a Solana mint address. Metadata is auto-fetched.">
             <div className="flex gap-2">
-              <input
-                value={tokenAddress}
-                onChange={(e) => setTokenAddress(e.target.value)}
-                className={INPUT_CLS}
-                placeholder="Token mint address"
-              />
-              <button
-                type="button"
-                onClick={() => lookupToken(tokenAddress.trim())}
-                disabled={tokenLoading}
-                className="shrink-0 px-3 py-2 rounded-md border border-border text-xs hover:bg-secondary transition-colors disabled:opacity-50"
-              >
+              <input value={tokenAddress} onChange={(e) => setTokenAddress(e.target.value)} className={INPUT_CLS} placeholder="Token mint address" />
+              <button type="button" onClick={() => lookupToken(tokenAddress.trim())} disabled={tokenLoading}
+                className="shrink-0 px-3 py-2 rounded-md border border-border text-xs hover:bg-secondary transition-colors disabled:opacity-50">
                 {tokenLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Lookup"}
               </button>
             </div>
           </Field>
 
-          {tokenError && (
-            <p className="flex items-center gap-1.5 text-xs text-destructive"><AlertCircle className="w-3 h-3" />{tokenError}</p>
-          )}
+          {tokenError && <p className="flex items-center gap-1.5 text-xs text-destructive"><AlertCircle className="w-3 h-3" />{tokenError}</p>}
 
           <div className="rounded-lg border border-border bg-card p-4">
-            {tokenForPreview ? (
+            {tokenPreview ? (
               <div className="flex items-center gap-3">
-                {tokenForPreview.logoUrl && <img src={tokenForPreview.logoUrl} alt={tokenForPreview.symbol} className="w-10 h-10 rounded-full border border-border" />}
+                {tokenPreview.logoUrl && <img src={tokenPreview.logoUrl} alt={tokenPreview.symbol} className="w-10 h-10 rounded-full border border-border" />}
                 <div>
-                  <p className="font-semibold">{tokenForPreview.name} <span className="text-primary font-mono text-sm">${tokenForPreview.symbol}</span></p>
-                  <p className="text-xs text-muted-foreground font-mono">{tokenForPreview.address || tokenAddress}</p>
+                  <p className="font-semibold">{tokenPreview.name} <span className="text-primary font-mono text-sm">${tokenPreview.symbol}</span></p>
+                  <p className="text-xs text-muted-foreground font-mono">{tokenPreview.address || tokenAddress}</p>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">Lookup optional. You can proceed with a valid mint address even if DexScreener has no pair yet.</p>
+              <p className="text-xs text-muted-foreground">Lookup optional. You can proceed with a valid mint address.</p>
             )}
           </div>
 
-          <button onClick={() => { if (validateStep1()) setStep(2) }} className="self-end flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
-            Next <ChevronRight className="w-4 h-4" />
-          </button>
+          <div className="flex gap-3">
+            <button onClick={() => { setStep(0); setMode(null) }} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
+            <button onClick={() => { if (validateToken()) setStep(2) }} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+              Next <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
+      {/* ── Step 2: Pool Config ───────────────────────────────────────────── */}
       {step === 2 && (
         <div className="flex flex-col gap-5">
           <Field label="SOL Liquidity" required tip="Initial SOL to seed the CPMM pool.">
             <div className="flex items-center gap-2">
-              <input type="number" min={0.1} step={0.1} value={initialLiquiditySol} onChange={(e) => setInitialLiquiditySol(e.target.value)} className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
+              <input type="number" min={0.1} step={0.1} value={initialLiquiditySol} onChange={(e) => setInitialLiquiditySol(e.target.value)}
+                className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
               <span className="text-sm text-muted-foreground">SOL</span>
             </div>
           </Field>
@@ -251,14 +335,15 @@ function CreatePoolInner() {
           <Field label="Snipe Wallets" tip="Reserved wallets to buy immediately after pool creation. 0-3.">
             <div className="flex gap-2">
               {[0, 1, 2, 3].map((n) => (
-                <button key={n} type="button" onClick={() => setSnipeCount(n)} className={`w-10 h-10 rounded-md text-sm font-semibold border transition-colors ${snipeCount === n ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}>
+                <button key={n} type="button" onClick={() => setSnipeCount(n)}
+                  className={`w-10 h-10 rounded-md text-sm font-semibold border transition-colors ${snipeCount === n ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}>
                   {n}
                 </button>
               ))}
             </div>
           </Field>
 
-          <Field label="Burn LP" tip="Burn LP tokens after launch so liquidity cannot be removed from that LP position.">
+          <Field label="Burn LP" tip="Burn LP tokens after launch so liquidity cannot be removed.">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={burnLp} onChange={(e) => setBurnLp(e.target.checked)} className="accent-primary" />
               Burn LP tokens after pool creation
@@ -266,34 +351,165 @@ function CreatePoolInner() {
           </Field>
 
           <Field label="Liquidity Token %" tip="Percent of token supply allocated to initial pool liquidity.">
-            <input type="number" min={1} max={100} value={liquidityTokenPct} onChange={(e) => setLiquidityTokenPct(e.target.value)} className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
+            <input type="number" min={1} max={100} value={liquidityTokenPct} onChange={(e) => setLiquidityTokenPct(e.target.value)}
+              className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
           </Field>
 
-          <Field label="Admin Private Key" required tip="This wallet signs pool deployment and must hold SOL + token allocation.">
+          <Field label="Admin Private Key" required tip="This wallet signs pool deployment and must hold SOL + tokens.">
             <input type="password" value={adminPrivateKey} onChange={(e) => setAdminPrivateKey(e.target.value)} className={INPUT_CLS} placeholder="Base58 private key" />
           </Field>
 
+          {fromPipeline && (
+            <div className="flex items-center gap-2 p-3 rounded-md bg-primary/5 border border-primary/15 text-xs text-muted-foreground">
+              <CheckCircle className="w-3.5 h-3.5 text-primary shrink-0" />
+              Admin wallet carried over from token mint.
+            </div>
+          )}
+
+          {deployError && (
+            <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20 text-xs text-destructive">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />{deployError}
+            </div>
+          )}
+
           <div className="flex gap-3">
             <button onClick={() => setStep(1)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
-            <button onClick={() => { if (validateStep2()) setStep(3) }} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+            <button onClick={() => { if (validatePool()) setStep(mode === "pool+volume" ? 3 : 3) }}
+              className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+              {mode === "pool+volume" ? "Volume Config" : "Review"} <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 3 (pool+volume only): Volume Config ─────────────────────── */}
+      {step === 3 && mode === "pool+volume" && (
+        <div className="flex flex-col gap-5">
+          <div className="rounded-lg border border-buy/20 bg-buy/5 p-3 flex items-start gap-2">
+            <TrendingUp className="w-4 h-4 text-buy mt-0.5 shrink-0" />
+            <p className="text-xs text-muted-foreground">
+              After your pool deploys and snipe executes, these wallets will immediately start generating volume on your token.
+            </p>
+          </div>
+
+          <Field label="Strategy" tip="Makers+Volume creates unique wallet signatures. Volume Only maximizes raw volume.">
+            <div className="flex gap-2">
+              {(["INCREASE_MAKERS_VOLUME", "INCREASE_VOLUME_ONLY"] as const).map((s) => (
+                <button key={s} type="button" onClick={() => setTradingStrategy(s)}
+                  className={`flex-1 px-4 py-3 rounded-lg text-sm font-medium border-2 transition-all ${
+                    tradingStrategy === s
+                      ? "border-buy bg-buy/10 text-buy"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/30"
+                  }`}>
+                  <span className="block font-semibold text-xs">{s === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span>
+                  <span className="block text-[10px] mt-0.5 opacity-70">
+                    {s === "INCREASE_MAKERS_VOLUME" ? "More unique wallets on chart" : "Max raw volume, fewer makers"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          <Field label="Trading Wallets" tip="Number of wallets that trade simultaneously.">
+            <div className="flex gap-2">
+              {[10, 20, 30, 50].map((n) => (
+                <button key={n} type="button" onClick={() => setTradingWalletCount(n)}
+                  className={`flex-1 h-11 rounded-lg text-sm font-semibold border-2 transition-all ${
+                    tradingWalletCount === n
+                      ? "border-buy bg-buy/10 text-buy"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/30"
+                  }`}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          <Field label="SOL per Wallet" tip="Amount of SOL distributed to each trading wallet.">
+            <div className="flex items-center gap-2">
+              <input type="number" min={0.01} step={0.1} value={tradingSol} onChange={(e) => setTradingSol(e.target.value)}
+                className="w-32 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
+              <span className="text-sm text-muted-foreground">SOL</span>
+            </div>
+          </Field>
+
+          {/* Total preview */}
+          <div className="rounded-lg border border-border bg-card p-3">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">Total volume capital</span>
+              <span className="font-mono font-semibold">{totalVolumeSol.toFixed(2)} SOL</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground mt-1">
+              {tradingWalletCount} wallets × {tradingSol || "0"} SOL each. Admin wallet must hold this + pool liquidity.
+            </p>
+          </div>
+
+          <div className="flex gap-3">
+            <button onClick={() => setStep(2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
+            <button onClick={() => setStep(4)}
+              className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
               Review <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {step === 3 && (
+      {/* ── Review Step ───────────────────────────────────────────────────── */}
+      {step === reviewStep && (
         <div className="flex flex-col gap-5">
+          {/* Pool summary */}
           <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Pool Parameters</p>
-            <p className="text-sm">Mint: <span className="font-mono text-xs break-all">{tokenAddress}</span></p>
-            <p className="text-sm">Initial SOL liquidity: <span className="font-mono">{initialLiquiditySol} SOL</span></p>
-            <p className="text-sm">Token liquidity allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
-            <p className="text-sm">Snipe wallets: <span className="font-mono">{snipeCount}</span></p>
-            <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Enabled" : "Disabled"}</span></p>
-            <p className="text-xs text-muted-foreground mt-1">
-              Initial price preview: {initialPriceHint ? `$${Number(initialPriceHint).toFixed(6)} (market reference)` : "derived from on-chain reserves at deploy time"}
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+              <Droplets className="w-3 h-3" /> Pool Parameters
             </p>
+            <p className="text-sm">Mint: <span className="font-mono text-xs break-all">{tokenAddress}</span></p>
+            <p className="text-sm">SOL liquidity: <span className="font-mono">{initialLiquiditySol} SOL</span></p>
+            <p className="text-sm">Token allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
+            <p className="text-sm">Snipe wallets: <span className="font-mono">{snipeCount}</span></p>
+            <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>
+            {priceHint && <p className="text-xs text-muted-foreground">Price ref: ${Number(priceHint).toFixed(6)}</p>}
+          </div>
+
+          {/* Volume summary (pool+volume only) */}
+          {mode === "pool+volume" && (
+            <div className="rounded-lg border border-buy/20 bg-buy/5 p-4 flex flex-col gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-buy flex items-center gap-1.5">
+                <TrendingUp className="w-3 h-3" /> Volume Bot — starts automatically
+              </p>
+              <p className="text-sm">Strategy: <span className="font-mono">{tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span></p>
+              <p className="text-sm">Wallets: <span className="font-mono">{tradingWalletCount}</span></p>
+              <p className="text-sm">SOL per wallet: <span className="font-mono">{tradingSol} SOL</span></p>
+              <p className="text-sm">Total capital: <span className="font-mono">{totalVolumeSol.toFixed(2)} SOL</span></p>
+            </div>
+          )}
+
+          {/* Cost summary */}
+          <div className="rounded-lg border border-border bg-secondary/20 p-3">
+            <p className="text-xs font-semibold text-muted-foreground mb-2">Estimated SOL Required</p>
+            <div className="flex flex-col gap-1 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Pool liquidity</span>
+                <span className="font-mono">{initialLiquiditySol} SOL</span>
+              </div>
+              {snipeCount > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Snipe ({snipeCount} wallets)</span>
+                  <span className="font-mono">~{(snipeCount * 0.5).toFixed(1)} SOL</span>
+                </div>
+              )}
+              {mode === "pool+volume" && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Volume capital</span>
+                  <span className="font-mono">{totalVolumeSol.toFixed(2)} SOL</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-border pt-1 mt-1 font-semibold">
+                <span>Total</span>
+                <span className="font-mono text-primary">
+                  ~{(Number(initialLiquiditySol) + snipeCount * 0.5 + (mode === "pool+volume" ? totalVolumeSol : 0)).toFixed(2)} SOL
+                </span>
+              </div>
+            </div>
           </div>
 
           {deployError && (
@@ -303,53 +519,82 @@ function CreatePoolInner() {
           )}
 
           <div className="flex gap-3">
-            <button onClick={() => setStep(2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
-            <button
-              onClick={handleDeploy}
-              disabled={deploying}
-              className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
-            >
-              {deploying ? <><Loader2 className="w-4 h-4 animate-spin" /> Deploying...</> : <><Droplets className="w-4 h-4" /> Deploy Pool</>}
+            <button onClick={() => setStep(mode === "pool+volume" ? 3 : 2)}
+              className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
+            <button onClick={handleDeploy} disabled={deploying}
+              className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none">
+              {deploying ? (
+                <><Loader2 className="w-4 h-4 animate-spin" /> {mode === "pool+volume" ? "Deploying + Starting Bot..." : "Deploying..."}</>
+              ) : (
+                <><Zap className="w-4 h-4" /> {mode === "pool+volume" ? "Deploy Pool & Start Volume" : "Deploy Pool"}</>
+              )}
             </button>
           </div>
         </div>
       )}
 
-      {step === 4 && result && (
+      {/* ── Success Step ──────────────────────────────────────────────────── */}
+      {step === successStep && result && (
         <div className="flex flex-col gap-5">
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
-            <p className="text-lg font-bold">Pool deployed</p>
-            <p className="text-xs text-muted-foreground mt-1">Your Raydium CPMM pool is now available.</p>
+            <p className="text-lg font-bold">
+              {result.tradingSession ? "Pool Live + Volume Running" : "Pool Deployed"}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {result.tradingSession
+                ? `${tradingWalletCount} wallets are now pushing volume on your token.`
+                : "Your Raydium CPMM pool is live on Solana."}
+            </p>
           </div>
 
+          {/* DexScreener embed */}
           <div className="rounded-lg border border-border overflow-hidden">
             <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2">
               <span className="text-xs font-semibold">DexScreener</span>
-              <a
-                href={`https://dexscreener.com/solana/${result.poolId || result.mintAddress}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-auto text-xs text-primary hover:underline flex items-center gap-1"
-              >
+              <a href={`https://dexscreener.com/solana/${result.poolId || result.mintAddress}`} target="_blank" rel="noopener noreferrer"
+                className="ml-auto text-xs text-primary hover:underline flex items-center gap-1">
                 Open full <ExternalLink className="w-3 h-3" />
               </a>
             </div>
             <iframe
               src={`https://dexscreener.com/solana/${result.poolId || result.mintAddress}?embed=1&theme=dark&trades=1&info=0`}
-              className="w-full border-0"
-              style={{ height: 340 }}
-              title="DexScreener"
-            />
+              className="w-full border-0" style={{ height: 340 }} title="DexScreener" />
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-3">
-            <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
-              Start Volume Bot <ChevronRight className="w-4 h-4" />
+          {/* Live session card (pool+volume) */}
+          {result.tradingSession && (
+            <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
+                <span className="text-sm font-semibold text-buy">Volume Bot Active</span>
+              </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                {tradingWalletCount} wallets × {tradingSol} SOL each — {tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"} strategy
+              </p>
+              <Link href="/dashboard/sessions"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-buy text-white font-semibold text-sm hover:bg-buy/90 transition-colors">
+                <BarChart3 className="w-4 h-4" /> View Live Session →
+              </Link>
+            </div>
+          )}
+
+          {/* CTAs */}
+          <div className={`grid gap-3 ${result.tradingSession ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+            {!result.tradingSession && (
+              <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`}
+                className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
+                <TrendingUp className="w-4 h-4" /> Start Volume Bot
+              </Link>
+            )}
+            <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`}
+              className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
+              <Snowflake className="w-4 h-4" /> Freeze Authority
             </Link>
-            <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
-              Freeze Authority
-            </Link>
+            <button onClick={() => { setStep(0); setMode(null); setResult(null); setDeployError("") }}
+              className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
+              Launch Another
+            </button>
           </div>
         </div>
       )}

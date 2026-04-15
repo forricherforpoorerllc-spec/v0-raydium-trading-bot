@@ -16,6 +16,23 @@ import { createLogger } from './logger';
 
 const { TRADE_DURATION_MAKER, TRADE_DURATION_VOLUME, SESSION_DIR, maxRetries, maxLamports, TOKEN_TRANSFER_THRESHOLD, RENT_EXEMPT_FEE } = swapConfig;
 
+// ── Lap event callback — set by sessionRunner for headless mode ───────────────
+type LapEventCallback = (data: {
+  lap: number; lapPnlSol: number; sessionPnlSol: number;
+  totalSolCollected: number; totalTokensCollected: number;
+}) => void;
+let _lapEventCallback: LapEventCallback | null = null;
+export function setLapEventCallback(fn: LapEventCallback): void {
+  _lapEventCallback = fn;
+}
+
+// ── Wallet backup callback — set by sessionRunner so lap wallets are backed up ─
+type WalletBackupCallback = (wallets: WalletWithNumber[], lap: number) => void;
+let _walletBackupCallback: WalletBackupCallback | null = null;
+export function setWalletBackupCallback(fn: WalletBackupCallback): void {
+  _walletBackupCallback = fn;
+}
+
 export function pickDustHolderWallets(tradingWallets: WalletWithNumber[], holderPercent: number): Set<string> {
   const dustHolderSet = new Set<string>();
   if (holderPercent <= 0 || tradingWallets.length <= 1) return dustHolderSet;
@@ -163,7 +180,7 @@ async function collectSolAndTokensFromTradingWallets(
   const processTokenTransactions = async () => {
     await Promise.all(
       tradingWallets.map(async (wallet, index) => {
-        await new Promise(resolve => setTimeout(resolve, index * 700)); // 700 ms delay between each transaction
+        await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
         return sendTokenTransaction(wallet);
       })
     );
@@ -173,7 +190,7 @@ async function collectSolAndTokensFromTradingWallets(
   const processSolTransactions = async () => {
     await Promise.all(
       tradingWallets.map(async (wallet, index) => {
-        await new Promise(resolve => setTimeout(resolve, index * 700)); // 700 ms delay between each transaction
+        await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
         return sendSolTransaction(wallet);
       })
     );
@@ -184,7 +201,7 @@ async function collectSolAndTokensFromTradingWallets(
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
   const tokenResults = await Promise.all(
     tradingWallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, index * 700));
+      await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
       return sendTokenTransaction(wallet);
     })
   );
@@ -200,7 +217,7 @@ async function collectSolAndTokensFromTradingWallets(
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
   const solResults = await Promise.all(
     tradingWallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, index * 700));
+      await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
       return sendSolTransaction(wallet);
     })
   );
@@ -304,9 +321,10 @@ export async function dynamicTrade(
   connection: Connection,
   sessionTimestamp: string,
   tokenName: string,
-  globalTradingFlag: { value: boolean }
+  globalTradingFlag: { value: boolean },
+  startLap: number = 1
 ) {
-  let lapNumber = 1;
+  let lapNumber = Math.max(1, Math.floor(startLap || 1));
   const duration = tradeStrategy === 'INCREASE_MAKERS_VOLUME' ? TRADE_DURATION_MAKER : TRADE_DURATION_VOLUME;
 
   const pauseStartTimes: number[] = [];
@@ -455,6 +473,9 @@ export async function dynamicTrade(
       console.log(`  │  Tokens returned:         ${chalk.white(totalTokensCollected.toFixed(6))}`);
       console.log(chalk.bold.white('  └────────────────────────────────────────────────────┘\n'));
 
+      // Emit lap event for dashboard SSE (headless mode)
+      _lapEventCallback?.({ lap: lapNumber, lapPnlSol: lapNetSol, sessionPnlSol: sessionNetSol, totalSolCollected, totalTokensCollected });
+
       // P&L alert webhook (fire-and-forget)
       alertPnL(lapNumber, lapNetSol, sessionNetSol).catch(() => {});
     } catch (err: any) {
@@ -490,6 +511,9 @@ export async function dynamicTrade(
     const variance = numWallets - baseCount;
     const newWallets = Array.from({ length: numWallets }, () => new WalletWithNumber());
     tradingWallets = newWallets;
+
+    // Backup new wallets immediately after generation (lap N+1 wallets)
+    try { _walletBackupCallback?.(newWallets, lapNumber + 1); } catch { /* non-fatal */ }
 
     console.log(chalk.green(`Generated ${numWallets} new wallets for next trading round (base: ${baseCount}, Δ${variance >= 0 ? '+' : ''}${variance}).`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay

@@ -215,6 +215,8 @@ async function buildCreateCpmmPoolTx(
 }
 
 // ── Build snipe buy txs via RaydiumSwap ───────────────────────────────────────
+// Pool must exist on-chain before calling this (Phase 2 confirms pool creation
+// before we attempt to build snipe transactions).
 async function buildSnipeBuyTxs(
   snipeWallets: WalletWithNumber[],
   mintAddress: string,
@@ -228,10 +230,8 @@ async function buildSnipeBuyTxs(
     const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL!, wallet.privateKey);
     raydiumSwap.connection = connection;
 
-    // Get pool info from RPC using the pool ID we just created
-    // The pool may not be indexed by Raydium API yet, so we fetch directly from RPC
-    const { poolInfo } = await raydiumSwap.connection.getAccountInfo(new PublicKey(poolId))
-      .then(() => ({ poolInfo: { id: poolId, type: 'CPMM' } }));
+    // Pool is now confirmed on-chain; getPoolInfoFromRpc will succeed
+    const poolInfo = { id: poolId, type: 'CPMM' as const };
 
     const tx = await raydiumSwap.buildTx(
       'buy',
@@ -310,13 +310,16 @@ export async function launchRaydium(
     } catch { /* non-fatal — launch continues regardless */ }
   }
 
-  // ── Phase 2: Build pool creation tx ─────────────────────────────────────
-  console.log(chalk.cyan('\n  Phase 2/3: Building CPMM pool creation tx...'));
+  // ── Phase 2: Submit pool creation tx and wait for confirmation ──────────
+  // The pool must exist on-chain before we can build snipe transactions.
+  // Doing this separately (vs bundling with snipes) ensures the pool state
+  // is queryable when we call buildTx() for the snipe buys.
+  console.log(chalk.cyan('\n  Phase 2/3: Creating CPMM pool (confirming on-chain)...'));
   const { poolCreateResult, poolId, lpMint } = await buildCreateCpmmPoolTx(
     adminKeypair, mintKeypair, connection,
   );
 
-  // Extract the signed pool creation tx
+  // Extract the signed pool creation tx and submit it directly
   const poolTx = (poolCreateResult as any).transaction as import('@solana/web3.js').VersionedTransaction;
   if (!poolTx) {
     throw new Error(
@@ -325,50 +328,57 @@ export async function launchRaydium(
     );
   }
 
-  // ── Phase 3: Build snipe buys + Jito bundle ─────────────────────────────
+  const poolTxSig = await connection.sendTransaction(poolTx, { maxRetries: 3 });
+  console.log(chalk.gray(`  Waiting for pool creation confirmation: ${poolTxSig}`));
+  await connection.confirmTransaction(
+    { signature: poolTxSig, ...(await connection.getLatestBlockhash()) },
+    'confirmed',
+  );
+  console.log(chalk.green(`  ✓ Pool confirmed: ${poolId}`));
+
+  // ── Phase 3: Build snipe buys and send as a separate Jito bundle ────────
+  // Pool is now confirmed — getPoolInfoFromRpc() will succeed.
   console.log(chalk.cyan('\n  Phase 3/3: Building snipe txs + sending Jito bundle...'));
 
-  // Build snipe buy txs
   let snipeTxs: import('@solana/web3.js').VersionedTransaction[] = [];
   if (snipeWallets.length > 0 && poolId !== 'unknown') {
+    // Brief pause to ensure pool account propagates to Raydium API nodes
+    await new Promise(r => setTimeout(r, 3000));
     snipeTxs = await buildSnipeBuyTxs(snipeWallets, mintAddress, poolId, connection);
   }
 
-  // Bundle: [poolCreateTx, snipeBuy1, snipeBuy2, snipeBuy3, tipTx]
-  const bundleTxs = [poolTx, ...snipeTxs];
-  if (bundleTxs.length > 4) {
-    throw new Error(
-      `Launch bundle has ${bundleTxs.length} txs but max is 4 (tip = slot 5). ` +
-      `Reduce LAUNCH_SNIPE_WALLET_COUNT to ${4 - 1}.`
-    );
-  }
-
-  console.log(chalk.cyan(`  Sending Jito bundle [${bundleTxs.length} txs + tip]...`));
-
-  // Override Jito tip for launch
-  const originalTip = swapConfig.JITO_TIP_LAMPORTS;
-  (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
-
   let bundleResult: BundleResult;
-  try {
-    bundleResult = await sendJitoBundle(bundleTxs, connection, adminKeypair);
-  } finally {
-    (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
+  if (snipeTxs.length > 0) {
+    if (snipeTxs.length > 4) {
+      throw new Error(
+        `Snipe bundle has ${snipeTxs.length} txs but max is 4 (tip = slot 5). ` +
+        `Reduce LAUNCH_SNIPE_WALLET_COUNT to ≤4.`
+      );
+    }
+    console.log(chalk.cyan(`  Sending Jito snipe bundle [${snipeTxs.length} txs + tip]...`));
+    const originalTip = swapConfig.JITO_TIP_LAMPORTS;
+    (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
+    try {
+      bundleResult = await sendJitoBundle(snipeTxs, connection, adminKeypair);
+    } finally {
+      (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
+    }
+  } else {
+    bundleResult = { bundleId: `NO_SNIPE_${Date.now().toString(36)}`, status: 'landed' };
   }
 
   // ── Report result ───────────────────────────────────────────────────────
-  if (bundleResult.status === 'landed') {
-    console.log(chalk.bold.green('\n  ✓ RAYDIUM LAUNCH BUNDLE LANDED'));
-    console.log(chalk.green(`    Bundle ID: ${bundleResult.bundleId}`));
-    console.log(chalk.green(`    Mint:      ${mintAddress}`));
-    console.log(chalk.green(`    Pool ID:   ${poolId}`));
-    console.log(chalk.green(`    LP Mint:   ${lpMint}`));
-    console.log(chalk.green(`    Token:     ${launchConfig.TOKEN_NAME} (${launchConfig.TOKEN_SYMBOL})`));
-    console.log(chalk.green(`    Sniped:    ${snipeWallets.length} wallets × ${launchConfig.SNIPE_SOL_PER_WALLET} SOL`));
-  } else {
-    console.log(chalk.red(`\n  ✗ RAYDIUM LAUNCH BUNDLE ${bundleResult.status.toUpperCase()}`));
-    console.log(chalk.red(`    Bundle ID: ${bundleResult.bundleId}`));
-    console.log(chalk.yellow('    Pool creation may not have landed. Check on-chain.'));
+  const poolLanded = true; // pool was confirmed above
+  if (poolLanded) {
+    console.log(chalk.bold.green('\n  ✓ RAYDIUM CPMM POOL LAUNCHED'));
+    console.log(chalk.green(`    Pool tx:  ${poolTxSig}`));
+    console.log(chalk.green(`    Mint:     ${mintAddress}`));
+    console.log(chalk.green(`    Pool ID:  ${poolId}`));
+    console.log(chalk.green(`    LP Mint:  ${lpMint}`));
+    console.log(chalk.green(`    Token:    ${launchConfig.TOKEN_NAME} (${launchConfig.TOKEN_SYMBOL})`));
+    if (snipeTxs.length > 0) {
+      console.log(chalk.green(`    Snipe:    ${bundleResult.status === 'landed' ? '✓ landed' : '✗ ' + bundleResult.status} | ${snipeWallets.length} wallets × ${launchConfig.SNIPE_SOL_PER_WALLET} SOL`));
+    }
   }
 
   return {

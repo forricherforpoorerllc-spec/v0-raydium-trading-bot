@@ -1,0 +1,223 @@
+/**
+ * sessionRunner.ts — headless trading runner spawned by the Next.js dashboard.
+ *
+ * Usage:
+ *   ts-node --project src/tsconfig.json src/sessionRunner.ts \
+ *     --session-file <filename_session.json> \
+ *     --strategy <INCREASE_MAKERS_VOLUME|INCREASE_VOLUME> \
+ *     [--lap <startLap>]
+ *
+ * Signal protocol:
+ *   SIGUSR1 — pause trading (sets tradingPaused = true)
+ *   SIGUSR2 — resume trading (sets tradingPaused = false)
+ *   SIGTERM — stop trading (graceful; if _sellall.flag exists, sells all first)
+ *
+ * Events to stdout (one JSON per line, prefix BOT_EVENT:):
+ *   { kind: 'status', data: { status: 'running'|'paused'|'selling'|'completed'|'error' } }
+ *   { kind: 'swap',   data: { type, wallet, amount, tx, token } }
+ *   { kind: 'lap',    data: { lap, lapPnlSol, sessionPnlSol, totalSolCollected, ... } }
+ *   { kind: 'error',  data: { message } }
+ */
+
+import 'dotenv/config';
+import * as path from 'path';
+import * as fs from 'fs';
+import { Connection } from '@solana/web3.js';
+
+import { decrypt } from './sessionEncryption';
+import { setTradingEventCallback, setTradingPaused, sellAllTokens, loadTradingConfig } from './startTrading';
+import { setLapEventCallback, setWalletBackupCallback, dynamicTrade } from './dynamicTrade';
+import WalletWithNumber from './wallet';
+import { swapConfig } from './swapConfig';
+
+// ── Arg parsing ───────────────────────────────────────────────────────────────
+const argv = process.argv.slice(2);
+function getArg(name: string): string | undefined {
+  const idx = argv.indexOf(name);
+  return idx !== -1 ? argv[idx + 1] : undefined;
+}
+const sessionFile = getArg('--session-file');
+const strategy    = getArg('--strategy') || 'INCREASE_MAKERS_VOLUME';
+const startLap    = parseInt(getArg('--lap') || '0', 10);
+
+if (!sessionFile) {
+  process.stderr.write('sessionRunner: --session-file is required\n');
+  process.exit(1);
+}
+
+// ── Session file load ─────────────────────────────────────────────────────────
+const sessionDir  = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions');
+const sessionPath = path.join(sessionDir, sessionFile);
+
+if (!fs.existsSync(sessionPath)) {
+  process.stderr.write(`sessionRunner: session file not found: ${sessionPath}\n`);
+  process.exit(1);
+}
+
+let sessionData: any;
+try {
+  sessionData = JSON.parse(fs.readFileSync(sessionPath, 'utf-8'));
+} catch (e: any) {
+  process.stderr.write(`sessionRunner: corrupt session file: ${e.message}\n`);
+  process.exit(1);
+}
+
+if (!sessionData?.admin?.privateKey) {
+  process.stderr.write('sessionRunner: session file missing admin.privateKey\n');
+  process.exit(1);
+}
+
+// ── Decrypt keys (handles both plaintext and AES-256-GCM encrypted) ───────────
+const adminPrivKey = decrypt(sessionData.admin.privateKey);
+
+// Pick the latest-generation wallets (same logic as CLI restart)
+const allWallets: any[] = sessionData.wallets || [];
+const latestTs = allWallets.reduce((max: number, w: any) => {
+  const ts = w.generationTimestamp ? new Date(w.generationTimestamp).getTime() : 0;
+  return ts > max ? ts : max;
+}, 0);
+const latestWallets = latestTs > 0
+  ? allWallets.filter((w: any) => !w.generationTimestamp || new Date(w.generationTimestamp).getTime() >= latestTs - 2000)
+  : allWallets;
+
+// ── Inject into process.env for swapConfig consumption ───────────────────────
+process.env.ADMIN_WALLET_PRIVATE_KEY = adminPrivKey;
+process.env.TOKEN_ADDRESS = sessionData.tokenAddress;
+latestWallets.forEach((w: any, i: number) => {
+  process.env[`WALLET_PRIVATE_KEY_${i + 1}`] = decrypt(w.privateKey);
+});
+// Clear any stale extra keys from a previous run
+let clearIdx = latestWallets.length + 1;
+while (process.env[`WALLET_PRIVATE_KEY_${clearIdx}`]) {
+  delete process.env[`WALLET_PRIVATE_KEY_${clearIdx}`];
+  clearIdx++;
+}
+
+// ── Event emission ────────────────────────────────────────────────────────────
+function emitEvent(kind: string, data: object): void {
+  const line = `BOT_EVENT:${JSON.stringify({ kind, data, ts: Date.now() })}\n`;
+  process.stdout.write(line);
+  // Debug: confirm event was emitted (stderr goes to parent's stderr handler)
+  if (kind === 'swap') {
+    process.stderr.write(`[sessionRunner] emitted swap event: ${JSON.stringify(data).slice(0, 120)}\n`);
+  }
+}
+
+// Wire event callbacks
+setTradingEventCallback((type, data) => {
+  emitEvent('swap', { type, ...data });
+  // Record volume to analytics store (persists across restarts, visible in dashboard)
+  try {
+    const amount = parseFloat(data.amount) || 0;
+    if (amount > 0) {
+      // dynamically require to avoid circular deps at module load
+      const { recordVolumeEvent } = require('../lib/analytics');
+      recordVolumeEvent({
+        sessionId: sessionId,
+        swapType: type as 'buy' | 'sell',
+        amountSol: amount,
+      });
+    }
+  } catch { /* non-fatal — never break trading on analytics write failure */ }
+});
+setLapEventCallback((data) => emitEvent('lap', data));
+
+// ── Sell-all flag file path ───────────────────────────────────────────────────
+const sessionId   = sessionFile.replace('_session.json', '');
+const sellAllFlag = path.join(sessionDir, `${sessionId}_sellall.flag`);
+
+// Back up each new batch of lap wallets so funds can always be manually recovered
+setWalletBackupCallback((wallets, lap) => {
+  try {
+    const { backupWallets } = require('../lib/wallet-recovery');
+    backupWallets(wallets.map((w: WalletWithNumber) => ({
+      sessionId,
+      userId: sessionData.userId || 'unknown',
+      lap,
+      role: 'trading',
+      publicKey: w.publicKey,
+      privateKey: w.privateKey,
+      tokenAddress: sessionData.tokenAddress,
+      createdAt: new Date().toISOString(),
+    })));
+  } catch { /* non-fatal — never break trading on backup write failure */ }
+});
+
+// ── Trading flag (shared with dynamicTrade inner loops) ───────────────────────
+const globalTradingFlag = { value: true };
+
+// ── Signal handlers ───────────────────────────────────────────────────────────
+let shutdownInProgress = false;
+
+process.on('SIGUSR1', () => {
+  setTradingPaused(true);
+  emitEvent('status', { status: 'paused' });
+});
+
+process.on('SIGUSR2', () => {
+  setTradingPaused(false);
+  emitEvent('status', { status: 'running' });
+});
+
+process.on('SIGTERM', async () => {
+  if (shutdownInProgress) return;
+  shutdownInProgress = true;
+
+  globalTradingFlag.value = false;
+  setTradingPaused(false); // unpause so loops can exit
+
+  const isSellAll = fs.existsSync(sellAllFlag);
+  if (isSellAll) {
+    emitEvent('status', { status: 'selling' });
+    try {
+      // loadTradingConfig ensures walletKeys/tokenAddress are current
+      loadTradingConfig();
+      await sellAllTokens();
+      fs.unlinkSync(sellAllFlag);
+    } catch (err: any) {
+      emitEvent('error', { message: `Sell-all failed: ${err.message}` });
+    }
+  }
+
+  emitEvent('status', { status: 'completed' });
+  process.exit(0);
+});
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+async function main(): Promise<void> {
+  emitEvent('status', { status: 'running' });
+
+  const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
+
+  const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
+  const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
+    WalletWithNumber.fromPrivateKey(decrypt(w.privateKey), w.number ?? 1)
+  );
+
+  if (tradingWallets.length === 0) {
+    emitEvent('error', { message: 'No trading wallets found in session file' });
+    process.exit(1);
+  }
+
+  try {
+    await dynamicTrade(
+      adminWallet,
+      tradingWallets,
+      sessionData.tokenAddress,
+      strategy,
+      connection,
+      sessionData.timestamp,
+      sessionData.tokenName || sessionData.tokenAddress.slice(0, 8),
+      globalTradingFlag,
+      startLap,
+    );
+    emitEvent('status', { status: 'completed' });
+    process.exit(0);
+  } catch (err: any) {
+    emitEvent('error', { message: err.message });
+    emitEvent('status', { status: 'completed' });
+    process.exit(1);
+  }
+}
+
+main();

@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Connection, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js'
 import bs58 from 'bs58'
+import { requireAuth } from '@/lib/auth'
 
 export async function POST(req: NextRequest) {
+  const authErr = requireAuth(req)
+  if (authErr) return authErr
+
   try {
     const body = await req.json() as { privateKey?: string; requiredSol?: number }
     const privateKey = body.privateKey?.trim()

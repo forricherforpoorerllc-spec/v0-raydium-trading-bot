@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react"
 import {
   Rocket, Flame, ChevronRight, CheckCircle, AlertCircle, Loader2,
-  Info, Upload, Eye, EyeOff, ExternalLink, TrendingUp, Copy, BarChart3,
+  Info, Upload, Eye, EyeOff, ExternalLink, TrendingUp, Copy, BarChart3, ShieldCheck, Zap,
 } from "lucide-react"
 import * as api from "@/lib/api-client"
 
@@ -15,6 +15,8 @@ interface LaunchResult {
   bundleId?: string
   adminWallet?: string
   note?: string
+  tradingSession?: { sessionId: string }
+  generatedPrivateKey?: string
 }
 
 // ── Tooltip ────────────────────────────────────────────────────────────────────
@@ -55,14 +57,21 @@ function Field({ label, tip, required, children }: { label: string; tip?: string
 const INPUT_CLS = "bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors w-full"
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
-const STEP_LABELS = ["Token Details", "Launch Config", "Review & Launch", "Success"]
+type LaunchMode = "launch" | "launch+volume"
 
-function StepIndicator({ step }: { step: number }) {
+const STEP_MAP: Record<LaunchMode, string[]> = {
+  "launch":        ["Token Details", "Launch Config", "Review & Launch", "Success"],
+  "launch+volume": ["Token Details", "Launch Config", "Volume Config", "Review & Launch", "Live"],
+}
+
+function StepIndicator({ step, mode }: { step: number; mode: LaunchMode }) {
+  const labels = STEP_MAP[mode]
   return (
     <div className="flex items-center gap-0 mb-8">
-      {STEP_LABELS.map((label, i) => {
-        const isActive = i + 1 === step
-        const isDone = i + 1 < step
+      {labels.map((label, i) => {
+        const num = i + 1
+        const isActive = num === step
+        const isDone = num < step
         return (
           <div key={i} className="flex items-center flex-1 last:flex-none">
             <div className="flex flex-col items-center gap-1 shrink-0">
@@ -71,13 +80,13 @@ function StepIndicator({ step }: { step: number }) {
                 isActive ? "bg-primary/10 border-primary text-primary" :
                 "bg-card border-border text-muted-foreground"
               }`}>
-                {isDone ? <CheckCircle className="w-4 h-4" /> : i + 1}
+                {isDone ? <CheckCircle className="w-4 h-4" /> : num}
               </div>
               <span className={`text-xs hidden sm:block whitespace-nowrap ${isActive ? "text-foreground font-medium" : "text-muted-foreground"}`}>
                 {label}
               </span>
             </div>
-            {i < STEP_LABELS.length - 1 && (
+            {i < labels.length - 1 && (
               <div className={`flex-1 h-px mx-2 mb-3 transition-colors ${isDone ? "bg-primary" : "bg-border"}`} />
             )}
           </div>
@@ -89,7 +98,8 @@ function StepIndicator({ step }: { step: number }) {
 
 // ── Main page ──────────────────────────────────────────────────────────────────
 export default function PumpfunLaunchPage() {
-  const [step, setStep] = useState(1)
+  const [mode, setMode] = useState<LaunchMode | null>(null)
+  const [step, setStep] = useState(0) // 0 = mode picker
 
   // Step 1 — Token Details
   const [name, setName] = useState("")
@@ -110,6 +120,12 @@ export default function PumpfunLaunchPage() {
   const [adminPrivKey, setAdminPrivKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
   const [step2Errors, setStep2Errors] = useState<string[]>([])
+
+  // Step 2b — Volume config (launch+volume mode only)
+  const startTrading = mode === "launch+volume"
+  const [tradingStrategy, setTradingStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
+  const [tradingWalletCount, setTradingWalletCount] = useState(20)
+  const [tradingSol, setTradingSol] = useState("1")
 
   // Step 3 — Review & Launch
   const [launching, setLaunching] = useState(false)
@@ -158,7 +174,7 @@ export default function PumpfunLaunchPage() {
   }
 
   const handleStep1Next = () => { if (validateStep1()) setStep(2) }
-  const handleStep2Next = () => { if (validateStep2()) setStep(3) }
+  const handleStep2Next = () => { if (validateStep2()) setStep(mode === "launch+volume" ? 3 : reviewStep) }
 
   useEffect(() => {
     const requiredSol = Math.max(0, (parseFloat(devBuySol) || 0) + (parseInt(jitoTip) || 100_000) / 1e9 + (snipeCount * 0.1))
@@ -194,7 +210,7 @@ export default function PumpfunLaunchPage() {
   }, [step, dryRun, adminKeyMode, adminPrivKey, devBuySol, jitoTip, snipeCount])
 
   useEffect(() => {
-    if (step !== 4 || dryRun || !result?.mintAddress) {
+    if (step !== successStep || dryRun || !result?.mintAddress) {
       setBondingCurvePct(null)
       return
     }
@@ -241,6 +257,10 @@ export default function PumpfunLaunchPage() {
         snipeCount,
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
+        startTrading,
+        tradingStrategy,
+        tradingWalletCount,
+        tradingSolToDistribute: parseFloat(tradingSol) || 1,
       })
       const d = res.data
       setResult({
@@ -250,8 +270,10 @@ export default function PumpfunLaunchPage() {
         bundleId: d?.bundleId,
         adminWallet: d?.adminWallet,
         note: d?.note,
+        tradingSession: d?.tradingSession,
+        generatedPrivateKey: d?.generatedPrivateKey,
       })
-      setStep(4)
+      setStep(successStep)
     } catch (e: any) {
       setLaunchError(e.message || "Unknown launch error")
     } finally {
@@ -264,12 +286,18 @@ export default function PumpfunLaunchPage() {
   }
 
   const resetForm = () => {
-    setStep(1)
+    setStep(0)
+    setMode(null)
     setName(""); setSymbol(""); setDescription("")
     setImageUri(""); setImageFile(null); setPreviewUrl("")
     setResult(null); setLaunchError("")
     setStep1Errors([]); setStep2Errors([])
+    setTradingWalletCount(20); setTradingSol("1")
   }
+
+  const reviewStep = mode === "launch+volume" ? 4 : 3
+  const successStep = mode === "launch+volume" ? 5 : 4
+  const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
@@ -277,14 +305,64 @@ export default function PumpfunLaunchPage() {
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">
           <Rocket className="w-4 h-4 text-primary" />
-          <h1 className="text-sm font-semibold">pump.fun Token Launch with Jito Snipe</h1>
+          <h1 className="text-sm font-semibold">
+            {mode === "launch+volume" ? "Launch Token + Volume" : mode === "launch" ? "pump.fun Token Launch" : "pump.fun Launcher"}
+          </h1>
         </div>
         <p className="text-xs text-muted-foreground">
-          Bonding curve token with Jito-bundled snipe buys. Auto-graduates to PumpSwap at the market cap threshold.
+          {mode === "launch+volume"
+            ? "Launch on pump.fun with Jito snipe, then immediately start volume trading."
+            : mode === "launch"
+            ? "Bonding curve token with Jito-bundled snipe buys."
+            : "Choose your flow below."}
         </p>
       </div>
 
-      <StepIndicator step={step} />
+      {/* ── Step 0: Mode Picker ──────────────────────────────────────────── */}
+      {step === 0 && (
+        <div className="flex flex-col gap-4">
+          <p className="text-xs text-muted-foreground uppercase tracking-wide font-semibold">What do you want to do?</p>
+
+          <button
+            onClick={() => { setMode("launch+volume"); setStep(1) }}
+            className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all"
+          >
+            <div className="absolute top-3 right-3">
+              <span className="px-2 py-0.5 rounded-full bg-buy/15 text-buy text-[10px] font-bold uppercase tracking-wide">Recommended</span>
+            </div>
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-buy/10 flex items-center justify-center shrink-0">
+                <Zap className="w-5 h-5 text-buy" />
+              </div>
+              <div>
+                <p className="font-semibold text-sm mb-1">Launch + Volume</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Mint on pump.fun → Jito snipe → immediately start volume trading. Most users choose this.
+                </p>
+              </div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => { setMode("launch"); setStep(1) }}
+            className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-secondary flex items-center justify-center shrink-0">
+                <Rocket className="w-5 h-5 text-muted-foreground" />
+              </div>
+              <div>
+                <p className="font-semibold text-sm mb-1">Launch Token Only</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Just launch on pump.fun with Jito snipe. Start volume later from the dashboard.
+                </p>
+              </div>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {step >= 1 && mode && <StepIndicator step={step} mode={mode} />}
 
       {/* ── Step 1: Token Details ──────────────────────────────────────────────── */}
       {step === 1 && (
@@ -373,6 +451,11 @@ export default function PumpfunLaunchPage() {
             className="self-end flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors"
           >
             Next <ChevronRight className="w-4 h-4" />
+          </button>
+
+          <button onClick={() => { setStep(0); setMode(null) }}
+            className="self-start px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">
+            ← Change mode
           </button>
         </div>
       )}
@@ -505,15 +588,86 @@ export default function PumpfunLaunchPage() {
             <button onClick={() => setStep(1)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">
               ← Back
             </button>
-            <button onClick={handleStep2Next} className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+            <button onClick={handleStep2Next} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+              {mode === "launch+volume" ? "Volume Config" : "Review"} <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 3 (launch+volume only): Volume Config ───────────────────── */}
+      {step === 3 && mode === "launch+volume" && (
+        <div className="flex flex-col gap-5">
+          <div className="rounded-lg border border-buy/20 bg-buy/5 p-3 flex items-start gap-2">
+            <TrendingUp className="w-4 h-4 text-buy mt-0.5 shrink-0" />
+            <p className="text-xs text-muted-foreground">
+              After your token launches and snipe executes, these wallets will immediately start generating volume.
+            </p>
+          </div>
+
+          <Field label="Strategy" tip="Makers+Volume creates unique wallet signatures. Volume Only maximizes raw volume.">
+            <div className="flex gap-2">
+              {(["INCREASE_MAKERS_VOLUME", "INCREASE_VOLUME_ONLY"] as const).map((s) => (
+                <button key={s} type="button" onClick={() => setTradingStrategy(s)}
+                  className={`flex-1 px-4 py-3 rounded-lg text-sm font-medium border-2 transition-all ${
+                    tradingStrategy === s
+                      ? "border-buy bg-buy/10 text-buy"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/30"
+                  }`}>
+                  <span className="block font-semibold text-xs">{s === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span>
+                  <span className="block text-[10px] mt-0.5 opacity-70">
+                    {s === "INCREASE_MAKERS_VOLUME" ? "More unique wallets on chart" : "Max raw volume, fewer makers"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          <Field label="Trading Wallets" tip="Number of wallets that trade simultaneously.">
+            <div className="flex gap-2">
+              {[10, 20, 30, 50].map((n) => (
+                <button key={n} type="button" onClick={() => setTradingWalletCount(n)}
+                  className={`flex-1 h-11 rounded-lg text-sm font-semibold border-2 transition-all ${
+                    tradingWalletCount === n
+                      ? "border-buy bg-buy/10 text-buy"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/30"
+                  }`}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          <Field label="SOL per Wallet" tip="Amount of SOL distributed to each trading wallet.">
+            <div className="flex items-center gap-2">
+              <input type="number" min={0.01} step={0.1} value={tradingSol} onChange={(e) => setTradingSol(e.target.value)}
+                className="w-32 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
+              <span className="text-sm text-muted-foreground">SOL</span>
+            </div>
+          </Field>
+
+          <div className="rounded-lg border border-border bg-card p-3">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">Total volume capital</span>
+              <span className="font-mono font-semibold">{totalVolumeSol.toFixed(2)} SOL</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground mt-1">
+              {tradingWalletCount} wallets × {tradingSol || "0"} SOL each. Admin wallet must hold this + launch costs.
+            </p>
+          </div>
+
+          <div className="flex gap-3">
+            <button onClick={() => setStep(2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
+            <button onClick={() => setStep(4)}
+              className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
               Review <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 3: Review & Launch ────────────────────────────────────────────── */}
-      {step === 3 && (
+      {/* ── Review Step (dynamic) ──────────────────────────────────────────── */}
+      {step === reviewStep && (
         <div className="flex flex-col gap-5">
           {/* Token preview card */}
           <div className="rounded-lg border border-border bg-card overflow-hidden">
@@ -549,6 +703,34 @@ export default function PumpfunLaunchPage() {
               </div>
             </div>
           </div>
+
+          {/* Volume summary (launch+volume only) */}
+          {mode === "launch+volume" && (
+            <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <TrendingUp className="w-3.5 h-3.5 text-buy" />
+                <span className="text-xs font-semibold uppercase tracking-wide text-buy">Volume Bot — starts automatically</span>
+              </div>
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div>
+                  <p className="text-xs font-mono font-semibold">{tradingWalletCount}</p>
+                  <p className="text-xs text-muted-foreground">Wallets</p>
+                </div>
+                <div>
+                  <p className="text-xs font-mono font-semibold">{tradingSol} SOL</p>
+                  <p className="text-xs text-muted-foreground">Per wallet</p>
+                </div>
+                <div>
+                  <p className="text-xs font-mono font-semibold">{tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers" : "Volume"}</p>
+                  <p className="text-xs text-muted-foreground">Strategy</p>
+                </div>
+              </div>
+              <div className="mt-2 pt-2 border-t border-buy/10 flex justify-between text-sm">
+                <span className="text-muted-foreground">Total capital</span>
+                <span className="font-mono font-semibold text-buy">{totalVolumeSol.toFixed(2)} SOL</span>
+              </div>
+            </div>
+          )}
 
           {/* Pre-flight checklist */}
           <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
@@ -593,7 +775,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           <div className="flex gap-3">
-            <button onClick={() => setStep(2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">
+            <button onClick={() => setStep(mode === "launch+volume" ? 3 : 2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">
               ← Back
             </button>
             <button
@@ -602,23 +784,27 @@ export default function PumpfunLaunchPage() {
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {launching
-                ? <><Loader2 className="w-4 h-4 animate-spin" /> Launching…</>
-                : <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : "Launch on pump.fun"}</>}
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> {mode === "launch+volume" ? "Launching + Starting Bot..." : "Launching…"}</>
+                : <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : mode === "launch+volume" ? "Launch & Start Volume" : "Launch on pump.fun"}</>}
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 4: Success ────────────────────────────────────────────────────── */}
-      {step === 4 && result && (
+      {/* ── Success Step (dynamic) ─────────────────────────────────────────── */}
+      {step === successStep && result && (
         <div className="flex flex-col gap-5">
           {/* Success header */}
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
-            <p className="text-lg font-bold">{dryRun ? "Simulation complete" : "Token launched!"}</p>
+            <p className="text-lg font-bold">
+              {dryRun ? "Simulation complete" : result.tradingSession ? "Launched + Volume Running" : "Token launched!"}
+            </p>
             <p className="text-xs text-muted-foreground mt-1">
               {dryRun
                 ? "Dry run completed — no real transactions submitted."
+                : result.tradingSession
+                ? `${tradingWalletCount} wallets are now pushing volume on your token.`
                 : `Bundle ${result.bundleStatus}. ${result.snipeCount} snipe${result.snipeCount !== 1 ? "s" : ""} included.`}
             </p>
           </div>
@@ -632,6 +818,28 @@ export default function PumpfunLaunchPage() {
                   {result.mintAddress}
                 </code>
                 <button onClick={copyMint} className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors">
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Generated admin key — user must save */}
+          {result.generatedPrivateKey && (
+            <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <p className="text-sm font-semibold text-amber-400">Save your admin wallet key</p>
+              </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                This wallet holds your token supply and controls the trading session. Save this private key securely.
+              </p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-xs font-mono bg-input rounded px-2 py-1.5 text-foreground break-all select-all">{result.generatedPrivateKey}</code>
+                <button
+                  onClick={() => navigator.clipboard.writeText(result.generatedPrivateKey!).catch(() => {})}
+                  className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors"
+                >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -692,14 +900,42 @@ export default function PumpfunLaunchPage() {
             </div>
           )}
 
+          {/* Live session card */}
+          {result.tradingSession && (
+            <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
+                <span className="text-sm font-semibold text-buy">Volume Bot Active</span>
+              </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                {tradingWalletCount} wallets × {tradingSol} SOL each — {tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"} strategy
+              </p>
+              <a
+                href="/dashboard/sessions"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-buy text-white font-semibold text-sm hover:bg-buy/90 transition-colors"
+              >
+                <BarChart3 className="w-4 h-4" /> View Live Session →
+              </a>
+            </div>
+          )}
+
           {/* CTAs */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <a
-              href={`/dashboard/volume${result.mintAddress ? `?token=${result.mintAddress}` : ""}`}
-              className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
-            >
-              <TrendingUp className="w-4 h-4" /> Push Volume →
-            </a>
+            {result.tradingSession ? (
+              <a
+                href={`/dashboard/sessions`}
+                className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
+              >
+                <BarChart3 className="w-4 h-4" /> Manage Session →
+              </a>
+            ) : (
+              <a
+                href={`/dashboard/volume${result.mintAddress ? `?token=${result.mintAddress}` : ""}`}
+                className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
+              >
+                <TrendingUp className="w-4 h-4" /> Push Volume →
+              </a>
+            )}
             {result.mintAddress && (
               <a
                 href={`/dashboard/freeze?token=${result.mintAddress}`}

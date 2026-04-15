@@ -337,7 +337,7 @@ function FreezePageInner() {
         <div className="flex gap-2">
           <input
             className="flex-1 bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
-            placeholder="e.g. EPjFWdd5AufqSSqeM2qN1xz..."
+            placeholder="Token mint address"
             value={mintAddress}
             onChange={(e) => {
               setMintAddress(e.target.value)

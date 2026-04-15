@@ -4,10 +4,10 @@ import { useState, useEffect } from "react"
 import {
   Zap, LayoutDashboard, Rocket, Coins, Droplets, TrendingUp, Snowflake,
   Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink,
-  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy
+  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame
 } from "lucide-react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
@@ -34,6 +34,7 @@ const NAV_SECTIONS = [
     label: "Protect",
     items: [
       { href: "/dashboard/freeze",        icon: Snowflake,  label: "Freeze Authority",   sub: "Scan + freeze holders" },
+      { href: "/dashboard/burn",          icon: Flame,      label: "Burn Tokens",        sub: "Permanently burn supply" },
     ],
   },
   {
@@ -60,6 +61,7 @@ const SUBTITLES: Record<string, string> = {
   "/dashboard/create-pool":  "Create a Raydium CPMM liquidity pool",
   "/dashboard/volume":       "Generate volume on any Solana token",
   "/dashboard/freeze":       "Freeze, thaw & monitor token holders",
+  "/dashboard/burn":         "Permanently burn SPL tokens from supply",
   "/dashboard/settings":     "RPC, Jito, alerts & advanced config",
   "/dashboard/sessions":     "Browse, control & restart sessions",
   "/dashboard/wallets":      "Wallet balances & fund management",
@@ -119,13 +121,31 @@ const MOBILE_TABS = [
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [pendingHref, setPendingHref] = useState<string | null>(null)
   const pathname = usePathname()
+  const router = useRouter()
   const sol = useSolPrice()
   const tps = useTps()
 
+  // Prefetch every nav route on mount so clicks are instant
+  useEffect(() => {
+    ALL_NAV.forEach((n) => router.prefetch(n.href))
+  }, [router])
+
+  // Clear pending state as soon as the actual route lands
+  useEffect(() => {
+    setPendingHref(null)
+  }, [pathname])
+
   const isActive = (href: string) => {
-    if (href === "/dashboard") return pathname === "/dashboard"
-    return pathname.startsWith(href)
+    const active = pendingHref ?? pathname
+    if (href === "/dashboard") return active === "/dashboard"
+    return active.startsWith(href)
+  }
+
+  const handleNav = (href: string) => {
+    setMobileOpen(false)
+    if (href !== pathname) setPendingHref(href)
   }
 
   const SidebarContent = () => (
@@ -156,19 +176,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <div className="flex flex-col gap-0.5">
               {section.items.map((item) => {
                 const active = isActive(item.href)
+                const pending = pendingHref === item.href
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => setMobileOpen(false)}
+                    onClick={() => handleNav(item.href)}
                     title={collapsed ? item.label : undefined}
-                    className={`group flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-150 ${
+                    className={`group flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-100 ${
                       active
                         ? "bg-primary/10 text-primary border border-primary/20 shadow-sm shadow-primary/5"
                         : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
                     }`}
                   >
-                    <item.icon className={`w-4 h-4 shrink-0 ${active ? "text-primary" : "group-hover:text-foreground"}`} />
+                    <item.icon className={`w-4 h-4 shrink-0 transition-all ${active ? "text-primary" : "group-hover:text-foreground"} ${pending ? "animate-pulse" : ""}`} />
                     {!collapsed && (
                       <div className="flex flex-col min-w-0">
                         <span className="truncate font-medium text-sm">{item.label}</span>
@@ -187,19 +208,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <div className="px-2 pb-3 border-t border-border pt-3 flex flex-col gap-1">
         {BOTTOM_NAV.map((item) => {
           const active = isActive(item.href)
+          const pending = pendingHref === item.href
           return (
             <Link
               key={item.href}
               href={item.href}
-              onClick={() => setMobileOpen(false)}
+              onClick={() => handleNav(item.href)}
               title={collapsed ? item.label : undefined}
-              className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-150 ${
+              className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-100 ${
                 active
                   ? "bg-primary/10 text-primary border border-primary/20"
                   : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
               }`}
             >
-              <item.icon className="w-4 h-4 shrink-0" />
+              <item.icon className={`w-4 h-4 shrink-0 ${pending ? "animate-pulse" : ""}`} />
               {!collapsed && <span className="font-medium text-sm">{item.label}</span>}
             </Link>
           )
@@ -245,6 +267,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Navigation progress bar — shows instantly on click */}
+        <div className={`h-[2px] w-full shrink-0 overflow-hidden transition-opacity duration-150 ${pendingHref ? "opacity-100" : "opacity-0"}`}>
+          <div className="h-full bg-primary animate-[navprogress_1.2s_ease-in-out_infinite]" style={{ width: "100%" }} />
+        </div>
         {/* Topbar */}
         <header className="h-14 border-b border-border bg-card/50 backdrop-blur-sm flex items-center justify-between px-4 sm:px-6 shrink-0">
           <div className="flex items-center gap-3">
