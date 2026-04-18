@@ -98,7 +98,10 @@ async function verifyMintOnChain(mintAddress: string): Promise<boolean> {
     const pubkey = new PublicKey(mintAddress);
     const info = await connection.getAccountInfo(pubkey);
     // SPL Token mint accounts are owned by the Token Program
-    if (info && info.owner.toBase58() === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA') {
+    // SPL Token Program (legacy) or Token-2022 Program
+    const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+    const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+    if (info && (info.owner.toBase58() === TOKEN_PROGRAM || info.owner.toBase58() === TOKEN_2022_PROGRAM)) {
       return true;
     }
     return false;
@@ -133,6 +136,7 @@ async function runWithAutoRestart(
       conn,
       timestamp,
       name,
+      sessionFileName,
     },
     maxAttempts: MAX_AUTO_RESTARTS,
     cooldownBaseMs: AUTO_RESTART_COOLDOWN_MS,
@@ -149,10 +153,11 @@ async function runWithAutoRestart(
         conn,
         timestamp: reloaded.timestamp,
         name: reloaded.tokenName,
+        sessionFileName,
       };
     },
     run: async (state, flag) => {
-      await dynamicTrade(state.admin, state.wallets, state.token, state.strategy, state.conn, state.timestamp, state.name, flag);
+      await dynamicTrade(state.admin, state.wallets, state.token, state.strategy, state.conn, state.timestamp, state.name, flag, 1, state.sessionFileName);
     },
   });
 }

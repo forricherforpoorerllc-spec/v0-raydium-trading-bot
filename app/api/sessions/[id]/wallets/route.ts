@@ -168,14 +168,24 @@ export async function POST(
         })
       }
 
-      // Distribute to each wallet with jitter — batched parallel (RECOVERY_BATCH at a time)
+      // Pre-compute jittered amounts and normalize so total never exceeds distributableLamports.
+      // Without normalization, random jitter (up to +25%) across N wallets could sum to more than
+      // admin has available, causing mid-batch transaction failures and partial funding.
+      const walletAmountList: { w: any; lamports: number }[] = wallets.map((w) => {
+        const jitter = 1 + ((Math.random() * 2 - 1) * DIST_JITTER_PERCENT / 100)
+        return { w, lamports: Math.floor(baseLamportsPerWallet * jitter) }
+      })
+      const rawTotal = walletAmountList.reduce((s, e) => s + e.lamports, 0)
+      const scale = rawTotal > distributableLamports && rawTotal > 0 ? distributableLamports / rawTotal : 1
+      if (scale < 1) {
+        walletAmountList.forEach((e) => { e.lamports = Math.floor(e.lamports * scale) })
+      }
+
+      // Distribute to each wallet — batched parallel (RECOVERY_BATCH at a time)
       const distSigs: string[] = []
 
-      await batchProcess(wallets, RECOVERY_BATCH, async (w) => {
-        if (!w.privateKey) return
-        const jitter = 1 + ((Math.random() * 2 - 1) * DIST_JITTER_PERCENT / 100)
-        const lamports = Math.floor(baseLamportsPerWallet * jitter)
-        if (lamports <= 0) return
+      await batchProcess(walletAmountList, RECOVERY_BATCH, async ({ w, lamports }) => {
+        if (!w.privateKey || lamports <= 0) return
 
         try {
           let recipientPubkey: PublicKey
@@ -206,7 +216,6 @@ export async function POST(
         data: {
           action: 'distribute',
           distributed: parseFloat((distributableLamports / LAMPORTS_PER_SOL).toFixed(6)),
-          feePaid: parseFloat((feeLamports / LAMPORTS_PER_SOL).toFixed(6)),
           txCount: txs.length,
           txs: txs.slice(0, 20),
         },

@@ -4,8 +4,9 @@ import { getAnalyticsSummary, projectEarnings } from '@/lib/analytics'
 
 /**
  * GET /api/analytics
- * Returns operator revenue analytics — summary, 30-day buckets, and
+ * Returns revenue analytics — summary, 30-day buckets, and
  * two projection tables (variable sessions-per-day × SOL-per-session).
+ * Requires user auth cookie.
  */
 export async function GET(req: NextRequest) {
   const authErr = requireAuth(req)

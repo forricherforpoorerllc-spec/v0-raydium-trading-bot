@@ -30,6 +30,8 @@
     ]
   },
   "include": [
+    "css.d.ts",
+    "*.d.ts",
     "next-env.d.ts",
     ".next/types/**/*.ts",
     "app/**/*.ts",

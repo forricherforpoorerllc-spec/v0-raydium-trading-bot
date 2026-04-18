@@ -6,10 +6,11 @@ import {
   TrendingUp, ExternalLink, Menu, X, Rocket, Snowflake,
   Flame, Eye, Activity, ChevronDown,
   Layers, Bot, Target, Coins, Droplets,
-  Globe, BarChart3, Lock
+  Globe, BarChart3, Lock, Loader2
 } from "lucide-react"
 import Link from "next/link"
-import { motion, useInView } from "framer-motion"
+import { useRouter } from "next/navigation"
+import { motion, useInView, AnimatePresence } from "framer-motion"
 
 // ── Animated Section wrapper ──────────────────────────────────────────────────
 function FadeIn({
@@ -680,7 +681,7 @@ const CAPABILITIES = [
 const FAQ = [
   {
     q: "Is this Raydium volume bot really free?",
-    a: "Yes. No subscriptions, no API keys, no hidden fees. You only need SOL in your admin wallet for standard Solana network transaction fees and Jito tips. Every tool — volume bot, token launch, freeze authority — is included at zero cost.",
+    a: "Yes. No subscriptions, no API keys required. You only need SOL in your admin wallet for standard Solana network transaction fees and Jito tips. Every tool — volume bot, token launch, freeze authority — is included.",
   },
   {
     q: "Which Raydium pools and DEXs are supported?",
@@ -817,14 +818,129 @@ function PumpFunFeed() {
   )
 }
 
+// ── Launch overlay — crypto-themed loading screen ─────────────────────────────
+function LaunchOverlay() {
+  const msgs = [
+    "Connecting to Solana...",
+    "Initialising RPC nodes...",
+    "Syncing wallet state...",
+    "Loading dashboard...",
+  ]
+  const [idx, setIdx] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setIdx((i) => (i + 1) % msgs.length), 1000)
+    return () => clearInterval(t)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      className="fixed inset-0 z-[200] bg-[hsl(220,20%,3%)] flex flex-col items-center justify-center"
+    >
+      {/* Ambient grid */}
+      <div className="absolute inset-0 grid-overlay opacity-25" />
+      {/* Glow orb */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] rounded-full bg-primary/5 blur-[160px] pointer-events-none" />
+
+      <div className="relative z-10 flex flex-col items-center gap-10">
+        {/* Logo */}
+        <motion.div
+          initial={{ scale: 0.7, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ duration: 0.45, ease: [0.34, 1.56, 0.64, 1] }}
+          className="flex items-center gap-4"
+        >
+          <div className="w-14 h-14 rounded-2xl bg-primary flex items-center justify-center shadow-2xl shadow-primary/40">
+            <Zap className="w-8 h-8 text-primary-foreground" />
+          </div>
+          <div>
+            <div className="text-3xl font-bold tracking-tight">RayVolume</div>
+            <div className="text-xs text-muted-foreground font-mono mt-0.5 tracking-widest">v2.0 · Solana Mainnet</div>
+          </div>
+        </motion.div>
+
+        {/* Pulsing ring + spinner */}
+        <div className="relative w-[72px] h-[72px]">
+          <div className="absolute inset-0 rounded-full border border-primary/15 animate-ping" style={{ animationDuration: "2.2s" }} />
+          <div className="absolute inset-[-14px] rounded-full border border-primary/8" />
+          <div className="w-[72px] h-[72px] rounded-full border border-primary/25 flex items-center justify-center">
+            <Loader2 className="w-7 h-7 text-primary animate-spin" />
+          </div>
+        </div>
+
+        {/* Cycling status message */}
+        <AnimatePresence mode="wait">
+          <motion.p
+            key={idx}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.22 }}
+            className="text-sm text-muted-foreground font-mono tracking-wide"
+          >
+            {msgs[idx]}
+          </motion.p>
+        </AnimatePresence>
+
+        {/* Progress bar */}
+        <div className="w-64 h-px bg-border/50 overflow-hidden rounded-full">
+          <motion.div
+            className="h-full bg-primary rounded-full"
+            initial={{ width: "0%" }}
+            animate={{ width: "88%" }}
+            transition={{ duration: 3.2, ease: "easeOut" }}
+          />
+        </div>
+
+        {/* Network nodes */}
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.5 }}
+          className="flex items-center gap-5"
+        >
+          {[
+            { label: "mainnet-beta", delay: "0s" },
+            { label: "Jito bundles", delay: "0.3s" },
+            { label: "Raydium AMM", delay: "0.6s" },
+          ].map(({ label, delay }) => (
+            <div key={label} className="flex items-center gap-1.5 text-[10px] text-muted-foreground/50 font-mono">
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse"
+                style={{ animationDelay: delay }}
+              />
+              {label}
+            </div>
+          ))}
+        </motion.div>
+      </div>
+    </motion.div>
+  )
+}
+
 // ── Data ──────────────────────────────────────────────────────────────────────
 
 export default function LandingPage() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const sol = useSolPrice()
+  const router = useRouter()
+  const [launching, setLaunching] = useState(false)
+
+  const handleLaunch = (href: string, extraFn?: () => void) => {
+    setLaunching(true)
+    if (extraFn) extraFn()
+    router.push(href)
+    // Safety: reset if navigation somehow stalls
+    setTimeout(() => setLaunching(false), 12_000)
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      {/* ── Launch overlay ─────────────────────────────────────────────────── */}
+      <AnimatePresence>{launching && <LaunchOverlay />}</AnimatePresence>
       {/* ── Nav ─────────────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between h-14">
@@ -850,12 +966,12 @@ export default function LandingPage() {
             <a href="#faq" className="hover:text-foreground transition-colors">FAQ</a>
           </nav>
           <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
+            <button
+              onClick={() => handleLaunch("/dashboard")}
               className="hidden sm:flex items-center gap-1.5 text-sm bg-primary text-primary-foreground px-4 py-1.5 rounded-md hover:bg-primary/90 transition-colors font-semibold"
             >
               Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            </button>
             <button className="md:hidden p-1.5 text-muted-foreground hover:text-foreground" onClick={() => setMobileOpen(!mobileOpen)}>
               {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -873,10 +989,12 @@ export default function LandingPage() {
               <a key={item.id} href={`#${item.id}`} className="text-muted-foreground hover:text-foreground py-1"
                 onClick={() => setMobileOpen(false)}>{item.label}</a>
             ))}
-            <Link href="/dashboard" className="flex items-center gap-1.5 bg-primary text-primary-foreground px-3 py-2 rounded-md font-semibold w-fit"
-              onClick={() => setMobileOpen(false)}>
+            <button
+              onClick={() => handleLaunch("/dashboard", () => setMobileOpen(false))}
+              className="flex items-center gap-1.5 bg-primary text-primary-foreground px-3 py-2 rounded-md font-semibold w-fit"
+            >
               Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            </button>
           </div>
         )}
       </header>
@@ -930,7 +1048,7 @@ export default function LandingPage() {
                   What do you need?
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8">
-                  <Link href="/dashboard/pumpfun" className="group flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:border-primary/40 transition-all hover:-translate-y-0.5 duration-200">
+                  <button onClick={() => handleLaunch("/dashboard/pumpfun")} className="group flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:border-primary/40 transition-all hover:-translate-y-0.5 duration-200 text-left">
                     <div className="w-9 h-9 rounded-lg bg-purple-500/15 flex items-center justify-center shrink-0">
                       <Rocket className="w-4 h-4 text-purple-400" />
                     </div>
@@ -938,8 +1056,8 @@ export default function LandingPage() {
                       <div className="text-xs font-semibold group-hover:text-primary transition-colors">Launch on pump.fun</div>
                       <div className="text-[10px] text-muted-foreground">Bonding curve + Jito snipe</div>
                     </div>
-                  </Link>
-                  <Link href="/dashboard/create-token" className="group flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:border-primary/40 transition-all hover:-translate-y-0.5 duration-200">
+                  </button>
+                  <button onClick={() => handleLaunch("/dashboard/create-token")} className="group flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:border-primary/40 transition-all hover:-translate-y-0.5 duration-200 text-left">
                     <div className="w-9 h-9 rounded-lg bg-buy/15 flex items-center justify-center shrink-0">
                       <Coins className="w-4 h-4 text-buy" />
                     </div>
@@ -947,8 +1065,8 @@ export default function LandingPage() {
                       <div className="text-xs font-semibold group-hover:text-primary transition-colors">Launch on Raydium</div>
                       <div className="text-[10px] text-muted-foreground">Mint SPL + CPMM pool</div>
                     </div>
-                  </Link>
-                  <Link href="/dashboard/volume" className="group flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:border-primary/40 transition-all hover:-translate-y-0.5 duration-200">
+                  </button>
+                  <button onClick={() => handleLaunch("/dashboard/volume")} className="group flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:border-primary/40 transition-all hover:-translate-y-0.5 duration-200 text-left">
                     <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center shrink-0">
                       <TrendingUp className="w-4 h-4 text-primary" />
                     </div>
@@ -956,7 +1074,7 @@ export default function LandingPage() {
                       <div className="text-xs font-semibold group-hover:text-primary transition-colors">I have a token</div>
                       <div className="text-[10px] text-muted-foreground">Paste address → volume</div>
                     </div>
-                  </Link>
+                  </button>
                 </div>
               </FadeIn>
 
@@ -1300,7 +1418,7 @@ export default function LandingPage() {
               <span className="text-xs font-mono text-primary uppercase tracking-widest">Pricing</span>
               <h2 className="text-3xl sm:text-4xl font-bold mt-3 text-balance">Free Solana volume bot pricing: $0 forever</h2>
               <p className="text-muted-foreground mt-3 max-w-md mx-auto">
-                No upfront fees. No subscriptions. No API keys. Deposit SOL to your own wallet and start.
+                No subscriptions. No API keys. Deposit SOL to your own wallet and start.
               </p>
             </div>
           </FadeIn>
@@ -1340,15 +1458,16 @@ export default function LandingPage() {
                   </li>
                 ))}
               </ul>
-              <Link href="/dashboard"
+              <button
+                onClick={() => handleLaunch("/dashboard")}
                 className="relative w-full text-center py-3 rounded-lg text-sm font-bold bg-primary text-primary-foreground hover:bg-primary/90 transition-all shadow-lg shadow-primary/25 hover:shadow-primary/40">
                 Open the Dashboard — Free
-              </Link>
+              </button>
             </div>
           </div>
         </FadeIn>
         <p className="text-center text-xs text-muted-foreground mt-8">
-          Your SOL stays in your own wallet. Only standard Solana network fees and Jito tips apply.
+          Your SOL stays in your own wallet. Standard Solana network fees and Jito tips apply.
         </p>
         </div>
       </section>
@@ -1411,8 +1530,9 @@ export default function LandingPage() {
               },
             ].map((card, i) => (
               <FadeIn key={card.title} delay={i * 0.1}>
-                <Link href={card.href}
-                  className={`group p-6 rounded-xl border border-border bg-card ${card.border} transition-all flex flex-col gap-4 hover:-translate-y-1 duration-300`}>
+                <button
+                  onClick={() => handleLaunch(card.href)}
+                  className={`group p-6 rounded-xl border border-border bg-card ${card.border} transition-all flex flex-col gap-4 hover:-translate-y-1 duration-300 w-full text-left`}>
                   <div className={`w-12 h-12 rounded-xl ${card.bg} flex items-center justify-center`}>
                     <card.icon className={`w-6 h-6 ${card.color}`} />
                   </div>
@@ -1431,7 +1551,7 @@ export default function LandingPage() {
                   <span className="flex items-center gap-1 text-xs text-primary font-semibold group-hover:translate-x-0.5 transition-transform mt-1">
                     Get started <ArrowRight className="w-3 h-3" />
                   </span>
-                </Link>
+                </button>
               </FadeIn>
             ))}
           </div>

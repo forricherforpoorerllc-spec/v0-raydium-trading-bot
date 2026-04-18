@@ -124,6 +124,25 @@ function CreatePoolInner() {
   const [result, setResult] = useState<{ mintAddress: string; poolId: string; tradingSession?: { sessionId: string } } | null>(null)
   const [fromPipeline, setFromPipeline] = useState(false)
 
+  // Admin wallet resolution — derives address + live balance from the private key in real time
+  const [adminWalletAddress, setAdminWalletAddress] = useState("")
+  const [adminWalletBalance, setAdminWalletBalance] = useState<number | null>(null)
+  const [adminWalletBalanceLoading, setAdminWalletBalanceLoading] = useState(false)
+  const [adminAddrCopied, setAdminAddrCopied] = useState(false)
+
+  useEffect(() => {
+    const key = adminPrivateKey.trim()
+    if (key.length < 32) { setAdminWalletAddress(""); setAdminWalletBalance(null); return }
+    setAdminWalletBalanceLoading(true)
+    api.walletPreflight(key, 0)
+      .then((res) => {
+        setAdminWalletAddress(res.data?.address || "")
+        setAdminWalletBalance(res.data?.balanceSol ?? 0)
+      })
+      .catch(() => { setAdminWalletAddress(""); setAdminWalletBalance(null) })
+      .finally(() => setAdminWalletBalanceLoading(false))
+  }, [adminPrivateKey])
+
   // Read pipeline context from sessionStorage (set by create-token page).
   // We defer removal until AFTER the key is confirmed in React state so that
   // a crash or refresh between read and state-set doesn't lose the key.
@@ -357,6 +376,40 @@ function CreatePoolInner() {
 
           <Field label="Admin Private Key" required tip="This wallet signs pool deployment and must hold SOL + tokens.">
             <input type="password" value={adminPrivateKey} onChange={(e) => setAdminPrivateKey(e.target.value)} className={INPUT_CLS} placeholder="Base58 private key" />
+            {adminPrivateKey.trim().length >= 32 && (
+              <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2 mt-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono break-all flex-1 text-foreground">{adminWalletAddress || "Resolving…"}</span>
+                  {adminWalletAddress && (
+                    <>
+                      <button type="button" onClick={() => { navigator.clipboard.writeText(adminWalletAddress); setAdminAddrCopied(true); setTimeout(() => setAdminAddrCopied(false), 2000) }}
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        {adminAddrCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                      </button>
+                      <a href={`https://solscan.io/account/${adminWalletAddress}`} target="_blank" rel="noopener noreferrer"
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 pt-1 border-t border-border mt-1">
+                  {adminWalletBalanceLoading ? (
+                    <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
+                  ) : adminWalletBalance !== null ? (
+                    <>
+                      <span className={`text-xs font-mono font-bold ${adminWalletBalance >= Number(initialLiquiditySol) ? "text-buy" : "text-destructive"}`}>
+                        {adminWalletBalance.toFixed(4)} SOL
+                      </span>
+                      <span className="text-xs text-muted-foreground">/ {initialLiquiditySol} SOL required</span>
+                      {adminWalletBalance < Number(initialLiquiditySol) && (
+                        <span className="text-xs text-destructive ml-1">— insufficient funds</span>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            )}
           </Field>
 
           {fromPipeline && (

@@ -163,6 +163,11 @@ export function useEventStream(
   const onEventRef = useRef(onEvent)
   onEventRef.current = onEvent
 
+  // Clear stale events when switching to a different session
+  useEffect(() => {
+    setEvents([])
+  }, [sessionId])
+
   useEffect(() => {
     const params = new URLSearchParams()
     if (sessionId) params.set('session', sessionId)

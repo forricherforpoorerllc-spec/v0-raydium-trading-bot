@@ -220,6 +220,7 @@ class SessionManager {
     walletCount: number
     adminKeyMode: 'generate' | 'import'
     adminPrivateKey?: string
+    tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string }>
     solToDistribute: number
     poolInfo: PoolInfo
     userId: string
@@ -243,17 +244,29 @@ class SessionManager {
       adminKeypair = Keypair.generate()
     }
 
-    // Trading wallets
+    // Trading wallets — use pre-generated keys from client if provided, otherwise generate fresh
     const wallets: WalletInfo[] = []
-    for (let i = 0; i < params.walletCount; i++) {
-      const kp = Keypair.generate()
-      wallets.push({
-        number: i + 1,
-        address: kp.publicKey.toBase58(),
-        privateKey: bs58.encode(kp.secretKey),
-        role: 'trading',
-        generationTimestamp: new Date().toISOString(),
-      })
+    if (params.tradingWallets && params.tradingWallets.length > 0) {
+      for (const w of params.tradingWallets) {
+        wallets.push({
+          number: w.number,
+          address: w.address,
+          privateKey: w.privateKey,
+          role: 'trading',
+          generationTimestamp: w.generationTimestamp || new Date().toISOString(),
+        })
+      }
+    } else {
+      for (let i = 0; i < params.walletCount; i++) {
+        const kp = Keypair.generate()
+        wallets.push({
+          number: i + 1,
+          address: kp.publicKey.toBase58(),
+          privateKey: bs58.encode(kp.secretKey),
+          role: 'trading',
+          generationTimestamp: new Date().toISOString(),
+        })
+      }
     }
 
     const now = new Date()

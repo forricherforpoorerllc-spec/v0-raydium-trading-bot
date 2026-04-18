@@ -16,16 +16,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'privateKey is required' }, { status: 400 })
     }
 
-    const rpcUrl = process.env.RPC_URL || ''
-    if (!rpcUrl) {
-      return NextResponse.json({ ok: false, error: 'RPC_URL not configured' }, { status: 500 })
-    }
-
     let keypair: Keypair
     try {
       keypair = Keypair.fromSecretKey(bs58.decode(privateKey))
     } catch {
       return NextResponse.json({ ok: false, error: 'Invalid private key' }, { status: 400 })
+    }
+
+    // In DRY_RUN mode (test/sim environment) skip RPC and return simulated balance
+    if (process.env.DRY_RUN === 'true') {
+      const balanceSol = parseFloat(process.env.SIM_INITIAL_SOL || '1')
+      return NextResponse.json({
+        ok: true,
+        data: { address: keypair.publicKey.toBase58(), balanceSol, requiredSol, sufficient: true },
+      })
+    }
+
+    const rpcUrl = process.env.RPC_URL || ''
+    if (!rpcUrl) {
+      return NextResponse.json({ ok: false, error: 'RPC_URL not configured' }, { status: 500 })
     }
 
     const connection = new Connection(rpcUrl, 'confirmed')

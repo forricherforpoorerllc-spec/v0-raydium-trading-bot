@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import * as api from "@/lib/api-client"
 import {
@@ -137,11 +137,61 @@ export default function LaunchPage() {
   // Launch state
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState("")
+  const [walletStatus, setWalletStatus] = useState<{
+    address: string
+    balanceSol: number
+    requiredSol: number
+    sufficient: boolean
+  } | null>(null)
+  const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
     mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
+
+  const estimatedRequiredSol = (() => {
+    const jitoTipSol = (parseInt(jitoTip) || 100_000) / 1e9
+    const pumpSnipeSol = (parseFloat(snipeSolPerWallet) || 0) * snipeCount
+    if (mode === "pumpfun") {
+      return (parseFloat(devBuySol) || 0) + pumpSnipeSol + jitoTipSol + 0.1
+    }
+    const initialLiquidity = parseFloat(initialLiquiditySol) || 0
+    const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
+    const mintRentSol = 0.0021
+    const bufferSol = 0.03
+    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol + bufferSol
+  })()
+
+  useEffect(() => {
+    if (dryRun || !adminPrivateKey.trim()) {
+      setWalletStatus(null)
+      setWalletStatusLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setWalletStatusLoading(true)
+    const timer = setTimeout(() => {
+      api.walletPreflight(adminPrivateKey.trim(), estimatedRequiredSol)
+        .then((res) => {
+          if (!cancelled && res.data) {
+            setWalletStatus(res.data)
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setWalletStatus(null)
+        })
+        .finally(() => {
+          if (!cancelled) setWalletStatusLoading(false)
+        })
+    }, 250)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [adminPrivateKey, dryRun, estimatedRequiredSol])
 
   const validate = () => {
     const errs: string[] = []
@@ -164,6 +214,25 @@ export default function LaunchPage() {
     setLaunching(true)
     setLaunchError("")
     try {
+      // Preflight balance check — block early with a useful message instead of a raw API error
+      if (!dryRun && adminPrivateKey.trim()) {
+        const estSol = mode === "pumpfun"
+          ? (parseFloat(devBuySol) || 0) + 0.1
+          : (parseFloat(initialLiquiditySol) || 0) + 0.1
+        try {
+          const pre = await api.walletPreflight(adminPrivateKey.trim(), estSol)
+          if (!pre.data?.sufficient) {
+            setLaunchError(
+              `Wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ~${estSol.toFixed(2)} SOL ` +
+              `(${mode === "pumpfun" ? "dev buy" : "initial liquidity"} + fees). Fund the wallet and try again.`
+            )
+            setLaunching(false)
+            return
+          }
+        } catch {
+          // non-fatal — preflight failure shouldn't block the attempt
+        }
+      }
       const res = await api.launchToken({
         mode,
         adminPrivateKey: adminPrivateKey.trim(),
@@ -195,7 +264,16 @@ export default function LaunchPage() {
         note: d.note,
       })
     } catch (e: any) {
-      setLaunchError(e.message || "Unknown error")
+      const raw: string = e.message || "Unknown error"
+      if (/pumpportal|pump\.fun|400/i.test(raw)) {
+        setLaunchError(
+          "pump.fun rejected the request. Common causes: insufficient SOL in admin wallet, " +
+          "invalid or unreachable image URL, or pump.fun API is temporarily down. " +
+          "Verify your admin wallet has enough SOL (dev buy amount + ~0.1 SOL for fees)."
+        )
+      } else {
+        setLaunchError(raw)
+      }
     } finally {
       setLaunching(false)
     }
@@ -342,6 +420,7 @@ export default function LaunchPage() {
       )}
 
       {/* Sniper wallets */}
+      {mode === "pumpfun" ? (
       <Section title="Snipe Configuration" icon={Zap} sub="Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)">
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Snipe Wallet Count" tooltip="Number of fresh wallets to snipe the launch. These are funded from admin, included in the bundle. Max 3 (Jito bundle limit).">
@@ -373,6 +452,12 @@ export default function LaunchPage() {
           </div>
         )}
       </Section>
+      ) : (
+      <div className="flex items-start gap-2 p-3 rounded-md border border-amber/20 bg-amber/5 text-sm text-amber">
+        <Info className="w-4 h-4 shrink-0 mt-0.5" />
+        Sniper wallets are currently only executed on pump.fun launches. Raydium launch uses your admin wallet for token mint and pool creation only.
+      </div>
+      )}
 
       {/* Post-launch actions */}
       <Section title="Post-Launch Actions" icon={ShieldCheck} sub="runPostLaunch() — executed after bundle confirmation">
@@ -505,6 +590,44 @@ export default function LaunchPage() {
             </Field>
           </div>
         )}
+
+        <div className="rounded-lg border border-border bg-background p-4 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Launch Funding Check</p>
+            {walletStatusLoading ? (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking
+              </span>
+            ) : walletStatus ? (
+              <span className={`text-xs font-semibold ${walletStatus.sufficient ? "text-buy" : "text-destructive"}`}>
+                {walletStatus.sufficient ? "Funded" : "Underfunded"}
+              </span>
+            ) : null}
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3 text-sm">
+            <div className="p-3 rounded-md bg-card border border-border">
+              <p className="text-muted-foreground mb-1">Estimated Required</p>
+              <p className="font-mono text-foreground">{estimatedRequiredSol.toFixed(4)} SOL</p>
+            </div>
+            <div className="p-3 rounded-md bg-card border border-border">
+              <p className="text-muted-foreground mb-1">Current Wallet Balance</p>
+              <p className="font-mono text-foreground">
+                {walletStatus ? `${walletStatus.balanceSol.toFixed(4)} SOL` : adminPrivateKey.trim() ? "Checking..." : "Enter wallet key"}
+              </p>
+            </div>
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {mode === "pumpfun"
+              ? `Estimate includes dev buy, ${snipeCount} snipe wallet(s), Jito tip, and launch buffer.`
+              : "Estimate includes initial liquidity, launch fee, Jito tip, mint rent, and safety buffer."}
+          </div>
+          {walletStatus && !walletStatus.sufficient && (
+            <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Wallet is short {(walletStatus.requiredSol - walletStatus.balanceSol).toFixed(4)} SOL.
+            </div>
+          )}
+        </div>
       </Section>
 
       {/* Jito bundle */}
@@ -611,7 +734,7 @@ export default function LaunchPage() {
           </p>
           <button
             onClick={handleLaunch}
-            disabled={launching}
+            disabled={launching || (!dryRun && walletStatus?.sufficient === false) || (adminKeyMode === "generate" && !!genPrivkey && !keySaved)}
             className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50 shrink-0"
           >
             {launching ? (

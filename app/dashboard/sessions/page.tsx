@@ -6,7 +6,7 @@ import {
   Copy, RotateCcw, Coins, Zap, TrendingUp, Terminal, AlertTriangle, Clock,
   Flame, ArrowDownToLine
 } from "lucide-react"
-import { useSessions, useEventStream } from "@/lib/hooks"
+import { useSessions, useEventStream, useWalletBalances } from "@/lib/hooks"
 import { toast } from "@/lib/components"
 import * as api from "@/lib/api-client"
 import type { SessionSummary, SwapEvent, SessionEvent } from "@/lib/types"
@@ -71,6 +71,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
   const [closeError, setCloseError] = useState("")
 
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const { balances, loading: balancesLoading, refresh: refreshBalances } = useWalletBalances(expanded ? session.id : null)
 
   useEventStream(session.id, (event: SessionEvent) => {
     if (event.kind === 'swap') {
@@ -185,8 +186,12 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
               <button key={cp.id}
                 onClick={async () => {
                   setShowRestart(false)
-                  await api.startSession(session.id, cp.id)
-                  onRefresh()
+                  try {
+                    await api.startSession(session.id, cp.id)
+                    onRefresh()
+                  } catch (e: any) {
+                    toast(e.message || "Failed to start session from checkpoint", "error")
+                  }
                 }}
                 className="flex items-start gap-3 p-3 rounded-md border border-border bg-card hover:border-primary/30 hover:bg-primary/5 text-left transition-colors">
                 <span className="text-sm font-mono font-bold text-primary shrink-0 mt-0.5">{cp.id}</span>
@@ -247,6 +252,68 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
+          </div>
+
+          {/* Wallet balances */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm text-muted-foreground uppercase tracking-wide">Wallet Balances</span>
+              <button
+                onClick={refreshBalances}
+                className="text-xs text-muted-foreground hover:text-primary transition-colors"
+              >
+                {balancesLoading ? "Refreshing..." : "Refresh balances"}
+              </button>
+            </div>
+
+            {balancesLoading && balances.length === 0 ? (
+              <div className="p-3 rounded-md border border-border bg-background text-sm text-muted-foreground">Loading wallet balances...</div>
+            ) : balances.length === 0 ? (
+              <div className="p-3 rounded-md border border-border bg-background text-sm text-muted-foreground">No wallet balance data yet.</div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-1">
+                    <span className="text-sm text-muted-foreground">Wallets Visible</span>
+                    <span className="text-2xl font-bold font-mono">{balances.length}</span>
+                  </div>
+                  <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-1">
+                    <span className="text-sm text-muted-foreground">Total SOL</span>
+                    <span className="text-2xl font-bold font-mono">{balances.reduce((sum, wallet) => sum + (wallet.sol || 0), 0).toFixed(3)}</span>
+                  </div>
+                  <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-1">
+                    <span className="text-sm text-muted-foreground">Token Holdings</span>
+                    <span className="text-2xl font-bold font-mono">{balances.reduce((sum, wallet) => sum + (wallet.tokens || 0), 0).toFixed(2)}</span>
+                  </div>
+                  <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-1">
+                    <span className="text-sm text-muted-foreground">Funded Wallets</span>
+                    <span className="text-2xl font-bold font-mono">{balances.filter((wallet) => (wallet.sol || 0) > 0.00001 || (wallet.tokens || 0) > 0).length}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-md border border-border bg-background overflow-hidden">
+                  {balances.slice(0, 12).map((wallet) => (
+                    <div key={`${wallet.role}-${wallet.number}-${wallet.address}`} className="grid grid-cols-[70px_1fr_90px_110px] gap-3 px-3 py-2 border-b border-border last:border-0 text-xs items-center">
+                      <span className={`font-mono ${wallet.role === "admin" ? "text-primary" : "text-muted-foreground"}`}>
+                        {wallet.role === "admin" ? "ADMIN" : `W${wallet.number}`}
+                      </span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-foreground truncate">{wallet.address}</span>
+                        <a href={`https://solscan.io/account/${wallet.address}`} target="_blank" rel="noopener noreferrer" className="text-muted-foreground hover:text-primary transition-colors shrink-0">
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                      <span className="font-mono text-foreground text-right">{(wallet.sol || 0).toFixed(4)} SOL</span>
+                      <span className="font-mono text-foreground text-right">{(wallet.tokens || 0).toFixed(2)} {wallet.tokenSymbol}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {balances.length > 12 && (
+                  <p className="text-xs text-muted-foreground">Showing first 12 wallets. Refresh keeps balances current.</p>
+                )}
+              </>
+            )}
           </div>
 
           {/* Close & recover option (for completed/paused) */}

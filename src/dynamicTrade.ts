@@ -77,12 +77,13 @@ async function collectSolAndTokensFromTradingWallets(
       ? Math.max(0, Math.min(1, swapConfig.DUST_RETAIN_PERCENT / 100))
       : 0;
 
+    let success = false;
     while (attempt < maxRetries) {
       attempt++;
       const decimals = await raydiumSwap.getTokenDecimals(tokenAddress);
       const retainAmount = Math.max(TOKEN_TRANSFER_THRESHOLD, tokenBalance * retainFraction);
       const amountToSend = Math.max(0, tokenBalance - retainAmount);
-      if (amountToSend <= 0) break;
+      if (amountToSend <= 0) { success = true; break; } // nothing to send = success
       const fromTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(
         connection,
         adminWallet, // Admin wallet as fee payer
@@ -106,18 +107,13 @@ async function collectSolAndTokensFromTradingWallets(
         )
       );
 
-      const { blockhash } = await connection.getLatestBlockhash();
-      transaction.recentBlockhash = blockhash;
-      transaction.feePayer = new PublicKey(adminWallet.publicKey);
-
       const keypair = Keypair.fromSecretKey(bs58.decode(walletInstance.privateKey));
       const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-      transaction.partialSign(keypair);
-      transaction.partialSign(adminKeypair);
 
       try {
         await sendAndConfirmTransaction(connection, transaction, [keypair, adminKeypair]);
         console.log(chalk.cyanBright(`Transferred tokens from ${chalk.gray(wallet.publicKey)} to ${chalk.gray(adminWallet.publicKey)}`));
+        success = true;
         break; // Exit the loop on success
       } catch (error) {
         console.log(chalk.red(`Attempt ${chalk.cyan(attempt)} failed to transfer tokens from ${chalk.gray(wallet.publicKey)}: ${chalk.red(error.message)}`));
@@ -130,7 +126,7 @@ async function collectSolAndTokensFromTradingWallets(
       await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
     }
 
-    return attempt < maxRetries; // Return success if attempts are less than maxRetries
+    return success;
   };
 
   const sendSolTransaction = async (wallet: WalletWithNumber) => {
@@ -139,14 +135,11 @@ async function collectSolAndTokensFromTradingWallets(
     const amountToSend = Math.floor(solBalance * LAMPORTS_PER_SOL) - maxLamports - RENT_EXEMPT_FEE; // Only subtract necessary fees once
 
     let attempt = 0;
+    let success = amountToSend <= 0; // nothing to send = immediate success
 
     while (amountToSend > 0 && attempt < maxRetries) {
       attempt++;
       const transaction = new Transaction();
-      const { blockhash } = await connection.getLatestBlockhash();
-      transaction.recentBlockhash = blockhash;
-      transaction.feePayer = new PublicKey(adminWallet.publicKey);
-
       const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
       const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
       transaction.add(
@@ -156,12 +149,11 @@ async function collectSolAndTokensFromTradingWallets(
           lamports: amountToSend
         })
       );
-      transaction.partialSign(walletKeypair);
-      transaction.partialSign(adminKeypair);
 
       try {
         await sendAndConfirmTransaction(connection, transaction, [walletKeypair, adminKeypair]);
         console.log(chalk.blueBright(`Transferred ${chalk.white(amountToSend / LAMPORTS_PER_SOL)} SOL from ${chalk.gray(wallet.publicKey)} to ${chalk.gray(adminWallet.publicKey)}`));
+        success = true;
         break; // Exit the loop on success
       } catch (error) {
         console.log(chalk.red(`Attempt ${chalk.blueBright(attempt)} failed to transfer SOL from ${chalk.cyan(wallet.publicKey)}: ${chalk.red(error.message)}`));
@@ -173,27 +165,7 @@ async function collectSolAndTokensFromTradingWallets(
       await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
     }
 
-    return attempt < maxRetries; // Return success if attempts are less than maxRetries
-  };
-
-  // Function to process all token transactions in parallel with delays
-  const processTokenTransactions = async () => {
-    await Promise.all(
-      tradingWallets.map(async (wallet, index) => {
-        await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
-        return sendTokenTransaction(wallet);
-      })
-    );
-  };
-
-  // Function to process all SOL transactions in parallel with delays
-  const processSolTransactions = async () => {
-    await Promise.all(
-      tradingWallets.map(async (wallet, index) => {
-        await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
-        return sendSolTransaction(wallet);
-      })
-    );
+    return success;
   };
 
   // Process tokens first
@@ -322,7 +294,8 @@ export async function dynamicTrade(
   sessionTimestamp: string,
   tokenName: string,
   globalTradingFlag: { value: boolean },
-  startLap: number = 1
+  startLap: number = 1,
+  sessionFileName?: string  // actual filename (e.g. "Token_01.01.2026_session.json") — bypasses reconstruction
 ) {
   let lapNumber = Math.max(1, Math.floor(startLap || 1));
   const duration = tradeStrategy === 'INCREASE_MAKERS_VOLUME' ? TRADE_DURATION_MAKER : TRADE_DURATION_VOLUME;
@@ -518,7 +491,9 @@ export async function dynamicTrade(
     console.log(chalk.green(`Generated ${numWallets} new wallets for next trading round (base: ${baseCount}, Δ${variance >= 0 ? '+' : ''}${variance}).`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
-    const currentSessionFilePath = path.join(SESSION_DIR, `${tokenName}_${sessionTimestamp}_session.json`);
+    const currentSessionFilePath = sessionFileName
+      ? path.join(SESSION_DIR, sessionFileName.endsWith('_session.json') ? sessionFileName : `${sessionFileName}_session.json`)
+      : path.join(SESSION_DIR, `${tokenName.replace(/[^a-zA-Z0-9]/g, '')}_${sessionTimestamp}_session.json`);
     if (!await appendWalletsToSession(newWallets, currentSessionFilePath)) {
       console.log(chalk.redBright('Error saving session after new wallet generation. Exiting...'));
       return;
@@ -537,7 +512,7 @@ export async function dynamicTrade(
     let successWallets: WalletWithNumber[] = [];
     try {
       await timeoutPromise(distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, 9, connection), TIMEOUT_DURATION);
-      console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(successWallets.length)} wallets for the next round.`));
+      console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
     } catch (error) {
       console.log(chalk.red(`Error or timeout during token distribution: ${error.message}`));
     }

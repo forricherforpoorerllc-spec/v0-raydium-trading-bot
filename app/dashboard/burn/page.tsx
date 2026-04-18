@@ -58,6 +58,12 @@ function BurnPageInner() {
   const [amount, setAmount] = useState("")
   const [burnAll, setBurnAll] = useState(false)
 
+  // Resolved admin wallet address + balance
+  const [adminAddr, setAdminAddr] = useState("")
+  const [adminBal, setAdminBal] = useState<number | null>(null)
+  const [adminAddrLoading, setAdminAddrLoading] = useState(false)
+  const [adminAddrCopied, setAdminAddrCopied] = useState(false)
+
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [result, setResult] = useState<{
@@ -67,6 +73,24 @@ function BurnPageInner() {
 
   const [tokenCard, setTokenCard] = useState<any | null>(null)
   const [showConfirm, setShowConfirm] = useState(false)
+
+  // Resolve admin wallet address+balance when key changes
+  useEffect(() => {
+    const key = adminKey.trim()
+    if (key.length < 32) { setAdminAddr(""); setAdminBal(null); return }
+    let cancelled = false
+    setAdminAddrLoading(true)
+    api.walletPreflight(key, 0)
+      .then((res) => {
+        if (!cancelled) {
+          setAdminAddr(res.data?.address || "")
+          setAdminBal(res.data?.balanceSol ?? null)
+        }
+      })
+      .catch(() => { if (!cancelled) { setAdminAddr(""); setAdminBal(null) } })
+      .finally(() => { if (!cancelled) setAdminAddrLoading(false) })
+    return () => { cancelled = true }
+  }, [adminKey])
 
   // Auto-fetch token metadata
   useEffect(() => {
@@ -185,6 +209,32 @@ function BurnPageInner() {
             {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
         </div>
+        {/* Resolved wallet address + SOL balance */}
+        {adminAddrLoading && (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-3 h-3 animate-spin" /> Resolving wallet...
+          </div>
+        )}
+        {!adminAddrLoading && adminAddr && (
+          <div className="rounded-md border border-border bg-background p-2.5 flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-foreground break-all flex-1">{adminAddr}</span>
+              <button type="button" onClick={() => { navigator.clipboard.writeText(adminAddr); setAdminAddrCopied(true); setTimeout(() => setAdminAddrCopied(false), 2000) }}
+                className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                {adminAddrCopied ? <CheckCircle className="w-3.5 h-3.5 text-buy" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+              <a href={`https://solscan.io/account/${adminAddr}`} target="_blank" rel="noopener noreferrer"
+                className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+            {adminBal !== null && (
+              <span className={`text-xs font-mono ${adminBal > 0 ? "text-buy" : "text-muted-foreground"}`}>
+                {adminBal.toFixed(4)} SOL
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Step 3: Amount */}

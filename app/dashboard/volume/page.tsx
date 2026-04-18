@@ -5,12 +5,16 @@ import { useSearchParams } from "next/navigation"
 import {
   PlayCircle, Pause, Square, ChevronDown, ChevronUp,
   Wallet, Activity, ArrowUpRight, ArrowDownRight, RefreshCw,
-  Info, Loader2, Copy, CheckCircle, AlertTriangle,
+  Info, Loader2, Copy, CheckCircle, AlertTriangle, ExternalLink,
   Eye, EyeOff, Flame, AlertCircle, BarChart3, Cpu, Droplets,
+  TrendingUp, Zap,
 } from "lucide-react"
 import * as api from "@/lib/api-client"
 import { toast } from "@/lib/components"
 import type { SessionSummary, SessionEvent, SwapEvent, LapEvent } from "@/lib/types"
+import { Keypair } from "@solana/web3.js"
+import bs58 from "bs58"
+import { AreaChart, Area, ResponsiveContainer } from "recharts"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function truncate(addr: string, chars = 4) {
@@ -77,17 +81,34 @@ function PoolBadge({ type }: { type: string }) {
   )
 }
 
-function SwapRow({ ev }: { ev: SwapEvent }) {
+function SwapRow({ ev, fresh }: { ev: SwapEvent; fresh?: boolean }) {
   const isBuy = ev.type === "buy"
+  const ts = ev.ts
+    ? new Date(ev.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+    : ""
   return (
-    <div className="flex items-center gap-2 py-1 border-b border-border/40 text-xs">
-      <span className={`flex items-center gap-0.5 font-semibold ${isBuy ? "text-buy" : "text-sell"}`}>
-        {isBuy ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+    <div className={`flex items-center gap-2.5 py-1.5 border-b border-border/30 text-xs transition-all ${fresh ? "bg-primary/5" : ""}`}>
+      <span className={`flex items-center gap-0.5 font-bold min-w-[42px] ${isBuy ? "text-buy" : "text-sell"}`}>
+        {isBuy ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
         {isBuy ? "BUY" : "SELL"}
       </span>
-      <span className="text-muted-foreground">W{ev.wallet}</span>
-      <span className="font-mono">{ev.amount} {isBuy ? "SOL" : ev.token}</span>
-      <span className="ml-auto font-mono text-muted-foreground/60">{truncate(ev.tx, 4)}</span>
+      <span className="font-mono font-semibold">
+        {ev.amount} {isBuy ? "SOL" : (ev.token || "TOK")}
+      </span>
+      {ev.wallet !== undefined && <span className="text-muted-foreground/70">W{ev.wallet}</span>}
+      <div className="ml-auto flex items-center gap-2 shrink-0">
+        {ts && <span className="text-muted-foreground/40 font-mono">{ts}</span>}
+        {ev.tx && ev.tx.length > 10 && (
+          <a
+            href={`https://solscan.io/tx/${ev.tx}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-muted-foreground/30 hover:text-primary transition-colors"
+          >
+            <ExternalLink className="w-2.5 h-2.5" />
+          </a>
+        )}
+      </div>
     </div>
   )
 }
@@ -117,6 +138,10 @@ function VolumeBotPageInner() {
   const [cpLap, setCpLap] = useState(0)
   const [cpPhase, setCpPhase] = useState<"buy" | "sell">("buy")
   const [volumeSol, setVolumeSol] = useState(0)
+  const [buyCount, setBuyCount] = useState(0)
+  const [sellCount, setSellCount] = useState(0)
+  const [volHistory, setVolHistory] = useState<{ i: number; v: number }[]>([])
+  const [startingStep, setStartingStep] = useState(0) // 0=idle, 1=creating, 2=distributing, 3=launching
   const sseRef = useRef<EventSource | null>(null)
 
   // Setup form state
@@ -137,8 +162,46 @@ function VolumeBotPageInner() {
     requiredSol: number
     sufficient: boolean
   } | null>(null)
+  // Generate wallet state
+  const [genPubkey, setGenPubkey] = useState("")
+  const [genPrivkey, setGenPrivkey] = useState("")
+  const [genKeySaved, setGenKeySaved] = useState(false)
+  const [genKeyCopied, setGenKeyCopied] = useState(false)
+  const [genAddrCopied, setGenAddrCopied] = useState(false)
+  const [showGenKey, setShowGenKey] = useState(false)
+  const [genBalance, setGenBalance] = useState<number | null>(null)
+  const [genBalanceLoading, setGenBalanceLoading] = useState(false)
   const [stealthOpen, setStealthOpen] = useState(false)
   const [startError, setStartError] = useState("")
+
+  const generateVolWallet = () => {
+    const kp = Keypair.generate()
+    const pub = kp.publicKey.toBase58()
+    const priv = bs58.encode(kp.secretKey)
+    setGenPubkey(pub)
+    setGenPrivkey(priv)
+    setGenKeySaved(false)
+    setGenKeyCopied(false)
+    setGenAddrCopied(false)
+    setShowGenKey(false)
+    setGenBalance(null)
+  }
+
+  // Live balance for generated wallet — polls every 8s so user sees their funding land
+  const refreshGenBalance = () => {
+    if (!genPubkey || !genPrivkey) return
+    setGenBalanceLoading(true)
+    api.walletPreflight(genPrivkey, 0)
+      .then((res) => setGenBalance(res.data?.balanceSol ?? 0))
+      .catch(() => setGenBalance(0))
+      .finally(() => setGenBalanceLoading(false))
+  }
+  useEffect(() => {
+    if (!genPubkey || !genPrivkey) return
+    refreshGenBalance()
+    const timer = setInterval(refreshGenBalance, 8_000)
+    return () => clearInterval(timer)
+  }, [genPubkey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cockpit wallet actions
   const [walletBalances, setWalletBalances] = useState<any[]>([])
@@ -238,9 +301,19 @@ function VolumeBotPageInner() {
         const event: SessionEvent = JSON.parse(e.data)
         if (event.kind === "swap") {
           const swap = event.data as SwapEvent
-          setSessionEvents((prev) => [swap, ...prev].slice(0, 50))
+          setSessionEvents((prev) => [swap, ...prev].slice(0, 80))
           setCpPhase(swap.type === "buy" ? "buy" : "sell")
-          if (swap.type === "buy") setVolumeSol((v) => v + parseFloat(swap.amount || "0"))
+          if (swap.type === "buy") {
+            setBuyCount((c) => c + 1)
+            const amt = parseFloat(swap.amount || "0")
+            setVolumeSol((v) => v + amt)
+            setVolHistory((h) => {
+              const last = h[h.length - 1]
+              return [...h.slice(-39), { i: h.length, v: (last?.v ?? 0) + amt }]
+            })
+          } else {
+            setSellCount((c) => c + 1)
+          }
         } else if (event.kind === "lap") {
           const lap = event.data as LapEvent
           setCpLap(lap.lap)
@@ -283,27 +356,33 @@ function VolumeBotPageInner() {
     }
     setStartError("")
 
-    if (adminKeyMode === "import") {
-      const requiredSol = Math.max(0, (parseFloat(solAmount) || 1) + 0.01)
-      setPreflightLoading(true)
-      try {
-        const preflight = await api.walletPreflight(adminPrivKey.trim(), requiredSol)
-        setPreflightResult(preflight.data)
-        if (!preflight.data.sufficient) {
-          setStartError(`Insufficient admin SOL: ${preflight.data.balanceSol.toFixed(4)} < ${preflight.data.requiredSol.toFixed(4)} required`)
-          return
-        }
-      } catch (e: any) {
-        setStartError(e.message || "Unable to validate admin wallet balance")
+    // Auto-generate wallet if in generate mode and none exists yet
+    let effectiveKey = adminKeyMode === "import" ? adminPrivKey.trim() : genPrivkey
+    if (adminKeyMode === "generate" && !effectiveKey) {
+      const kp = Keypair.generate()
+      const priv = bs58.encode(kp.secretKey)
+      setGenPubkey(kp.publicKey.toBase58())
+      setGenPrivkey(priv)
+      effectiveKey = priv
+    }
+    const requiredSol = Math.max(0, (parseFloat(solAmount) || 1) + 0.01)
+    setPreflightLoading(true)
+    try {
+      const preflight = await api.walletPreflight(effectiveKey, requiredSol)
+      setPreflightResult(preflight.data)
+      if (!preflight.data.sufficient) {
+        setStartError(`Insufficient admin SOL: ${preflight.data.balanceSol.toFixed(4)} SOL — needs ${preflight.data.requiredSol.toFixed(4)} SOL. Fund the wallet and try again.`)
         return
-      } finally {
-        setPreflightLoading(false)
       }
-    } else {
-      setPreflightResult(null)
+    } catch (e: any) {
+      setStartError(e.message || "Unable to validate admin wallet balance")
+      return
+    } finally {
+      setPreflightLoading(false)
     }
 
     setView("starting")
+    setStartingStep(1)
     try {
       const createRes = await api.createSession({
         tokenAddress: tokenCard.address,
@@ -311,8 +390,8 @@ function VolumeBotPageInner() {
         tokenSymbol: tokenCard.symbol,
         strategy,
         walletCount,
-        adminKeyMode,
-        adminPrivateKey: adminKeyMode === "import" ? adminPrivKey.trim() : undefined,
+        adminKeyMode: "import",
+        adminPrivateKey: effectiveKey,
         solToDistribute: parseFloat(solAmount) || 1,
         poolInfo: {
           poolId: tokenCard.pairUrl.split("/").pop() || "",
@@ -325,6 +404,17 @@ function VolumeBotPageInner() {
       const sessionId = created?.id || created?.sessionId
       if (!sessionId) throw new Error("Session created but no session ID returned")
 
+      // Distribute admin SOL to trading wallets before starting the bot.
+      // sessionRunner.ts calls dynamicTrade() directly with no pre-distribution,
+      // so wallets would have 0 SOL and the bot would trade nothing.
+      setStartingStep(2)
+      try {
+        await api.distributeCollect(sessionId, 'distribute')
+      } catch (distErr: any) {
+        throw new Error(`Distribution failed — check admin wallet balance. ${distErr.message}`)
+      }
+
+      setStartingStep(3)
       await api.startSession(sessionId)
 
       setActiveSession({
@@ -344,11 +434,12 @@ function VolumeBotPageInner() {
         startedAt: new Date().toISOString(),
         timestamp: new Date().toISOString(),
       })
-      setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([])
+      setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0); setVolHistory([])
       setView("cockpit")
     } catch (e: any) {
       setStartError(e.message || "Failed to start session")
       setView("setup")
+      setStartingStep(0)
     }
   }
 
@@ -508,8 +599,74 @@ function VolumeBotPageInner() {
     )
   }
 
+  // ── Starting (State A½): multi-step launch progress ─────────────────────────
+  if (view === "starting") {
+    const LAUNCH_STEPS = [
+      { id: 1, label: "Creating session" },
+      { id: 2, label: "Distributing SOL to wallets" },
+      { id: 3, label: "Starting volume bot" },
+    ]
+    return (
+      <div className="p-4 sm:p-6 flex flex-col items-center justify-center gap-8 min-h-[60vh] max-w-sm mx-auto">
+        {tokenCard && (
+          <div className="text-center">
+            {tokenCard.logoUrl && (
+              <img src={tokenCard.logoUrl} alt={tokenCard.symbol} className="w-14 h-14 rounded-full mx-auto mb-3 ring-2 ring-primary/20" />
+            )}
+            <p className="text-base font-semibold">{tokenCard.name}</p>
+            <p className="text-sm text-muted-foreground font-mono">{tokenCard.symbol} · {walletCount} wallets · {solAmount} SOL</p>
+          </div>
+        )}
+
+        {/* Spinner ring */}
+        <div className="relative w-16 h-16">
+          <div className="absolute inset-0 rounded-full border-2 border-primary/20" />
+          <div className="absolute inset-0 rounded-full border-2 border-t-primary animate-spin" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Zap className="w-5 h-5 text-primary" />
+          </div>
+        </div>
+
+        {/* Step list */}
+        <div className="w-full flex flex-col gap-2.5">
+          {LAUNCH_STEPS.map((s) => {
+            const isDone = startingStep > s.id
+            const isActive = startingStep === s.id
+            return (
+              <div
+                key={s.id}
+                className={`flex items-center gap-3 px-4 py-3 rounded-lg border transition-all ${
+                  isDone    ? "border-buy/20 bg-buy/5" :
+                  isActive  ? "border-primary/30 bg-primary/5" :
+                              "border-border bg-card/40 opacity-40"
+                }`}
+              >
+                <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-xs font-bold ${
+                  isDone   ? "bg-buy text-white" :
+                  isActive ? "bg-primary text-primary-foreground" :
+                             "bg-muted text-muted-foreground"
+                }`}>
+                  {isDone ? <CheckCircle className="w-3.5 h-3.5" /> : s.id}
+                </div>
+                <span className={`text-sm font-medium flex-1 ${isDone ? "text-muted-foreground" : isActive ? "text-foreground" : "text-muted-foreground"}`}>
+                  {s.label}
+                </span>
+                {isActive && <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />}
+                {isDone   && <CheckCircle className="w-3.5 h-3.5 text-buy" />}
+              </div>
+            )
+          })}
+        </div>
+
+        <p className="text-xs text-muted-foreground text-center max-w-xs">
+          Please don't close this tab — your wallets are being funded on-chain
+        </p>
+      </div>
+    )
+  }
+
   // ── Setup (State A) ─────────────────────────────────────────────────────────
-  if (view === "setup" || view === "starting") {
+  if (view === "setup") {
     return (
       <div className="p-4 sm:p-6 flex flex-col gap-6 max-w-2xl">
         <div>
@@ -661,10 +818,88 @@ function VolumeBotPageInner() {
               </button>
             ))}
           </div>
+          {/* Required SOL hint */}
+          {tokenCard && (
+            <div className="flex items-center gap-1.5 text-xs mb-2 px-2.5 py-1.5 rounded-md bg-secondary/40 border border-border w-fit">
+              <span className="text-muted-foreground">Fund this wallet with at least</span>
+              <span className="font-mono font-semibold text-foreground">{(Math.max(0, (parseFloat(solAmount) || 1) + 0.01)).toFixed(2)} SOL</span>
+              <span className="text-muted-foreground">to start</span>
+              {adminKeyMode === "generate" && genBalance !== null && (
+                genBalance >= (parseFloat(solAmount) || 1) + 0.01
+                  ? <span className="text-buy font-medium">· funded ✓</span>
+                  : genBalance > 0
+                    ? <span className="text-amber-400 font-medium">· needs more</span>
+                    : null
+              )}
+            </div>
+          )}
           {adminKeyMode === "generate" ? (
-            <div className="flex items-center gap-2 p-2.5 rounded-md bg-primary/5 border border-primary/15 text-xs text-muted-foreground">
-              <CheckCircle className="w-3.5 h-3.5 text-primary shrink-0" />
-              A new keypair will be generated server-side. The admin public key is shown after the session starts. Fund it promptly.
+            <div className="flex flex-col gap-3">
+              {!genPubkey ? (
+                <>
+                  <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-2">
+                    <p className="text-xs font-semibold">One-time launch wallet</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">A fresh wallet generated in your browser. Copy the address, send SOL from Phantom, then start the bot.</p>
+                  </div>
+                  <button type="button" onClick={generateVolWallet}
+                    className="flex items-center gap-2 w-fit px-3.5 py-2 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors">
+                    <RefreshCw className="w-3.5 h-3.5" /> Generate Wallet
+                  </button>
+                </>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {/* Address */}
+                  <div className="rounded-md border border-border bg-background p-3 flex flex-col gap-2">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Address — send SOL here</p>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono break-all flex-1 text-foreground">{genPubkey}</span>
+                      <button type="button" onClick={() => { navigator.clipboard.writeText(genPubkey); setGenAddrCopied(true); setTimeout(() => setGenAddrCopied(false), 2000) }}
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        {genAddrCopied ? <CheckCircle className="w-3.5 h-3.5 text-buy" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                      <a href={`https://solscan.io/account/${genPubkey}`} target="_blank" rel="noopener noreferrer"
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1 border-t border-border mt-0.5">
+                      {genBalanceLoading ? (
+                        <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
+                      ) : genBalance !== null ? (
+                        <>
+                          <span className={`text-xs font-mono font-bold ${genBalance > 0 ? "text-buy" : "text-foreground"}`}>{genBalance.toFixed(4)} SOL</span>
+                          <span className="text-xs text-muted-foreground">on mainnet</span>
+                          {genBalance === 0 && <span className="text-xs text-amber-400 ml-1">— unfunded · send SOL before starting</span>}
+                          <button type="button" onClick={refreshGenBalance}
+                            className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Refresh</button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  {/* Private key */}
+                  <div className="rounded-md border border-amber/20 bg-amber/5 p-3 flex flex-col gap-2">
+                    <p className="text-xs font-semibold text-amber uppercase tracking-wide">Private Key — save this now</p>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs font-mono break-all flex-1 ${showGenKey ? "text-foreground" : "blur-sm select-none"}`}>{genPrivkey}</span>
+                      <button type="button" onClick={() => setShowGenKey(!showGenKey)} className="shrink-0 text-muted-foreground hover:text-foreground">
+                        {showGenKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button type="button" onClick={() => { navigator.clipboard.writeText(genPrivkey); setGenKeyCopied(true); setTimeout(() => setGenKeyCopied(false), 2000) }}
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        {genKeyCopied ? <CheckCircle className="w-3.5 h-3.5 text-buy" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={genKeySaved} onChange={(e) => setGenKeySaved(e.target.checked)} className="accent-primary w-3.5 h-3.5" />
+                      <span className="text-xs font-medium">I have saved my private key</span>
+                    </label>
+                  </div>
+                  <button type="button" onClick={generateVolWallet}
+                    className="flex items-center gap-1.5 w-fit text-xs text-muted-foreground hover:text-foreground transition-colors">
+                    <RefreshCw className="w-3 h-3" /> Generate a different wallet
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
@@ -684,7 +919,6 @@ function VolumeBotPageInner() {
                   {showPrivKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
-              <p className="text-xs text-muted-foreground">Public key is derived server-side. Never shared with third parties.</p>
               {preflightLoading && (
                 <p className="text-xs text-muted-foreground flex items-center gap-1.5">
                   <Loader2 className="w-3 h-3 animate-spin" /> Checking wallet balance...
@@ -747,28 +981,55 @@ function VolumeBotPageInner() {
           </div>
         )}
 
+        {/* Launch summary */}
+        {tokenCard && (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2.5 rounded-md bg-secondary/40 border border-border text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground">{tokenCard.symbol}</span>
+            <span className="text-border">·</span>
+            <span>{strategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span>
+            <span className="text-border">·</span>
+            <span>{walletCount} wallets</span>
+            <span className="text-border">·</span>
+            <span>{solAmount} SOL</span>
+            {adminKeyMode === "generate" && genPubkey && (
+              <>
+                <span className="text-border">·</span>
+                <span className="font-mono">{genPubkey.slice(0, 6)}…{genPubkey.slice(-4)}</span>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Start button */}
         <button
           type="button"
           onClick={handleStart}
-          disabled={!tokenCard || view === "starting" || preflightLoading}
+          disabled={
+            !tokenCard ||
+            preflightLoading
+          }
           className="flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
-          {view === "starting"
-            ? <><Loader2 className="w-4 h-4 animate-spin" /> Starting…</>
-            : <><PlayCircle className="w-4 h-4" /> Start Volume Bot</>}
+          <PlayCircle className="w-4 h-4" /> Start Volume Bot
         </button>
       </div>
     )
   }
 
   // ── Cockpit (State B) ────────────────────────────────────────────────────────
+  const [chartTab, setChartTab] = useState<"chart" | "trades">("chart")
+
   const isRunning = activeSession?.status === "running"
   const isPaused = activeSession?.status === "paused"
   const tokenSymbol = activeSession?.symbol || "—"
   const tokenName = activeSession?.token || "—"
   const pairId = (sessionDetail as any)?.poolInfo?.poolId || activeSession?.tokenAddress || ""
-  const dexUrl = pairId ? `https://dexscreener.com/solana/${pairId}?embed=1&theme=dark&trades=1` : ""
+  // Chart tab: clean price chart. Trades tab: live trades panel.
+  const dexUrlChart  = pairId ? `https://dexscreener.com/solana/${pairId}?embed=1&theme=dark` : ""
+  const dexUrlTrades = pairId ? `https://dexscreener.com/solana/${pairId}?embed=1&theme=dark&trades=1` : ""
+  // Keep the old name so nothing else breaks
+  const dexUrl = dexUrlChart
+  const dexExternal = pairId ? `https://dexscreener.com/solana/${pairId}` : "https://dexscreener.com"
   const adminAddr = (sessionDetail as any)?.wallets?.[0]?.address || activeSession?.adminWallet || ""
   const lapTotal = (sessionDetail as any)?.lap || cpLap
   const graduated = (sessionDetail as any)?.poolInfo?.pumpStage === "graduated" || (sessionDetail as any)?.poolInfo?.poolType === "PumpSwap"
@@ -825,45 +1086,218 @@ function VolumeBotPageInner() {
 
       {/* Chart + side panel */}
       <div className="flex flex-col lg:flex-row gap-4">
-        {/* DexScreener iframe (60%) */}
-        <div className="lg:w-[60%] shrink-0">
-          <div className="rounded-lg border border-border overflow-hidden h-[420px]">
-            {dexUrl ? (
-              <iframe src={dexUrl} className="w-full h-full border-0" title="DexScreener Chart" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-card">
-                <div className="text-center">
-                  <BarChart3 className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
-                  <p className="text-xs text-muted-foreground">Chart loading…</p>
-                </div>
-              </div>
+        {/* DexScreener tabbed panel (60%) */}
+        <div className="lg:w-[60%] shrink-0 flex flex-col">
+          {/* Tab bar */}
+          <div className="flex items-center gap-0 border border-border rounded-t-lg overflow-hidden bg-card/60 shrink-0">
+            <button
+              type="button"
+              onClick={() => setChartTab("chart")}
+              className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-r border-border transition-colors ${
+                chartTab === "chart"
+                  ? "bg-background text-foreground"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary/40"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              Chart
+              {chartTab === "chart" && (
+                <span className="w-1 h-1 rounded-full bg-primary ml-0.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartTab("trades")}
+              className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-r border-border transition-colors ${
+                chartTab === "trades"
+                  ? "bg-background text-foreground"
+                  : "text-muted-foreground hover:text-foreground hover:bg-secondary/40"
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              Live Trades
+              {isRunning && chartTab !== "trades" && (
+                <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse ml-0.5" />
+              )}
+              {chartTab === "trades" && (
+                <span className="w-1 h-1 rounded-full bg-primary ml-0.5" />
+              )}
+            </button>
+            <div className="flex-1" />
+            {/* Token badge */}
+            {tokenSymbol && tokenSymbol !== "—" && (
+              <span className="hidden sm:flex items-center gap-1.5 px-3 text-[10px] font-mono text-muted-foreground/60 border-l border-border py-2.5">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isRunning ? "bg-buy animate-pulse" : isPaused ? "bg-yellow-400" : "bg-muted-foreground/40"}`} />
+                {tokenSymbol}/SOL
+              </span>
             )}
+            {/* Open on DexScreener */}
+            <a
+              href={dexExternal}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 px-3 py-2.5 text-xs text-muted-foreground hover:text-primary transition-colors border-l border-border font-medium shrink-0"
+              title="Open on DexScreener"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">DexScreener</span>
+            </a>
+          </div>
+
+          {/* Iframe container — both iframes stay mounted, tab switches via CSS */}
+          <div className="relative rounded-b-lg border-x border-b border-border overflow-hidden h-[480px] bg-card">
+            {/* Chart tab iframe */}
+            <div className={`absolute inset-0 transition-opacity duration-150 ${chartTab === "chart" ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}>
+              {dexUrlChart ? (
+                <iframe
+                  src={dexUrlChart}
+                  className="w-full h-full border-0"
+                  title="DexScreener Price Chart"
+                  loading="lazy"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-card">
+                  <BarChart3 className="w-8 h-8 text-muted-foreground/40" />
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-muted-foreground">Chart loading</p>
+                    <p className="text-xs text-muted-foreground/60 mt-1">Waiting for pool data…</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin text-muted-foreground/40" />
+                    <span className="text-[10px] text-muted-foreground/40 font-mono">syncing…</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Trades tab iframe */}
+            <div className={`absolute inset-0 transition-opacity duration-150 ${chartTab === "trades" ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}>
+              {dexUrlTrades ? (
+                <iframe
+                  src={dexUrlTrades}
+                  className="w-full h-full border-0"
+                  title="DexScreener Live Trades"
+                  loading="lazy"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-card">
+                  <Activity className="w-8 h-8 text-muted-foreground/40" />
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-muted-foreground">Live trades</p>
+                    <p className="text-xs text-muted-foreground/60 mt-1">Waiting for pool data…</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin text-muted-foreground/40" />
+                    <span className="text-[10px] text-muted-foreground/40 font-mono">syncing…</span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Side panel */}
         <div className="flex-1 flex flex-col gap-3">
-          {/* Stats grid */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3 rounded-lg border border-border bg-card text-center">
-              <p className="text-xl font-bold font-mono">{lapTotal}</p>
-              <p className="text-sm text-muted-foreground">Lap</p>
-            </div>
-            <div className="p-3 rounded-lg border border-border bg-card text-center">
-              <p className={`text-xl font-bold font-mono ${cpPhase === "buy" ? "text-buy" : "text-sell"}`}>
-                {cpPhase === "buy" ? "BUY" : "SELL"}
+          {/* Phase banner */}
+          <div className={`relative overflow-hidden rounded-lg border p-3 flex items-center gap-3 transition-colors ${
+            cpPhase === "buy"
+              ? "border-buy/30 bg-buy/5"
+              : "border-sell/30 bg-sell/5"
+          }`}>
+            <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${isRunning ? (cpPhase === "buy" ? "bg-buy animate-pulse" : "bg-sell animate-pulse") : "bg-muted-foreground"}`} />
+            <div className="flex-1 min-w-0">
+              <p className={`text-xs font-bold uppercase tracking-widest ${cpPhase === "buy" ? "text-buy" : "text-sell"}`}>
+                {cpPhase === "buy" ? "Buy Phase" : "Sell Phase"}
+                {isRunning && <span className="ml-2 text-muted-foreground font-normal normal-case tracking-normal">· running</span>}
+                {isPaused && <span className="ml-2 text-yellow-400 font-normal normal-case tracking-normal">· paused</span>}
               </p>
-              <p className="text-sm text-muted-foreground">Phase</p>
+              <p className="text-[10px] text-muted-foreground mt-0.5">{buyCount}B · {sellCount}S · Lap {lapTotal}</p>
             </div>
-            <div className="p-3 rounded-lg border border-border bg-card text-center">
-              <p className="text-xl font-bold font-mono">{(activeSession?.totalVolumeSol || volumeSol).toFixed(2)}</p>
-              <p className="text-sm text-muted-foreground">Volume (SOL)</p>
+            {(buyCount + sellCount) > 0 && (
+              <div className="w-14 h-1.5 rounded-full bg-secondary/60 overflow-hidden shrink-0">
+                <div
+                  className="h-full bg-buy transition-all duration-500 rounded-full"
+                  style={{ width: `${Math.round((buyCount / (buyCount + sellCount)) * 100)}%` }}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Stats grid */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
+                <TrendingUp className="w-2.5 h-2.5" /> Volume
+              </p>
+              <p className="text-lg font-bold font-mono tabular-nums mt-0.5 leading-tight">
+                {(activeSession?.totalVolumeSol || volumeSol).toFixed(3)}
+                <span className="text-xs text-muted-foreground ml-1 font-normal">SOL</span>
+              </p>
             </div>
-            <div className="p-3 rounded-lg border border-border bg-card text-center">
-              <p className="text-xl font-bold font-mono">{activeSession?.walletCount || 0}</p>
-              <p className="text-sm text-muted-foreground">Wallets</p>
+            <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
+                <Wallet className="w-2.5 h-2.5" /> Wallets
+              </p>
+              <p className="text-lg font-bold font-mono tabular-nums mt-0.5 leading-tight">
+                {activeSession?.walletCount || 0}
+                <span className="text-xs text-muted-foreground ml-1 font-normal">active</span>
+              </p>
+            </div>
+            <div className="p-3 rounded-lg border border-buy/20 bg-buy/5 flex flex-col gap-0.5">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
+                <ArrowUpRight className="w-2.5 h-2.5 text-buy" /> Buys
+              </p>
+              <p className="text-lg font-bold font-mono tabular-nums text-buy mt-0.5 leading-tight">{buyCount}</p>
+            </div>
+            <div className="p-3 rounded-lg border border-sell/20 bg-sell/5 flex flex-col gap-0.5">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
+                <ArrowDownRight className="w-2.5 h-2.5 text-sell" /> Sells
+              </p>
+              <p className="text-lg font-bold font-mono tabular-nums text-sell mt-0.5 leading-tight">{sellCount}</p>
             </div>
           </div>
+
+          {/* Volume sparkline */}
+          {volHistory.length > 2 && (
+            <div className="rounded-lg border border-border bg-card/80 px-3 pt-2 pb-1">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-widest mb-1.5 flex items-center gap-1">
+                <Activity className="w-2.5 h-2.5" /> Volume trend
+              </p>
+              <div className="h-[52px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={volHistory} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="hsl(var(--buy))" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="hsl(var(--buy))" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <Area
+                      type="monotone"
+                      dataKey="v"
+                      stroke="hsl(var(--buy))"
+                      strokeWidth={1.5}
+                      fill="url(#volGrad)"
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+
+          {/* Admin SOL */}
+          {adminSol !== null && (
+            <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${lowBalance ? "border-yellow-400/30 bg-yellow-400/5" : "border-border bg-card/80"}`}>
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                <Zap className="w-3 h-3" /> Admin SOL
+              </span>
+              <span className={`font-mono font-semibold ${lowBalance ? "text-yellow-400" : "text-foreground"}`}>
+                {adminSol.toFixed(4)} SOL
+              </span>
+            </div>
+          )}
 
           {/* Controls */}
           <div className="flex flex-col gap-2 p-3 rounded-lg border border-border bg-card">
@@ -917,18 +1351,34 @@ function VolumeBotPageInner() {
         </div>
       </div>
 
-      {/* Swap log */}
+      {/* Live feed */}
       <div className="rounded-lg border border-border bg-card overflow-hidden">
         <div className="px-4 py-2.5 border-b border-border bg-secondary/20 flex items-center gap-2">
           <Activity className="w-3.5 h-3.5 text-primary" />
-          <span className="text-sm font-semibold">Live Swap Log</span>
-          {isRunning && <span className="flex items-center gap-1 text-sm text-buy ml-auto"><span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" /> LIVE</span>}
+          <span className="text-sm font-semibold">Live Trade Feed</span>
+          {sessionEvents.length > 0 && (
+            <span className="text-xs text-muted-foreground font-mono ml-1">{sessionEvents.length} events</span>
+          )}
+          {isRunning && (
+            <span className="flex items-center gap-1.5 text-xs text-buy ml-auto font-mono font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" /> LIVE
+            </span>
+          )}
+          {isPaused && (
+            <span className="text-xs text-yellow-400 ml-auto font-mono">PAUSED</span>
+          )}
         </div>
-        <div className="px-4 py-2 max-h-36 overflow-y-auto">
+        <div className="px-4 py-1.5 max-h-56 overflow-y-auto scrollbar-thin">
           {sessionEvents.length === 0 ? (
-            <p className="text-xs text-muted-foreground py-3 text-center">{isRunning ? "Waiting for swaps…" : "No swap events yet"}</p>
+            <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+              {isRunning ? (
+                <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting for first swap…</>
+              ) : (
+                <><Activity className="w-3.5 h-3.5" /> No swap events yet</>
+              )}
+            </div>
           ) : (
-            sessionEvents.map((ev, i) => <SwapRow key={`${ev.tx}-${i}`} ev={ev} />)
+            sessionEvents.map((ev, i) => <SwapRow key={`${ev.tx ?? i}-${i}`} ev={ev} fresh={i === 0 && isRunning} />)
           )}
         </div>
       </div>

@@ -132,6 +132,12 @@ export interface CreateSessionRequest {
   walletCount: number
   adminKeyMode: 'generate' | 'import'
   adminPrivateKey?: string
+  tradingWallets?: Array<{
+    number: number
+    address: string
+    privateKey: string
+    generationTimestamp?: string
+  }>
   solToDistribute: number
   distributeTokens: boolean
   poolInfo: PoolInfo

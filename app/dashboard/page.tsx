@@ -5,10 +5,10 @@ import {
   Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
   PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
   TrendingUp, TrendingDown, PauseCircle, StopCircle, XCircle, X,
-  AlertTriangle, Coins, RotateCcw, Droplets, Loader2, DollarSign,
+  AlertTriangle, Coins, RotateCcw, Droplets, Loader2,
 } from "lucide-react"
 import Link from "next/link"
-import { useSessions, useEventStream, useAnalytics } from "@/lib/hooks"
+import { useSessions, useEventStream } from "@/lib/hooks"
 import { toast } from "@/lib/components"
 import * as api from "@/lib/api-client"
 import type { SessionEvent, SwapEvent, SessionSummary, WalletBalance } from "@/lib/types"
@@ -253,225 +253,6 @@ function SessionCard({
   )
 }
 
-// ── Revenue Analytics Panel ───────────────────────────────────────────────────
-// Operator-only view showing collected revenue, projections, and 30-day chart.
-function RevenuePanel() {
-  const { data, loading } = useAnalytics()
-  const [solPrice, setSolPrice] = useState<number>(0)
-  const [expanded, setExpanded] = useState(false)
-  const [projSol, setProjSol]   = useState("5")
-  const [projSpd, setProjSpd]   = useState("10")
-
-  useEffect(() => {
-    fetch("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd")
-      .then(r => r.json())
-      .then((d: any) => { if (d?.solana?.usd) setSolPrice(d.solana.usd) })
-      .catch(() => {})
-  }, [])
-
-  if (loading) return null // render nothing while loading — doesn't block dashboard
-
-  const s = data?.summary
-  const totalFeeSol: number = s?.totalFeeSol ?? 0
-  const totalSessions: number = s?.totalSessions ?? 0
-  const avgFee: number = s?.avgFeePerSessionSol ?? 0
-  const projDaily: number = s?.projectedDailyFeeSol ?? 0
-  const projMonthly: number = s?.projectedMonthlyFeeSol ?? 0
-  const last30: { date: string; feeSol: number; volumeSol: number }[] = s?.last30Days ?? []
-
-  // Custom projection from user inputs
-  const FEE_RATE = 0.015
-  const customDaily = parseFloat(projSol || "0") * parseFloat(projSpd || "0") * FEE_RATE
-  const customMonthly = customDaily * 30
-  const customAnnual  = customDaily * 365
-
-  // Sparkline — max bucket value for scaling
-  const maxFee = Math.max(...last30.map(b => b.feeSol), 0.001)
-
-  return (
-    <div className="rounded-lg border border-primary/20 bg-card overflow-hidden">
-      {/* Header */}
-      <button
-        type="button"
-        onClick={() => setExpanded(v => !v)}
-        className="w-full px-4 py-3 flex items-center justify-between hover:bg-secondary/20 transition-colors"
-      >
-        <div className="flex items-center gap-2.5">
-          <div className="w-6 h-6 rounded bg-primary/10 flex items-center justify-center">
-            <DollarSign className="w-3.5 h-3.5 text-primary" />
-          </div>
-          <span className="text-sm font-semibold">Revenue Overview</span>
-          {totalFeeSol > 0 && (
-            <span className="text-xs px-2 py-0.5 rounded border border-buy/30 bg-buy/10 text-buy font-mono font-semibold">
-              {totalFeeSol.toFixed(4)} SOL
-            </span>
-          )}
-        </div>
-        <ChevronRight className={`w-4 h-4 text-muted-foreground transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`} />
-      </button>
-
-      {expanded && (
-        <div className="border-t border-border p-4 flex flex-col gap-5">
-          {/* Key metrics */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              {
-                label: "Total Collected",
-                value: totalFeeSol.toFixed(4) + " SOL",
-                sub: solPrice > 0 ? `≈ $${(totalFeeSol * solPrice).toFixed(2)}` : "—",
-                accent: true,
-              },
-              {
-                label: "Sessions Billed",
-                value: totalSessions.toString(),
-                sub: `avg ${avgFee.toFixed(4)} SOL each`,
-                accent: false,
-              },
-              {
-                label: "Daily Run Rate",
-                value: projDaily.toFixed(4) + " SOL",
-                sub: solPrice > 0 ? `≈ $${(projDaily * solPrice).toFixed(2)}/day` : "7-day avg",
-                accent: false,
-              },
-              {
-                label: "30-Day Projected",
-                value: projMonthly.toFixed(3) + " SOL",
-                sub: solPrice > 0 ? `≈ $${(projMonthly * solPrice).toFixed(2)}` : "based on run rate",
-                accent: false,
-              },
-            ].map(card => (
-              <div key={card.label}
-                className={`p-3 rounded-lg border flex flex-col gap-1 ${card.accent ? 'border-primary/30 bg-primary/5' : 'border-border bg-secondary/10'}`}>
-                <p className="text-xs text-muted-foreground">{card.label}</p>
-                <p className={`text-lg font-bold font-mono ${card.accent ? 'text-primary' : ''}`}>{card.value}</p>
-                <p className="text-xs text-muted-foreground">{card.sub}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* 30-day fee sparkline */}
-          {last30.some(b => b.feeSol > 0) && (
-            <div>
-              <p className="text-xs text-muted-foreground mb-2 font-medium uppercase tracking-wide">30-Day Fee History</p>
-              <div className="flex items-end gap-px h-16">
-                {last30.map((bucket) => {
-                  const heightPct = (bucket.feeSol / maxFee) * 100
-                  return (
-                    <div key={bucket.date} className="flex-1 flex flex-col items-center justify-end h-full group relative">
-                      <div
-                        className="w-full bg-primary/40 group-hover:bg-primary transition-colors rounded-sm"
-                        style={{ height: `${Math.max(heightPct, bucket.feeSol > 0 ? 4 : 0)}%` }}
-                      />
-                      {/* Tooltip */}
-                      <div className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center z-10 pointer-events-none">
-                        <div className="bg-card border border-border rounded px-2 py-1 text-xs whitespace-nowrap shadow-xl">
-                          <p className="font-mono font-semibold">{bucket.feeSol.toFixed(4)} SOL</p>
-                          <p className="text-muted-foreground">{bucket.date}</p>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-              <div className="flex justify-between text-xs text-muted-foreground mt-1">
-                <span>{last30[0]?.date.slice(5)}</span>
-                <span>{last30[last30.length - 1]?.date.slice(5)}</span>
-              </div>
-            </div>
-          )}
-
-          {/* Projection calculator */}
-          <div>
-            <p className="text-xs text-muted-foreground mb-3 font-medium uppercase tracking-wide">Earnings Projector</p>
-            <div className="flex flex-wrap items-end gap-3 mb-4">
-              <div className="flex flex-col gap-1">
-                <label className="text-xs text-muted-foreground">SOL per session</label>
-                <input
-                  type="number" min="0.1" step="0.5"
-                  value={projSol}
-                  onChange={e => setProjSol(e.target.value)}
-                  className="w-28 bg-input border border-border rounded px-2 py-1.5 text-sm font-mono focus:outline-none focus:border-primary transition-colors"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs text-muted-foreground">Sessions / day</label>
-                <input
-                  type="number" min="1" step="1"
-                  value={projSpd}
-                  onChange={e => setProjSpd(e.target.value)}
-                  className="w-28 bg-input border border-border rounded px-2 py-1.5 text-sm font-mono focus:outline-none focus:border-primary transition-colors"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-xs text-muted-foreground">@ 1.5% fee rate</span>
-                <span className="text-sm font-mono pt-1 text-muted-foreground">
-                  {customDaily.toFixed(4)} SOL/day
-                </span>
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { label: "Monthly",  sol: customMonthly },
-                { label: "Annually", sol: customAnnual  },
-                { label: "Monthly $", sol: -1, usd: solPrice > 0 ? customMonthly * solPrice : null },
-              ].map(item => (
-                <div key={item.label} className="p-3 rounded-lg border border-border bg-secondary/10 flex flex-col gap-1">
-                  <p className="text-xs text-muted-foreground">{item.label}</p>
-                  {item.usd != null ? (
-                    <p className="text-base font-bold font-mono text-buy">
-                      {item.usd !== null ? `$${item.usd.toFixed(2)}` : "—"}
-                    </p>
-                  ) : (
-                    <p className="text-base font-bold font-mono">{item.sol.toFixed(3)} SOL</p>
-                  )}
-                  {item.usd == null && solPrice > 0 && (
-                    <p className="text-xs text-muted-foreground">${(item.sol * solPrice).toFixed(2)}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Projection table */}
-          <div>
-            <p className="text-xs text-muted-foreground mb-2 font-medium uppercase tracking-wide">Monthly SOL at Scale</p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th className="text-left py-2 pr-3 text-muted-foreground font-medium">Sessions/day ↓ · SOL/session →</th>
-                    {[1, 2, 5, 10].map(s => (
-                      <th key={s} className="text-right py-2 px-2 text-muted-foreground font-medium">{s} SOL</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {[1, 5, 10, 20, 50].map(spd => (
-                    <tr key={spd} className="border-b border-border/40 hover:bg-secondary/20 transition-colors">
-                      <td className="py-2 pr-3 font-mono text-muted-foreground">{spd}×/day</td>
-                      {[1, 2, 5, 10].map(sol => {
-                        const monthly = sol * spd * FEE_RATE * 30
-                        return (
-                          <td key={sol} className="py-2 px-2 text-right font-mono">
-                            <span className={monthly >= 1 ? "text-buy font-semibold" : ""}>
-                              {monthly.toFixed(monthly >= 1 ? 2 : 3)}
-                            </span>
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="text-xs text-muted-foreground mt-2">Values in SOL/month. Rate: 1.5% per distribute.</p>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
 export default function DashboardOverview() {
   const { sessions, loading, refresh } = useSessions()
   const [swapLogs, setSwapLogs] = useState<SwapEvent[]>([])
@@ -612,7 +393,7 @@ export default function DashboardOverview() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold">Raydium and pump.fun Volume Bot Dashboard</h1>
+          <h1 className="text-lg font-semibold">Dashboard</h1>
           <p className="text-sm text-muted-foreground">All sessions, wallet activity, and bot status</p>
         </div>
         <div className="flex items-center gap-2">
@@ -637,9 +418,6 @@ export default function DashboardOverview() {
         <StatCard icon={Repeat2} label="Laps Completed" value={totalLaps.toString()}
           sub={`${totalTxns.toLocaleString()} total swaps`} trend={totalLaps > 0 ? "up" : null} />
       </div>
-
-      {/* Revenue analytics (operator view) */}
-      <RevenuePanel />
 
       {/* Running session banner */}
       {runningSession && (

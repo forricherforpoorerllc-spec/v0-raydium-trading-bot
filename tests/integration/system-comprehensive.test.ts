@@ -90,6 +90,17 @@ test.describe('§1 · System health — all critical routes accessible', () => {
       { method: 'POST', path: '/api/sessions' },
       { method: 'POST', path: '/api/launch' },
     ]
+    // Warm up all routes with a valid cookie first so Next.js dev server compiles
+    // every handler. Without warmup, a cold hit to an un-compiled route can 404.
+    const warmCookie = uniqueCookie()
+    for (const route of allRoutes) {
+      await request.fetch(`${BASE_URL}${route.path}`, {
+        method: route.method,
+        headers: withCookie(warmCookie),
+        failOnStatusCode: false,
+      })
+    }
+    // Now test without cookie — all routes must gate on auth
     for (const route of allRoutes) {
       const res = await request.fetch(`${BASE_URL}${route.path}`, {
         method: route.method,

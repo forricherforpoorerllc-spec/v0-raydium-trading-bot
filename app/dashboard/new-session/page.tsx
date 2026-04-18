@@ -126,6 +126,9 @@ export default function NewSessionPage() {
   const [nsKeySaved, setNsKeySaved] = useState(false)
   const [nsKeyCopied, setNsKeyCopied] = useState(false)
   const [nsAddrCopied, setNsAddrCopied] = useState(false)
+  const [nsGenWalletBalance, setNsGenWalletBalance] = useState<number | null>(null)
+  const [nsGenWalletBalanceLoading, setNsGenWalletBalanceLoading] = useState(false)
+  const [previewTradingWallets, setPreviewTradingWallets] = useState<Array<{ number: number; address: string; privateKey: string; generationTimestamp: string }>>( [])
 
   // Step 4 — Funding
   const [solToDistribute, setSolToDistribute] = useState("2.0")
@@ -173,6 +176,33 @@ export default function NewSessionPage() {
     return () => { cancelled = true }
   }, [adminKeyMode, adminKey])
 
+  // Fetch live balance on mainnet the moment any admin wallet is known (generate or import)
+  useEffect(() => {
+    const keyToCheck = adminKeyMode === "import" ? adminKey : nsGenPrivkey
+    const pubToCheck = adminKeyMode === "import" ? adminPubkey : nsGenPubkey
+    if (!pubToCheck || !keyToCheck || keyToCheck.length < 32) { setNsGenWalletBalance(null); return }
+    setNsGenWalletBalanceLoading(true)
+    api.walletPreflight(keyToCheck, 0)
+      .then((res) => setNsGenWalletBalance(res.data?.balanceSol ?? 0))
+      .catch(() => setNsGenWalletBalance(0))
+      .finally(() => setNsGenWalletBalanceLoading(false))
+  }, [nsGenPubkey, adminPubkey, adminKeyMode])
+
+  // Generate trading wallets client-side so user sees real addresses in step 3 immediately
+  useEffect(() => {
+    const generated = Array.from({ length: walletCount }, (_, i) => {
+      const kp = Keypair.generate()
+      return {
+        number: i + 1,
+        address: kp.publicKey.toBase58(),
+        privateKey: bs58.encode(kp.secretKey),
+        generationTimestamp: new Date().toISOString(),
+      }
+    })
+    setPreviewTradingWallets(generated)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletCount])
+
   // Real DexScreener + pool lookup via API
   const handleValidate = async () => {
     if (tokenAddress.length < 32) {
@@ -210,7 +240,7 @@ export default function NewSessionPage() {
           setPoolFound(true)
           setPoolData({
             poolId: p.poolId,
-            poolType: p.poolType || "AMM",
+            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : (p.poolType || "AMM"),
             baseMint: p.baseMint || tokenAddress,
             quoteMint: p.quoteMint || "So11111111111111111111111111111111111111112",
             dex: p.dex,
@@ -229,15 +259,56 @@ export default function NewSessionPage() {
     }
   }
 
+  // Fund step — live balance preflight
+  const [preflightBal, setPreflightBal] = useState<{ sol: number; sufficient: boolean } | null>(null)
+  const [preflightLoading, setPreflightLoading] = useState(false)
+
+  const checkAdminBalance = () => {
+    if (!adminKey) return
+    setPreflightLoading(true)
+    setPreflightBal(null)
+    api.walletPreflight(adminKey, parseFloat(solToDistribute) || 0)
+      .then((res) => { if (res.data) setPreflightBal({ sol: res.data.balanceSol, sufficient: res.data.sufficient }) })
+      .catch(() => {})
+      .finally(() => setPreflightLoading(false))
+  }
+
+  useEffect(() => {
+    if (step === "fund") checkAdminBalance()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step])
+
+  // Confirm step — pre-submit error
+  const [submitError, setSubmitError] = useState("")
+  const [createPhase, setCreatePhase] = useState("")
+
   // Session creation result — holds the real admin key returned by the API
   const [createdAdminKey, setCreatedAdminKey] = useState<string | null>(null)
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null)
+  const [createdAdminWallet, setCreatedAdminWallet] = useState<string | null>(null)
+  const [createdWallets, setCreatedWallets] = useState<Array<{ number: number; address: string; role: "trading" | "admin" }> | null>(null)
+  const [createdWalletBalances, setCreatedWalletBalances] = useState<Array<{ address: string; number: number; role: string; sol: number; tokens: number; tokenSymbol: string }> | null>(null)
+  const [createdWalletBalancesLoading, setCreatedWalletBalancesLoading] = useState(false)
 
   const handleCopyAdmin = () => {
     navigator.clipboard.writeText(adminKey)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
+
+  const refreshCreatedWalletBalances = () => {
+    if (!createdSessionId) return
+    setCreatedWalletBalancesLoading(true)
+    api.getWalletBalances(createdSessionId)
+      .then((res) => setCreatedWalletBalances(res.data || []))
+      .catch(() => setCreatedWalletBalances([]))
+      .finally(() => setCreatedWalletBalancesLoading(false))
+  }
+
+  useEffect(() => {
+    if (createdSessionId) refreshCreatedWalletBalances()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createdSessionId])
 
   const perWalletSol = ((parseFloat(solToDistribute) || 0) / walletCount).toFixed(4)
 
@@ -469,7 +540,13 @@ export default function NewSessionPage() {
           <Field label="Admin Wallet" tooltip="The admin wallet funds all trading wallets via distributeSol(). After each lap it collects back all SOL + tokens.">
             <div className="flex gap-2 mb-3">
               {(["generate", "import"] as const).map((m) => (
-                <button key={m} onClick={() => { setAdminKeyMode(m) }}
+                <button key={m} onClick={() => {
+                  setAdminKeyMode(m)
+                  // Clear the import key field when switching to generate so it doesn't show the generated private key
+                  if (m === "import") { setAdminKey(""); setAdminPubkey("") }
+                  // Restore generated key when switching back to generate (if one was made this session)
+                  if (m === "generate" && nsGenPrivkey) { setAdminKey(nsGenPrivkey); setAdminPubkey(nsGenPubkey) }
+                }}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${adminKeyMode === m ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"}`}>
                   {m === "generate" ? "Generate new wallet" : "Import existing wallet"}
                 </button>
@@ -477,13 +554,47 @@ export default function NewSessionPage() {
             </div>
 
             {adminKeyMode === "import" && (
-              <div className="flex gap-2">
-                <input type={showKey ? "text" : "password"} placeholder="Base58 private key (88 chars)..."
-                  value={adminKey} onChange={(e) => setAdminKey(e.target.value)}
-                  className="flex-1 bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors" />
-                <button onClick={() => setShowKey(!showKey)} className="px-3 border border-border rounded-md bg-card text-muted-foreground hover:text-foreground transition-colors">
-                  {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+              <div className="flex flex-col gap-3">
+                <div className="flex gap-2">
+                  <input type={showKey ? "text" : "password"} placeholder="Base58 private key (88 chars)..."
+                    value={adminKey} onChange={(e) => setAdminKey(e.target.value)}
+                    className="flex-1 bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors" />
+                  <button onClick={() => setShowKey(!showKey)} className="px-3 border border-border rounded-md bg-card text-muted-foreground hover:text-foreground transition-colors">
+                    {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {/* Once key decodes → show resolved address + live balance */}
+                {adminPubkey && (
+                  <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Resolved Wallet Address</p>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono break-all flex-1 text-foreground">{adminPubkey}</span>
+                      <button type="button" onClick={() => { navigator.clipboard.writeText(adminPubkey); setNsAddrCopied(true); setTimeout(() => setNsAddrCopied(false), 2000) }}
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        {nsAddrCopied ? <CheckCircle className="w-4 h-4 text-green-500" /> : <Copy className="w-4 h-4" />}
+                      </button>
+                      <a href={`https://solscan.io/account/${adminPubkey}`} target="_blank" rel="noopener noreferrer"
+                        className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1 border-t border-border mt-1">
+                      {nsGenWalletBalanceLoading ? (
+                        <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking mainnet balance...</span></>
+                      ) : nsGenWalletBalance !== null ? (
+                        <>
+                          <span className={`text-xs font-mono font-bold ${nsGenWalletBalance > 0 ? "text-buy" : "text-foreground"}`}>
+                            {nsGenWalletBalance.toFixed(4)} SOL
+                          </span>
+                          <span className="text-xs text-muted-foreground">on mainnet</span>
+                          {nsGenWalletBalance === 0 && (
+                            <span className="text-xs text-yellow-400/80 ml-1">— unfunded · send SOL here before launching</span>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -524,6 +635,22 @@ export default function NewSessionPage() {
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       </div>
+                      {/* Live mainnet balance — fetched the moment the wallet is generated */}
+                      <div className="flex items-center gap-2 pt-1 border-t border-border mt-1">
+                        {nsGenWalletBalanceLoading ? (
+                          <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking mainnet balance...</span></>
+                        ) : nsGenWalletBalance !== null ? (
+                          <>
+                            <span className={`text-xs font-mono font-bold ${nsGenWalletBalance > 0 ? "text-buy" : "text-foreground"}`}>
+                              {nsGenWalletBalance.toFixed(4)} SOL
+                            </span>
+                            <span className="text-xs text-muted-foreground">on mainnet</span>
+                            {nsGenWalletBalance === 0 && (
+                              <span className="text-xs text-yellow-400/80 ml-1">— unfunded · send SOL here before launching</span>
+                            )}
+                          </>
+                        ) : null}
+                      </div>
                     </div>
                     {/* Private key */}
                     <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
@@ -553,6 +680,40 @@ export default function NewSessionPage() {
               </div>
             )}
           </Field>
+
+          {/* Trading wallet preview — generated client-side so addresses are visible NOW */}
+          {previewTradingWallets.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {walletCount} Trading Wallet{walletCount !== 1 ? "s" : ""} — Addresses Ready
+                </span>
+                <div className="flex items-center gap-1.5 text-xs text-buy">
+                  <CheckCircle className="w-3.5 h-3.5" />
+                  <span className="font-medium">Generated</span>
+                </div>
+              </div>
+              <div className="rounded-lg border border-border bg-card overflow-hidden max-h-60 overflow-y-auto">
+                {previewTradingWallets.map((w) => (
+                  <div key={w.number} className="flex items-center gap-3 px-3 py-2.5 border-b border-border last:border-0 text-xs">
+                    <span className="w-8 shrink-0 font-mono font-bold text-primary">W{w.number}</span>
+                    <span className="font-mono text-foreground break-all flex-1">{w.address}</span>
+                    <a
+                      href={`https://solscan.io/account/${w.address}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-muted-foreground hover:text-primary transition-colors shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                These keypairs were generated in your browser. Private keys are written only to the session file on launch.
+              </p>
+            </div>
+          )}
 
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
@@ -588,10 +749,48 @@ export default function NewSessionPage() {
               <span className="text-xs font-mono break-all flex-1 text-foreground">
                 {adminPubkey || (adminKeyMode === "generate" ? "—" : "Invalid private key")}
               </span>
+              <button
+                type="button"
+                onClick={() => { if (adminPubkey) { navigator.clipboard.writeText(adminPubkey); setCopied(true); setTimeout(() => setCopied(false), 1500) } }}
+                className="shrink-0 text-muted-foreground hover:text-primary transition-colors"
+                title="Copy address"
+              >
+                {copied ? <CheckCircle className="w-3.5 h-3.5 text-buy" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
               <a href={adminPubkey ? `https://solscan.io/account/${adminPubkey}` : "https://solscan.io"} target="_blank" rel="noopener noreferrer"
                 className="text-muted-foreground hover:text-primary transition-colors shrink-0">
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
+            </div>
+
+            {/* Live balance indicator */}
+            <div className="flex items-center gap-2 text-xs mt-1">
+              {preflightLoading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />
+                  <span className="text-muted-foreground">Checking balance...</span>
+                </>
+              ) : preflightBal ? (
+                <>
+                  <span className={`font-mono font-semibold ${preflightBal.sufficient ? "text-buy" : "text-destructive"}`}>
+                    {preflightBal.sol.toFixed(4)} SOL
+                  </span>
+                  <span className="text-muted-foreground">in wallet / {solToDistribute} SOL required</span>
+                  {preflightBal.sufficient
+                    ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
+                    : <AlertCircle className="w-3.5 h-3.5 text-destructive" />
+                  }
+                  <button onClick={checkAdminBalance}
+                    className="ml-auto text-muted-foreground hover:text-primary transition-colors underline-offset-2 underline">
+                    Refresh
+                  </button>
+                </>
+              ) : (
+                <button onClick={checkAdminBalance}
+                  className="text-muted-foreground hover:text-primary transition-colors underline-offset-2 underline">
+                  Check balance
+                </button>
+              )}
             </div>
           </div>
 
@@ -636,7 +835,8 @@ export default function NewSessionPage() {
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
             <button onClick={goNext}
-              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors">
+              disabled={!preflightBal?.sufficient}
+              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-40">
               Continue <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -706,6 +906,19 @@ export default function NewSessionPage() {
             </div>
           </div>
 
+          {/* Submit error */}
+          {submitError && (
+            <div className="flex items-center gap-2 p-3 rounded-lg border border-destructive/30 bg-destructive/5 text-xs text-destructive">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />{submitError}
+            </div>
+          )}
+
+          {launching && createPhase && (
+            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 flex items-center gap-2 text-xs text-primary">
+              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />{createPhase}
+            </div>
+          )}
+
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
             <button
@@ -713,7 +926,24 @@ export default function NewSessionPage() {
               disabled={launching}
               onClick={async () => {
                 setLaunching(true)
+                setSubmitError("")
+                setCreatePhase("Checking admin wallet balance")
+                setCreatedSessionId(null)
+                setCreatedAdminWallet(null)
+                setCreatedWallets(null)
+                setCreatedWalletBalances(null)
                 try {
+                  // Preflight — ensure admin wallet has enough SOL before creating session
+                  const pre = await api.walletPreflight(adminKey, parseFloat(solToDistribute) || 0)
+                  if (!pre.data?.sufficient) {
+                    setSubmitError(
+                      `Admin wallet only has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${solToDistribute} SOL. Fund the wallet then try again.`
+                    )
+                    setLaunching(false)
+                    setCreatePhase("")
+                    return
+                  }
+                  setCreatePhase(`Writing session file and ${walletCount} trading wallet${walletCount === 1 ? "" : "s"}`)
                   const res = await api.createSession({
                     tokenAddress,
                     tokenName: tokenData?.name || "",
@@ -722,6 +952,7 @@ export default function NewSessionPage() {
                     walletCount,
                     adminKeyMode: adminKey.length >= 32 ? "import" : adminKeyMode,
                     adminPrivateKey: adminKey.length >= 32 ? adminKey : undefined,
+                    tradingWallets: previewTradingWallets.length > 0 ? previewTradingWallets : undefined,
                     solToDistribute: parseFloat(solToDistribute) || 0.5,
                     distributeTokens,
                     poolInfo: poolData || {
@@ -732,15 +963,23 @@ export default function NewSessionPage() {
                     },
                   })
                   if (res.data?.sessionId) {
-                    router.push("/dashboard/sessions")
+                    setCreatePhase("Loading created wallets and balances")
+                    setCreatedSessionId(res.data.sessionId)
+                    setCreatedAdminKey(adminKey)
+                    setCreatedAdminWallet(res.data.adminWallet || adminPubkey || null)
+                    setCreatedWallets(res.data.wallets || [])
+                    setLaunching(false)
+                    setCreatePhase("")
+                    // navigation happens from inside the modal — user must confirm they saved the key
                   }
                 } catch (err: any) {
                   toast(err.message || "Session creation failed", "error")
                   setLaunching(false)
+                  setCreatePhase("")
                 }
               }}
             >
-              <Zap className="w-4 h-4" /> {launching ? "Creating..." : "Launch Session"}
+              <Zap className="w-4 h-4" /> {launching ? (createPhase || "Creating...") : "Launch Session"}
             </button>
           </div>
         </div>
@@ -749,10 +988,25 @@ export default function NewSessionPage() {
       {/* Admin key reveal modal — shown once after session creation */}
       {createdAdminKey && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-lg border border-primary/30 bg-card p-6 flex flex-col gap-4 shadow-2xl">
+          <div className="w-full max-w-xl rounded-lg border border-primary/30 bg-card p-6 flex flex-col gap-4 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center gap-2">
               <CheckCircle className="w-5 h-5 text-buy" />
               <h3 className="text-sm font-bold">Session Created</h3>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-md bg-background border border-border">
+                <p className="text-muted-foreground mb-1 uppercase tracking-wide">Session ID</p>
+                <p className="font-mono text-foreground break-all">{createdSessionId}</p>
+              </div>
+              <div className="p-3 rounded-md bg-background border border-border">
+                <p className="text-muted-foreground mb-1 uppercase tracking-wide">Admin Wallet</p>
+                <p className="font-mono text-foreground break-all">{createdAdminWallet || adminPubkey || "—"}</p>
+              </div>
+              <div className="p-3 rounded-md bg-background border border-border">
+                <p className="text-muted-foreground mb-1 uppercase tracking-wide">Trading Wallets</p>
+                <p className="font-mono text-foreground">{createdWallets?.length ?? walletCount} created</p>
+              </div>
             </div>
 
             <div className="flex items-start gap-2 p-3 rounded-md bg-yellow-400/5 border border-yellow-400/20 text-xs text-yellow-400">
@@ -780,6 +1034,64 @@ export default function NewSessionPage() {
               <p className="text-xs font-mono text-foreground break-all">
                 {showGenKey ? createdAdminKey : createdAdminKey.slice(0, 16) + "••••••••••••••••••••••" + createdAdminKey.slice(-8)}
               </p>
+            </div>
+
+            <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground uppercase tracking-wide">Created Trading Wallets</span>
+                <span className="text-xs text-muted-foreground">Visible now so the user knows exactly what was generated</span>
+              </div>
+              <div className="rounded-md border border-border overflow-hidden max-h-72 overflow-y-auto">
+                {(createdWallets && createdWallets.length > 0 ? createdWallets : Array.from({ length: walletCount }, (_, i) => ({ number: i + 1, address: "Pending in session file", role: "trading" as const }))).map((wallet) => (
+                  <div key={wallet.number} className="flex items-center gap-3 px-3 py-2 border-b border-border last:border-0 text-xs">
+                    <span className="w-8 shrink-0 font-mono text-primary">W{wallet.number}</span>
+                    <span className="font-mono text-foreground break-all flex-1">{wallet.address}</span>
+                    {wallet.address !== "Pending in session file" && (
+                      <a
+                        href={`https://solscan.io/account/${wallet.address}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-muted-foreground hover:text-primary transition-colors shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Full wallet list shown here. The same wallets are already written to the session JSON before this modal appears.
+              </p>
+            </div>
+
+            <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground uppercase tracking-wide">Live Wallet Balances</span>
+                <button onClick={refreshCreatedWalletBalances} className="text-xs text-muted-foreground hover:text-primary transition-colors">
+                  {createdWalletBalancesLoading ? "Refreshing..." : "Refresh balances"}
+                </button>
+              </div>
+              {createdWalletBalancesLoading && !createdWalletBalances ? (
+                <div className="text-xs text-muted-foreground flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />Loading balances...
+                </div>
+              ) : createdWalletBalances && createdWalletBalances.length > 0 ? (
+                <div className="rounded-md border border-border overflow-hidden max-h-72 overflow-y-auto">
+                  {createdWalletBalances.map((wallet) => (
+                    <div key={`${wallet.role}-${wallet.number}-${wallet.address}`} className="grid grid-cols-[56px_1fr_90px_110px] gap-3 px-3 py-2 border-b border-border last:border-0 text-xs items-center">
+                      <span className={`font-mono ${wallet.role === "admin" ? "text-primary" : "text-muted-foreground"}`}>
+                        {wallet.role === "admin" ? "ADMIN" : `W${wallet.number}`}
+                      </span>
+                      <span className="font-mono text-foreground truncate">{wallet.address}</span>
+                      <span className="font-mono text-foreground text-right">{wallet.sol.toFixed(4)} SOL</span>
+                      <span className="font-mono text-foreground text-right">{wallet.tokens.toFixed(2)} {wallet.tokenSymbol}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">Balances are not available yet.</p>
+              )}
+              <p className="text-xs text-muted-foreground">New trading wallets normally start at 0 SOL until distribution runs. The admin wallet balance should reflect your deposit.</p>
             </div>
 
             <button

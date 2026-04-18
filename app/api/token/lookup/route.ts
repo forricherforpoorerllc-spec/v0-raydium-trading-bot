@@ -117,6 +117,10 @@ export async function GET(req: NextRequest) {
           volume24h: raydiumPair.volume?.h24 || 0,
           liquidity: raydiumPair.liquidity?.usd || 0,
           fdv: raydiumPair.fdv || 0,
+          txns: {
+            buys: raydiumPair.txns?.h24?.buys || 0,
+            sells: raydiumPair.txns?.h24?.sells || 0,
+          },
           pairUrl: raydiumPair.url || '',
         },
         pool: {
@@ -131,6 +135,10 @@ export async function GET(req: NextRequest) {
           volume24h: raydiumPair.volume?.h24 || 0,
           liquidity: raydiumPair.liquidity?.usd || 0,
           fdv: raydiumPair.fdv || 0,
+          txns: {
+            buys: raydiumPair.txns?.h24?.buys || 0,
+            sells: raydiumPair.txns?.h24?.sells || 0,
+          },
           pairUrl: raydiumPair.url || '',
         },
       },

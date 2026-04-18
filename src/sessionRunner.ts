@@ -210,6 +210,7 @@ async function main(): Promise<void> {
       sessionData.tokenName || sessionData.tokenAddress.slice(0, 8),
       globalTradingFlag,
       startLap,
+      sessionFile,  // pass the actual filename so dynamicTrade never has to reconstruct it
     );
     emitEvent('status', { status: 'completed' });
     process.exit(0);

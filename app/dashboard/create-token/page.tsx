@@ -4,18 +4,22 @@ import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as api from "@/lib/api-client"
+import { Keypair } from "@solana/web3.js"
+import bs58 from "bs58"
 import {
   AlertCircle,
   CheckCircle,
   ChevronRight,
   Coins,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   Info,
   Loader2,
   Snowflake,
   Upload,
+  Wallet,
 } from "lucide-react"
 
 function Tip({ text }: { text: string }) {
@@ -104,12 +108,42 @@ export default function CreateTokenPage() {
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
 
+  // Generate-mode wallet state (client-side keypair generation — mirrors new-session flow)
+  const [genPubkey, setGenPubkey] = useState("")
+  const [genPrivkey, setGenPrivkey] = useState("")
+  const [genKeySaved, setGenKeySaved] = useState(false)
+  const [genKeyCopied, setGenKeyCopied] = useState(false)
+  const [genAddrCopied, setGenAddrCopied] = useState(false)
+  const [showGenKey, setShowGenKey] = useState(false)
+  const [genBalance, setGenBalance] = useState<number | null>(null)
+  const [genBalanceLoading, setGenBalanceLoading] = useState(false)
+
   const [errors, setErrors] = useState<string[]>([])
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState("")
   const [result, setResult] = useState<{ mintAddress: string; adminWallet?: string; generatedPrivateKey?: string } | null>(null)
   const [countdown, setCountdown] = useState(5)
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
+
+  const generateWallet = () => {
+    const kp = Keypair.generate()
+    setGenPubkey(kp.publicKey.toBase58())
+    setGenPrivkey(bs58.encode(kp.secretKey))
+    setGenKeySaved(false)
+    setGenKeyCopied(false)
+    setGenAddrCopied(false)
+    setGenBalance(null)
+  }
+
+  // Live balance check whenever a generate-mode wallet is available
+  useEffect(() => {
+    if (adminKeyMode !== "generate" || !genPrivkey) { setGenBalance(null); return }
+    setGenBalanceLoading(true)
+    api.walletPreflight(genPrivkey, 0)
+      .then((res) => setGenBalance(res.data?.balanceSol ?? 0))
+      .catch(() => setGenBalance(0))
+      .finally(() => setGenBalanceLoading(false))
+  }, [genPubkey, adminKeyMode])
 
   const validateStep1 = () => {
     const errs: string[] = []
@@ -127,6 +161,11 @@ export default function CreateTokenPage() {
   const validateStep2 = () => {
     const errs: string[] = []
     if (adminKeyMode === "import" && !adminPrivateKey.trim()) errs.push("Admin private key is required when importing")
+    if (adminKeyMode === "generate") {
+      if (!genPubkey) errs.push("Click 'Generate wallet' before continuing")
+      else if (!genKeySaved) errs.push("Confirm you have saved your private key before continuing")
+      else if (genBalance !== null && genBalance < 0.002) errs.push("Wallet needs at least ~0.002 SOL for transaction fees — send SOL to the address shown above first")
+    }
     setErrors(errs)
     return errs.length === 0
   }
@@ -161,24 +200,28 @@ export default function CreateTokenPage() {
         decimals: Number(decimals),
         revokeMint,
         revokeFreeze,
-        adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : undefined,
+        // Always pass the private key — in generate mode use the client-generated key so the
+        // server signs with the already-funded wallet. In import mode use what the user pasted.
+        adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : genPrivkey,
       })
 
       const mintAddr = json.data?.mintAddress || ""
       const wallet = json.data?.adminWallet || ""
       const generatedKey = json.data?.generatedPrivateKey
 
-      // Guard: if we asked the server to generate a key, it MUST come back
-      if (adminKeyMode === "generate" && !generatedKey) {
-        throw new Error("Server did not return a generated private key. Please retry.")
-      }
-
-      const effectiveKey = adminKeyMode === "import" ? adminPrivateKey.trim() : generatedKey || ""
+      // In generate mode the key was passed from client — effectiveKey is the local genPrivkey.
+      // In import mode effectiveKey is what the user pasted.
+      // generatedKey from server is only present when no adminPrivateKey was sent (shouldn't
+      // happen anymore, but keep as fallback).
+      const effectiveKey = adminKeyMode === "import"
+        ? adminPrivateKey.trim()
+        : (generatedKey || genPrivkey)
 
       setResult({
         mintAddress: mintAddr,
         adminWallet: wallet,
-        generatedPrivateKey: generatedKey,
+        // Never show the generated key on the success screen — user already saved it in step 2.
+        generatedPrivateKey: undefined,
       })
 
       // Store pipeline context so create-pool can auto-fill admin key.
@@ -209,7 +252,8 @@ export default function CreateTokenPage() {
   // Re-persist pipeline on every step-4 render so a hard refresh doesn't lose it
   useEffect(() => {
     if (step !== 4 || !result?.mintAddress) return
-    const effectiveKey = result.generatedPrivateKey || adminPrivateKey.trim()
+    // effectiveKey: import mode → user-pasted key; generate mode → client-generated key from step 2
+    const effectiveKey = adminKeyMode === "import" ? adminPrivateKey.trim() : genPrivkey
     if (!effectiveKey) return
     try {
       sessionStorage.setItem("pipeline", JSON.stringify({
@@ -218,12 +262,12 @@ export default function CreateTokenPage() {
         adminWallet: result.adminWallet || "",
       }))
     } catch { /* ignored */ }
-  }, [step, result, adminPrivateKey])
+  }, [step, result, adminKeyMode, adminPrivateKey, genPrivkey])
 
-  // Auto-redirect to create-pool after mint success
+  // Auto-redirect to create-pool after mint success.
+  // In generate mode the user saved their key in step 2 already — no extra gate needed here.
   useEffect(() => {
     if (step !== 4 || !result?.mintAddress || autoRedirectPaused) return
-    if (result.generatedPrivateKey) return // User must save generated key before continuing
     if (countdown <= 0) {
       router.push(`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`)
       return
@@ -315,24 +359,99 @@ export default function CreateTokenPage() {
             </label>
           </Field>
 
-          <Field label="Admin Wallet" required tip="Wallet that receives minted supply and signs authority changes.">
+          <Field label="Admin Wallet" required tip="Wallet that receives minted supply and signs authority changes. Must hold SOL to pay for minting fees.">
             <div className="flex gap-2 mb-2">
               {(["generate", "import"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setAdminKeyMode(m)}
+                  onClick={() => { setAdminKeyMode(m); setErrors([]) }}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${adminKeyMode === m ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
                 >
                   {m === "generate" ? "Generate new" : "Import existing"}
                 </button>
               ))}
             </div>
-            {adminKeyMode === "generate" ? (
-              <p className="text-xs text-muted-foreground p-2.5 rounded-md border border-primary/15 bg-primary/5">
-                A new keypair will be generated server-side. Fund it if you plan to deploy a pool immediately.
-              </p>
-            ) : (
+
+            {adminKeyMode === "generate" && (
+              <div className="flex flex-col gap-3">
+                {!genPubkey ? (
+                  <>
+                    <div className="p-3 rounded-md border border-border bg-background text-xs text-muted-foreground leading-relaxed">
+                      A fresh keypair will be created in your browser. You&apos;ll see the wallet address, fund it with~0.05 SOL for transaction fees, then mint.
+                    </div>
+                    <button type="button" onClick={generateWallet}
+                      className="w-fit flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+                      <Wallet className="w-3.5 h-3.5" /> Generate Wallet
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {/* Wallet address */}
+                    <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Wallet Address — send ~0.05 SOL here before minting</p>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono break-all flex-1 text-foreground">{genPubkey}</span>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(genPubkey); setGenAddrCopied(true); setTimeout(() => setGenAddrCopied(false), 2000) }}
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          {genAddrCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                        <a href={`https://solscan.io/account/${genPubkey}`} target="_blank" rel="noopener noreferrer"
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1 border-t border-border mt-1">
+                        {genBalanceLoading ? (
+                          <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
+                        ) : genBalance !== null ? (
+                          <>
+                            <span className={`text-xs font-mono font-bold ${genBalance > 0.002 ? "text-buy" : "text-foreground"}`}>
+                              {genBalance.toFixed(4)} SOL
+                            </span>
+                            <span className="text-xs text-muted-foreground">on mainnet</span>
+                            {genBalance < 0.002 && (
+                              <span className="text-xs text-yellow-400/80 ml-1">— unfunded · send SOL before minting</span>
+                            )}
+                            <button type="button" onClick={() => {
+                              setGenBalanceLoading(true)
+                              api.walletPreflight(genPrivkey, 0)
+                                .then((r) => setGenBalance(r.data?.balanceSol ?? 0))
+                                .catch(() => setGenBalance(0))
+                                .finally(() => setGenBalanceLoading(false))
+                            }} className="ml-auto text-xs text-muted-foreground hover:text-primary underline">Refresh</button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                    {/* Private key */}
+                    <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-amber-400 uppercase tracking-wide">Private Key — save before continuing</p>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs font-mono break-all flex-1 ${showGenKey ? "text-foreground" : "blur-sm select-none"}`}>{genPrivkey}</span>
+                        <button type="button" onClick={() => setShowGenKey(!showGenKey)} className="shrink-0 text-muted-foreground hover:text-foreground">
+                          {showGenKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(genPrivkey); setGenKeyCopied(true); setTimeout(() => setGenKeyCopied(false), 2000) }}
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          {genKeyCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer mt-1">
+                        <input type="checkbox" checked={genKeySaved} onChange={(e) => setGenKeySaved(e.target.checked)} className="accent-primary w-4 h-4" />
+                        <span className="text-xs font-medium">I have saved my private key somewhere safe</span>
+                      </label>
+                    </div>
+                    <button type="button" onClick={generateWallet}
+                      className="w-fit text-xs text-muted-foreground hover:text-foreground transition-colors">
+                      Generate a different wallet
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {adminKeyMode === "import" && (
               <div className="relative">
                 <input
                   type={showPrivKey ? "text" : "password"}
@@ -422,36 +541,8 @@ export default function CreateTokenPage() {
             )}
           </div>
 
-          {/* Generated admin key — user must save before continuing */}
-          {result.generatedPrivateKey && (
-            <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                <p className="text-sm font-semibold text-amber-400">Save your admin wallet key</p>
-              </div>
-              <p className="text-xs text-muted-foreground mb-3">
-                This wallet holds your entire token supply. Save this private key securely — it will not be shown again.
-              </p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 text-xs font-mono bg-input rounded px-2 py-1.5 text-foreground break-all select-all">{result.generatedPrivateKey}</code>
-                <button
-                  onClick={() => navigator.clipboard.writeText(result.generatedPrivateKey!).catch(() => {})}
-                  className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <Link
-                href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`}
-                className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
-              >
-                I saved my key — continue to Pool + Volume <ChevronRight className="w-4 h-4" />
-              </Link>
-            </div>
-          )}
-
-          {/* Auto-progress (import mode only — generated key requires manual continue) */}
-          {!result.generatedPrivateKey && !autoRedirectPaused && (
+          {/* Auto-progress to Pool + Volume */}
+          {!autoRedirectPaused && (
             <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-center">
               <div className="flex items-center justify-center gap-2 mb-2">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
@@ -469,14 +560,12 @@ export default function CreateTokenPage() {
             </div>
           )}
 
-          {/* Manual CTAs (fallback or if auto-redirect paused/generated key) */}
-          {(autoRedirectPaused || result.generatedPrivateKey) && (
+          {/* Manual CTAs when auto-redirect is paused */}
+          {autoRedirectPaused && (
             <div className="grid sm:grid-cols-3 gap-3">
-              {!result.generatedPrivateKey && (
-                <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
-                  Pool + Volume <ChevronRight className="w-4 h-4" />
-                </Link>
-              )}
+              <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
+                Pool + Volume <ChevronRight className="w-4 h-4" />
+              </Link>
               <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border text-sm hover:bg-secondary transition-colors">
                 Pool Only
               </Link>

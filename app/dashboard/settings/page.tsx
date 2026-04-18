@@ -6,12 +6,11 @@ import { useSettings } from "@/lib/hooks"
 import { toast } from "@/lib/components"
 import * as api from "@/lib/api-client"
 
-type TabId = "connection" | "alerts" | "advanced"
+type TabId = "alerts" | "advanced"
 type LogLevel = "debug" | "info" | "warn" | "error"
 type PresetId = "conservative" | "moderate" | "aggressive" | "stealth" | "custom"
 
 const TAB_LABELS: Record<TabId, string> = {
-  connection: "Connection",
   alerts: "Alerts",
   advanced: "Advanced",
 }
@@ -107,13 +106,6 @@ const PRESET_META: Record<PresetId, { label: string; desc: string; icon: typeof 
 }
 
 const DEFAULTS = {
-  rpcUrl: "",
-  rpcFallback1: "",
-  rpcFallback2: "",
-  jitoEnabled: false,
-  jitoTipLamports: 10000,
-  jitoBlockEngine: "https://ny.mainnet.block-engine.jito.wtf",
-
   alertWebhookUrl: "",
   alertCrash: true,
   alertWhale: true,
@@ -141,13 +133,10 @@ const DEFAULTS = {
   coldWalletMinKeepSol: 0.5,
   coldWalletSweepEveryN: 0,
 
-  dryRun: false,
   simTokenPriceSol: 0.000001,
 
   logLevel: "info" as LogLevel,
-  logDir: "",
 
-  pumpportalUrl: "https://pumpportal.fun/api/trade-local",
   pumpswapPriorityFee: 0.00005,
 
   slippagePercent: 5,
@@ -156,7 +145,6 @@ const DEFAULTS = {
   rentExemptFee: 900000,
   tokenTransferThreshold: 0,
   minPoolLiquiditySol: 0,
-  sessionDir: "./sessions",
 }
 
 /* Detect which preset (if any) matches the current config */
@@ -314,7 +302,7 @@ function isHttpUrl(url: string) {
 
 export default function SettingsPage() {
   const { settings, loading, error: loadError } = useSettings()
-  const [tab, setTab] = useState<TabId>("connection")
+  const [tab, setTab] = useState<TabId>("advanced")
 
   const [cfg, setCfg] = useState<Config>(DEFAULTS)
   const [initialCfg, setInitialCfg] = useState<Config>(DEFAULTS)
@@ -327,7 +315,6 @@ export default function SettingsPage() {
   const [openTiming, setOpenTiming] = useState(true)
   const [openPool, setOpenPool] = useState(false)
   const [openCold, setOpenCold] = useState(false)
-  const [openDryRun, setOpenDryRun] = useState(false)
   const [openLogging, setOpenLogging] = useState(false)
   const [openPumpSwap, setOpenPumpSwap] = useState(false)
 
@@ -338,13 +325,6 @@ export default function SettingsPage() {
 
     const next: Config = {
       ...DEFAULTS,
-      rpcUrl: settings.RPC_URL || DEFAULTS.rpcUrl,
-      rpcFallback1: settings.RPC_URL_FALLBACK_1 || DEFAULTS.rpcFallback1,
-      rpcFallback2: settings.RPC_URL_FALLBACK_2 || DEFAULTS.rpcFallback2,
-      jitoEnabled: settings.JITO_ENABLED === "true",
-      jitoTipLamports: settings.JITO_TIP_LAMPORTS ? parseInt(settings.JITO_TIP_LAMPORTS, 10) : DEFAULTS.jitoTipLamports,
-      jitoBlockEngine: settings.JITO_BLOCK_ENGINE_URL || DEFAULTS.jitoBlockEngine,
-
       alertWebhookUrl: settings.ALERT_WEBHOOK_URL || DEFAULTS.alertWebhookUrl,
       alertCrash: (settings.ALERT_TYPES || "crash,whale,pnl,status").split(",").includes("crash"),
       alertWhale: (settings.ALERT_TYPES || "crash,whale,pnl,status").split(",").includes("whale"),
@@ -372,13 +352,10 @@ export default function SettingsPage() {
       coldWalletMinKeepSol: settings.COLD_WALLET_MIN_KEEP_SOL ? parseFloat(settings.COLD_WALLET_MIN_KEEP_SOL) : DEFAULTS.coldWalletMinKeepSol,
       coldWalletSweepEveryN: settings.COLD_WALLET_SWEEP_EVERY_N_LAPS ? parseInt(settings.COLD_WALLET_SWEEP_EVERY_N_LAPS, 10) : DEFAULTS.coldWalletSweepEveryN,
 
-      dryRun: settings.DRY_RUN === "true",
       simTokenPriceSol: settings.SIM_TOKEN_PRICE_SOL ? parseFloat(settings.SIM_TOKEN_PRICE_SOL) : DEFAULTS.simTokenPriceSol,
 
       logLevel: (settings.LOG_LEVEL as LogLevel) || DEFAULTS.logLevel,
-      logDir: settings.LOG_DIR || DEFAULTS.logDir,
 
-      pumpportalUrl: settings.PUMPPORTAL_URL || DEFAULTS.pumpportalUrl,
       pumpswapPriorityFee: settings.PUMPSWAP_PRIORITY_FEE_SOL ? parseFloat(settings.PUMPSWAP_PRIORITY_FEE_SOL) : DEFAULTS.pumpswapPriorityFee,
 
       slippagePercent: settings.SLIPPAGE_PERCENT ? parseInt(settings.SLIPPAGE_PERCENT, 10) : DEFAULTS.slippagePercent,
@@ -387,7 +364,6 @@ export default function SettingsPage() {
       rentExemptFee: settings.RENT_EXEMPT_FEE ? parseInt(settings.RENT_EXEMPT_FEE, 10) : DEFAULTS.rentExemptFee,
       tokenTransferThreshold: settings.TOKEN_TRANSFER_THRESHOLD ? parseInt(settings.TOKEN_TRANSFER_THRESHOLD, 10) : DEFAULTS.tokenTransferThreshold,
       minPoolLiquiditySol: settings.MIN_POOL_LIQUIDITY_SOL ? parseFloat(settings.MIN_POOL_LIQUIDITY_SOL) : DEFAULTS.minPoolLiquiditySol,
-      sessionDir: settings.SESSION_DIR || DEFAULTS.sessionDir,
     }
 
     setCfg(next)
@@ -425,10 +401,6 @@ export default function SettingsPage() {
   const validate = () => {
     const errs: string[] = []
 
-    if (!cfg.rpcUrl.trim()) errs.push("Primary RPC URL is required")
-    if (cfg.rpcUrl.trim() && !isHttpUrl(cfg.rpcUrl.trim())) errs.push("Primary RPC URL is invalid")
-    if (cfg.rpcFallback1.trim() && !isHttpUrl(cfg.rpcFallback1.trim())) errs.push("Fallback RPC 1 URL is invalid")
-    if (cfg.rpcFallback2.trim() && !isHttpUrl(cfg.rpcFallback2.trim())) errs.push("Fallback RPC 2 URL is invalid")
     if (cfg.alertWebhookUrl.trim() && !isHttpUrl(cfg.alertWebhookUrl.trim())) errs.push("Alert webhook URL is invalid")
 
     if (cfg.minBuyPct >= cfg.maxBuyPct) errs.push("Min Buy % must be less than Max Buy %")
@@ -455,13 +427,6 @@ export default function SettingsPage() {
 
     try {
       await api.updateSettings({
-        RPC_URL: cfg.rpcUrl,
-        RPC_URL_FALLBACK_1: cfg.rpcFallback1,
-        RPC_URL_FALLBACK_2: cfg.rpcFallback2,
-        JITO_ENABLED: String(cfg.jitoEnabled),
-        JITO_TIP_LAMPORTS: String(cfg.jitoTipLamports),
-        JITO_BLOCK_ENGINE_URL: cfg.jitoBlockEngine,
-
         ALERT_WEBHOOK_URL: cfg.alertWebhookUrl,
         ALERT_TYPES: alertTypes,
 
@@ -486,13 +451,10 @@ export default function SettingsPage() {
         COLD_WALLET_MIN_KEEP_SOL: String(cfg.coldWalletMinKeepSol),
         COLD_WALLET_SWEEP_EVERY_N_LAPS: String(cfg.coldWalletSweepEveryN),
 
-        DRY_RUN: String(cfg.dryRun),
         SIM_TOKEN_PRICE_SOL: String(cfg.simTokenPriceSol),
 
         LOG_LEVEL: cfg.logLevel,
-        LOG_DIR: cfg.logDir,
 
-        PUMPPORTAL_URL: cfg.pumpportalUrl,
         PUMPSWAP_PRIORITY_FEE_SOL: String(cfg.pumpswapPriorityFee),
 
         SLIPPAGE_PERCENT: String(cfg.slippagePercent),
@@ -501,7 +463,6 @@ export default function SettingsPage() {
         RENT_EXEMPT_FEE: String(cfg.rentExemptFee),
         TOKEN_TRANSFER_THRESHOLD: String(cfg.tokenTransferThreshold),
         MIN_POOL_LIQUIDITY_SOL: String(cfg.minPoolLiquiditySol),
-        SESSION_DIR: cfg.sessionDir,
       })
 
       setInitialCfg(cfg)
@@ -578,8 +539,8 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
-        {(["connection", "alerts", "advanced"] as TabId[]).map((id) => (
+      <div className="grid grid-cols-2 gap-2">
+        {(["alerts", "advanced"] as TabId[]).map((id) => (
           <button
             key={id}
             onClick={() => setTab(id)}
@@ -597,38 +558,6 @@ export default function SettingsPage() {
               <AlertCircle className="w-3 h-3 shrink-0" />{e}
             </div>
           ))}
-        </div>
-      )}
-
-      {tab === "connection" && (
-        <div className="flex flex-col gap-4">
-          <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-4">
-            <Field label="Primary RPC URL" tooltip="Main endpoint used for all trading and account queries.">
-              <input value={cfg.rpcUrl} onChange={(e) => set("rpcUrl", e.target.value)} className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" placeholder="https://your-rpc-endpoint" />
-            </Field>
-            <div className="grid sm:grid-cols-2 gap-4">
-              <Field label="Fallback RPC 1" tooltip="Used if primary fails or times out.">
-                <input value={cfg.rpcFallback1} onChange={(e) => set("rpcFallback1", e.target.value)} className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" placeholder="https://fallback-1" />
-              </Field>
-              <Field label="Fallback RPC 2" tooltip="Third endpoint in failover order.">
-                <input value={cfg.rpcFallback2} onChange={(e) => set("rpcFallback2", e.target.value)} className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" placeholder="https://fallback-2" />
-              </Field>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-4">
-            <Toggle checked={cfg.jitoEnabled} onChange={(v) => set("jitoEnabled", v)} label="Enable Jito Bundles" sub="Bundle buy txs through Jito block engine." />
-            {cfg.jitoEnabled && (
-              <div className="grid sm:grid-cols-2 gap-4">
-                <Field label="Jito Block Engine" tooltip="Regional Jito relay URL.">
-                  <input value={cfg.jitoBlockEngine} onChange={(e) => set("jitoBlockEngine", e.target.value)} className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
-                </Field>
-                <Field label="Jito Tip (lamports)" tooltip="Tip per bundle for inclusion priority.">
-                  <NumInput value={cfg.jitoTipLamports} onChange={(v) => set("jitoTipLamports", v)} min={1000} step={5000} />
-                </Field>
-              </div>
-            )}
-          </div>
         </div>
       )}
 
@@ -735,14 +664,7 @@ export default function SettingsPage() {
             </div>
           </Collapsible>
 
-          <Collapsible title="Dry Run" desc="Simulation mode without real transactions" open={openDryRun} setOpen={setOpenDryRun}>
-            <Toggle checked={cfg.dryRun} onChange={(v) => set("dryRun", v)} label="Enable Dry Run" sub="Runs session logic against simulated balances." />
-            <Field label="Sim Token Price (SOL)" tooltip="Price used by buy/sell simulation logic.">
-              <NumInput value={cfg.simTokenPriceSol} onChange={(v) => set("simTokenPriceSol", v)} min={0} step={0.000001} />
-            </Field>
-          </Collapsible>
-
-          <Collapsible title="Logging" desc="Log verbosity and destination" open={openLogging} setOpen={setOpenLogging}>
+          <Collapsible title="Logging" desc="Log verbosity" open={openLogging} setOpen={setOpenLogging}>
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="Log Level" tooltip="Verbosity level for runtime logs.">
                 <SelectMenu
@@ -756,17 +678,11 @@ export default function SettingsPage() {
                   ]}
                 />
               </Field>
-              <Field label="Log Directory" tooltip="File path for structured logs; empty keeps console-only.">
-                <input value={cfg.logDir} onChange={(e) => set("logDir", e.target.value)} className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" placeholder="./logs" />
-              </Field>
             </div>
           </Collapsible>
 
           <Collapsible title="PumpSwap" desc="pump.fun / PumpSwap route and fee settings" open={openPumpSwap} setOpen={setOpenPumpSwap}>
             <div className="grid sm:grid-cols-2 gap-4">
-              <Field label="Pumpportal URL" tooltip="Transaction builder endpoint for pump.fun routes.">
-                <input value={cfg.pumpportalUrl} onChange={(e) => set("pumpportalUrl", e.target.value)} className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
-              </Field>
               <Field label="Priority Fee (SOL)" tooltip="Priority fee sent per PumpSwap trade.">
                 <NumInput value={cfg.pumpswapPriorityFee} onChange={(v) => set("pumpswapPriorityFee", v)} min={0} step={0.00001} />
               </Field>

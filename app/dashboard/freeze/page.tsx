@@ -109,6 +109,11 @@ function FreezePageInner() {
   const [monitorMode, setMonitorMode] = useState(false)
   const [pollInterval, setPollInterval] = useState("30")
 
+  // Resolved freeze authority address
+  const [adminAddr, setAdminAddr] = useState("")
+  const [adminAddrLoading, setAdminAddrLoading] = useState(false)
+  const [adminAddrCopied, setAdminAddrCopied] = useState(false)
+
   // Token metadata
   const [tokenCard, setTokenCard] = useState<any | null>(null)
   const [isToken2022, setIsToken2022] = useState(false)
@@ -153,6 +158,19 @@ function FreezePageInner() {
       loadHolders()
     }
   }, [prefilledToken, didAutoScan, holders.length, loading]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Resolve freeze authority wallet address when key changes ─────────────
+  useEffect(() => {
+    const key = adminKey.trim()
+    if (key.length < 32) { setAdminAddr(""); return }
+    let cancelled = false
+    setAdminAddrLoading(true)
+    api.walletPreflight(key, 0)
+      .then((res) => { if (!cancelled) setAdminAddr(res.data?.address || "") })
+      .catch(() => { if (!cancelled) setAdminAddr("") })
+      .finally(() => { if (!cancelled) setAdminAddrLoading(false) })
+    return () => { cancelled = true }
+  }, [adminKey])
 
   // ── Auto-monitor polling + auto-freeze new holders ───────────────────────
   useEffect(() => {
@@ -382,6 +400,25 @@ function FreezePageInner() {
             {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
         </div>
+        {/* Resolved wallet address */}
+        {adminAddrLoading && (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-3 h-3 animate-spin" /> Resolving wallet...
+          </div>
+        )}
+        {!adminAddrLoading && adminAddr && (
+          <div className="rounded-md border border-border bg-background p-2.5 flex items-center gap-2">
+            <span className="text-xs font-mono text-foreground break-all flex-1">{adminAddr}</span>
+            <button type="button" onClick={() => { navigator.clipboard.writeText(adminAddr); setAdminAddrCopied(true); setTimeout(() => setAdminAddrCopied(false), 2000) }}
+              className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+              {adminAddrCopied ? <CheckCircle className="w-3.5 h-3.5 text-buy" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            <a href={`https://solscan.io/account/${adminAddr}`} target="_blank" rel="noopener noreferrer"
+              className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        )}
         <p className="text-xs text-muted-foreground flex items-center gap-1.5">
           <Lock className="w-3 h-3 shrink-0" />
           Your key is never stored or transmitted. Used only to sign transactions in your browser.

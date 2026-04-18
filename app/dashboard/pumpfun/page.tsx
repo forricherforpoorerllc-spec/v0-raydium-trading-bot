@@ -4,8 +4,11 @@ import { useEffect, useState, useRef } from "react"
 import {
   Rocket, Flame, ChevronRight, CheckCircle, AlertCircle, Loader2,
   Info, Upload, Eye, EyeOff, ExternalLink, TrendingUp, Copy, BarChart3, ShieldCheck, Zap,
+  Wallet,
 } from "lucide-react"
 import * as api from "@/lib/api-client"
+import { Keypair } from "@solana/web3.js"
+import bs58 from "bs58"
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface LaunchResult {
@@ -121,6 +124,16 @@ export default function PumpfunLaunchPage() {
   const [showPrivKey, setShowPrivKey] = useState(false)
   const [step2Errors, setStep2Errors] = useState<string[]>([])
 
+  // Generate-mode wallet state (client-side keypair generation)
+  const [genPubkey, setGenPubkey] = useState("")
+  const [genPrivkey, setGenPrivkey] = useState("")
+  const [genKeySaved, setGenKeySaved] = useState(false)
+  const [genKeyCopied, setGenKeyCopied] = useState(false)
+  const [genAddrCopied, setGenAddrCopied] = useState(false)
+  const [showGenKey, setShowGenKey] = useState(false)
+  const [genBalance, setGenBalance] = useState<number | null>(null)
+  const [genBalanceLoading, setGenBalanceLoading] = useState(false)
+
   // Step 2b — Volume config (launch+volume mode only)
   const startTrading = mode === "launch+volume"
   const [tradingStrategy, setTradingStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
@@ -143,6 +156,29 @@ export default function PumpfunLaunchPage() {
   const [result, setResult] = useState<LaunchResult | null>(null)
   const [bondingCurvePct, setBondingCurvePct] = useState<number | null>(null)
 
+  const reviewStep = mode === "launch+volume" ? 4 : 3
+  const successStep = mode === "launch+volume" ? 5 : 4
+
+  const generatePfWallet = () => {
+    const kp = Keypair.generate()
+    setGenPubkey(kp.publicKey.toBase58())
+    setGenPrivkey(bs58.encode(kp.secretKey))
+    setGenKeySaved(false)
+    setGenKeyCopied(false)
+    setGenAddrCopied(false)
+    setGenBalance(null)
+  }
+
+  // Live balance whenever a generate-mode wallet is set
+  useEffect(() => {
+    if (adminKeyMode !== "generate" || !genPrivkey) { setGenBalance(null); return }
+    setGenBalanceLoading(true)
+    api.walletPreflight(genPrivkey, 0)
+      .then((r) => setGenBalance(r.data?.balanceSol ?? 0))
+      .catch(() => setGenBalance(0))
+      .finally(() => setGenBalanceLoading(false))
+  }, [genPubkey, adminKeyMode])
+
   const validateStep1 = () => {
     const errs: string[] = []
     if (!name.trim()) errs.push("Token name is required")
@@ -161,6 +197,10 @@ export default function PumpfunLaunchPage() {
     const tip = parseInt(jitoTip)
     if (isNaN(tip) || tip < 10_000) errs.push("Jito tip must be at least 10,000 lamports")
     if (adminKeyMode === "import" && !adminPrivKey.trim() && !dryRun) errs.push("Admin private key required (or use Generate)")
+    if (adminKeyMode === "generate" && !dryRun) {
+      if (!genPubkey) errs.push("Click 'Generate Wallet' before continuing")
+      else if (!genKeySaved) errs.push("Confirm you have saved your private key before continuing")
+    }
     setStep2Errors(errs)
     return errs.length === 0
   }
@@ -178,13 +218,10 @@ export default function PumpfunLaunchPage() {
 
   useEffect(() => {
     const requiredSol = Math.max(0, (parseFloat(devBuySol) || 0) + (parseInt(jitoTip) || 100_000) / 1e9 + (snipeCount * 0.1))
+    const effectiveKey = adminKeyMode === "import" ? adminPrivKey.trim() : genPrivkey
 
-    if (step !== 3 || dryRun || adminKeyMode !== "import") {
+    if (step !== reviewStep || dryRun || !effectiveKey) {
       setPreflightLoading(false)
-      setPreflightResult(null)
-      return
-    }
-    if (!adminPrivKey.trim()) {
       setPreflightResult(null)
       return
     }
@@ -192,7 +229,7 @@ export default function PumpfunLaunchPage() {
     let cancelled = false
     setPreflightLoading(true)
     setPreflightError("")
-    api.walletPreflight(adminPrivKey.trim(), requiredSol)
+    api.walletPreflight(effectiveKey, requiredSol)
       .then((res) => {
         if (!cancelled) setPreflightResult(res.data)
       })
@@ -207,7 +244,7 @@ export default function PumpfunLaunchPage() {
       })
 
     return () => { cancelled = true }
-  }, [step, dryRun, adminKeyMode, adminPrivKey, devBuySol, jitoTip, snipeCount])
+  }, [step, reviewStep, dryRun, adminKeyMode, adminPrivKey, genPrivkey, devBuySol, jitoTip, snipeCount])
 
   useEffect(() => {
     if (step !== successStep || dryRun || !result?.mintAddress) {
@@ -248,7 +285,8 @@ export default function PumpfunLaunchPage() {
 
       const res = await api.launchToken({
         mode: "pumpfun",
-        adminPrivateKey: adminKeyMode === "import" ? adminPrivKey.trim() : undefined,
+        // Always pass the key — generate mode uses the client-side keypair so the wallet can be pre-funded
+        adminPrivateKey: adminKeyMode === "import" ? adminPrivKey.trim() : (genPrivkey || undefined),
         name: name.trim(),
         symbol: symbol.trim().toUpperCase(),
         description: description.trim(),
@@ -295,8 +333,6 @@ export default function PumpfunLaunchPage() {
     setTradingWalletCount(20); setTradingSol("1")
   }
 
-  const reviewStep = mode === "launch+volume" ? 4 : 3
-  const successStep = mode === "launch+volume" ? 5 : 4
   const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
 
   return (
@@ -535,9 +571,76 @@ export default function PumpfunLaunchPage() {
               ))}
             </div>
             {adminKeyMode === "generate" ? (
-              <div className="flex items-center gap-2 p-2.5 rounded-md bg-primary/5 border border-primary/15 text-xs text-muted-foreground">
-                <CheckCircle className="w-3.5 h-3.5 text-primary shrink-0" />
-                A new keypair is generated server-side. The admin public key is shown on the success screen. Fund it before launch.
+              <div className="flex flex-col gap-3">
+                {!genPubkey ? (
+                  <>
+                    <div className="p-2.5 rounded-md bg-primary/5 border border-primary/15 text-xs text-muted-foreground leading-relaxed">
+                      A fresh keypair is created in your browser. Fund the address shown, then come back and launch.
+                    </div>
+                    <button type="button" onClick={generatePfWallet}
+                      className="w-fit flex items-center gap-2 px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors">
+                      <Wallet className="w-3.5 h-3.5" /> Generate Wallet
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Wallet Address — fund before launching</p>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono break-all flex-1 text-foreground">{genPubkey}</span>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(genPubkey); setGenAddrCopied(true); setTimeout(() => setGenAddrCopied(false), 2000) }}
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          {genAddrCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                        <a href={`https://solscan.io/account/${genPubkey}`} target="_blank" rel="noopener noreferrer"
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1 border-t border-border mt-1">
+                        {genBalanceLoading ? (
+                          <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
+                        ) : genBalance !== null ? (
+                          <>
+                            <span className={`text-xs font-mono font-bold ${genBalance > 0 ? "text-buy" : "text-foreground"}`}>
+                              {genBalance.toFixed(4)} SOL
+                            </span>
+                            <span className="text-xs text-muted-foreground">on mainnet</span>
+                            {genBalance === 0 && <span className="text-xs text-yellow-400/80 ml-1">— unfunded</span>}
+                            <button type="button" onClick={() => {
+                              setGenBalanceLoading(true)
+                              api.walletPreflight(genPrivkey, 0)
+                                .then((r) => setGenBalance(r.data?.balanceSol ?? 0))
+                                .catch(() => setGenBalance(0))
+                                .finally(() => setGenBalanceLoading(false))
+                            }} className="ml-auto text-xs text-muted-foreground hover:text-primary underline">Refresh</button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-amber-400 uppercase tracking-wide">Private Key — save before continuing</p>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs font-mono break-all flex-1 ${showGenKey ? "text-foreground" : "blur-sm select-none"}`}>{genPrivkey}</span>
+                        <button type="button" onClick={() => setShowGenKey(!showGenKey)} className="shrink-0 text-muted-foreground hover:text-foreground">
+                          {showGenKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                        <button type="button" onClick={() => { navigator.clipboard.writeText(genPrivkey); setGenKeyCopied(true); setTimeout(() => setGenKeyCopied(false), 2000) }}
+                          className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
+                          {genKeyCopied ? <CheckCircle className="w-4 h-4 text-buy" /> : <Copy className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer mt-1">
+                        <input type="checkbox" checked={genKeySaved} onChange={(e) => setGenKeySaved(e.target.checked)} className="accent-primary w-4 h-4" />
+                        <span className="text-xs font-medium">I have saved my private key somewhere safe</span>
+                      </label>
+                    </div>
+                    <button type="button" onClick={generatePfWallet}
+                      className="w-fit text-xs text-muted-foreground hover:text-foreground transition-colors">
+                      Generate a different wallet
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <div className="relative">

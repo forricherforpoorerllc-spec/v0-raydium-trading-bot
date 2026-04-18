@@ -51,9 +51,10 @@ export async function POST(req: NextRequest) {
       tokenName: body.tokenName,
       tokenSymbol: body.tokenSymbol || body.tokenName.slice(0, 6).toUpperCase(),
       strategy: body.strategy || 'INCREASE_MAKERS_VOLUME',
-      walletCount: Math.min(body.walletCount ?? 10, 100), // cap at 100
+      walletCount: Math.min(body.walletCount ?? 10, 50), // cap at 50
       adminKeyMode: body.adminKeyMode || 'generate',
       adminPrivateKey: body.adminPrivateKey,
+      tradingWallets: Array.isArray(body.tradingWallets) ? body.tradingWallets : undefined,
       solToDistribute: body.solToDistribute ?? 0.5,
       userId,
       poolInfo: body.poolInfo || {

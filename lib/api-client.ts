@@ -30,7 +30,16 @@ async function apiFetch<T>(
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
       return apiFetch<T>(path, opts, _attempt + 1)
     }
-    if (!json.ok) throw new Error(json.error || 'API error')
+    if (!json.ok) {
+      const details = json.details
+      if (details && typeof details === 'object') {
+        const msg = details.requiredSol && details.balanceSol
+          ? `${json.error || 'API error'} (balance: ${Number(details.balanceSol).toFixed(4)} SOL, required: ${Number(details.requiredSol).toFixed(4)} SOL)`
+          : (json.error || 'API error')
+        throw new Error(msg)
+      }
+      throw new Error(json.error || 'API error')
+    }
     return json
   } catch (e: any) {
     clearTimeout(timer)
