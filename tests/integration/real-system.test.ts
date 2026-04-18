@@ -30,7 +30,7 @@
  *       totalSessions == unique sessions that triggered a fee
  *       feeRateBps == 150 (immutable)
  *
- * Results are written to: /tmp/rayvolume-system-test-results.json
+ * Results are written to: /tmp/raydiumPump-system-test-results.json
  * for review after the run.
  *
  * NOTE: DRY_RUN=true — no real on-chain txs. Server starts automatically.
@@ -49,9 +49,9 @@ const PLATFORM_FEE_BPS    = 150
 const PLATFORM_FEE_RATE   = 0.015          // 1.5%
 const PLATFORM_FEE_WALLET = '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
 const TX_FEE_BUFFER       = 10_000         // lamports
-const ANALYTICS_DIR       = '/tmp/rayvolume-test-sessions'
+const ANALYTICS_DIR       = '/tmp/raydiumPump-test-sessions'
 const ANALYTICS_FILE      = path.join(ANALYTICS_DIR, '_analytics.json')
-const RESULTS_FILE        = '/tmp/rayvolume-system-test-results.json'
+const RESULTS_FILE        = '/tmp/raydiumPump-system-test-results.json'
 const SOLANA_ADDR_RE      = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 
 // ── Test results accumulator (written to disk at end) ───────────────────────

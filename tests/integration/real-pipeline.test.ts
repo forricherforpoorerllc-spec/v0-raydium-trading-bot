@@ -15,7 +15,7 @@
  *   - We stop trading, verify analytics API reflects real accumulated volume
  *   - We simulate the fee pipeline (identical math to wallets/route.ts)
  *   - We verify fee totals, projection matrix, and 30-day buckets
- *   - Everything is written to /tmp/rayvolume-pipeline-results.json
+ *   - Everything is written to /tmp/raydiumPump-pipeline-results.json
  *
  * WHAT'S DIFFERENT FROM THE OLD TEST:
  *   - OLD: injected fake events into a file, checked if they came back
@@ -40,9 +40,9 @@ const PLATFORM_FEE_BPS    = 150
 const PLATFORM_FEE_RATE   = 0.015
 const PLATFORM_FEE_WALLET = '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
 const TX_FEE_BUFFER       = 10_000
-const ANALYTICS_DIR       = '/tmp/rayvolume-test-sessions'
+const ANALYTICS_DIR       = '/tmp/raydiumPump-test-sessions'
 const ANALYTICS_FILE      = path.join(ANALYTICS_DIR, '_analytics.json')
-const RESULTS_FILE        = '/tmp/rayvolume-pipeline-results.json'
+const RESULTS_FILE        = '/tmp/raydiumPump-pipeline-results.json'
 
 // ── Results collector ─────────────────────────────────────────────────────────
 const RESULTS: Record<string, any> = { runAt: new Date().toISOString(), pipelines: {} }

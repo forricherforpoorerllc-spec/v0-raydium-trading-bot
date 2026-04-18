@@ -14,7 +14,7 @@ import * as cryptoModule from 'crypto'
 // ── Test helpers ────────────────────────────────────────────────────────────
 
 function makeTmpDir(): string {
-  const dir = path.join(os.tmpdir(), `rayvolume-test-${cryptoModule.randomBytes(4).toString('hex')}`)
+  const dir = path.join(os.tmpdir(), `raydiumPump-test-${cryptoModule.randomBytes(4).toString('hex')}`)
   fs.mkdirSync(dir, { recursive: true })
   return dir
 }

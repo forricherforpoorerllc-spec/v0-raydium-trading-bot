@@ -432,7 +432,7 @@ function FreezePageInner() {
           </summary>
           <div className="mt-3 p-3 rounded-lg border border-border bg-background flex flex-col gap-2.5">
             <div>
-              <p className="text-xs font-semibold mb-1">If you launched this token with RayVolume:</p>
+              <p className="text-xs font-semibold mb-1">If you launched this token with RaydiumPump:</p>
               <p className="text-xs text-muted-foreground">It&apos;s the <span className="font-semibold text-foreground">Admin Wallet</span> private key you saved at launch. The freeze authority address shown above should match the address of that wallet.</p>
             </div>
             <div className="border-t border-border pt-2.5">

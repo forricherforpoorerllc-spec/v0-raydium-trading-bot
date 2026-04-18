@@ -24,7 +24,7 @@ import { test, expect } from '@playwright/test'
 import { BASE_URL } from './helpers'
 
 // The token injected into the webServer env by playwright.config.ts
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'rayvolume-test-admin-token-12345'
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'raydiumPump-test-admin-token-12345'
 
 function adminHeaders(token = ADMIN_TOKEN) {
   return { 'X-Admin-Token': token, 'Content-Type': 'application/json' }

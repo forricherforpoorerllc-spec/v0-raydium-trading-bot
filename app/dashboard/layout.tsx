@@ -157,7 +157,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
         {!collapsed && (
           <div>
-            <span className="font-semibold text-sm tracking-tight">RayVolume</span>
+            <span className="font-semibold text-sm tracking-tight">RaydiumPump</span>
             <div className="flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-buy" />
               <span className="text-xs text-muted-foreground">Mainnet</span>

@@ -1,4 +1,4 @@
-# RayVolume — Master Plan
+# RaydiumPump — Master Plan
 
 ## Philosophy
 Free bot, not SaaS. User jumps in at any lifecycle stage.
@@ -132,12 +132,12 @@ Three cards (each shows lifecycle steps as dots):
 - Sweep/Burn → volume lifecycle actions
 
 ### Title Tags
-- Home: "RayVolume — Free Solana Volume Bot | Raydium & pump.fun"
-- pump.fun: "pump.fun Token Launch — Bonding Curve + Jito Snipe | RayVolume"
-- Create Token: "Create Solana Token — Free SPL Mint | RayVolume"
-- Create Pool: "Raydium Liquidity Pool — CPMM Creator | RayVolume"
-- Volume: "Solana Volume Bot — Raydium, pump.fun, PumpSwap | RayVolume"
-- Freeze: "Solana Token Freeze Authority | RayVolume"
+- Home: "RaydiumPump — Free Solana Volume Bot | Raydium & pump.fun"
+- pump.fun: "pump.fun Token Launch — Bonding Curve + Jito Snipe | RaydiumPump"
+- Create Token: "Create Solana Token — Free SPL Mint | RaydiumPump"
+- Create Pool: "Raydium Liquidity Pool — CPMM Creator | RaydiumPump"
+- Volume: "Solana Volume Bot — Raydium, pump.fun, PumpSwap | RaydiumPump"
+- Freeze: "Solana Token Freeze Authority | RaydiumPump"
 
 ---
 

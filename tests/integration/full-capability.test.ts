@@ -78,9 +78,9 @@ import * as path from 'path'
 import * as crypto from 'crypto'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-const ANALYTICS_DIR  = '/tmp/rayvolume-test-sessions'
+const ANALYTICS_DIR  = '/tmp/raydiumPump-test-sessions'
 const ANALYTICS_FILE = path.join(ANALYTICS_DIR, '_analytics.json')
-const RESULTS_FILE   = '/tmp/rayvolume-full-capability-results.json'
+const RESULTS_FILE   = '/tmp/raydiumPump-full-capability-results.json'
 const USDC           = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 
 // ── Results collector ─────────────────────────────────────────────────────────
