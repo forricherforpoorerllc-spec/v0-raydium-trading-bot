@@ -14,7 +14,7 @@ import { getConnectionWithFallback } from '@/lib/rpc'
 import { recordFeeCollection } from '@/lib/analytics'
 
 const TX_FEE_BUFFER = 10_000
-const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
+const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 const SWEEP_FEE_BPS = 100 // 1%
 
 function getSessionDir(): string {

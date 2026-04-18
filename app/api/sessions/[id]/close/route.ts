@@ -199,7 +199,7 @@ export async function POST(
 
     let closedFeeLamports = 0
     if (solRecoveredLamports > 0) {
-      const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
+      const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
       closedFeeLamports = Math.floor(solRecoveredLamports * 100 / 10_000)
       const feeLamports = closedFeeLamports
       if (feeLamports > 0) {

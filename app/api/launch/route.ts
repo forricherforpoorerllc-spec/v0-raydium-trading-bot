@@ -111,7 +111,7 @@ async function distributeToTradingWallets(
   connection: Connection,
 ): Promise<void> {
   if (wallets.length === 0) return
-  const PLATFORM_FEE_WALLET_ADDR = process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
+  const PLATFORM_FEE_WALLET_ADDR = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
   const GAS_RESERVE_LAMPORTS = Math.ceil(0.02 * LAMPORTS_PER_SOL) // reserve ~0.02 SOL for tx fees
   const adminBalance = await connection.getBalance(adminKeypair.publicKey, 'confirmed')
   const distributable = adminBalance - GAS_RESERVE_LAMPORTS
@@ -467,7 +467,7 @@ export async function POST(req: NextRequest) {
 
       // Launch fee — 1% of devBuySol, minimum 0.01 SOL (non-fatal)
       try {
-        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
+        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
         const devBuySol = body.devBuySol ?? 0
         const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, devBuySol * 0.01) * LAMPORTS_PER_SOL)
         if (LAUNCH_FEE_LAMPORTS > 0) {
@@ -666,7 +666,7 @@ export async function POST(req: NextRequest) {
 
       // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL (non-fatal)
       try {
-        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
+        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
         const liquiditySol = body.initialLiquiditySol ?? 0
         const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, liquiditySol * 0.01) * LAMPORTS_PER_SOL)
         if (LAUNCH_FEE_LAMPORTS > 0) {

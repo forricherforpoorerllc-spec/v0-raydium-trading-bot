@@ -156,7 +156,7 @@ export const swapConfig = {
   // A small portion of each SOL distribution is reserved to cover RPC
   // infrastructure, transaction relay costs, and ongoing maintenance.
   // Deducted transparently before funds are allocated to trading wallets.
-  PLATFORM_FEE_WALLET: process.env.PLATFORM_FEE_WALLET || '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ',
+  PLATFORM_FEE_WALLET: process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s',
   PLATFORM_FEE_BPS: parseInt(process.env.PLATFORM_FEE_BPS || '150', 10), // 150 bps = 1.5%
   LAUNCH_PLATFORM_FEE_SOL: parseFloat(process.env.LAUNCH_PLATFORM_FEE_SOL || '0.05'), // flat fee per token launch
 };
