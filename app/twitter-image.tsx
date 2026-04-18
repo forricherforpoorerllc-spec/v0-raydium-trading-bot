@@ -1,7 +1,7 @@
 import { ImageResponse } from 'next/og'
 
 export const runtime = 'edge'
-export const alt = 'RayVolume — Free Solana Volume Bot & Token Launcher'
+export const alt = 'RaydiumPump — Free Solana Volume Bot & Token Launcher'
 export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
 
@@ -60,7 +60,7 @@ export default function TwitterImage() {
             marginBottom: 16,
           }}
         >
-          RayVolume
+          RaydiumPump
         </div>
 
         {/* Subtitle */}
@@ -114,7 +114,7 @@ export default function TwitterImage() {
             letterSpacing: '2px',
           }}
         >
-          rayvolume.com
+          raydiumPump.com
         </div>
       </div>
     ),

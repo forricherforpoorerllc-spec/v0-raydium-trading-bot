@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next"
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const base = "https://rayvolume.com"
+  const base = "https://raydiumPump.com"
 
   // Only index the public landing page.
   // Dashboard routes are blocked by robots.txt (they require a session cookie)

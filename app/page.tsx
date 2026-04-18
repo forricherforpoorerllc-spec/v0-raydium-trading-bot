@@ -424,7 +424,7 @@ function buildScript(base: number): TerminalLine[] {
     t += dt
   }
 
-  push("system", "RayVolume v2.0 — session initialising", 0)
+  push("system", "RaydiumPump v2.0 — session initialising", 0)
   push("info", "Token: NOVO/SOL · Pool: Raydium CPMM · Wallets: 20", 1)
   push("info", "Admin: 7xKm…q9fP · Balance: 4.82 SOL", 1)
   push("info", "Distributing SOL to 20 wallets with ±25% jitter…", 2)
@@ -535,7 +535,7 @@ function TerminalPreview() {
           <span className="w-2.5 h-2.5 rounded-full bg-[hsl(142,76%,46%)]" />
         </div>
         <span className="text-[10px] text-muted-foreground font-mono mx-auto tracking-widest">
-          rayvolume — session · NOVO/SOL
+          raydiumPump — session · NOVO/SOL
         </span>
         <span className="flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />
@@ -857,7 +857,7 @@ function LaunchOverlay() {
             <Zap className="w-8 h-8 text-primary-foreground" />
           </div>
           <div>
-            <div className="text-3xl font-bold tracking-tight">RayVolume</div>
+            <div className="text-3xl font-bold tracking-tight">RaydiumPump</div>
             <div className="text-xs text-muted-foreground font-mono mt-0.5 tracking-widest">v2.0 · Solana Mainnet</div>
           </div>
         </motion.div>
@@ -948,7 +948,7 @@ export default function LandingPage() {
             <div className="w-7 h-7 rounded bg-primary flex items-center justify-center">
               <Zap className="w-4 h-4 text-primary-foreground" />
             </div>
-            <span className="font-bold text-sm tracking-tight">RayVolume</span>
+            <span className="font-bold text-sm tracking-tight">RaydiumPump</span>
             {sol && (
               <span className="hidden sm:flex items-center gap-1.5 text-xs font-mono text-muted-foreground border border-border rounded px-2 py-0.5">
                 SOL ${sol.price.toFixed(2)}
@@ -1566,7 +1566,7 @@ export default function LandingPage() {
               <div className="w-6 h-6 rounded bg-primary/80 flex items-center justify-center">
                 <Zap className="w-3 h-3 text-primary-foreground" />
               </div>
-              <span className="text-sm text-muted-foreground">RayVolume — Free Solana Volume Bot for Raydium &amp; pump.fun</span>
+              <span className="text-sm text-muted-foreground">RaydiumPump — Free Solana Volume Bot for Raydium &amp; pump.fun</span>
             </div>
             <div className="flex items-center gap-5 text-xs text-muted-foreground">
               <a href="https://raydium.io" target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors flex items-center gap-1">

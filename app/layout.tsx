@@ -13,7 +13,7 @@ const jetbrainsMono = JetBrains_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "RayVolume — Free Solana Volume Bot | Raydium, pump.fun & DexScreener Token Launcher",
+  title: "RaydiumPump — Free Solana Volume Bot | Raydium, pump.fun & DexScreener Token Launcher",
   description:
     "Free Solana volume bot used by top DexScreener tokens. Launch on pump.fun or Raydium, generate real trading volume with multi-wallet bots, manage freeze authority & recover funds. Raydium AMM, CLMM, CPMM & PumpSwap supported.",
   keywords: [
@@ -29,23 +29,23 @@ export const metadata: Metadata = {
     "freeze authority", "solana freeze thaw",
     "solana defi", "solana tools", "solana bot free",
   ],
-  authors: [{ name: "RayVolume" }],
-  metadataBase: new URL("https://rayvolume.com"),
+  authors: [{ name: "RaydiumPump" }],
+  metadataBase: new URL("https://raydiumPump.com"),
   alternates: { canonical: "/" },
   openGraph: {
-    title: "RayVolume — Free Solana Volume Bot | Raydium, pump.fun & DexScreener",
+    title: "RaydiumPump — Free Solana Volume Bot | Raydium, pump.fun & DexScreener",
     description:
       "Launch tokens on pump.fun or Raydium. Generate real DexScreener volume with multi-wallet bots. Manage freeze authority. Always free.",
     type: "website",
-    siteName: "RayVolume",
+    siteName: "RaydiumPump",
     locale: "en_US",
-    url: "https://rayvolume.com",
+    url: "https://raydiumPump.com",
   },
   twitter: {
     card: "summary_large_image",
-    title: "RayVolume — Free Solana Volume Bot | DexScreener & Raydium",
+    title: "RaydiumPump — Free Solana Volume Bot | DexScreener & Raydium",
     description: "Top DexScreener volume on pump.fun & Raydium. Multi-wallet trading bot, token launcher, freeze authority. Always free.",
-    creator: "@rayvolume",
+    creator: "@raydiumPump",
   },
   robots: {
     index: true,
@@ -86,8 +86,8 @@ export default function RootLayout({
             __html: JSON.stringify({
               "@context": "https://schema.org",
               "@type": "SoftwareApplication",
-              name: "RayVolume",
-              url: "https://rayvolume.com",
+              name: "RaydiumPump",
+              url: "https://raydiumPump.com",
               applicationCategory: "FinanceApplication",
               operatingSystem: "Web",
               description: "Free Solana volume bot and token launcher. Supports Raydium AMM, CLMM, CPMM, pump.fun, and PumpSwap.",

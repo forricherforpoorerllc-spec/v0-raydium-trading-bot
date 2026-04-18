@@ -9,6 +9,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ["/api/", "/dashboard/"],
       },
     ],
-    sitemap: "https://rayvolume.com/sitemap.xml",
+    sitemap: "https://raydiumPump.com/sitemap.xml",
   }
 }
