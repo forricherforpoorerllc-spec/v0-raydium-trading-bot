@@ -140,7 +140,7 @@ function SessionCard({
             </span>
           </div>
           <p className="text-sm text-muted-foreground">
-            {session.strategy === 'INCREASE_MAKERS_VOLUME' ? 'Makers + Volume' : 'Volume Only'}
+            {session.strategy === 'INCREASE_HOLDERS' ? 'Holders + Makers + Volume' : session.strategy === 'INCREASE_MAKERS_VOLUME' ? 'Makers + Volume' : 'Volume Only'}
             {' · '}{session.walletCount} wallets · Lap {session.lap}
           </p>
           {session.tokenAddress && (
@@ -431,7 +431,7 @@ export default function DashboardOverview() {
                   <span className="text-muted-foreground font-normal ml-2 text-xs">({runningSession.symbol})</span>
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {runningSession.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}
+                  {runningSession.strategy === "INCREASE_HOLDERS" ? "Holders + Makers + Volume" : runningSession.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}
                   {" · "}{runningSession.walletCount} wallets{" · "}Lap {runningSession.lap}
                 </p>
               </div>

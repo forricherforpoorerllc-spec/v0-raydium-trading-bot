@@ -360,7 +360,7 @@ interface LaunchBody {
   dryRun?: boolean
   // Auto-trade after launch
   startTrading?: boolean
-  tradingStrategy?: 'INCREASE_MAKERS_VOLUME' | 'INCREASE_VOLUME_ONLY'
+  tradingStrategy?: 'INCREASE_MAKERS_VOLUME' | 'INCREASE_VOLUME_ONLY' | 'INCREASE_HOLDERS'
   tradingWalletCount?: number
   tradingSolToDistribute?: number
 }

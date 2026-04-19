@@ -3,7 +3,7 @@ import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { createTransferCheckedInstruction } from '@solana/spl-token';
-import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache } from './startTrading';
+import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
 import RaydiumSwap from './RaydiumSwap';
 import * as path from 'path';
@@ -14,7 +14,7 @@ import { sweepToColdWallet, shouldSweepOnLap } from './coldSweep';
 import { alertPnL, alertCrash } from './alerts';
 import { createLogger } from './logger';
 
-const { TRADE_DURATION_MAKER, TRADE_DURATION_VOLUME, SESSION_DIR, maxRetries, maxLamports, TOKEN_TRANSFER_THRESHOLD, RENT_EXEMPT_FEE } = swapConfig;
+const { TRADE_DURATION_MAKER, TRADE_DURATION_VOLUME, TRADE_DURATION_HOLDER, SESSION_DIR, maxRetries, maxLamports, TOKEN_TRANSFER_THRESHOLD, RENT_EXEMPT_FEE } = swapConfig;
 
 // ── Lap event callback — set by sessionRunner for headless mode ───────────────
 type LapEventCallback = (data: {
@@ -65,7 +65,8 @@ async function collectSolAndTokensFromTradingWallets(
   tradingWallets: WalletWithNumber[],
   tokenAddress: string,
   connection: Connection,
-  dustHolderSet: Set<string> = new Set()
+  dustHolderSet: Set<string> = new Set(),
+  retainPercent: number = swapConfig.DUST_RETAIN_PERCENT
 ) {
   const sendTokenTransaction = async (wallet: WalletWithNumber) => {
     const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
@@ -74,7 +75,7 @@ async function collectSolAndTokensFromTradingWallets(
     let attempt = 0;
 
     const retainFraction = dustHolderSet.has(wallet.publicKey)
-      ? Math.max(0, Math.min(1, swapConfig.DUST_RETAIN_PERCENT / 100))
+      ? Math.max(0, Math.min(1, retainPercent / 100))
       : 0;
 
     let success = false;
@@ -206,7 +207,7 @@ async function collectSolAndTokensFromTradingWallets(
   };
 }
 
-async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallets: WalletWithNumber[], tokenAddress: string, connection: Connection, lapNumber: number, dustHolderSet: Set<string> = new Set()) {
+async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallets: WalletWithNumber[], tokenAddress: string, connection: Connection, lapNumber: number, dustHolderSet: Set<string> = new Set(), retainPercent: number = swapConfig.DUST_RETAIN_PERCENT) {
   let totalTokenBalance = 0;
   let totalSolBalance = 0;
 
@@ -234,7 +235,7 @@ async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallet
   // Introduce a 5-second delay before collecting SOL and token balances
   await new Promise(resolve => setTimeout(resolve, 5000));
 
-  const collectionResults = await collectSolAndTokensFromTradingWallets(adminWallet, tradingWallets, tokenAddress, connection, dustHolderSet);
+  const collectionResults = await collectSolAndTokensFromTradingWallets(adminWallet, tradingWallets, tokenAddress, connection, dustHolderSet, retainPercent);
 
   if (!collectionResults.tokenTransfersCompleted || !collectionResults.solTransfersCompleted) {
     console.log(chalk.red('Error in collecting SOL or Tokens. Aborting trading lap.'));
@@ -298,7 +299,11 @@ export async function dynamicTrade(
   sessionFileName?: string  // actual filename (e.g. "Token_01.01.2026_session.json") — bypasses reconstruction
 ) {
   let lapNumber = Math.max(1, Math.floor(startLap || 1));
-  const duration = tradeStrategy === 'INCREASE_MAKERS_VOLUME' ? TRADE_DURATION_MAKER : TRADE_DURATION_VOLUME;
+  const duration = tradeStrategy === 'INCREASE_MAKERS_VOLUME'
+    ? TRADE_DURATION_MAKER
+    : tradeStrategy === 'INCREASE_HOLDERS'
+    ? TRADE_DURATION_HOLDER
+    : TRADE_DURATION_VOLUME;
 
   const pauseStartTimes: number[] = [];
   const resumeTimes: number[] = [];
@@ -367,6 +372,8 @@ export async function dynamicTrade(
     console.log(chalk.white(`Starting Trading Lap ${lapNumber}...`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
     globalTradingFlag.value = true;
+    // Propagate strategy into swapLoop/sellPhase so sell duration is correct.
+    setTradeStrategy(tradeStrategy);
     // Pass current tradingWallets so swapLoop uses the correct private keys
     // each lap — not the stale lap-1 keys still sitting in process.env.
     await startTrading(globalTradingFlag, tradingWallets);
@@ -405,13 +412,22 @@ export async function dynamicTrade(
     await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay
 
     // ── Dust holder designation ────────────────────────────────────────────────
-    // Randomly select wallets to retain a dust balance of tokens on-chain.
-    // SOL is still collected from these wallets; only part of the token balance
-    // is retained so holder count persists without marooning the full position.
-    // When DUST_HOLDER_PERCENT > 0, these wallets show up as indefinite holders on
-    // Birdeye, pump.fun, and DexScreener.
+    // INCREASE_HOLDERS: ALL wallets retain a tiny dust % of tokens permanently.
+    //   SOL is fully swept; the dust tokens remain on-chain making each wallet
+    //   a live holder forever. Wallet keys are persisted in holderWallets[].
+    //   retainPercent is deliberately tiny (default 2%) so ~98% of token value
+    //   is recovered as SOL, keeping the strategy self-sustaining for many laps.
+    //
+    // Other strategies: DUST_HOLDER_PERCENT randomly selects a subset to retain
+    //   DUST_RETAIN_PERCENT% of tokens for organic-looking holder behaviour.
     const dustHolderSet = new Set<string>();
-    if (swapConfig.DUST_HOLDER_PERCENT > 0 && tradingWallets.length > 1) {
+    let holderRetainPercent = swapConfig.DUST_RETAIN_PERCENT;
+
+    if (tradeStrategy === 'INCREASE_HOLDERS') {
+      tradingWallets.forEach(w => dustHolderSet.add(w.publicKey));
+      holderRetainPercent = swapConfig.HOLDER_DUST_RETAIN_PERCENT;
+      console.log(chalk.gray(`  [Holders] All ${tradingWallets.length} wallets will retain ${holderRetainPercent}% token dust — permanent on-chain holders`));
+    } else if (swapConfig.DUST_HOLDER_PERCENT > 0 && tradingWallets.length > 1) {
       const chosenDustHolders = pickDustHolderWallets(tradingWallets, swapConfig.DUST_HOLDER_PERCENT);
       chosenDustHolders.forEach(pubkey => dustHolderSet.add(pubkey));
       console.log(chalk.gray(`  [Dust] ${dustHolderSet.size} wallet${dustHolderSet.size > 1 ? 's' : ''} will retain ${swapConfig.DUST_RETAIN_PERCENT}% of tokens on-chain`));
@@ -422,7 +438,7 @@ export async function dynamicTrade(
     let totalSolCollected = 0;
     let totalTokensCollected = 0;
     try {
-      const results = await timeoutPromise(logTradingLapResults(adminWallet, tradingWallets, tokenAddress, connection, lapNumber, dustHolderSet), TIMEOUT_DURATION);
+      const results = await timeoutPromise(logTradingLapResults(adminWallet, tradingWallets, tokenAddress, connection, lapNumber, dustHolderSet, holderRetainPercent), TIMEOUT_DURATION);
       totalSolCollected = results.totalSolCollected;
       totalTokensCollected = results.totalTokensCollected;
     } catch (error) {
@@ -477,6 +493,9 @@ export async function dynamicTrade(
       continue;
     }
 
+    // Capture retiring wallets BEFORE reassignment so INCREASE_HOLDERS can persist them
+    const retiredTradingWallets = [...tradingWallets];
+
     // Vary wallet count ±1-2 per lap to break the identical-N wallet pattern.
     // Capped at 20% of current count so it never shrinks to nothing.
     const baseCount = tradingWallets.length;
@@ -491,10 +510,14 @@ export async function dynamicTrade(
     console.log(chalk.green(`Generated ${numWallets} new wallets for next trading round (base: ${baseCount}, Δ${variance >= 0 ? '+' : ''}${variance}).`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
+    // For INCREASE_HOLDERS: save retired wallets (dust holders) to session so
+    // their keys survive restarts and can be reported as persistent holders.
+    // For other strategies: pass empty array — no holder persistence needed.
+    const persistentHolders = tradeStrategy === 'INCREASE_HOLDERS' ? retiredTradingWallets : [];
     const currentSessionFilePath = sessionFileName
       ? path.join(SESSION_DIR, sessionFileName.endsWith('_session.json') ? sessionFileName : `${sessionFileName}_session.json`)
       : path.join(SESSION_DIR, `${tokenName.replace(/[^a-zA-Z0-9]/g, '')}_${sessionTimestamp}_session.json`);
-    if (!await appendWalletsToSession(newWallets, currentSessionFilePath)) {
+    if (!await appendWalletsToSession(newWallets, currentSessionFilePath, persistentHolders)) {
       console.log(chalk.redBright('Error saving session after new wallet generation. Exiting...'));
       return;
     }
@@ -508,15 +531,23 @@ export async function dynamicTrade(
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
     // Notify before distributing tokens
-    console.log(chalk.white('Starting token distribution...'));
+    // INCREASE_HOLDERS: skip token distribution — new wallets buy tokens fresh
+    // from the market at the start of the next lap. Redistributing tokens would
+    // mean retired holder wallets effectively "transferred" their dust to new
+    // wallets, undermining the holder-count compounding effect.
     let successWallets: WalletWithNumber[] = [];
-    try {
-      await timeoutPromise(distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, 9, connection), TIMEOUT_DURATION);
-      console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
-    } catch (error) {
-      console.log(chalk.red(`Error or timeout during token distribution: ${error.message}`));
+    if (tradeStrategy !== 'INCREASE_HOLDERS') {
+      console.log(chalk.white('Starting token distribution...'));
+      try {
+        await timeoutPromise(distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, 9, connection), TIMEOUT_DURATION);
+        console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
+      } catch (error) {
+        console.log(chalk.red(`Error or timeout during token distribution: ${error.message}`));
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
+    } else {
+      console.log(chalk.gray('  [Holders] Token distribution skipped — new wallets buy from market'));
     }
-    await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
     // ── Low-balance guard ──────────────────────────────────────────────────────
     // Admin must have enough SOL above the collected amount to pay the N

@@ -182,7 +182,8 @@ async function retryAppendWalletsToSession(sessionFilePath: string, sessionData:
 
 export async function appendWalletsToSession(
   newWallets: WalletWithNumber[],
-  sessionFilePath: string
+  sessionFilePath: string,
+  persistentHolderWallets: WalletWithNumber[] = []
 ): Promise<boolean> {
   console.log(chalk.blue(`Appending wallets to session file: ${sessionFilePath}`));
 
@@ -200,6 +201,23 @@ export async function appendWalletsToSession(
     // Accumulating them would grow the session file to N_laps × walletCount
     // entries, making close/collect routes iterate thousands of empty wallets.
     sessionData.wallets = newWalletData;
+
+    // ── INCREASE_HOLDERS: accumulate retired wallets that still hold token dust ──
+    // These wallets are never traded again but must be persisted so their keys
+    // remain recoverable. We append rather than replace so the list grows each lap —
+    // each entry is a permanent on-chain holder created by this strategy.
+    if (persistentHolderWallets.length > 0) {
+      const existingHolders: any[] = Array.isArray(sessionData.holderWallets) ? sessionData.holderWallets : [];
+      const retiredAt = new Date().toISOString();
+      const newHolderData = persistentHolderWallets.map(wallet => ({
+        number: wallet.number,
+        address: wallet.publicKey,
+        privateKey: encrypt(wallet.privateKey),
+        retiredAt,
+      }));
+      sessionData.holderWallets = [...existingHolders, ...newHolderData];
+      console.log(chalk.gray(`  [Holders] Persisted ${newHolderData.length} retired holder wallets (total: ${sessionData.holderWallets.length})`));
+    }
 
     const retries = 20;
     const delay = 500; // 1 second

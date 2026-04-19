@@ -354,11 +354,12 @@ async function main() {
         }        
 
         console.log(chalk.blueBright('Choose trading strategy:\n' +
-          chalk.white('[1] Increase Makers + Volume\n') +
-          chalk.white('[2] Increase Volume Only')));
+          chalk.white('[1] Holders + Makers + Volume\n') +
+          chalk.white('[2] Makers + Volume\n') +
+          chalk.white('[3] Volume Only')));
             const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
 
-        const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
+        const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_HOLDERS' : tradeStrategyOpt === 2 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
 
         log('Trading initiated .....', 'cyanBright');
 
@@ -475,10 +476,11 @@ async function main() {
           }
 
           console.log(chalk.blueBright('Choose trading strategy:\n' +
-            chalk.white('[1] Increase Makers + Volume\n') +
-            chalk.white('[2] Increase Volume Only')));
+            chalk.white('[1] Holders + Makers + Volume\n') +
+            chalk.white('[2] Makers + Volume\n') +
+            chalk.white('[3] Volume Only')));
                 const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
-          const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
+          const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_HOLDERS' : tradeStrategyOpt === 2 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
 
           await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);
         } catch (error) {
@@ -502,9 +504,9 @@ async function main() {
             log('Admin wallet has 0 tokens', 'yellow');
           }
           
-          console.log(chalk.blueBright('Choose trading strategy:\n[1] Increase Makers + Volume\n[2] Increase Volume Only'));
+          console.log(chalk.blueBright('Choose trading strategy:\n[1] Holders + Makers + Volume\n[2] Makers + Volume\n[3] Volume Only'));
           const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
-          const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
+          const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_HOLDERS' : tradeStrategyOpt === 2 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
 
           await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);
         } catch (error) {
@@ -709,10 +711,11 @@ async function main() {
         }
 
         console.log(chalk.blueBright('Choose trading strategy:\n' +
-          chalk.white('[1] Increase Makers + Volume\n') +
-          chalk.white('[2] Increase Volume Only')));
+          chalk.white('[1] Holders + Makers + Volume\n') +
+          chalk.white('[2] Makers + Volume\n') +
+          chalk.white('[3] Volume Only')));
         const tradeStrategyOpt = parseInt(prompt('Choose Number: '), 10);
-        const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
+        const tradeStrategy = tradeStrategyOpt === 1 ? 'INCREASE_HOLDERS' : tradeStrategyOpt === 2 ? 'INCREASE_MAKERS_VOLUME' : 'INCREASE_VOLUME_ONLY';
 
         log('Trading initiated.....', 'cyanBright');
         await runWithAutoRestart(adminWallet, tradingWallets, tokenAddress, tradeStrategy, connection, sessionTimestamp, tokenName, currentSessionFileName);

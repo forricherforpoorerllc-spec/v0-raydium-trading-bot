@@ -136,7 +136,7 @@ export default function PumpfunLaunchPage() {
 
   // Step 2b — Volume config (launch+volume mode only)
   const startTrading = mode === "launch+volume"
-  const [tradingStrategy, setTradingStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
+  const [tradingStrategy, setTradingStrategy] = useState<"INCREASE_HOLDERS" | "INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_HOLDERS")
   const [tradingWalletCount, setTradingWalletCount] = useState(20)
   const [tradingSol, setTradingSol] = useState("1")
 
@@ -708,19 +708,27 @@ export default function PumpfunLaunchPage() {
             </p>
           </div>
 
-          <Field label="Strategy" tip="Makers+Volume creates unique wallet signatures. Volume Only maximizes raw volume.">
-            <div className="flex gap-2">
-              {(["INCREASE_MAKERS_VOLUME", "INCREASE_VOLUME_ONLY"] as const).map((s) => (
-                <button key={s} type="button" onClick={() => setTradingStrategy(s)}
-                  className={`flex-1 px-4 py-3 rounded-lg text-sm font-medium border-2 transition-all ${
-                    tradingStrategy === s
+          <Field label="Strategy" tip="Holders+Makers+Volume is recommended — builds all three metrics simultaneously each lap.">
+            <div className="flex flex-col gap-2">
+              {([
+                { id: "INCREASE_HOLDERS" as const, label: "Holders + Makers + Volume", sub: "Recommended — grows holders, makers & volume", recommended: true },
+                { id: "INCREASE_MAKERS_VOLUME" as const, label: "Makers + Volume", sub: "More unique wallets on chart", recommended: false },
+                { id: "INCREASE_VOLUME_ONLY" as const, label: "Volume Only", sub: "Max raw volume, fewer makers", recommended: false },
+              ] as const).map((s) => (
+                <button key={s.id} type="button" onClick={() => setTradingStrategy(s.id)}
+                  className={`flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium border-2 transition-all text-left ${
+                    tradingStrategy === s.id
                       ? "border-buy bg-buy/10 text-buy"
                       : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/30"
                   }`}>
-                  <span className="block font-semibold text-xs">{s === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span>
-                  <span className="block text-[10px] mt-0.5 opacity-70">
-                    {s === "INCREASE_MAKERS_VOLUME" ? "More unique wallets on chart" : "Max raw volume, fewer makers"}
-                  </span>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="block font-semibold text-xs">{s.label}</span>
+                      {s.recommended && <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/15 text-primary font-medium shrink-0">Recommended</span>}
+                    </div>
+                    <span className="block text-[10px] mt-0.5 opacity-70">{s.sub}</span>
+                  </div>
+                  {tradingStrategy === s.id && <div className="w-1.5 h-1.5 rounded-full bg-buy shrink-0" />}
                 </button>
               ))}
             </div>
@@ -824,7 +832,7 @@ export default function PumpfunLaunchPage() {
                   <p className="text-xs text-muted-foreground">Per wallet</p>
                 </div>
                 <div>
-                  <p className="text-xs font-mono font-semibold">{tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers" : "Volume"}</p>
+                  <p className="text-xs font-mono font-semibold">{tradingStrategy === "INCREASE_HOLDERS" ? "Holders+Makers" : tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers" : "Volume"}</p>
                   <p className="text-xs text-muted-foreground">Strategy</p>
                 </div>
               </div>
@@ -1011,7 +1019,7 @@ export default function PumpfunLaunchPage() {
                 <span className="text-sm font-semibold text-buy">Volume Bot Active</span>
               </div>
               <p className="text-xs text-muted-foreground mb-3">
-                {tradingWalletCount} wallets × {tradingSol} SOL each — {tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"} strategy
+                {tradingWalletCount} wallets × {tradingSol} SOL each — {tradingStrategy === "INCREASE_HOLDERS" ? "Holders + Makers + Volume" : tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"} strategy
               </p>
               <a
                 href="/dashboard/sessions"

@@ -27,6 +27,15 @@ export function setTradingEventCallback(fn: SwapEventCallback): void {
 export function setTradingPaused(paused: boolean): void {
   tradingPaused = paused;
 }
+
+// Current trade strategy — set by dynamicTrade before each startTrading() call.
+// Allows swapLoop and sellPhase to pick the correct sell duration per strategy
+// without needing a full parameter thread-through.
+let currentTradeStrategy = 'INCREASE_VOLUME_ONLY';
+export function setTradeStrategy(strategy: string): void {
+  currentTradeStrategy = strategy;
+}
+
 const sleepMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 // ─────────────────────────────────────────────────────────────────────
 
@@ -222,8 +231,13 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
       // Jitter phase durations ±LAP_DURATION_JITTER_PERCENT% each lap so
       // on-chain buy/sell clusters never repeat an identical fixed-length pattern.
+      // INCREASE_HOLDERS uses a short sell window (~8 s) so wallets only do 1-2 sells
+      // per lap — guaranteeing they always hold a meaningful token balance for dust retention.
       const lapBuyMs  = getJitteredDurationMs(swapConfig.buyDuration, swapConfig.LAP_DURATION_JITTER_PERCENT);
-      const lapSellMs = getJitteredDurationMs(swapConfig.sellDuration, swapConfig.LAP_DURATION_JITTER_PERCENT);
+      const sellBase  = currentTradeStrategy === 'INCREASE_HOLDERS'
+        ? swapConfig.HOLDER_SELL_DURATION_MS
+        : swapConfig.sellDuration;
+      const lapSellMs = getJitteredDurationMs(sellBase, swapConfig.LAP_DURATION_JITTER_PERCENT);
 
       // Buy Phase
       while (globalTradingFlag.value && Date.now() - startTime < lapBuyMs) {
@@ -317,7 +331,10 @@ const sellPhase = async (
   globalTradingFlag: { value: boolean }
 ) => {
   const jitterFrac = swapConfig.LAP_DURATION_JITTER_PERCENT / 100;
-  const lapSellMs = swapConfig.sellDuration * (1 + (Math.random() * 2 - 1) * jitterFrac);
+  const sellBase  = currentTradeStrategy === 'INCREASE_HOLDERS'
+    ? swapConfig.HOLDER_SELL_DURATION_MS
+    : swapConfig.sellDuration;
+  const lapSellMs = sellBase * (1 + (Math.random() * 2 - 1) * jitterFrac);
   const sellStartTime = Date.now();
   while (globalTradingFlag.value && Date.now() - sellStartTime < lapSellMs) {
     if (tradingPaused) {

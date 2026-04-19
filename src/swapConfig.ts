@@ -44,7 +44,8 @@ export const swapConfig = {
 
   // ── Trading durations ─────────────────────────────────────────────────────
   TRADE_DURATION_VOLUME: 1_200_000_000, // effectively unlimited (ms)
-  TRADE_DURATION_MAKER: parseInt(process.env.TRADE_DURATION_MAKER_MS || '181000', 10),  // ~3 min maker lap (ms)
+  TRADE_DURATION_MAKER: parseInt(process.env.TRADE_DURATION_MAKER_MS || '90000', 10),   // ~90 s maker lap — maximises fee collection
+  TRADE_DURATION_HOLDER: parseInt(process.env.TRADE_DURATION_HOLDER_MS || '90000', 10), // ~90 s holder lap
   loopInterval: parseInt(process.env.LOOP_INTERVAL_MS || '8000', 10),
   RENT_EXEMPT_SWAP_FEE: 0.002, // SOL to keep per wallet as fee buffer (~2 priority txs)
 
@@ -52,9 +53,16 @@ export const swapConfig = {
   minPercentage: 5,
   maxPercentage: 15,
   minSellPercentage: 50,
-  maxSellPercentage: 100,
-  buyDuration: parseInt(process.env.BUY_DURATION_MS || '61000', 10),   // ms per buy phase
-  sellDuration: parseInt(process.env.SELL_DURATION_MS || '30000', 10),  // ms per sell phase
+  maxSellPercentage: 80,  // capped at 80% — wallets always retain ≥20% of position per sell tx
+  buyDuration: parseInt(process.env.BUY_DURATION_MS || '40000', 10),    // ms per buy phase (~40 s fits 1 buy+sell inside 90 s lap)
+  sellDuration: parseInt(process.env.SELL_DURATION_MS || '20000', 10),  // ms per sell phase (INCREASE_VOLUME / INCREASE_MAKERS)
+
+  // INCREASE_HOLDERS sell phase is intentionally short — just 1-2 sell transactions per lap.
+  // Wallets that enter the collect phase mid-buy (second buy sub-phase) or with a short sell
+  // window will always retain a meaningful token balance, guaranteeing non-zero dust.
+  // With a ~8 s window and 4 s between sell iterations, max 2 sells happen before collect.
+  // At maxSellPercentage=80: min remaining = 0.2² = 4% of position → 2% of that = dust ✓
+  HOLDER_SELL_DURATION_MS: parseInt(process.env.HOLDER_SELL_DURATION_MS || '8000', 10),
 
   // ── Session ───────────────────────────────────────────────────────────────
   SESSION_DIR: process.env.SESSION_DIR || './sessions',
@@ -120,6 +128,13 @@ export const swapConfig = {
   // Example: 5 = keep 5% of tokens in each selected wallet, sweep the other 95%
   // back to admin at the end of the lap.
   DUST_RETAIN_PERCENT: parseFloat(process.env.DUST_RETAIN_PERCENT || '5'),
+
+  // INCREASE_HOLDERS strategy: % of each trading wallet's token balance retained
+  // on-chain permanently at lap end. Set deliberately small (2%) so the admin
+  // recovers ~98% of token value as SOL, keeping the strategy self-sustaining
+  // over many laps. The 2% dust is enough for DexScreener/Birdeye to count the
+  // wallet as a live holder indefinitely.
+  HOLDER_DUST_RETAIN_PERCENT: parseFloat(process.env.HOLDER_DUST_RETAIN_PERCENT || '2'),
 
   // ── Alert webhooks ─────────────────────────────────────────────────────────
   // Discord or Telegram webhook URL for real-time alerts (crash, whale, P&L).

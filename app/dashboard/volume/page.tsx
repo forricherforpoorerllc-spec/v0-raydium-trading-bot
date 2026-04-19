@@ -149,7 +149,7 @@ function VolumeBotPageInner() {
   const [tokenCard, setTokenCard] = useState<TokenCard | null>(null)
   const [lookupLoading, setLookupLoading] = useState(false)
   const [lookupError, setLookupError] = useState("")
-  const [strategy, setStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
+  const [strategy, setStrategy] = useState<"INCREASE_HOLDERS" | "INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_HOLDERS")
   const [walletCount, setWalletCount] = useState(20)
   const [solAmount, setSolAmount] = useState("1")
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
@@ -745,22 +745,45 @@ function VolumeBotPageInner() {
         )}
 
         {/* Strategy */}
-        <Field label="Strategy" tip="Choose how the wallet fleet operates. Makers+Volume recycles wallets each lap — every wallet counts as a unique maker on DexScreener.">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Field label="Strategy" tip="Choose how the wallet fleet operates each lap. Holders+Makers+Volume is the recommended default — it builds all three metrics simultaneously.">
+          <div className="grid grid-cols-1 gap-2">
             {([
-              { id: "INCREASE_MAKERS_VOLUME" as const, title: "Makers + Volume", tag: "Recommended", desc: "Wallet fleet recycled each lap. Every wallet = unique maker. Best for growing maker count and volume simultaneously." },
-              { id: "INCREASE_VOLUME_ONLY" as const, title: "Volume Only", tag: null, desc: "Wallets loop continuously without recycling. Optimised for raw volume metrics. Fewer unique makers." },
+              {
+                id: "INCREASE_HOLDERS" as const,
+                title: "Holders + Makers + Volume",
+                tag: "Recommended",
+                tagColor: "bg-primary/15 text-primary",
+                desc: "Every wallet buys, sells most of its position, and leaves a tiny dust balance on-chain. Each lap retires N permanent holders. Holder count compounds every lap. Most effective for social proof.",
+              },
+              {
+                id: "INCREASE_MAKERS_VOLUME" as const,
+                title: "Makers + Volume",
+                tag: null,
+                tagColor: "",
+                desc: "Wallet fleet recycled each lap — every wallet registers as a unique maker permanently. Best for rapidly growing maker count and chart volume without the holder overhead.",
+              },
+              {
+                id: "INCREASE_VOLUME_ONLY" as const,
+                title: "Volume Only",
+                tag: null,
+                tagColor: "",
+                desc: "Wallets loop continuously without recycling. Maximum raw SOL volume per unit of time. Fewer unique makers, no holder accumulation.",
+              },
             ]).map((s) => (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => setStrategy(s.id)}
-                className={`p-3 rounded-lg border text-left transition-colors ${strategy === s.id ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"}`}
+                className={`p-3 rounded-lg border text-left transition-colors ${
+                  strategy === s.id ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"
+                }`}
               >
-                <div className="flex items-center gap-2 mb-1.5">
+                <div className="flex items-center gap-2 mb-1">
                   <p className="text-xs font-semibold">{s.title}</p>
-                  {s.tag && <span className="text-xs px-1.5 py-0.5 rounded bg-primary/15 text-primary font-medium">{s.tag}</span>}
-                  {strategy === s.id && <div className="w-1.5 h-1.5 rounded-full bg-primary ml-auto" />}
+                  {s.tag && (
+                    <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${s.tagColor}`}>{s.tag}</span>
+                  )}
+                  {strategy === s.id && <div className="w-1.5 h-1.5 rounded-full bg-primary ml-auto shrink-0" />}
                 </div>
                 <p className="text-xs text-muted-foreground leading-relaxed">{s.desc}</p>
               </button>
@@ -986,7 +1009,7 @@ function VolumeBotPageInner() {
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2.5 rounded-md bg-secondary/40 border border-border text-xs text-muted-foreground">
             <span className="font-semibold text-foreground">{tokenCard.symbol}</span>
             <span className="text-border">·</span>
-            <span>{strategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span>
+            <span>{strategy === "INCREASE_HOLDERS" ? "Holders + Makers + Volume" : strategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"}</span>
             <span className="text-border">·</span>
             <span>{walletCount} wallets</span>
             <span className="text-border">·</span>
@@ -1044,8 +1067,12 @@ function VolumeBotPageInner() {
           <div className={`w-2 h-2 rounded-full ${isRunning ? "bg-buy animate-pulse" : isPaused ? "bg-yellow-400" : "bg-muted-foreground"}`} />
           <span className="text-base font-semibold">{tokenName}</span>
           <span className="text-sm text-muted-foreground font-mono">{tokenSymbol}</span>
-          <span className={`text-sm px-1.5 py-0.5 rounded border font-medium ${activeSession?.strategy === "INCREASE_MAKERS_VOLUME" ? "text-primary bg-primary/10 border-primary/20" : "text-muted-foreground bg-muted/40 border-border"}`}>
-            {activeSession?.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers+Vol" : "Vol Only"}
+          <span className={`text-sm px-1.5 py-0.5 rounded border font-medium ${
+            activeSession?.strategy === "INCREASE_HOLDERS" ? "text-primary bg-primary/10 border-primary/20"
+            : activeSession?.strategy === "INCREASE_MAKERS_VOLUME" ? "text-primary bg-primary/10 border-primary/20"
+            : "text-muted-foreground bg-muted/40 border-border"
+          }`}>
+            {activeSession?.strategy === "INCREASE_HOLDERS" ? "Holders+Makers+Vol" : activeSession?.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers+Vol" : "Vol Only"}
           </span>
           {restartCount > 0 && (
             <span className="text-sm px-1.5 py-0.5 rounded border text-amber-400 bg-amber-400/10 border-amber-400/20 font-medium">
