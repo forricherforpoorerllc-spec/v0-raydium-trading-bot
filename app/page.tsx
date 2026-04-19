@@ -1717,7 +1717,7 @@ export default function LandingPage() {
               onClick={() => handleLaunch("/dashboard")}
               className="hidden sm:flex items-center gap-1.5 text-sm bg-primary text-primary-foreground px-4 py-1.5 rounded-md hover:bg-primary/90 transition-colors font-semibold"
             >
-              Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+              Get Started <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button className="md:hidden p-1.5 text-muted-foreground hover:text-foreground" onClick={() => setMobileOpen(!mobileOpen)}>
               {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -1741,7 +1741,7 @@ export default function LandingPage() {
               onClick={() => handleLaunch("/dashboard", () => setMobileOpen(false))}
               className="flex items-center gap-1.5 bg-primary text-primary-foreground px-3 py-2 rounded-md font-semibold w-fit"
             >
-              Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+              Get Started <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
@@ -1835,7 +1835,7 @@ export default function LandingPage() {
                   </a>
                   <button onClick={() => handleLaunch("/dashboard")}
                     className="inline-flex items-center gap-2 text-sm font-bold bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-all hover:-translate-y-0.5 shadow-lg shadow-primary/20">
-                    Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                    Get Started <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="flex items-center gap-6 text-xs text-muted-foreground">
