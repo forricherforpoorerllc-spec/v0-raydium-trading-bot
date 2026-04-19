@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useRef } from "react"
 import {
-  ArrowRight, Zap, Shield, ChevronRight, Check,
+  ArrowRight, Zap, Shield, ChevronRight, Check, CheckCircle,
   TrendingUp, ExternalLink, Menu, X, Rocket, Snowflake,
   Flame, Eye, Activity, ChevronDown,
   Layers, Bot, Target, Coins, Droplets,
-  Globe, BarChart3, Lock, Loader2
+  Globe, BarChart3, Lock, Loader2,
+  ArrowUpRight, ArrowDownRight, Pause, Square, Upload, Unlock,
 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -921,6 +922,749 @@ function LaunchOverlay() {
   )
 }
 
+// ── Live Demo Section ─────────────────────────────────────────────────────────
+type DemoTab = "volume" | "launch" | "freeze"
+
+const DEMO_HOLDER_DATA = [
+  { rank: 1, owner: "7kQuP…E4dL", balance: "12.4M", pct: 12.4, whale: true },
+  { rank: 2, owner: "Dex3…8nWr",  balance: "8.1M",  pct: 8.1,  whale: true },
+  { rank: 3, owner: "Pump…k2Lv",  balance: "3.8M",  pct: 3.8,  whale: true },
+  { rank: 4, owner: "9wBn…mR4x",  balance: "1.2M",  pct: 1.2,  whale: false },
+  { rank: 5, owner: "Hy5q…nT8c",  balance: "850K",  pct: 0.85, whale: false },
+  { rank: 6, owner: "ZnP8…a3Qe",  balance: "620K",  pct: 0.62, whale: false },
+  { rank: 7, owner: "Kp7m…v2Rn",  balance: "440K",  pct: 0.44, whale: false },
+]
+
+function VolumeBotDemoPanel() {
+  type Phase = "setup" | "starting" | "cockpit"
+  const [phase, setPhase] = useState<Phase>("setup")
+  const [startingStep, setStartingStep] = useState(0)
+  const [swapRows, setSwapRows] = useState<Array<{ id: number; isBuy: boolean; sol: number; wallet: string; ts: string }>>([])
+  const [volumeSol, setVolumeSol] = useState(0)
+  const [buys, setBuys] = useState(0)
+  const [sells, setSells] = useState(0)
+  const [lap, setLap] = useState(1)
+  const swapIdRef = useRef(0)
+
+  const nowTs = () => {
+    const d = new Date()
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`
+  }
+
+  useEffect(() => {
+    let alive = true
+    let swapInterval: ReturnType<typeof setInterval> | null = null
+    let restartTimeout: ReturnType<typeof setTimeout> | null = null
+
+    const runCycle = () => {
+      setPhase("setup")
+      setStartingStep(0)
+      setSwapRows([])
+      setVolumeSol(0)
+      setBuys(0)
+      setSells(0)
+      setLap(1)
+
+      const t1 = setTimeout(() => { if (!alive) return; setPhase("starting"); setStartingStep(1) }, 3600)
+      const t2 = setTimeout(() => { if (alive) setStartingStep(2) }, 5400)
+      const t3 = setTimeout(() => { if (alive) setStartingStep(3) }, 7000)
+      const t4 = setTimeout(() => { if (!alive) return; setPhase("cockpit") }, 8600)
+
+      let swapCount = 0
+      const DEMO_W = ["7kW8p…3mXq", "Bm9tR…k2Lv", "Ky4vL…n8Wc", "2wHnM…r5Pz", "Rj5uZ…d9Qa", "Cx7oN…b4Wr"]
+      const DEMO_SOL = [0.022, 0.018, 0.031, 0.015, 0.027, 0.019, 0.024, 0.033]
+
+      const t5 = setTimeout(() => {
+        if (!alive) return
+        swapInterval = setInterval(() => {
+          if (!alive) { if (swapInterval) clearInterval(swapInterval); return }
+          swapCount++
+          const isBuy = swapCount % 3 !== 0
+          const solAmt = DEMO_SOL[swapCount % DEMO_SOL.length]
+          const wallet = DEMO_W[swapCount % DEMO_W.length]
+          const ev = { id: ++swapIdRef.current, isBuy, sol: solAmt, wallet, ts: nowTs() }
+          setSwapRows(prev => [ev, ...prev].slice(0, 8))
+          setVolumeSol(v => parseFloat((v + solAmt).toFixed(3)))
+          if (isBuy) setBuys(b => b + 1); else setSells(s => s + 1)
+          if (swapCount % 22 === 0) setLap(l => l + 1)
+        }, 1100)
+      }, 9000)
+
+      restartTimeout = setTimeout(() => {
+        if (!alive) return
+        if (swapInterval) clearInterval(swapInterval)
+        runCycle()
+      }, 29000)
+
+      return () => {
+        clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearTimeout(t4); clearTimeout(t5)
+      }
+    }
+
+    const innerCleanup = runCycle()
+    return () => {
+      alive = false
+      innerCleanup?.()
+      if (swapInterval) clearInterval(swapInterval)
+      if (restartTimeout) clearTimeout(restartTimeout)
+    }
+  }, [])
+
+  if (phase === "setup") {
+    return (
+      <motion.div key="vol-setup" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
+        className="max-w-xl mx-auto flex flex-col gap-4">
+        {/* Token paste input + resolved card */}
+        <div className="rounded-lg border border-primary/30 bg-card p-4 flex flex-col gap-3">
+          <div className="flex gap-2">
+            <input readOnly value="9noxa5KnkFBqCFuBK2eJu1PgGMe…NOVO" className="flex-1 bg-input border border-primary/50 rounded-md px-3 py-2.5 text-sm font-mono text-foreground focus:outline-none ring-1 ring-primary/30" />
+            <div className="flex items-center gap-1.5 px-3 py-2 rounded-md border border-buy/30 bg-buy/10 text-buy text-xs font-mono font-semibold shrink-0">
+              <CheckCircle className="w-3.5 h-3.5" /> NOVO
+            </div>
+          </div>
+          {/* Token card */}
+          <div className="rounded-lg border border-border bg-secondary/20 p-3 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary/30 to-primary/5 border border-primary/20 flex items-center justify-center shrink-0">
+              <span className="text-[10px] font-bold text-primary">N</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-semibold text-sm">NOVO</span>
+                <span className="text-xs font-mono text-muted-foreground">$NOVO</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded border font-semibold border-blue-400/30 bg-blue-400/10 text-blue-400">CPMM</span>
+              </div>
+              <div className="grid grid-cols-3 gap-3 mt-2">
+                {([["Price", "$0.00214"], ["Vol 24h", "$18.4K"], ["Liq", "$6.2K"]] as const).map(([l, v]) => (
+                  <div key={l}>
+                    <p className="text-[9px] text-muted-foreground uppercase tracking-widest">{l}</p>
+                    <p className="text-xs font-mono font-semibold">{v}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          {/* Bonding curve */}
+          <div>
+            <div className="flex justify-between text-[10px] mb-1">
+              <span className="text-muted-foreground font-mono">Bonding Curve</span>
+              <span className="text-amber-400 font-mono font-semibold">67.3% to graduation</span>
+            </div>
+            <div className="h-2 bg-secondary rounded-full overflow-hidden">
+              <div className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-400" style={{ width: "67.3%" }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Strategy */}
+        <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-2">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Strategy</p>
+          <div className="flex gap-2">
+            <div className="flex-1 px-3 py-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary text-sm font-semibold text-center cursor-default">
+              Makers + Volume <span className="ml-1.5 text-[10px] font-normal opacity-70">Recommended</span>
+            </div>
+            <div className="flex-1 px-3 py-2.5 rounded-md border border-border text-muted-foreground text-sm text-center cursor-default">
+              Volume Only
+            </div>
+          </div>
+        </div>
+
+        {/* Wallet count + SOL amount */}
+        <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+          <div>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Wallet Count</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[1, 5, 10, 15, 20, 25, 30, 40].map(n => (
+                <button key={n} className={`px-2.5 py-1 rounded text-xs font-mono font-medium border transition-colors ${n === 20 ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground"}`}>{n}</button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="flex flex-col gap-1 flex-1">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">SOL per Lap</p>
+              <div className="flex items-center gap-2">
+                <input readOnly value="1.5" className="w-24 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
+                <span className="text-sm text-muted-foreground">SOL</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Admin wallet (generated) */}
+        <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-2">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Admin Wallet</p>
+          <div className="flex gap-1.5 mb-2">
+            <span className="px-3 py-1.5 border-b-2 border-primary text-primary text-xs font-medium cursor-default">Generate new</span>
+            <span className="px-3 py-1.5 text-muted-foreground text-xs cursor-default">Import existing</span>
+          </div>
+          <div className="rounded-md border border-border bg-secondary/20 p-2.5 flex items-center gap-2">
+            <span className="text-xs font-mono flex-1">DKf5…8mXp</span>
+            <span className="text-xs text-buy flex items-center gap-1 shrink-0"><CheckCircle className="w-3 h-3" /> 2.14 SOL · funded ✓</span>
+          </div>
+        </div>
+
+        {/* Launch summary pill */}
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2.5 rounded-md bg-secondary/40 border border-border text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">NOVO</span>
+          <span className="text-border">·</span><span>Makers + Volume</span>
+          <span className="text-border">·</span><span>20 wallets</span>
+          <span className="text-border">·</span><span>1.5 SOL</span>
+          <span className="text-border">·</span><span className="font-mono">DKf5…8mXp</span>
+        </div>
+
+        {/* Start button (spinning, about to launch) */}
+        <button className="flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm opacity-80 cursor-default">
+          <Loader2 className="w-4 h-4 animate-spin" /> Starting in a moment…
+        </button>
+      </motion.div>
+    )
+  }
+
+  if (phase === "starting") {
+    const steps = [
+      { label: "Creating session",           done: startingStep > 1, active: startingStep === 1 },
+      { label: "Distributing SOL to wallets", done: startingStep > 2, active: startingStep === 2 },
+      { label: "Starting volume bot",         done: startingStep > 3, active: startingStep === 3 },
+    ]
+    return (
+      <motion.div key="vol-starting" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
+        className="max-w-sm mx-auto flex flex-col items-center gap-8 py-8">
+        <div className="relative w-20 h-20 flex items-center justify-center">
+          <div className="absolute inset-0 rounded-full border-2 border-primary/20" style={{ borderTopColor: "hsl(var(--primary))", animation: "spin 1.2s linear infinite" }} />
+          <Zap className="w-8 h-8 text-primary" />
+        </div>
+        <div className="w-full flex flex-col gap-3">
+          {steps.map((s, i) => (
+            <div key={i} className="flex items-center gap-3">
+              <div className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 transition-all ${s.done ? "border-buy bg-buy/10" : s.active ? "border-primary bg-primary/10" : "border-border"}`}>
+                {s.done ? <CheckCircle className="w-3.5 h-3.5 text-buy" /> : s.active ? <Loader2 className="w-3.5 h-3.5 text-primary animate-spin" /> : <span className="w-1.5 h-1.5 rounded-full bg-border" />}
+              </div>
+              <span className={`text-sm ${s.done ? "text-buy" : s.active ? "text-foreground" : "text-muted-foreground"}`}>{s.label}</span>
+            </div>
+          ))}
+        </div>
+      </motion.div>
+    )
+  }
+
+  // Cockpit
+  return (
+    <motion.div key="vol-cockpit" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
+      className="flex flex-col gap-3 max-w-2xl mx-auto">
+      {/* Header row */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
+        <span className="text-base font-semibold">NOVO</span>
+        <span className="text-sm text-muted-foreground font-mono">$NOVO</span>
+        <span className="text-sm px-1.5 py-0.5 rounded border font-medium text-primary bg-primary/10 border-primary/20">Makers+Vol</span>
+        <span className="text-sm px-1.5 py-0.5 rounded border text-blue-400 bg-blue-400/10 border-blue-400/20 font-medium">CPMM</span>
+        <button className="ml-auto text-sm text-muted-foreground border border-border px-3 py-1.5 rounded-md cursor-default">← New session</button>
+      </div>
+
+      {/* Running status */}
+      <div className="rounded-lg border border-border bg-card/60 px-3 py-2.5 flex items-center gap-2.5">
+        <span className="w-2 h-2 rounded-full bg-buy animate-pulse shrink-0" />
+        <span className="text-xs font-semibold text-buy">Running</span>
+        <span className="text-xs text-muted-foreground">· 20 wallets · Lap {lap} · CPMM · Jito ✓</span>
+        {(buys + sells) > 0 && (
+          <div className="ml-auto flex items-center gap-2">
+            <div className="w-20 h-1.5 rounded-full bg-secondary/60 overflow-hidden">
+              <div className="h-full bg-buy rounded-full transition-all duration-700" style={{ width: `${Math.round((buys / (buys + sells)) * 100)}%` }} />
+            </div>
+            <span className="text-[10px] font-mono text-muted-foreground tabular-nums">{Math.round((buys / (buys + sells)) * 100)}% buy</span>
+          </div>
+        )}
+      </div>
+
+      {/* Stats grid */}
+      <div className="grid grid-cols-4 gap-2">
+        <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1"><TrendingUp className="w-2.5 h-2.5" /> Volume</p>
+          <p className="text-base font-bold font-mono tabular-nums mt-0.5 leading-tight">{volumeSol.toFixed(3)}<span className="text-xs text-muted-foreground ml-1 font-normal">SOL</span></p>
+        </div>
+        <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest">Wallets</p>
+          <p className="text-base font-bold font-mono tabular-nums mt-0.5 leading-tight">20<span className="text-xs text-muted-foreground ml-1 font-normal">active</span></p>
+        </div>
+        <div className="p-3 rounded-lg border border-buy/20 bg-buy/5 flex flex-col gap-0.5">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1"><ArrowUpRight className="w-2.5 h-2.5 text-buy" /> Buys</p>
+          <p className="text-base font-bold font-mono tabular-nums text-buy mt-0.5 leading-tight">{buys}</p>
+        </div>
+        <div className="p-3 rounded-lg border border-sell/20 bg-sell/5 flex flex-col gap-0.5">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1"><ArrowDownRight className="w-2.5 h-2.5 text-sell" /> Sells</p>
+          <p className="text-base font-bold font-mono tabular-nums text-sell mt-0.5 leading-tight">{sells}</p>
+        </div>
+      </div>
+
+      {/* Live Trade Feed */}
+      <div className="rounded-lg border border-border bg-card overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-border bg-secondary/20 flex items-center gap-2">
+          <Activity className="w-3.5 h-3.5 text-primary" />
+          <span className="text-sm font-semibold">Live Trade Feed</span>
+          <span className="flex items-center gap-1.5 text-xs text-buy ml-auto font-mono font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" /> LIVE
+          </span>
+        </div>
+        <div className="px-4 py-1.5 min-h-[120px] max-h-[200px] overflow-y-auto">
+          {swapRows.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting for first swap…
+            </div>
+          ) : (
+            swapRows.map((ev) => (
+              <div key={ev.id} className="flex items-center gap-3 py-2 border-b border-border/30 last:border-0 font-mono text-[11px]">
+                <span className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${ev.isBuy ? "bg-buy/10 text-buy" : "bg-sell/10 text-sell"}`}>
+                  {ev.isBuy ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
+                  {ev.isBuy ? "BUY" : "SELL"}
+                </span>
+                <span className="font-semibold">{ev.sol.toFixed(3)} SOL</span>
+                <span className="text-muted-foreground flex-1 truncate">{ev.wallet}</span>
+                <span className="text-muted-foreground/60 tabular-nums shrink-0">{ev.ts}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Controls */}
+      <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg border border-border bg-card">
+        <button className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-yellow-400/30 bg-yellow-400/10 text-yellow-400 font-medium cursor-default">
+          <Pause className="w-3.5 h-3.5" /> Pause
+        </button>
+        <button className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground font-medium cursor-default">
+          <Square className="w-3.5 h-3.5" /> Stop
+        </button>
+        <span className="ml-auto text-xs font-mono text-muted-foreground">CPMM · Jito ✓</span>
+      </div>
+    </motion.div>
+  )
+}
+
+
+function TokenLaunchDemoPanel() {
+  type Stage = "form1" | "form2" | "launching" | "success"
+  const [stage, setStage] = useState<Stage>("form1")
+  const [bundlePct, setBundlePct] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    let bundleIv: ReturnType<typeof setInterval> | null = null
+
+    const doReset = () => { setStage("form1"); setBundlePct(0) }
+    doReset()
+
+    const t1 = setTimeout(() => { if (alive) setStage("form2") }, 3600)
+    const t2 = setTimeout(() => {
+      if (!alive) return
+      setStage("launching")
+      let p = 0
+      bundleIv = setInterval(() => { p += 5; setBundlePct(Math.min(100, p)); if (p >= 100 && bundleIv) clearInterval(bundleIv) }, 80)
+    }, 7000)
+    const t3 = setTimeout(() => { if (alive) setStage("success") }, 9500)
+    const t4 = setTimeout(() => { if (alive) doReset() }, 22000)
+
+    return () => {
+      alive = false
+      clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearTimeout(t4)
+      if (bundleIv) clearInterval(bundleIv)
+    }
+  }, [])
+
+  const stepNum = stage === "form1" ? 1 : stage === "form2" ? 2 : stage === "launching" ? 3 : 4
+
+  return (
+    <motion.div key="launch-panel" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
+      className="max-w-lg mx-auto flex flex-col gap-5">
+
+      {/* Step indicator */}
+      <div className="flex items-center gap-0">
+        {(["Token Details", "Launch Config", "Review & Launch", "Success"] as const).map((label, i) => {
+          const num = i + 1
+          const isDone = num < stepNum
+          const isActive = num === stepNum
+          return (
+            <div key={i} className="flex items-center flex-1 last:flex-none">
+              <div className="flex flex-col items-center gap-1 shrink-0">
+                <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold border transition-colors ${isDone ? "bg-primary border-primary text-primary-foreground" : isActive ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground"}`}>
+                  {isDone ? <CheckCircle className="w-4 h-4" /> : num}
+                </div>
+                <span className={`text-[10px] hidden sm:block whitespace-nowrap ${isActive ? "text-foreground font-medium" : "text-muted-foreground"}`}>{label}</span>
+              </div>
+              {i < 3 && <div className={`flex-1 h-px mx-2 mb-3 transition-colors ${num < stepNum ? "bg-primary" : "bg-border"}`} />}
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Stage: Token Details form */}
+      {stage === "form1" && (
+        <div className="rounded-lg border border-border bg-card p-5 flex flex-col gap-4">
+          <p className="text-xs font-mono text-primary uppercase tracking-widest">Step 1 — Token Details</p>
+          <div className="flex gap-3 items-start">
+            {/* Image slot */}
+            <div className="w-16 h-16 rounded-xl border-2 border-dashed border-border bg-secondary/40 flex flex-col items-center justify-center gap-1 shrink-0 cursor-default">
+              <Upload className="w-4 h-4 text-muted-foreground/40" />
+              <span className="text-[9px] text-muted-foreground/40">Image</span>
+            </div>
+            <div className="flex-1 flex flex-col gap-2.5">
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1">Token Name <span className="text-destructive">*</span></p>
+                <div className="bg-input border border-primary/40 rounded-md px-3 py-2 text-sm font-mono text-foreground ring-1 ring-primary/20">NOVO</div>
+              </div>
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1">Symbol <span className="text-destructive">*</span></p>
+                <div className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono text-foreground">$NOVO</div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1">Description <span className="text-destructive">*</span></p>
+            <div className="bg-input border border-border rounded-md px-3 py-2 text-sm text-foreground min-h-[48px]">The next generation of decentralized trading on Solana.</div>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> Moving to launch configuration…
+          </div>
+        </div>
+      )}
+
+      {/* Stage: Launch Config */}
+      {stage === "form2" && (
+        <div className="rounded-lg border border-border bg-card p-5 flex flex-col gap-4">
+          <p className="text-xs font-mono text-primary uppercase tracking-widest">Step 2 — Launch Config</p>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1.5">Dev Buy</p>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono text-foreground">0.5</div>
+                <span className="text-sm text-muted-foreground">SOL</span>
+              </div>
+            </div>
+            <div>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1.5">Snipe Wallets</p>
+              <div className="flex gap-1.5">
+                {[0, 1, 2, 3].map(n => (
+                  <button key={n} className={`flex-1 py-2 rounded text-sm font-mono border cursor-default ${n === 2 ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground"}`}>{n}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wide mb-1.5">Admin Wallet</p>
+            <div className="flex gap-1.5 mb-2">
+              <span className="px-3 py-1.5 border-b-2 border-primary text-primary text-xs font-medium cursor-default">Generate new</span>
+              <span className="px-3 py-1.5 text-muted-foreground text-xs cursor-default">Import</span>
+            </div>
+            <div className="rounded-md border border-border bg-secondary/20 p-2.5 flex items-center gap-2">
+              <span className="text-xs font-mono flex-1">7kQuP…E4dL</span>
+              <span className="text-[10px] text-muted-foreground shrink-0">checking balance…</span>
+            </div>
+            <p className="text-[10px] text-muted-foreground mt-1.5 flex items-center gap-1"><Zap className="w-3 h-3 text-primary" /> Fund with at least 1.2 SOL to launch</p>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> Preparing Jito bundle…
+          </div>
+        </div>
+      )}
+
+      {/* Stage: Launching — bundle progress */}
+      {stage === "launching" && (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-5 flex flex-col gap-3">
+          <p className="text-xs font-mono text-primary uppercase tracking-widest flex items-center gap-2"><Zap className="w-3.5 h-3.5" />Building Jito Bundle</p>
+          <div className="flex flex-col gap-1.5 font-mono text-[11px]">
+            {["✓ IPFS metadata uploaded", "✓ Token mint instruction ready", "✓ Dev buy included", "◌ Signing snipe wallet transactions…"].map(l => (
+              <span key={l} className={l.startsWith("✓") ? "text-buy" : "text-amber-400 animate-pulse"}>{l}</span>
+            ))}
+          </div>
+          <div className="h-1.5 bg-border rounded-full overflow-hidden">
+            <div className="h-full bg-primary rounded-full transition-all duration-100" style={{ width: `${bundlePct}%` }} />
+          </div>
+          <div className="text-[10px] text-primary font-mono text-right">{bundlePct}%</div>
+        </div>
+      )}
+
+      {/* Stage: Success */}
+      {stage === "success" && (
+        <div className="rounded-lg border border-buy/25 bg-buy/5 p-5 flex flex-col gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-buy/20 flex items-center justify-center shrink-0">
+              <CheckCircle className="w-5 h-5 text-buy" />
+            </div>
+            <div>
+              <p className="font-semibold text-buy">Token launched on pump.fun!</p>
+              <p className="text-[10px] text-muted-foreground font-mono mt-0.5">7kQuP…E4dL · NOVO</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {([["Block time", "4.2s"], ["Dev buy", "0.5 SOL"], ["Snipe txns", "2"]] as const).map(([l, v]) => (
+              <div key={l} className="rounded-lg bg-card border border-border p-2.5">
+                <p className="text-xs font-mono font-bold">{v}</p>
+                <p className="text-[9px] text-muted-foreground mt-0.5">{l}</p>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-primary font-mono">
+            <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+            Bonding curve: 0% → volume bot started → DexScreener chart live
+          </div>
+        </div>
+      )}
+    </motion.div>
+  )
+}
+
+function FreezeAuthorityDemoPanel() {
+  type FreezePhase = "scanning" | "ready" | "freezing" | "done"
+  const [freezePhase, setFreezePhase] = useState<FreezePhase>("scanning")
+  const [scanCount, setScanCount] = useState(0)
+  const [frozenSet, setFrozenSet] = useState<Set<number>>(new Set())
+  const [filter, setFilter] = useState<"all" | "active" | "frozen">("all")
+
+  useEffect(() => {
+    let alive = true
+    let scanIv: ReturnType<typeof setInterval> | null = null
+    let restartIv: ReturnType<typeof setInterval> | null = null
+
+    const doRun = () => {
+      setScanCount(0)
+      setFrozenSet(new Set())
+      setFreezePhase("scanning")
+      setFilter("all")
+
+      let sc = 0
+      scanIv = setInterval(() => {
+        sc += 52; if (sc > 847) sc = 847
+        if (alive) setScanCount(sc)
+        if (sc >= 847 && scanIv) clearInterval(scanIv)
+      }, 85)
+
+      const t1 = setTimeout(() => { if (alive) setFreezePhase("ready") }, 2000)
+      const t2 = setTimeout(() => { if (alive) setFreezePhase("freezing") }, 3400)
+
+      const whaleRanks = DEMO_HOLDER_DATA.filter(h => h.whale).map(h => h.rank)
+      whaleRanks.forEach((rank, i) => {
+        setTimeout(() => { if (alive) setFrozenSet(f => new Set([...f, rank])) }, 3400 + (i + 1) * 750)
+      })
+      setTimeout(() => {
+        if (alive) { setFreezePhase("done"); setFilter("frozen") }
+      }, 3400 + whaleRanks.length * 750 + 400)
+    }
+
+    doRun()
+    restartIv = setInterval(() => { if (alive) doRun() }, 15000)
+
+    return () => {
+      alive = false
+      if (scanIv) clearInterval(scanIv)
+      if (restartIv) clearInterval(restartIv)
+    }
+  }, [])
+
+  const frozenCount = frozenSet.size
+  const activeCount = DEMO_HOLDER_DATA.length - frozenCount
+  const displayed = DEMO_HOLDER_DATA.filter(h => {
+    if (filter === "active") return !frozenSet.has(h.rank)
+    if (filter === "frozen") return frozenSet.has(h.rank)
+    return true
+  })
+
+  return (
+    <motion.div key="freeze-panel" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
+      className="flex flex-col gap-4 max-w-2xl mx-auto">
+
+      {/* Step 1: Token mint input */}
+      <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold shrink-0">1</div>
+          <p className="text-sm font-semibold">Token Mint Address</p>
+        </div>
+        <div className="flex gap-2">
+          <input readOnly value="9noxa5KnkFBqCFuBK2eJu1PgGMePPWsVq4dL8E4dLra" className="flex-1 bg-input border border-primary/50 rounded-md px-3 py-2 text-sm font-mono ring-1 ring-primary/20 truncate" />
+          <button className="flex items-center gap-1.5 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold shrink-0 cursor-default">
+            {freezePhase === "scanning" ? <><Loader2 className="w-4 h-4 animate-spin" /> Scanning…</> : <><CheckCircle className="w-4 h-4" /> Scanned</>}
+          </button>
+        </div>
+      </div>
+
+      {/* Stats bar */}
+      {scanCount > 150 && (
+        <div className="grid grid-cols-3 gap-3">
+          <div className="p-3 rounded-lg border border-border bg-card text-center">
+            <p className="text-xl font-bold font-mono">{DEMO_HOLDER_DATA.length}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">Total Holders</p>
+          </div>
+          <div className="p-3 rounded-lg border border-buy/20 bg-buy/5 text-center">
+            <p className="text-xl font-bold font-mono text-buy">{activeCount}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">Active</p>
+          </div>
+          <div className="p-3 rounded-lg border border-destructive/20 bg-destructive/5 text-center">
+            <p className="text-xl font-bold font-mono text-destructive">{frozenCount}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">Frozen</p>
+          </div>
+        </div>
+      )}
+
+      {/* Filter + action bar */}
+      {scanCount > 150 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1 flex-1">
+            {(["all", "active", "frozen"] as const).map(f => (
+              <button key={f} onClick={() => setFilter(f)}
+                className={`px-3 py-1.5 rounded-md text-sm font-medium border transition-colors ${filter === f ? "bg-primary/10 text-primary border-primary/20" : "text-muted-foreground border-transparent hover:text-foreground"}`}>
+                {f.charAt(0).toUpperCase() + f.slice(1)}
+                <span className="ml-1.5 text-muted-foreground">({f === "all" ? DEMO_HOLDER_DATA.length : f === "active" ? activeCount : frozenCount})</span>
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <button className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-md border border-destructive/30 bg-destructive/10 text-destructive cursor-default">
+              <Lock className="w-3.5 h-3.5" /> Freeze All
+            </button>
+            <button className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-md border border-amber-500/20 bg-amber-500/5 text-amber-400 cursor-default">
+              <Target className="w-3.5 h-3.5" /> Freeze Whales
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Holder table */}
+      {scanCount > 150 && (
+        <div className="rounded-lg border border-border bg-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-secondary/20">
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground w-8">#</th>
+                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">Owner</th>
+                  <th className="px-4 py-3 text-right font-medium text-muted-foreground">Balance</th>
+                  <th className="px-4 py-3 text-right font-medium text-muted-foreground">%</th>
+                  <th className="px-4 py-3 text-center font-medium text-muted-foreground">Status</th>
+                  <th className="px-4 py-3 text-center font-medium text-muted-foreground">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayed.map((h) => {
+                  const isFrozen = frozenSet.has(h.rank)
+                  const isBeingFrozen = freezePhase === "freezing" && h.whale && !isFrozen
+                  return (
+                    <tr key={h.rank} className="border-b border-border last:border-0 hover:bg-secondary/20 transition-colors">
+                      <td className="px-4 py-3 text-muted-foreground font-mono">{h.rank}</td>
+                      <td className="px-4 py-3 font-mono text-sm">{h.owner}</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold">{h.balance}</td>
+                      <td className="px-4 py-3 text-right font-mono text-muted-foreground">{h.pct.toFixed(2)}%</td>
+                      <td className="px-4 py-3 text-center">
+                        {isBeingFrozen ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-border text-muted-foreground">
+                            <Loader2 className="w-3 h-3 animate-spin" /> Freezing…
+                          </span>
+                        ) : isFrozen ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-destructive/30 bg-destructive/10 text-destructive font-semibold">
+                            <Snowflake className="w-3 h-3" /> Frozen
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-buy/30 bg-buy/10 text-buy font-semibold">
+                            Active
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button className={`flex items-center gap-1 mx-auto px-3 py-1.5 rounded text-sm font-semibold cursor-default ${isFrozen ? "border border-buy/20 text-buy" : "border border-destructive/30 text-destructive"}`}>
+                          {isFrozen ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                          {isFrozen ? "Thaw" : "Freeze"}
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Scanning state */}
+      {scanCount > 0 && scanCount < 150 && (
+        <div className="flex items-center justify-center gap-3 py-8 text-sm text-muted-foreground">
+          <Loader2 className="w-4 h-4 animate-spin text-primary" /> Scanning holders… {scanCount} found
+        </div>
+      )}
+    </motion.div>
+  )
+}
+
+
+function LiveDemoSection({ onLaunch }: { onLaunch: (href: string) => void }) {
+  const [tab, setTab] = useState<DemoTab>("volume")
+
+  const TABS = [
+    { id: "volume" as DemoTab, icon: Bot,       label: "Volume Bot",       sub: "Watch 20 wallets drive your chart live" },
+    { id: "launch" as DemoTab, icon: Rocket,    label: "Token Launch",     sub: "pump.fun + Jito bundle — deployed in 5 min" },
+    { id: "freeze" as DemoTab, icon: Snowflake, label: "Freeze Authority", sub: "Batch-freeze whale holders live" },
+  ]
+
+  const CTA = {
+    volume: { label: "Start the volume bot",    href: "/dashboard/volume" },
+    launch: { label: "Launch your token",        href: "/dashboard/pumpfun" },
+    freeze: { label: "Manage freeze authority",  href: "/dashboard/freeze" },
+  }
+
+  return (
+    <section id="demo" className="border-t border-border bg-card/10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-24">
+        <FadeIn>
+          <div className="text-center mb-10">
+            <span className="text-xs font-mono text-primary uppercase tracking-widest">Live Preview</span>
+            <h2 className="text-3xl sm:text-4xl font-bold mt-3 mb-3 text-balance">
+              See exactly what you&apos;ll get
+            </h2>
+            <p className="text-muted-foreground max-w-lg mx-auto text-sm">
+              This is the real interface — running a simulated session so you know exactly what to expect before you start.
+            </p>
+          </div>
+        </FadeIn>
+
+        <FadeIn delay={0.1}>
+          <div className="flex justify-center mb-10">
+            <div className="flex rounded-xl border border-border bg-card p-1 gap-1">
+              {TABS.map(t => (
+                <button key={t.id} onClick={() => setTab(t.id)}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 ${
+                    tab === t.id
+                      ? "bg-primary text-primary-foreground shadow-md"
+                      : "text-muted-foreground hover:text-foreground hover:bg-secondary/40"
+                  }`}>
+                  <t.icon className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:block">{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </FadeIn>
+
+        <FadeIn delay={0.15}>
+          <p className="text-center text-sm text-muted-foreground mb-8 font-mono">
+            {TABS.find(t => t.id === tab)?.sub}
+          </p>
+        </FadeIn>
+
+        <AnimatePresence mode="wait">
+          {tab === "volume" && <VolumeBotDemoPanel key="v" />}
+          {tab === "launch" && <TokenLaunchDemoPanel key="l" />}
+          {tab === "freeze" && <FreezeAuthorityDemoPanel key="f" />}
+        </AnimatePresence>
+
+        <div className="mt-10 flex flex-col items-center gap-3">
+          <button
+            onClick={() => onLaunch(CTA[tab].href)}
+            className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-7 py-3 rounded-lg font-bold text-sm hover:bg-primary/90 transition-all shadow-lg shadow-primary/25 hover:shadow-primary/40 hover:-translate-y-0.5"
+          >
+            {CTA[tab].label} — free <ArrowRight className="w-4 h-4" />
+          </button>
+          <span className="text-xs text-muted-foreground">No API keys · No subscriptions · Self-custodial</span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 // ── Data ──────────────────────────────────────────────────────────────────────
 
 export default function LandingPage() {
@@ -959,6 +1703,9 @@ export default function LandingPage() {
             )}
           </div>
           <nav className="hidden md:flex items-center gap-6 text-sm text-muted-foreground">
+            <a href="#demo" className="flex items-center gap-1 text-primary font-semibold hover:text-primary/80 transition-colors">
+              <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />Try Demo
+            </a>
             <a href="#volume-bot" className="hover:text-foreground transition-colors">Volume Bot</a>
             <a href="#pumpfun" className="hover:text-foreground transition-colors">pump.fun</a>
             <a href="#raydium" className="hover:text-foreground transition-colors">Raydium</a>
@@ -980,11 +1727,12 @@ export default function LandingPage() {
         {mobileOpen && (
           <div className="md:hidden border-t border-border bg-card px-4 py-4 flex flex-col gap-3 text-sm">
             {[
+              { id: "demo",       label: "🟢 Try Demo" },
               { id: "volume-bot", label: "Volume Bot" },
-              { id: "pumpfun", label: "pump.fun" },
-              { id: "raydium", label: "Raydium" },
-              { id: "freeze", label: "Freeze" },
-              { id: "faq", label: "FAQ" },
+              { id: "pumpfun",    label: "pump.fun" },
+              { id: "raydium",    label: "Raydium" },
+              { id: "freeze",     label: "Freeze" },
+              { id: "faq",        label: "FAQ" },
             ].map((item) => (
               <a key={item.id} href={`#${item.id}`} className="text-muted-foreground hover:text-foreground py-1"
                 onClick={() => setMobileOpen(false)}>{item.label}</a>
@@ -1079,6 +1827,17 @@ export default function LandingPage() {
               </FadeIn>
 
               <FadeIn delay={0.35}>
+                <div className="flex flex-wrap items-center gap-4 mb-6">
+                  <a href="#demo"
+                    className="inline-flex items-center gap-2 text-sm font-semibold border border-primary/40 text-primary bg-primary/5 px-4 py-2 rounded-lg hover:bg-primary/10 transition-all hover:-translate-y-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                    See a live demo
+                  </a>
+                  <button onClick={() => handleLaunch("/dashboard")}
+                    className="inline-flex items-center gap-2 text-sm font-bold bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-all hover:-translate-y-0.5 shadow-lg shadow-primary/20">
+                    Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
                 <div className="flex items-center gap-6 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-buy" /> No API keys</span>
                   <span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-buy" /> No subscriptions</span>
@@ -1095,6 +1854,9 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+
+      {/* ── Live Demo ─────────────────────────────────────────────────────── */}
+      <LiveDemoSection onLaunch={handleLaunch} />
 
       {/* ── Lifecycle Pipeline ─────────────────────────────────────────────── */}
       <section className="border-y border-border bg-card/30">
