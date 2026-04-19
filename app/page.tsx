@@ -1674,11 +1674,14 @@ export default function LandingPage() {
   const [launching, setLaunching] = useState(false)
 
   const handleLaunch = (href: string, extraFn?: () => void) => {
+    if (launching) return
     setLaunching(true)
     if (extraFn) extraFn()
-    router.push(href)
+    setTimeout(() => {
+      router.push(href)
+    }, 3000)
     // Safety: reset if navigation somehow stalls
-    setTimeout(() => setLaunching(false), 12_000)
+    setTimeout(() => setLaunching(false), 15_000)
   }
 
   return (
