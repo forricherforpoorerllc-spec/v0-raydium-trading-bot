@@ -15,7 +15,7 @@ import { recordFeeCollection } from '@/lib/analytics'
 
 const TX_FEE_BUFFER = 10_000
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-const SWEEP_FEE_BPS = 100 // 1%
+const SWEEP_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
 
 function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')

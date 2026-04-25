@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: raydium-pump
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RPC_URL
+        sync: false
+      - key: RPC_URL_2
+        sync: false
+      - key: RPC_URL_3
+        sync: false
+      - key: SESSION_ENCRYPTION_KEY
+        generateValue: true
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: ADMIN_CONSOLE_PATH
+        sync: false
+      - key: PLATFORM_FEE_WALLET
+        sync: false
+      - key: JITO_TIP_LAMPORTS
+        sync: false
+      - key: DRY_RUN
+        value: "false"
+      - key: SESSION_DIR
+        value: /data/sessions
+      - key: RECOVERY_DIR
+        value: /data/.wallet-recovery
+    disk:
+      name: session-data
+      mountPath: /data
+      sizeGB: 1

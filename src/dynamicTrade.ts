@@ -5,7 +5,7 @@ import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction,
 import { createTransferCheckedInstruction } from '@solana/spl-token';
 import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
-import RaydiumSwap from './RaydiumSwap';
+import RaydiumSwap, { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 import * as path from 'path';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
@@ -68,6 +68,34 @@ async function collectSolAndTokensFromTradingWallets(
   dustHolderSet: Set<string> = new Set(),
   retainPercent: number = swapConfig.DUST_RETAIN_PERCENT
 ) {
+  // ── DRY_RUN: full in-memory collect — no real transactions ─────────────────
+  if (swapConfig.DRY_RUN) {
+    const adminPubkey = Keypair.fromSecretKey(require('bs58').decode(adminWallet.privateKey)).publicKey.toBase58();
+    const keepSol = (swapConfig.maxLamports + swapConfig.RENT_EXEMPT_FEE) / 1e9; // ~0.00095 SOL
+    for (const wallet of tradingWallets) {
+      const wPubkey = wallet.publicKey;
+      const retainFrac = dustHolderSet.has(wallet.publicKey)
+        ? Math.max(0, Math.min(1, retainPercent / 100)) : 0;
+      // Tokens
+      const tokenBal = getSimTokenBalance(wPubkey, tokenAddress);
+      const retainTokens = tokenBal * retainFrac;
+      const sendTokens = tokenBal - retainTokens;
+      setSimTokenBalance(wPubkey, tokenAddress, retainTokens);
+      setSimTokenBalance(adminPubkey, tokenAddress, getSimTokenBalance(adminPubkey, tokenAddress) + sendTokens);
+      console.log(chalk.cyanBright(`[DRY-RUN] Token collect ${sendTokens.toFixed(0)}  ${wPubkey.slice(0,8)}…→admin  (${retainTokens.toFixed(0)} dust retained)`));
+      // SOL
+      const solBal = getSimSolBalance(wPubkey);
+      const sendable = solBal - keepSol;
+      if (sendable > 0) {
+        setSimSolBalance(wPubkey, keepSol);
+        setSimSolBalance(adminPubkey, getSimSolBalance(adminPubkey) + sendable);
+        console.log(chalk.blueBright(`[DRY-RUN] SOL collect   ${sendable.toFixed(6)} SOL  ${wPubkey.slice(0,8)}…→admin`));
+      }
+    }
+    return { tokenTransfersCompleted: true, solTransfersCompleted: true };
+  }
+  // ───────────────────────────────────────────────────────────────────────
+
   const sendTokenTransaction = async (wallet: WalletWithNumber) => {
     const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
     const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, walletInstance.privateKey);

@@ -795,7 +795,7 @@ function VolumeBotPageInner() {
         <Field label="Wallet Count" tip="Number of trading wallets per lap. More wallets = more unique makers on DexScreener. Each wallet is a separate on-chain address.">
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap gap-2">
-              {[1, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100].map((n) => (
+              {[10, 20, 30, 50, 75, 100].map((n) => (
                 <button
                   key={n}
                   type="button"

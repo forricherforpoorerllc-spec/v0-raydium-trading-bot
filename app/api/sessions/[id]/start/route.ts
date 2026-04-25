@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSessionManager } from '@/lib/session-manager'
+import { getSessionManager, SessionLimitError } from '@/lib/session-manager'
 import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
 
@@ -33,6 +33,9 @@ export async function POST(
     }
     return NextResponse.json({ ok: true })
   } catch (e: any) {
+    if (e instanceof SessionLimitError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 429 })
+    }
     return NextResponse.json({ ok: false, error: e.message || 'Failed to start session' }, { status: 500 })
   }
 }

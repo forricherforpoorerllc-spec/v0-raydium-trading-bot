@@ -11,6 +11,7 @@ import chalk from 'chalk';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { encrypt, decrypt } from './sessionEncryption';
+import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
 const { SESSION_DIR } = swapConfig;
 
@@ -22,30 +23,54 @@ export function formatTimestampToEST(date: Date): string {
 
 export async function getSolBalance(wallet: WalletWithNumber, connection: Connection): Promise<number> {
   const keypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
+  if (swapConfig.DRY_RUN) {
+    return getSimSolBalance(keypair.publicKey.toBase58());
+  }
   const balance = await connection.getBalance(keypair.publicKey);
   return balance / 1e9; // Convert lamports to SOL
 }
 
 export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicKey, amountSol: number, connection: Connection) {
+  if (swapConfig.DRY_RUN) {
+    const fromPubkey = Keypair.fromSecretKey(bs58.decode(fromWallet.privateKey)).publicKey.toBase58();
+    const toPubkey = toPublicKey.toBase58();
+    setSimSolBalance(fromPubkey, getSimSolBalance(fromPubkey) - amountSol);
+    setSimSolBalance(toPubkey, getSimSolBalance(toPubkey) + amountSol);
+    const fakeSig = `DRY_SOL_${Date.now().toString(36).toUpperCase()}`;
+    console.log(chalk.yellow(`[DRY-RUN] SOL transfer ${amountSol.toFixed(6)} SOL  ${fromPubkey.slice(0,8)}…→${toPubkey.slice(0,8)}…  sig=${fakeSig}`));
+    return fakeSig;
+  }
   const fromKeypair = Keypair.fromSecretKey(bs58.decode(fromWallet.privateKey));
-  const lamports = Math.floor(amountSol * LAMPORTS_PER_SOL); // Ensure amount is an integer
+  const lamports = Math.floor(amountSol * LAMPORTS_PER_SOL);
 
-  const transaction = new Transaction().add(
-    SystemProgram.transfer({
-      fromPubkey: fromKeypair.publicKey,
-      toPubkey: toPublicKey,
-      lamports: lamports,
-    })
-  );
+  const MAX_SOL_SEND_ATTEMPTS = 3;
+  const SOL_SEND_BACKOFF_MS = 2000;
+  let lastErr: Error | null = null;
 
-  // Fetch latest blockhash and set it in the transaction
-  const { blockhash } = await connection.getLatestBlockhash();
-  transaction.recentBlockhash = blockhash;
-  transaction.feePayer = fromKeypair.publicKey;
-
-  const signature = await sendAndConfirmTransaction(connection, transaction, [fromKeypair]);
-  console.log(chalk.yellow(`Sent ${chalk.white(amountSol)} SOL from ${chalk.gray(fromKeypair.publicKey.toBase58())} to ${chalk.gray(toPublicKey.toBase58())}, tx hash: ${chalk.gray(signature)}`));
-  return signature;
+  for (let attempt = 1; attempt <= MAX_SOL_SEND_ATTEMPTS; attempt++) {
+    try {
+      const transaction = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: fromKeypair.publicKey,
+          toPubkey: toPublicKey,
+          lamports,
+        })
+      );
+      const { blockhash } = await connection.getLatestBlockhash();
+      transaction.recentBlockhash = blockhash;
+      transaction.feePayer = fromKeypair.publicKey;
+      const signature = await sendAndConfirmTransaction(connection, transaction, [fromKeypair]);
+      console.log(chalk.yellow(`Sent ${chalk.white(amountSol)} SOL from ${chalk.gray(fromKeypair.publicKey.toBase58())} to ${chalk.gray(toPublicKey.toBase58())}, tx hash: ${chalk.gray(signature)}`));
+      return signature;
+    } catch (err: any) {
+      lastErr = err;
+      if (attempt < MAX_SOL_SEND_ATTEMPTS) {
+        console.log(chalk.yellow(`sendSol attempt ${attempt} failed: ${err.message} — retrying in ${SOL_SEND_BACKOFF_MS * attempt}ms`));
+        await new Promise(resolve => setTimeout(resolve, SOL_SEND_BACKOFF_MS * attempt));
+      }
+    }
+  }
+  throw lastErr ?? new Error('sendSol failed after 3 attempts');
 }
 
 async function retrySaveSession(fileName: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
@@ -75,26 +100,18 @@ async function retrySaveSession(fileName: string, sessionData: object, retries: 
 function updateEnvFile(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], tokenAddress: string) {
   try {
     const envFilePath = path.resolve('.env');
-    const encEnabled = !!swapConfig.SESSION_ENCRYPTION_KEY;
 
-    // Build .env content — preserve RPC_URL from environment, never hardcode it.
-    // Do NOT write private keys to .env when session encryption is enabled;
-    // the session file is the source of truth and keys are stored encrypted there.
+    // Only preserve RPC_URL and TOKEN_ADDRESS in .env.
+    // Private keys are NEVER written to disk in plaintext — session file is the
+    // source of truth (AES-256-GCM encrypted). Writing keys to .env is a security
+    // risk if the server is compromised; process.env is updated in-memory instead.
     let newEnvContent = `RPC_URL=${process.env.RPC_URL || ''}\n`;
     newEnvContent += `TOKEN_ADDRESS=${tokenAddress}\n`;
 
-    if (!encEnabled) {
-      // Only write keys to .env in plaintext when encryption is off
-      newEnvContent += `ADMIN_WALLET_PRIVATE_KEY=${adminWallet.privateKey}\n`;
-      newWallets.forEach((wallet, index) => {
-        newEnvContent += `WALLET_PRIVATE_KEY_${index + 1}=${wallet.privateKey}\n`;
-      });
-    }
-
     fs.writeFileSync(envFilePath, newEnvContent);
 
-    // ── Critical: also update process.env in-memory so loadTradingConfig()
-    // ── reads the fresh wallet keys without requiring a restart.
+    // ── Update process.env in-memory so loadTradingConfig() sees fresh keys
+    // ── without requiring a process restart.
     process.env.ADMIN_WALLET_PRIVATE_KEY = adminWallet.privateKey;
     process.env.TOKEN_ADDRESS = tokenAddress;
 
@@ -223,7 +240,13 @@ export async function appendWalletsToSession(
     const delay = 500; // 1 second
     const success = await retryAppendWalletsToSession(sessionFilePath, sessionData, retries, delay);
     if (success) {
-      updateEnvFile(sessionData.admin, newWallets, sessionData.tokenAddress); // Update with new wallets
+      // Decrypt admin key before passing to updateEnvFile — sessionData.admin.privateKey
+      // is the AES-encrypted string from the JSON file, not plaintext.
+      const adminWalletForEnv = WalletWithNumber.fromPrivateKey(
+        decrypt(sessionData.admin.privateKey),
+        sessionData.admin.number ?? 0
+      );
+      updateEnvFile(adminWalletForEnv, newWallets, sessionData.tokenAddress);
     } else {
       console.log(chalk.red('Failed to append wallets to session after multiple attempts.'));
     }
@@ -276,9 +299,6 @@ export async function loadSession(sessionFile: string): Promise<SessionData | nu
     console.log(chalk.cyan(`Admin Wallet Public Key: ${chalk.white(adminWallet.publicKey)}`));
     wallets.forEach(wallet => {
       console.log(chalk.cyan(`Wallet Public Key: ${chalk.white(wallet.publicKey)}`));
-
-      updateEnvFile(adminWallet, wallets, sessionData.tokenAddress);
-
     });
 
     const timestamps = wallets.map(wallet => new Date(wallet.generationTimestamp).getTime());
@@ -357,11 +377,40 @@ export async function distributeSol(adminWallet: WalletWithNumber, newWallets: W
     swapConfig.DIST_JITTER_PERCENT
   );
 
+  // ── Per-wallet minimum floor ───────────────────────────────────────────────
+  // Any wallet that would receive less than RENT_EXEMPT_SWAP_FEE can't trade.
+  // Consolidate their allocation back into the remaining wallets to keep the
+  // total intact rather than leaving dust with unfundable wallets.
+  const minPerWallet = swapConfig.RENT_EXEMPT_SWAP_FEE; // 0.002 SOL
+  const fundableIndexes = walletAmounts
+    .map((amt, i) => ({ amt, i }))
+    .filter(({ amt }) => amt >= minPerWallet)
+    .map(({ i }) => i);
+
+  if (fundableIndexes.length === 0) {
+    console.log(chalk.red(`  [distributeSol] Total ${distributionAmount.toFixed(6)} SOL is too small to fund any wallet above ${minPerWallet} SOL floor — skipping distribution`));
+    return { successWallets: [] };
+  }
+
+  // If some wallets fell below the floor, redistribute their share evenly
+  // among the fundable wallets so no SOL is wasted.
+  if (fundableIndexes.length < newWallets.length) {
+    const droppedTotal = walletAmounts
+      .filter((_, i) => !fundableIndexes.includes(i))
+      .reduce((s, a) => s + a, 0);
+    const bonusEach = droppedTotal / fundableIndexes.length;
+    fundableIndexes.forEach(i => { walletAmounts[i] += bonusEach; });
+    console.log(chalk.yellow(`  [distributeSol] ${newWallets.length - fundableIndexes.length} wallet(s) dropped (below ${minPerWallet} SOL floor) — their share redistributed to ${fundableIndexes.length} fundable wallets`));
+  }
+
+  const fundableWallets = fundableIndexes.map(i => newWallets[i]);
+  const fundableAmounts = fundableIndexes.map(i => walletAmounts[i]);
+
   const successWallets: WalletWithNumber[] = [];
 
-  const distributeTasks = newWallets.map(async (wallet, index) => {
-    const amountForWallet = walletAmounts[index];
-    await new Promise(resolve => setTimeout(resolve, index * 700)); // 700ms delay
+  const distributeTasks = fundableWallets.map(async (wallet, index) => {
+    const amountForWallet = fundableAmounts[index];
+    await new Promise(resolve => setTimeout(resolve, index * 700)); // 700ms stagger
     try {
       const signature = await sendSol(adminWallet, new PublicKey(wallet.publicKey), amountForWallet, connection);
       console.log(chalk.yellow(`Distributed ${chalk.white(amountForWallet.toFixed(6))} SOL to wallet ${chalk.gray(wallet.publicKey)}, tx hash: ${chalk.gray(signature)}`));
@@ -435,6 +484,21 @@ export async function distributeTokens(
   connection: Connection
 ) {
   console.log(chalk.yellow(`Distributing ${totalAmount} tokens to ${wallets.length} wallets`));
+
+  // ── DRY_RUN: update sim state in-memory, no real SPL transfers ───────────
+  if (swapConfig.DRY_RUN) {
+    const adminPubkey = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey)).publicKey.toBase58();
+    const mint = mintPubkey.toBase58();
+    const tokensEach = wallets.length > 0 ? totalAmount / wallets.length : 0;
+    for (const wallet of wallets) {
+      const wPubkey = Keypair.fromSecretKey(bs58.decode(wallet.privateKey)).publicKey.toBase58();
+      setSimTokenBalance(wPubkey, mint, getSimTokenBalance(wPubkey, mint) + tokensEach);
+      setSimTokenBalance(adminPubkey, mint, getSimTokenBalance(adminPubkey, mint) - tokensEach);
+      console.log(chalk.cyan(`[DRY-RUN] Token dist ${tokensEach.toFixed(0)} tokens → ${wPubkey.slice(0,8)}…`));
+    }
+    return;
+  }
+  // ─────────────────────────────────────────────────────────────────────────
 
   try {
     // Ensure the admin wallet's token account is valid

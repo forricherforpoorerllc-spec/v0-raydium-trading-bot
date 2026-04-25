@@ -79,12 +79,97 @@ function encryptKey(plaintext: string): string {
   return `${iv.toString('hex')}:${tag}:${enc}`
 }
 
+// ─── Concurrency caps (free-tier protection) ──────────────────────────────
+// Each ts-node child loads the Raydium SDK (~150MB resident). Without caps a
+// single user can spawn enough sessions to OOM the box. Tune via env.
+const MAX_ACTIVE_SESSIONS_PER_USER = Math.max(1, parseInt(process.env.MAX_ACTIVE_SESSIONS_PER_USER || '2', 10))
+const MAX_ACTIVE_SESSIONS_GLOBAL  = Math.max(1, parseInt(process.env.MAX_ACTIVE_SESSIONS_GLOBAL  || '10', 10))
+
+export class SessionLimitError extends Error {
+  constructor(public readonly scope: 'user' | 'global', public readonly limit: number) {
+    super(scope === 'user'
+      ? `You already have ${limit} active sessions. Stop one before starting another.`
+      : `Server is at capacity (${limit} active sessions). Try again in a few minutes.`)
+    this.name = 'SessionLimitError'
+  }
+}
+
 // ─── Session Manager ──────────────────────────────────────────────────────
 class SessionManager {
   private sessions: Map<string, LiveSession> = new Map()
   private processes: Map<string, ChildProcess> = new Map()
   private sessionLocks: Map<string, Promise<void>> = new Map()
   readonly events = new EventBus()
+
+  constructor() {
+    // Reap any orphan ts-node children left behind by a previous parent process.
+    // Each spawn writes its pid to <SESSION_DIR>/<id>.pid — on startup we kill
+    // any pid whose process is still alive but whose parent (us) just died.
+    this.reapOrphanProcesses()
+    // Mark any session that was 'running' as interrupted so the user knows
+    // it needs to be resumed manually.
+    this.markInterruptedSessions()
+  }
+
+  /** Public: counts of currently-running children. Used by /api/health. */
+  getActiveCounts(): { global: number; perUser: Record<string, number> } {
+    const perUser: Record<string, number> = {}
+    let global = 0
+    for (const live of this.sessions.values()) {
+      if (live.status === 'running' || live.status === 'paused') {
+        global++
+        perUser[live.userId] = (perUser[live.userId] || 0) + 1
+      }
+    }
+    return { global, perUser }
+  }
+
+  private countActive(userId?: string): number {
+    let n = 0
+    for (const live of this.sessions.values()) {
+      if (live.status !== 'running' && live.status !== 'paused') continue
+      if (userId && live.userId !== userId) continue
+      n++
+    }
+    return n
+  }
+
+  private reapOrphanProcesses(): void {
+    const dir = getSessionDir()
+    if (!fs.existsSync(dir)) return
+    try {
+      for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.pid'))) {
+        const pidPath = path.join(dir, f)
+        try {
+          const pid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
+          if (Number.isFinite(pid) && pid > 0) {
+            try { process.kill(pid, 'SIGTERM') } catch { /* already dead */ }
+          }
+        } catch { /* ignore */ }
+        try { fs.unlinkSync(pidPath) } catch { /* ignore */ }
+      }
+    } catch { /* dir read failed, non-fatal */ }
+  }
+
+  private markInterruptedSessions(): void {
+    // No-op for now — sessions on disk are stateless about run-state. The UI
+    // shows them as 'completed' until the user clicks resume. Hook left in
+    // case we want to write a status file in the future.
+  }
+
+  private writePidFile(fileName: string, pid: number): void {
+    try {
+      const sessionId = fileName.replace(/_session\.json$/, '')
+      fs.writeFileSync(path.join(getSessionDir(), `${sessionId}.pid`), String(pid))
+    } catch { /* non-fatal */ }
+  }
+
+  private removePidFile(fileName: string): void {
+    try {
+      const sessionId = fileName.replace(/_session\.json$/, '')
+      fs.unlinkSync(path.join(getSessionDir(), `${sessionId}.pid`))
+    } catch { /* ignore */ }
+  }
 
   private async withSessionLock<T>(fileName: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.sessionLocks.get(fileName) || Promise.resolve()
@@ -368,6 +453,14 @@ class SessionManager {
     if (!live) return false
     return this.withSessionLock(live.fileName, async () => {
       if (live.status === 'running') return true
+
+      // ── Concurrency caps (cheap free-tier protection) ──
+      if (this.countActive() >= MAX_ACTIVE_SESSIONS_GLOBAL) {
+        throw new SessionLimitError('global', MAX_ACTIVE_SESSIONS_GLOBAL)
+      }
+      if (live.userId && this.countActive(live.userId) >= MAX_ACTIVE_SESSIONS_PER_USER) {
+        throw new SessionLimitError('user', MAX_ACTIVE_SESSIONS_PER_USER)
+      }
 
       if (Number.isFinite(checkpoint) && (checkpoint as number) > 0) {
         live.lap = Math.floor(checkpoint as number)
@@ -703,6 +796,7 @@ class SessionManager {
     proc.on('error', (err) => {
       clearTimeout(startupTimeout)
       this.processes.delete(live.fileName)
+      this.removePidFile(live.fileName)
       if (live.status === 'running' || live.status === 'paused') {
         const errMsg = err.message.includes('ENOENT')
           ? 'Trading engine not found — run: npm install (in root and src/ directories).'
@@ -724,6 +818,7 @@ class SessionManager {
     })
 
     this.processes.set(live.fileName, proc)
+    if (proc.pid) this.writePidFile(live.fileName, proc.pid)
 
     // Buffer for incomplete lines
     let lineBuffer = ''
@@ -748,6 +843,7 @@ class SessionManager {
 
     proc.on('exit', (code) => {
       this.processes.delete(live.fileName)
+      this.removePidFile(live.fileName)
       if (live.status === 'running' || live.status === 'paused') {
         // Non-zero exit means the trading process crashed — surface this to the UI
         if (code !== null && code !== 0) {

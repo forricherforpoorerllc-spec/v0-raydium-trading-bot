@@ -112,12 +112,13 @@ async function distributeToTradingWallets(
 ): Promise<void> {
   if (wallets.length === 0) return
   const PLATFORM_FEE_WALLET_ADDR = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+  const LAUNCH_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
   const GAS_RESERVE_LAMPORTS = Math.ceil(0.02 * LAMPORTS_PER_SOL) // reserve ~0.02 SOL for tx fees
   const adminBalance = await connection.getBalance(adminKeypair.publicKey, 'confirmed')
   const distributable = adminBalance - GAS_RESERVE_LAMPORTS
   if (distributable <= 0) return
 
-  const feeLamports = Math.floor(distributable * 0.015) // 1.5% platform fee
+  const feeLamports = Math.floor(distributable * LAUNCH_FEE_BPS / 10_000)
   const afterFee = distributable - feeLamports
   const perWalletBase = Math.floor(afterFee / wallets.length)
 
@@ -380,6 +381,16 @@ export async function POST(req: NextRequest) {
 
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
+  }
+
+  // Validate trading wallet count up-front so users don't silently get fewer wallets than requested
+  if (body.tradingWalletCount !== undefined) {
+    if (!Number.isFinite(body.tradingWalletCount) || body.tradingWalletCount < 1 || body.tradingWalletCount > 100) {
+      return NextResponse.json(
+        { ok: false, error: 'tradingWalletCount must be between 1 and 100' },
+        { status: 400 }
+      )
+    }
   }
 
   let adminKeypair: Keypair

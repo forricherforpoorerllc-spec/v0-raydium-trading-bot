@@ -1,0 +1,51 @@
+[Unit]
+Description=RayVolume — Raydium volume bot SaaS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rayvolume
+WorkingDirectory=/opt/rayvolume
+EnvironmentFile=/etc/rayvolume/secrets.env
+Environment=NODE_ENV=production
+Environment=PORT=3000
+# Persistent data dirs — mounted volume (Oracle/Hetzner block volume) lives at /data
+Environment=SESSION_DIR=/data/sessions
+Environment=RECOVERY_DIR=/data/wallet-recovery
+Environment=USER_SETTINGS_DIR=/data/users
+# Concurrency caps — tune based on box RAM. Each session ~150MB.
+Environment=MAX_ACTIVE_SESSIONS_PER_USER=2
+Environment=MAX_ACTIVE_SESSIONS_GLOBAL=20
+Environment=MAX_WALLETS_PER_SESSION=20
+
+ExecStart=/usr/bin/node /opt/rayvolume/node_modules/.bin/next start -p 3000
+
+# Restart on crash; back off so we don't loop on broken deploys
+Restart=on-failure
+RestartSec=10
+StartLimitBurst=5
+StartLimitIntervalSec=120
+
+# Resource hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/data /opt/rayvolume/sessions /opt/rayvolume/data /tmp
+PrivateTmp=true
+
+# Logs go to journald — view with: journalctl -u rayvolume -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rayvolume
+
+# Memory guard — kill if it tries to balloon (adjust to ~80% of box RAM)
+MemoryHigh=3G
+MemoryMax=3500M
+
+# Send SIGTERM, give 30s for trading children to wind down before SIGKILL
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

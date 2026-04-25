@@ -8,14 +8,18 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
-const DATA_DIR = path.join(process.cwd(), 'data', 'users')
+// Persistent dir — set USER_SETTINGS_DIR=/data/users when the app data lives
+// on a mounted volume (Render disk, Hetzner volume, Oracle block volume, etc.)
+function getDataDir(): string {
+  return process.env.USER_SETTINGS_DIR || path.join(process.cwd(), 'data', 'users')
+}
 
 function sanitizeId(userId: string): string {
   return userId.replace(/[^a-zA-Z0-9]/g, '')
 }
 
 function settingsPath(userId: string): string {
-  return path.join(DATA_DIR, `${sanitizeId(userId)}.json`)
+  return path.join(getDataDir(), `${sanitizeId(userId)}.json`)
 }
 
 /** Load a user's saved settings. Returns empty object if none exist. */
@@ -27,7 +31,8 @@ export function loadUserSettings(userId: string): Record<string, string> {
 
 /** Save a user's settings to disk. */
 export function saveUserSettings(userId: string, settings: Record<string, string>): void {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true })
+  const dir = getDataDir()
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
   const p = settingsPath(userId)
   fs.writeFileSync(p, JSON.stringify(settings, null, 2))
   try { fs.chmodSync(p, 0o600) } catch { /* best-effort */ }

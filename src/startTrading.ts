@@ -248,6 +248,8 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         const solBalance = await raydiumSwap.getBalance();
         if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
+          const remaining = lapBuyMs - (Date.now() - startTime);
+          if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
           console.log(chalk.yellow(`Wallet ${walletNumber} — SOL at floor (${solBalance.toFixed(6)}), skipping buys this phase`));
           break;
         }
@@ -288,7 +290,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
         }
 
         const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-        if (tokenBalance > 0) {
+        if (tokenBalance > 0.001) {
           const sellAmount = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalance);
           const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
           if (sellTxHash) {
@@ -301,7 +303,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
           await new Promise(resolve => setTimeout(resolve, swapConfig.loopInterval / 2));
 
           const tokenBalanceSecond = await getTokenBalance(raydiumSwap, tokenAddress);
-          if (tokenBalanceSecond > 0) {
+          if (tokenBalanceSecond > 0.001) {
             const sellAmountSecond = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalanceSecond);
             const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
             if (sellTxHashSecond) {
@@ -311,6 +313,8 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
               console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
             }
           }
+        } else {
+          await new Promise(resolve => setTimeout(resolve, swapConfig.loopInterval));
         }
       }
     }
@@ -342,7 +346,7 @@ const sellPhase = async (
       continue;
     }
     const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-    if (tokenBalance > 0) {
+    if (tokenBalance > 0.001) {
       const sellAmount = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalance);
       const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
       if (sellTxHash) {
@@ -353,7 +357,7 @@ const sellPhase = async (
       }
       await sleepMs(swapConfig.loopInterval / 2);
       const tokenBalanceSecond = await getTokenBalance(raydiumSwap, tokenAddress);
-      if (tokenBalanceSecond > 0) {
+      if (tokenBalanceSecond > 0.001) {
         const sellAmountSecond = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalanceSecond);
         const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
         if (sellTxHashSecond) {
@@ -363,6 +367,8 @@ const sellPhase = async (
           console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
         }
       }
+    } else {
+      await sleepMs(swapConfig.loopInterval);
     }
   }
 };

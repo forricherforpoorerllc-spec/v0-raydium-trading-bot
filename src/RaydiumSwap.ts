@@ -98,6 +98,24 @@ function _getSimWallet(pubkey: string): SimWallet {
   }
   return _simState.get(pubkey)!;
 }
+
+// ── DRY_RUN sim state accessors — used by utility.ts and dynamicTrade.ts ─────
+// Allows collect/distribute phases to read and write in-memory balances without
+// any real transactions, completing the DRY_RUN intercept across the full pipeline.
+export function getSimSolBalance(pubkey: string): number {
+  return _simState.get(pubkey)?.sol ?? 0;
+}
+export function setSimSolBalance(pubkey: string, sol: number): void {
+  const w = _getSimWallet(pubkey);
+  w.sol = Math.max(0, sol);
+  w.solSeeded = true;
+}
+export function getSimTokenBalance(pubkey: string, mint: string): number {
+  return _simState.get(pubkey)?.tokens.get(mint) ?? 0;
+}
+export function setSimTokenBalance(pubkey: string, mint: string, amt: number): void {
+  _getSimWallet(pubkey).tokens.set(mint, Math.max(0, amt));
+}
 // ─────────────────────────────────────────────────────────────────────────────
 
 class RaydiumSwap {

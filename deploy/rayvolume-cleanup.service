@@ -1,0 +1,13 @@
+[Unit]
+Description=RayVolume nightly session cleanup
+
+[Service]
+Type=oneshot
+User=rayvolume
+WorkingDirectory=/opt/rayvolume
+Environment=SESSION_DIR=/data/sessions
+Environment=CLEANUP_DAYS=30
+ExecStart=/usr/bin/node /opt/rayvolume/scripts/cleanup-sessions.mjs
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rayvolume-cleanup

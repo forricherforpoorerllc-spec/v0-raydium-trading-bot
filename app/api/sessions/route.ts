@@ -31,6 +31,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'tokenAddress and tokenName required' }, { status: 400 })
     }
 
+    // Validate wallet count up-front so users don't silently get fewer wallets than requested
+    if (body.walletCount !== undefined) {
+      if (!Number.isFinite(body.walletCount) || body.walletCount < 1 || body.walletCount > 100) {
+        return NextResponse.json(
+          { ok: false, error: 'walletCount must be between 1 and 100' },
+          { status: 400 }
+        )
+      }
+    }
+
     if (body.adminKeyMode === 'import') {
       if (!body.adminPrivateKey?.trim()) {
         return NextResponse.json({ ok: false, error: 'adminPrivateKey required for import mode' }, { status: 400 })
@@ -51,7 +61,7 @@ export async function POST(req: NextRequest) {
       tokenName: body.tokenName,
       tokenSymbol: body.tokenSymbol || body.tokenName.slice(0, 6).toUpperCase(),
       strategy: body.strategy || 'INCREASE_MAKERS_VOLUME',
-      walletCount: Math.min(body.walletCount ?? 10, 50), // cap at 50
+      walletCount: Math.min(body.walletCount ?? 10, 100), // hard cap at 100 (validated above)
       adminKeyMode: body.adminKeyMode || 'generate',
       adminPrivateKey: body.adminPrivateKey,
       tradingWallets: Array.isArray(body.tradingWallets) ? body.tradingWallets : undefined,

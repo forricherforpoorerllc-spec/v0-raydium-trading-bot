@@ -115,7 +115,7 @@ export default function NewSessionPage() {
   const [strategy, setStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
 
   // Step 3 — Wallets
-  const [walletCount, setWalletCount] = useState(5)
+  const [walletCount, setWalletCount] = useState(20)
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminKey, setAdminKey] = useState("")
   const [adminPubkey, setAdminPubkey] = useState("")
@@ -514,7 +514,7 @@ export default function NewSessionPage() {
             tooltip="Bot will call new WalletWithNumber() × N to generate fresh Keypairs. All wallets are saved to the session JSON file.">
             {/* Quick-select presets */}
             <div className="flex flex-wrap gap-2 mb-3">
-              {[1, 3, 5, 8, 10, 15, 20, 25, 30, 40, 50, 75, 100].map((n) => (
+              {[10, 20, 30, 50, 75, 100].map((n) => (
                 <button key={n} onClick={() => setWalletCount(n)}
                   className={`px-3 py-1.5 rounded-md text-xs font-mono font-semibold border transition-colors ${walletCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground"}`}>
                   {n}

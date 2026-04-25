@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
+import RecoveryBanner from "./RecoveryBanner"
 
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
@@ -311,6 +312,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <main className="flex-1 overflow-y-auto pb-16 md:pb-0">
           {children}
         </main>
+        <RecoveryBanner />
 
         {/* Mobile bottom tabs */}
         <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-card/95 backdrop-blur-md border-t border-border flex items-center justify-around h-14 z-40">

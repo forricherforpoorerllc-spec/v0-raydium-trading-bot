@@ -735,10 +735,10 @@ export default function PumpfunLaunchPage() {
           </Field>
 
           <Field label="Trading Wallets" tip="Number of wallets that trade simultaneously.">
-            <div className="flex gap-2">
-              {[10, 20, 30, 50].map((n) => (
+            <div className="flex flex-wrap gap-2">
+              {[10, 20, 30, 50, 75, 100].map((n) => (
                 <button key={n} type="button" onClick={() => setTradingWalletCount(n)}
-                  className={`flex-1 h-11 rounded-lg text-sm font-semibold border-2 transition-all ${
+                  className={`flex-1 min-w-[60px] h-11 rounded-lg text-sm font-semibold border-2 transition-all ${
                     tradingWalletCount === n
                       ? "border-buy bg-buy/10 text-buy"
                       : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/30"

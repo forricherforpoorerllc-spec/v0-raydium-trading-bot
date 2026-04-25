@@ -1,0 +1,41 @@
+# RayVolume Caddyfile — auto-HTTPS via Let's Encrypt, reverse proxy to next.
+# Replace rayvolume.example.com with your real domain (or use :80 for IP-only).
+#
+# Place this file at /etc/caddy/Caddyfile
+# Then: sudo systemctl reload caddy
+
+rayvolume.example.com {
+    encode zstd gzip
+
+    # SSE long-polling — disable buffering, no timeout
+    @sse path /api/sessions/events
+    handle @sse {
+        reverse_proxy localhost:3000 {
+            flush_interval -1
+            transport http {
+                read_timeout 0
+                write_timeout 0
+                response_header_timeout 0
+            }
+        }
+    }
+
+    # Everything else
+    reverse_proxy localhost:3000
+
+    # Basic security headers
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Caddy access log → journald
+    log {
+        output stderr
+        format console
+        level INFO
+    }
+}

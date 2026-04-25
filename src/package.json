@@ -25,6 +25,7 @@
     "keypress": "^0.2.1",
     "node-fetch": "^2.7.0",
     "prompt-sync": "^4.2.0",
+    "ts-node": "^10.9.2",
     "typescript": "^5.4.5"
   },
   "devDependencies": {
@@ -32,7 +33,6 @@
     "@types/node": "^20.11.30",
     "@types/node-fetch": "^2.6.11",
     "@types/prompt-sync": "^4.2.3",
-    "nodemon": "^3.1.4",
-    "ts-node": "^10.9.2"
+    "nodemon": "^3.1.4"
   }
 }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run RayVolume cleanup nightly at 03:30
+Requires=rayvolume-cleanup.service
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

@@ -50,9 +50,10 @@ export function useSessions() {
 
   useEffect(() => { refresh() }, [refresh])
 
-  // Poll every 10 s — keeps status badges current for all users without manual refresh
+  // Poll every 30 s — keeps status badges current without hammering the API.
+  // SSE (useEventStream) is the real-time source of truth; this is just a safety net.
   useEffect(() => {
-    const interval = setInterval(refresh, 10_000)
+    const interval = setInterval(refresh, 30_000)
     return () => clearInterval(interval)
   }, [refresh])
 
