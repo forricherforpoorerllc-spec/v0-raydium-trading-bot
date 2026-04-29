@@ -12,7 +12,7 @@ import type {
   SwapEvent, Strategy, WalletInfo, PoolInfo, BotSettings,
 } from './types'
 import { buildSubprocessEnv } from './user-settings'
-import { getConnection, getConnectionWithFallback } from './rpc'
+import { getConnectionWithFallback } from './rpc'
 import { backupWallets } from './wallet-recovery'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
@@ -99,6 +99,7 @@ class SessionManager {
   private sessions: Map<string, LiveSession> = new Map()
   private processes: Map<string, ChildProcess> = new Map()
   private sessionLocks: Map<string, Promise<void>> = new Map()
+  private interruptedSessionIds: Set<string> = new Set()
   readonly events = new EventBus()
 
   constructor() {
@@ -139,6 +140,8 @@ class SessionManager {
     if (!fs.existsSync(dir)) return
     try {
       for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.pid'))) {
+        const sessionId = f.replace(/\.pid$/, '')
+        if (sessionId) this.interruptedSessionIds.add(sessionId)
         const pidPath = path.join(dir, f)
         try {
           const pid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
@@ -152,9 +155,16 @@ class SessionManager {
   }
 
   private markInterruptedSessions(): void {
-    // No-op for now — sessions on disk are stateless about run-state. The UI
-    // shows them as 'completed' until the user clicks resume. Hook left in
-    // case we want to write a status file in the future.
+    // Sessions with stale pid files are marked as interrupted (error) so the
+    // dashboard can distinguish crashes/restarts from clean completion.
+    if (this.interruptedSessionIds.size === 0) return
+    for (const sessionId of this.interruptedSessionIds) {
+      this.events.emit(sessionId, {
+        kind: 'status',
+        data: { status: 'error', sessionId },
+        ts: Date.now(),
+      })
+    }
   }
 
   private writePidFile(fileName: string, pid: number): void {
@@ -222,7 +232,7 @@ class SessionManager {
           symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
           tokenAddress: raw.tokenAddress || '',
           strategy: live?.strategy || 'INCREASE_MAKERS_VOLUME',
-          status: live?.status || 'completed',
+          status: live?.status || (this.interruptedSessionIds.has(file.replace('_session.json', '')) ? 'error' : 'completed'),
           walletCount: raw.wallets?.length || 0,
           lap: live?.lap || 0,
           buys: live?.buys || 0,
@@ -274,7 +284,7 @@ class SessionManager {
         symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
         tokenAddress: raw.tokenAddress || '',
         strategy: live?.strategy || 'INCREASE_MAKERS_VOLUME',
-        status: live?.status || 'completed',
+        status: live?.status || (this.interruptedSessionIds.has(sessionId) ? 'error' : 'completed'),
         walletCount: wallets.length,
         lap: live?.lap || 0,
         buys: live?.buys || 0,
@@ -357,7 +367,10 @@ class SessionManager {
     const now = new Date()
     const timestamp = formatTimestamp(now)
     const safeName = params.tokenName.replace(/[^a-zA-Z0-9]/g, '')
-    const fileName = `${safeName}_${timestamp}_session.json`
+    // Append 4 random hex chars so two users creating a session for the same
+    // token within the same second never collide on the same filename.
+    const entropy = require('crypto').randomBytes(2).toString('hex')
+    const fileName = `${safeName}_${timestamp}_${entropy}_session.json`
     const sessionId = fileName.replace('_session.json', '')
 
     const sessionData = {
@@ -367,6 +380,7 @@ class SessionManager {
         address: adminKeypair.publicKey.toBase58(),
         privateKey: encryptKey(bs58.encode(adminKeypair.secretKey)),
       },
+      solToDistribute: params.solToDistribute,
       wallets: wallets.map(w => ({
         number: w.number,
         address: w.address,
@@ -466,6 +480,7 @@ class SessionManager {
         live.lap = Math.floor(checkpoint as number)
       }
 
+      this.interruptedSessionIds.delete(live.id)
       live.status = 'running'
       live.tradingFlag.value = true
       live.pauseFlag.value = false
@@ -523,6 +538,7 @@ class SessionManager {
       live.status = 'running'
       live.pauseFlag.value = false
       live.tradingFlag.value = true
+      this.interruptedSessionIds.delete(live.id)
 
       // Signal the subprocess to resume, or respawn if it died
       const proc = this.processes.get(live.fileName)
@@ -597,7 +613,7 @@ class SessionManager {
       } else {
         // No subprocess running — clean up flag and emit completed
         try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
-        live.status = 'completed'
+        live.status = 'error'
         this.events.emit(sessionId, {
           kind: 'error',
           data: { message: 'Sell All: no active trading process found.', sessionId },
@@ -605,7 +621,7 @@ class SessionManager {
         })
         this.events.emit(sessionId, {
           kind: 'status',
-          data: { status: 'completed', sessionId },
+          data: { status: 'error', sessionId },
           ts: Date.now(),
         })
       }
@@ -806,11 +822,11 @@ class SessionManager {
           data: { message: errMsg, sessionId: live.id },
           ts: Date.now(),
         })
-        live.status = 'completed'
+        live.status = 'error'
         live.tradingFlag.value = false
         this.events.emit(live.id, {
           kind: 'status',
-          data: { status: 'completed', sessionId: live.id },
+          data: { status: 'error', sessionId: live.id },
           ts: Date.now(),
         })
       }
@@ -845,21 +861,29 @@ class SessionManager {
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName)
       if (live.status === 'running' || live.status === 'paused') {
-        // Non-zero exit means the trading process crashed — surface this to the UI
         if (code !== null && code !== 0) {
+          // Non-zero exit — session crashed, surface error state to UI
           this.events.emit(live.id, {
             kind: 'error',
             data: { message: `Trading process exited unexpectedly (code ${code}). Restart the session to resume.`, sessionId: live.id },
             ts: Date.now(),
           })
+          live.status = 'error'
+          live.tradingFlag.value = false
+          this.events.emit(live.id, {
+            kind: 'status',
+            data: { status: 'error', sessionId: live.id },
+            ts: Date.now(),
+          })
+        } else {
+          live.status = 'completed'
+          live.tradingFlag.value = false
+          this.events.emit(live.id, {
+            kind: 'status',
+            data: { status: 'completed', sessionId: live.id },
+            ts: Date.now(),
+          })
         }
-        live.status = 'completed'
-        live.tradingFlag.value = false
-        this.events.emit(live.id, {
-          kind: 'status',
-          data: { status: 'completed', sessionId: live.id },
-          ts: Date.now(),
-        })
       }
     })
   }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { Connection, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js'
+import { Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js'
 import bs58 from 'bs58'
 import { requireAuth } from '@/lib/auth'
+import { getConnectionWithFallback } from '@/lib/rpc'
 
 export async function POST(req: NextRequest) {
   const authErr = requireAuth(req)
@@ -32,12 +33,7 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    const rpcUrl = process.env.RPC_URL || ''
-    if (!rpcUrl) {
-      return NextResponse.json({ ok: false, error: 'RPC_URL not configured' }, { status: 500 })
-    }
-
-    const connection = new Connection(rpcUrl, 'confirmed')
+    const connection = await getConnectionWithFallback()
     const lamports = await connection.getBalance(keypair.publicKey)
     const balanceSol = lamports / LAMPORTS_PER_SOL
     const sufficient = balanceSol >= requiredSol

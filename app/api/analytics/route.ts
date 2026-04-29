@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/auth'
+import { requireAdminToken } from '@/lib/admin-auth'
 import { getAnalyticsSummary, projectEarnings } from '@/lib/analytics'
 
 /**
  * GET /api/analytics
- * Returns revenue analytics — summary, 30-day buckets, and
- * two projection tables (variable sessions-per-day × SOL-per-session).
- * Requires user auth cookie.
+ * Returns operator revenue analytics — summary, 30-day buckets, and
+ * projection tables. Requires admin token (X-Admin-Token header).
+ * This endpoint exposes business-sensitive fee data and must never be
+ * accessible to regular users.
  */
 export async function GET(req: NextRequest) {
-  const authErr = requireAuth(req)
+  const authErr = requireAdminToken(req)
   if (authErr) return authErr
 
   const summary = getAnalyticsSummary()

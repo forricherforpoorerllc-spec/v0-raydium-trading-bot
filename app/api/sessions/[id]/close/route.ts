@@ -124,16 +124,23 @@ export async function POST(
     // Recover all wallets in parallel batches — RECOVERY_BATCH concurrent at a time.
     // Each wallet burns its tokens, closes its ATA, then sweeps SOL (sequential within wallet).
     // Between batches is fully sequential so totals accumulate safely.
-    const closeResults: { burned: number; closed: number; lamports: number; sigs: string[] }[] = []
+    const closeResults: { burned: number; closed: number; lamports: number; sigs: string[]; failed: boolean }[] = []
 
     await batchProcess(wallets, RECOVERY_BATCH, async (w) => {
-      if (!w.privateKey) return
+      const result = { burned: 0, closed: 0, lamports: 0, sigs: [] as string[], failed: false }
+      if (!w.privateKey) {
+        result.failed = true
+        closeResults.push(result)
+        return
+      }
       let walletKeypair: Keypair
       try {
         walletKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
-      } catch { return }
-
-      const result = { burned: 0, closed: 0, lamports: 0, sigs: [] as string[] }
+      } catch {
+        result.failed = true
+        closeResults.push(result)
+        return
+      }
 
       // Burn tokens and close ATA if mint is known
       if (mintPubkey) {
@@ -164,7 +171,9 @@ export async function POST(
               result.sigs.push(closeTx)
             } catch { /* may already be closed */ }
           }
-        } catch { /* ATA may not exist — skip */ }
+        } catch {
+          result.failed = true
+        }
       }
 
       // Sweep SOL back to admin
@@ -185,7 +194,9 @@ export async function POST(
           result.lamports += sendLamports
           result.sigs.push(sig)
         }
-      } catch { /* wallet may be empty */ }
+      } catch {
+        result.failed = true
+      }
 
       closeResults.push(result)
     })
@@ -197,6 +208,22 @@ export async function POST(
       txs.push(...r.sigs)
     }
 
+    const failedWallets = closeResults.filter((r) => r.failed).length
+    if (failedWallets > 0) {
+      return NextResponse.json({
+        ok: false,
+        error: `Close only partially recovered funds. ${failedWallets} wallet(s) failed; session remains so you can retry.`,
+        data: {
+          tokensBurned: parseFloat(tokensBurned.toFixed(4)),
+          accountsClosed,
+          solRecovered: parseFloat((solRecoveredLamports / LAMPORTS_PER_SOL).toFixed(6)),
+          failedWallets,
+          txCount: txs.length,
+          txs: txs.slice(0, 20),
+        },
+      }, { status: 409 })
+    }
+
     let closedFeeLamports = 0
     if (solRecoveredLamports > 0) {
       const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
@@ -204,24 +231,22 @@ export async function POST(
       closedFeeLamports = Math.floor(solRecoveredLamports * CLOSE_FEE_BPS / 10_000)
       const feeLamports = closedFeeLamports
       if (feeLamports > 0) {
-        try {
-          const feeTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: adminKeypair.publicKey,
-              toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-              lamports: feeLamports,
-            }),
-          )
-          const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
-          txs.push(feeSig)
-          recordFeeCollection({
-            sessionId: id,
-            adminBalanceLamports: solRecoveredLamports,
-            feeLamports,
-            walletCount: wallets.length,
-            txHash: feeSig,
-          })
-        } catch { /* non-fatal */ }
+        const feeTx = new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: adminKeypair.publicKey,
+            toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
+            lamports: feeLamports,
+          }),
+        )
+        const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+        txs.push(feeSig)
+        recordFeeCollection({
+          sessionId: id,
+          adminBalanceLamports: solRecoveredLamports,
+          feeLamports,
+          walletCount: wallets.length,
+          txHash: feeSig,
+        })
       }
     }
 

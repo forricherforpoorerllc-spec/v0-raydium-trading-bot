@@ -205,19 +205,21 @@ export async function launchPumpfun(
   console.log(chalk.cyan('  Step 1/4: Uploading metadata to IPFS...'));
   const metadataUri = await uploadMetadataToIPFS();
 
-  // ── Launch fee (non-fatal) ───────────────────────────────────────────────
+  // ── Launch fee (required) ───────────────────────────────────────────────
   if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
+    const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
+    const feeTx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: adminKeypair.publicKey,
+        toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
+        lamports: feeLamports,
+      }),
+    );
     try {
-      const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
-      const feeTx = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: adminKeypair.publicKey,
-          toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
-          lamports: feeLamports,
-        }),
-      );
       await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
-    } catch { /* non-fatal — launch continues regardless */ }
+    } catch (error) {
+      throw new Error(`Launch fee transfer failed: ${(error as Error).message}`);
+    }
   }
 
   // ── Step 2: Generate mint keypair ───────────────────────────────────────

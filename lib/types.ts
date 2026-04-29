@@ -139,7 +139,7 @@ export interface CreateSessionRequest {
     generationTimestamp?: string
   }>
   solToDistribute: number
-  distributeTokens: boolean
+  distributeTokens?: boolean
   poolInfo: PoolInfo
 }
 

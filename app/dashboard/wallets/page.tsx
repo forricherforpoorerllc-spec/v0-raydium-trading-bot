@@ -221,7 +221,7 @@ export default function WalletsPage() {
             <span className="text-sm font-semibold">Distribute SOL</span>
           </div>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            Sends the admin wallet&apos;s entire SOL balance (minus fees) equally across all trading wallets with jitter to avoid detection.
+            Sends the configured session SOL amount from admin wallet to all trading wallets, split with jitter to avoid detection. Fee is deducted before distribution.
           </p>
           <button
             onClick={() => runWalletAction("distribute")}

@@ -108,6 +108,7 @@ async function pollBundle(bundleId: string): Promise<'landed' | 'failed' | 'inva
 async function distributeToTradingWallets(
   adminKeypair: Keypair,
   wallets: Array<{ address: string }>,
+  totalSolToDistribute: number,
   connection: Connection,
 ): Promise<void> {
   if (wallets.length === 0) return
@@ -115,11 +116,21 @@ async function distributeToTradingWallets(
   const LAUNCH_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
   const GAS_RESERVE_LAMPORTS = Math.ceil(0.02 * LAMPORTS_PER_SOL) // reserve ~0.02 SOL for tx fees
   const adminBalance = await connection.getBalance(adminKeypair.publicKey, 'confirmed')
-  const distributable = adminBalance - GAS_RESERVE_LAMPORTS
-  if (distributable <= 0) return
+  const requestedLamports = Math.floor(totalSolToDistribute * LAMPORTS_PER_SOL)
+  if (!Number.isFinite(totalSolToDistribute) || requestedLamports <= 0) {
+    throw new Error('Trading distribution amount must be greater than 0 SOL')
+  }
 
-  const feeLamports = Math.floor(distributable * LAUNCH_FEE_BPS / 10_000)
-  const afterFee = distributable - feeLamports
+  const feeLamports = Math.floor(requestedLamports * LAUNCH_FEE_BPS / 10_000)
+  const requiredLamports = requestedLamports + feeLamports + GAS_RESERVE_LAMPORTS
+  if (adminBalance < requiredLamports) {
+    throw new Error(
+      `Auto-trade funding needs ${(requiredLamports / LAMPORTS_PER_SOL).toFixed(4)} SOL total ` +
+      `(${totalSolToDistribute.toFixed(4)} SOL to wallets + fee + gas reserve)`
+    )
+  }
+
+  const afterFee = requestedLamports
   const perWalletBase = Math.floor(afterFee / wallets.length)
 
   // Platform fee tx
@@ -136,21 +147,30 @@ async function distributeToTradingWallets(
     await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
   }
 
+  // Jitter wallet balances slightly, but normalize back to the exact requested total.
+  const walletAmountList = wallets.map((wallet) => {
+    const jitter = 1 + (Math.random() * 0.2 - 0.1) // ±10% per wallet
+    return { wallet, lamports: Math.floor(perWalletBase * jitter) }
+  })
+  const rawTotal = walletAmountList.reduce((sum, entry) => sum + entry.lamports, 0)
+  const scale = rawTotal > afterFee && rawTotal > 0 ? afterFee / rawTotal : 1
+  if (scale < 1) {
+    walletAmountList.forEach((entry) => { entry.lamports = Math.floor(entry.lamports * scale) })
+  }
+
   // Distribute to trading wallets in batches of 20 to stay within tx size limits
   const BATCH_SIZE = 20
-  for (let i = 0; i < wallets.length; i += BATCH_SIZE) {
-    const batch = wallets.slice(i, i + BATCH_SIZE)
+  for (let i = 0; i < walletAmountList.length; i += BATCH_SIZE) {
+    const batch = walletAmountList.slice(i, i + BATCH_SIZE)
     const { blockhash } = await connection.getLatestBlockhash('confirmed')
     const distTx = new Transaction()
     distTx.recentBlockhash = blockhash
     distTx.feePayer = adminKeypair.publicKey
-    for (const w of batch) {
-      const jitter = 1 + (Math.random() * 0.2 - 0.1) // ±10% per wallet
-      const lamports = Math.floor(perWalletBase * jitter)
+    for (const { wallet, lamports } of batch) {
       if (lamports > 0) {
         distTx.add(SystemProgram.transfer({
           fromPubkey: adminKeypair.publicKey,
-          toPubkey: new PublicKey(w.address),
+          toPubkey: new PublicKey(wallet.address),
           lamports,
         }))
       }
@@ -167,10 +187,22 @@ async function uploadToIPFS(params: {
   name: string; symbol: string; description: string; imageUri: string
   twitter?: string; telegram?: string; website?: string
 }): Promise<string> {
-  // Fetch the remote image
-  const imgRes = await fetch(params.imageUri)
-  if (!imgRes.ok) throw new Error(`Failed to fetch image: ${imgRes.status}`)
-  const imgBuf = Buffer.from(await imgRes.arrayBuffer())
+  // Resolve image bytes — supports both remote URLs and data: URIs (from file uploads)
+  let imgBuf: Buffer
+  let imgMime = 'image/png'
+  if (params.imageUri.startsWith('data:')) {
+    const commaIdx = params.imageUri.indexOf(',')
+    if (commaIdx === -1) throw new Error('Invalid data URI: missing comma separator')
+    const header = params.imageUri.slice(5, commaIdx) // strip 'data:'
+    const b64 = params.imageUri.slice(commaIdx + 1)
+    imgMime = header.split(';')[0] || 'image/png'
+    imgBuf = Buffer.from(b64, 'base64')
+  } else {
+    const imgRes = await fetch(params.imageUri)
+    if (!imgRes.ok) throw new Error(`Failed to fetch image: ${imgRes.status}`)
+    imgBuf = Buffer.from(await imgRes.arrayBuffer())
+    imgMime = imgRes.headers.get('content-type')?.split(';')[0] || 'image/png'
+  }
 
   // Build multipart form — use node-compatible FormData approach
   const boundary = `----FormBoundary${Date.now().toString(16)}`
@@ -190,7 +222,8 @@ async function uploadToIPFS(params: {
     parts.push(new TextEncoder().encode('\r\n'))
   }
 
-  addFile('file', 'token.png', 'image/png', new Uint8Array(imgBuf))
+  const imgExt = imgMime.split('/')[1] || 'png'
+  addFile('file', `token.${imgExt}`, imgMime, new Uint8Array(imgBuf))
   addField('name', params.name)
   addField('symbol', params.symbol)
   addField('description', params.description || `${params.name} on Solana`)
@@ -277,6 +310,88 @@ async function buildPumpfunSnipeTx(
   const tx = VersionedTransaction.deserialize(bytes)
   tx.sign([walletKeypair])
   return tx
+}
+
+async function buildRaydiumCpmmSnipeTx(
+  walletKeypair: Keypair,
+  mintAddress: string,
+  poolId: string,
+  solAmount: number,
+  connection: Connection,
+): Promise<VersionedTransaction> {
+  // @ts-ignore
+  const { Raydium, TxVersion, CurveCalculator } = await import('@raydium-io/raydium-sdk-v2') as {
+    Raydium: any
+    TxVersion: any
+    CurveCalculator: any
+  }
+  // @ts-ignore
+  const { default: BN } = await import('bn.js') as { default: new (...args: any[]) => any }
+
+  const WSOL = 'So11111111111111111111111111111111111111112'
+  const raydium = await Raydium.load({
+    owner: walletKeypair,
+    connection,
+    cluster: 'mainnet',
+    disableFeatureCheck: true,
+    disableLoadToken: true,
+    blockhashCommitment: 'confirmed',
+  })
+
+  await raydium.account.fetchWalletTokenAccounts()
+  const { poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, rpcData } = await raydium.cpmm.getPoolInfoFromRpc(poolId)
+  const amountIn = new BN(Math.floor(solAmount * LAMPORTS_PER_SOL).toString())
+  const baseIn = WSOL === cpmmPoolInfo.mintA.address
+  const swapResult = CurveCalculator.swapBaseInput(
+    amountIn,
+    baseIn ? rpcData.baseReserve : rpcData.quoteReserve,
+    baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
+    rpcData.configInfo!.tradeFeeRate,
+    rpcData.configInfo!.creatorFeeRate,
+    rpcData.configInfo!.protocolFeeRate,
+    rpcData.configInfo!.fundFeeRate,
+    rpcData.enableCreatorFee,
+  )
+
+  const { execute } = await raydium.cpmm.swap({
+    poolInfo: cpmmPoolInfo,
+    poolKeys: cpmmKeys,
+    inputAmount: amountIn,
+    swapResult,
+    slippage: 0.05,
+    baseIn,
+    txVersion: TxVersion.V0,
+    computeBudgetConfig: { units: 600_000, microLamports: 50_000 },
+  })
+
+  const result = await execute({ sendAndConfirm: false })
+  const signedTx = (result as any)?.signedTx as VersionedTransaction | undefined
+  if (!signedTx) {
+    throw new Error('Raydium SDK did not return signedTx for CPMM snipe build')
+  }
+  return signedTx
+}
+
+async function buildRaydiumCpmmSnipeTxWithRetry(
+  walletKeypair: Keypair,
+  mintAddress: string,
+  poolId: string,
+  solAmount: number,
+  connection: Connection,
+): Promise<VersionedTransaction> {
+  let lastErr: any
+  const maxAttempts = 5
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await buildRaydiumCpmmSnipeTx(walletKeypair, mintAddress, poolId, solAmount, connection)
+    } catch (err: any) {
+      lastErr = err
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 1_200 * attempt))
+      }
+    }
+  }
+  throw lastErr
 }
 
 // ── Raydium SPL token creation (Phase 1 only — CPMM pool needs SDK) ───────────
@@ -411,28 +526,33 @@ export async function POST(req: NextRequest) {
 
     // Simulate auto-trade session creation in dry run
     let tradingSession: { sessionId: string } | undefined
+    let note: string | undefined
     if (body.startTrading) {
-      const userId = (await import('@/lib/user')).getUserId(req)!
-      const mgr = (await import('@/lib/session-manager')).getSessionManager()
-      const result = await mgr.createSession({
-        tokenAddress: fakeMint,
-        tokenName: name,
-        tokenSymbol: symbol,
-        strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
-        walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
-        adminKeyMode: 'import',
-        adminPrivateKey: adminPrivateKey || bs58.encode(adminKeypair.secretKey),
-        solToDistribute: body.tradingSolToDistribute ?? 1,
-        userId,
-        poolInfo: {
-          poolId: shouldCreatePool ? `POOL_${fakeMint.slice(0, 8)}` : '',
-          poolType: mode === 'pumpfun' ? 'PumpSwap' : 'CPMM',
-          baseMint: fakeMint,
-          quoteMint: 'So11111111111111111111111111111111111111112',
-        },
-      })
-      await mgr.startSession(result.sessionId)
-      tradingSession = { sessionId: result.sessionId }
+      try {
+        const userId = (await import('@/lib/user')).getUserId(req)!
+        const mgr = (await import('@/lib/session-manager')).getSessionManager()
+        const result = await mgr.createSession({
+          tokenAddress: fakeMint,
+          tokenName: name,
+          tokenSymbol: symbol,
+          strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
+          walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
+          adminKeyMode: 'import',
+          adminPrivateKey: adminPrivateKey || bs58.encode(adminKeypair.secretKey),
+          solToDistribute: body.tradingSolToDistribute ?? 1,
+          userId,
+          poolInfo: {
+            poolId: shouldCreatePool ? `POOL_${fakeMint.slice(0, 8)}` : '',
+            poolType: mode === 'pumpfun' ? 'PumpSwap' : 'CPMM',
+            baseMint: fakeMint,
+            quoteMint: 'So11111111111111111111111111111111111111112',
+          },
+        })
+        await mgr.startSession(result.sessionId)
+        tradingSession = { sessionId: result.sessionId }
+      } catch (err: any) {
+        note = `Dry run launch succeeded, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
+      }
     }
 
     return NextResponse.json({
@@ -446,6 +566,7 @@ export async function POST(req: NextRequest) {
         bundleStatus: 'DRY RUN — no transactions sent',
         snipeCount: body.snipeCount || 0,
         tradingSession,
+        note,
       },
     })
   }
@@ -476,8 +597,8 @@ export async function POST(req: NextRequest) {
       const mintKeypair = Keypair.generate()
       const mintAddress = mintKeypair.publicKey.toBase58()
 
-      // Launch fee — 1% of devBuySol, minimum 0.01 SOL (non-fatal)
-      try {
+      // Launch fee — 1% of devBuySol, minimum 0.01 SOL
+      {
         const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
         const devBuySol = body.devBuySol ?? 0
         const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, devBuySol * 0.01) * LAMPORTS_PER_SOL)
@@ -489,9 +610,9 @@ export async function POST(req: NextRequest) {
               lamports: LAUNCH_FEE_LAMPORTS,
             }),
           )
-          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]).catch(() => {})
+          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
         }
-      } catch { /* non-fatal */ }
+      }
 
       const createTx = await buildPumpfunCreateTx(
         adminKeypair, mintKeypair, metadataUri,
@@ -542,8 +663,10 @@ export async function POST(req: NextRequest) {
       const bundleId = await sendBundle([createTx, ...snipeTxs, tipTx])
       const bundleStatus = await pollBundle(bundleId)
 
-      // Sweep snipe wallet SOL back to admin if bundle did not land —
-      // snipe wallets were pre-funded so their SOL would otherwise be lost
+      // Sweep snipe wallet SOL back to admin if bundle did not land.
+      // If any refund fails, return those wallet keys to the user so funds
+      // remain manually recoverable instead of being silently stranded.
+      const failedSnipeWallets: Array<{ publicKey: string; privateKey: string }> = []
       if (bundleStatus !== 'landed' && snipeKeypairs.length > 0) {
         for (const kp of snipeKeypairs) {
           try {
@@ -555,9 +678,14 @@ export async function POST(req: NextRequest) {
                 toPubkey: adminKeypair.publicKey,
                 lamports: sweep,
               }))
-              await sendAndConfirmTransaction(connection, sweepTx, [kp]).catch(() => {})
+              await sendAndConfirmTransaction(connection, sweepTx, [kp])
             }
-          } catch { /* best-effort */ }
+          } catch {
+            failedSnipeWallets.push({
+              publicKey: kp.publicKey.toBase58(),
+              privateKey: bs58.encode(kp.secretKey),
+            })
+          }
         }
       }
 
@@ -576,7 +704,8 @@ export async function POST(req: NextRequest) {
 
       // ── Auto-trade after pumpfun launch ─────────────────────────────────
       let tradingSession: { sessionId: string } | undefined
-      if (body.startTrading && (bundleStatus === 'landed' || bundleStatus === 'timeout')) {
+      let note: string | undefined
+      if (body.startTrading && bundleStatus === 'landed') {
         try {
           const userId = (await import('@/lib/user')).getUserId(req)!
           const mgr = (await import('@/lib/session-manager')).getSessionManager()
@@ -598,10 +727,19 @@ export async function POST(req: NextRequest) {
             },
           })
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
-          await distributeToTradingWallets(adminKeypair, result.wallets, connection)
+          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection)
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
-        } catch { /* auto-trade failure is non-fatal — launch itself succeeded */ }
+        } catch (err: any) {
+          note = `Token launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
+        }
+      } else if (body.startTrading) {
+        note = `Token launched, but auto-trading was skipped because bundle status was ${bundleStatus}.`
+      }
+
+      if (failedSnipeWallets.length > 0) {
+        const refundNote = `${failedSnipeWallets.length} pre-funded snipe wallet(s) could not be auto-refunded after the bundle result. Save the recovery keys below and sweep them manually.`
+        note = note ? `${note} ${refundNote}` : refundNote
       }
 
       return NextResponse.json({
@@ -616,6 +754,8 @@ export async function POST(req: NextRequest) {
           metadataUri,
           postLaunchTxs,
           tradingSession,
+          note,
+          failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
         },
       })
     }
@@ -638,10 +778,18 @@ export async function POST(req: NextRequest) {
         const mintRentLamports = body.existingMintAddress ? 0 : await getMinimumBalanceForRentExemptMint(connection)
         const safetyBufferLamports = Math.floor(0.03 * LAMPORTS_PER_SOL)
         const jitoTipLamports = shouldCreatePool ? (body.jitoTipLamports ?? 100_000) : 0
+        const snipeFundingLamports = shouldCreatePool && snipeCount > 0
+          ? Math.floor((body.snipeSolPerWallet ?? 0.1) * LAMPORTS_PER_SOL) * snipeCount
+          : 0
+        const snipeFeeBufferLamports = shouldCreatePool && snipeCount > 0
+          ? Math.floor(0.005 * LAMPORTS_PER_SOL) * snipeCount
+          : 0
         const requiredLamports =
           Math.floor(liquidityForCheck * LAMPORTS_PER_SOL) +
           launchFeeLamports +
           jitoTipLamports +
+          snipeFundingLamports +
+          snipeFeeBufferLamports +
           mintRentLamports +
           safetyBufferLamports
 
@@ -659,6 +807,8 @@ export async function POST(req: NextRequest) {
                 initialLiquiditySol: liquidityForCheck,
                 launchFeeSol: launchFeeLamports / LAMPORTS_PER_SOL,
                 jitoTipSol: jitoTipLamports / LAMPORTS_PER_SOL,
+                snipeFundingSol: snipeFundingLamports / LAMPORTS_PER_SOL,
+                snipeFeeBufferSol: snipeFeeBufferLamports / LAMPORTS_PER_SOL,
                 mintRentSol: mintRentLamports / LAMPORTS_PER_SOL,
                 bufferSol: safetyBufferLamports / LAMPORTS_PER_SOL,
               },
@@ -675,8 +825,8 @@ export async function POST(req: NextRequest) {
         mintAddress = created.mintAddress
       }
 
-      // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL (non-fatal)
-      try {
+      // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL
+      {
         const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
         const liquiditySol = body.initialLiquiditySol ?? 0
         const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, liquiditySol * 0.01) * LAMPORTS_PER_SOL)
@@ -688,9 +838,9 @@ export async function POST(req: NextRequest) {
               lamports: LAUNCH_FEE_LAMPORTS,
             }),
           )
-          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]).catch(() => {})
+          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
         }
-      } catch { /* non-fatal */ }
+      }
 
       // Mint-only flow used by Phase 5 token creation wizard.
       if (!shouldCreatePool) {
@@ -785,6 +935,91 @@ export async function POST(req: NextRequest) {
       const bundleId = await sendBundle([poolTx, tipTx])
       const bundleStatus = await pollBundle(bundleId)
 
+      // Optional Raydium launch snipe: run immediately after pool bundle lands.
+      // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
+      let snipeBundleId: string | undefined
+      let snipeBundleStatus: 'landed' | 'failed' | 'invalid' | 'timeout' | 'not-requested' | 'skipped' | undefined
+      const failedSnipeWallets: Array<{ publicKey: string; privateKey: string }> = []
+      if (snipeCount > 0) {
+        if (bundleStatus !== 'landed' || poolId === 'unknown') {
+          snipeBundleStatus = 'skipped'
+        } else {
+          const snipeLamports = Math.floor((body.snipeSolPerWallet ?? 0.1) * LAMPORTS_PER_SOL)
+          const fundPerWalletLamports = snipeLamports + Math.floor(0.005 * LAMPORTS_PER_SOL)
+          const snipeKeypairs: Keypair[] = []
+
+          const { blockhash: fundBlockhash } = await connection.getLatestBlockhash('confirmed')
+          const fundTx = new Transaction()
+          fundTx.recentBlockhash = fundBlockhash
+          fundTx.feePayer = adminKeypair.publicKey
+          for (let i = 0; i < snipeCount; i++) {
+            const kp = Keypair.generate()
+            snipeKeypairs.push(kp)
+            if (fundPerWalletLamports > 0) {
+              fundTx.add(SystemProgram.transfer({
+                fromPubkey: adminKeypair.publicKey,
+                toPubkey: kp.publicKey,
+                lamports: fundPerWalletLamports,
+              }))
+            }
+          }
+          if (fundTx.instructions.length > 0) {
+            await sendAndConfirmTransaction(connection, fundTx, [adminKeypair])
+          }
+
+          let snipeTxs: VersionedTransaction[] = []
+          try {
+            if (snipeLamports > 0) {
+              snipeTxs = await Promise.all(
+                snipeKeypairs.map((kp) =>
+                  buildRaydiumCpmmSnipeTxWithRetry(
+                    kp,
+                    mintAddress,
+                    poolId,
+                    body.snipeSolPerWallet ?? 0.1,
+                    connection,
+                  )
+                )
+              )
+            }
+          } catch {
+            snipeBundleStatus = 'failed'
+          }
+
+          if (!snipeBundleStatus && snipeTxs.length > 0) {
+            const snipeTipTx = await buildTipTx(adminKeypair, jitoTip, connection)
+            snipeBundleId = await sendBundle([...snipeTxs, snipeTipTx])
+            snipeBundleStatus = await pollBundle(snipeBundleId)
+          } else if (!snipeBundleStatus) {
+            snipeBundleStatus = 'skipped'
+          }
+
+          if (snipeBundleStatus !== 'landed') {
+            for (const kp of snipeKeypairs) {
+              try {
+                const bal = await connection.getBalance(kp.publicKey)
+                const sweep = bal - 10_000
+                if (sweep > 0) {
+                  const sweepTx = new Transaction().add(SystemProgram.transfer({
+                    fromPubkey: kp.publicKey,
+                    toPubkey: adminKeypair.publicKey,
+                    lamports: sweep,
+                  }))
+                  await sendAndConfirmTransaction(connection, sweepTx, [kp])
+                }
+              } catch {
+                failedSnipeWallets.push({
+                  publicKey: kp.publicKey.toBase58(),
+                  privateKey: bs58.encode(kp.secretKey),
+                })
+              }
+            }
+          }
+        }
+      } else {
+        snipeBundleStatus = 'not-requested'
+      }
+
       // Phase 4: Post-launch (burn LP, revoke authorities)
       const postLaunchTxs: string[] = []
       if (bundleStatus === 'landed') {
@@ -818,7 +1053,8 @@ export async function POST(req: NextRequest) {
 
       // ── Auto-trade after raydium launch ────────────────────────────────
       let tradingSession: { sessionId: string } | undefined
-      if (body.startTrading && (bundleStatus === 'landed' || bundleStatus === 'timeout')) {
+      let note: string | undefined
+      if (body.startTrading && bundleStatus === 'landed') {
         try {
           const userId = (await import('@/lib/user')).getUserId(req)!
           const mgr = (await import('@/lib/session-manager')).getSessionManager()
@@ -840,10 +1076,26 @@ export async function POST(req: NextRequest) {
             },
           })
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
-          await distributeToTradingWallets(adminKeypair, result.wallets, connection)
+          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection)
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
-        } catch { /* auto-trade failure is non-fatal */ }
+        } catch (err: any) {
+          note = `Pool launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
+        }
+      } else if (body.startTrading) {
+        note = `Pool launched, but auto-trading was skipped because bundle status was ${bundleStatus}.`
+      }
+
+      if (snipeCount > 0 && snipeBundleStatus && snipeBundleStatus !== 'landed' && snipeBundleStatus !== 'not-requested') {
+        const snipeNote = snipeBundleStatus === 'skipped'
+          ? 'Pool launch landed, but Raydium snipe was skipped because pool launch did not provide a usable pool id.'
+          : `Pool launch landed, but Raydium snipe bundle status was ${snipeBundleStatus}.`
+        note = note ? `${note} ${snipeNote}` : snipeNote
+      }
+
+      if (failedSnipeWallets.length > 0) {
+        const refundNote = `${failedSnipeWallets.length} Raydium snipe wallet(s) could not be auto-refunded. Save the recovery keys below and sweep manually.`
+        note = note ? `${note} ${refundNote}` : refundNote
       }
 
       return NextResponse.json({
@@ -857,8 +1109,13 @@ export async function POST(req: NextRequest) {
           usedExistingMint: Boolean(body.existingMintAddress),
           bundleId,
           bundleStatus,
+          snipeCount,
+          snipeBundleId,
+          snipeBundleStatus,
           postLaunchTxs,
           tradingSession,
+          note,
+          failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
         },
       })
     }

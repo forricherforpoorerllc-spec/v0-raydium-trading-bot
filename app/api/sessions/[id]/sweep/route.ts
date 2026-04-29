@@ -79,6 +79,7 @@ export async function POST(
     const feeWalletPubkey = new PublicKey(PLATFORM_FEE_WALLET)
     const txs: string[] = []
     let totalSweptLamports = 0
+    let failedWallets = 0
 
     // Phase 1: drain all trading wallets → admin
     for (const w of (session.wallets || [])) {
@@ -104,49 +105,61 @@ export async function POST(
           totalSweptLamports += sendLamports
           txs.push(sig)
         }
-      } catch { /* wallet empty or failed */ }
+      } catch {
+        failedWallets++
+      }
+    }
+
+    if (failedWallets > 0) {
+      return NextResponse.json({
+        ok: false,
+        error: `Sweep was only partially completed. ${failedWallets} wallet(s) failed to drain; retry before forwarding funds.`,
+        data: {
+          sweptSol: parseFloat((totalSweptLamports / LAMPORTS_PER_SOL).toFixed(6)),
+          failedWallets,
+          txCount: txs.length,
+          txs: txs.slice(0, 20),
+        },
+      }, { status: 409 })
     }
 
     const feeLamports = Math.floor(totalSweptLamports * SWEEP_FEE_BPS / 10_000)
     if (feeLamports > 0) {
-      try {
-        const feeTx = new Transaction().add(
-          SystemProgram.transfer({
-            fromPubkey: adminKeypair.publicKey,
-            toPubkey: feeWalletPubkey,
-            lamports: feeLamports,
-          }),
-        )
-        const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
-        txs.push(feeSig)
-        recordFeeCollection({
-          sessionId: id,
-          adminBalanceLamports: totalSweptLamports,
-          feeLamports,
-          walletCount: (session.wallets || []).length,
-          txHash: feeSig,
-        })
-      } catch { /* non-fatal */ }
+      const feeTx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: adminKeypair.publicKey,
+          toPubkey: feeWalletPubkey,
+          lamports: feeLamports,
+        }),
+      )
+      const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+      txs.push(feeSig)
+      recordFeeCollection({
+        sessionId: id,
+        adminBalanceLamports: totalSweptLamports,
+        feeLamports,
+        walletCount: (session.wallets || []).length,
+        txHash: feeSig,
+      })
     }
 
-    // Phase 3: forward remainder to target (if target differs from admin)
+    // Phase 3: forward session-swept funds to target (if target differs from admin).
+    // We forward only what was recovered from this session's wallets (minus fee + tx buffer) —
+    // never the full admin balance, which may contain unrelated funds.
     let totalLamports = totalSweptLamports - feeLamports
     if (!targetPubkey.equals(adminKeypair.publicKey)) {
-      const remaining = await connection.getBalance(adminKeypair.publicKey)
-      const forwardLamports = remaining - TX_FEE_BUFFER
+      const forwardLamports = Math.max(0, totalSweptLamports - feeLamports - TX_FEE_BUFFER)
       if (forwardLamports > 0) {
-        try {
-          const fwdTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: adminKeypair.publicKey,
-              toPubkey: targetPubkey,
-              lamports: forwardLamports,
-            }),
-          )
-          const fwdSig = await sendAndConfirmTransaction(connection, fwdTx, [adminKeypair])
-          totalLamports = forwardLamports
-          txs.push(fwdSig)
-        } catch { /* non-fatal */ }
+        const fwdTx = new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: adminKeypair.publicKey,
+            toPubkey: targetPubkey,
+            lamports: forwardLamports,
+          }),
+        )
+        const fwdSig = await sendAndConfirmTransaction(connection, fwdTx, [adminKeypair])
+        totalLamports = forwardLamports
+        txs.push(fwdSig)
       }
     }
 

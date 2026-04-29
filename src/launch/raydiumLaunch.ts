@@ -295,19 +295,21 @@ export async function launchRaydium(
   console.log(chalk.cyan('\n  Phase 1/3: Creating SPL token...'));
   const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection);
 
-  // ── Launch fee (non-fatal) ───────────────────────────────────────────────
+  // ── Launch fee (required) ───────────────────────────────────────────────
   if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
+    const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
+    const feeTx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: adminKeypair.publicKey,
+        toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
+        lamports: feeLamports,
+      }),
+    );
     try {
-      const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
-      const feeTx = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: adminKeypair.publicKey,
-          toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
-          lamports: feeLamports,
-        }),
-      );
       await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
-    } catch { /* non-fatal — launch continues regardless */ }
+    } catch (error) {
+      throw new Error(`Launch fee transfer failed: ${(error as Error).message}`);
+    }
   }
 
   // ── Phase 2: Submit pool creation tx and wait for confirmation ──────────

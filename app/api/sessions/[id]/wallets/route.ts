@@ -18,7 +18,7 @@ import { getConnectionWithFallback } from '@/lib/rpc'
 import { recordFeeCollection } from '@/lib/analytics'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-const PLATFORM_FEE_BPS = 150 // 1.5%
+const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
 const TX_FEE_BUFFER = 10_000 // lamports
 const DIST_JITTER_PERCENT = 25
 const RECOVERY_BATCH = 10   // wallets processed concurrently; safe for all RPC tiers
@@ -33,6 +33,18 @@ function loadSessionFile(id: string): any {
   const filePath = path.join(dir, fileName)
   if (!fs.existsSync(filePath)) throw new Error('Session not found')
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+}
+
+function resolveDistributionTargetLamports(session: any, body: { solAmount?: number }): number {
+  const requestedSol = Number.isFinite(body.solAmount)
+    ? Number(body.solAmount)
+    : Number(session.solToDistribute)
+
+  if (!Number.isFinite(requestedSol) || requestedSol <= 0) {
+    throw new Error('Session is missing a valid SOL distribution amount')
+  }
+
+  return Math.floor(requestedSol * LAMPORTS_PER_SOL)
 }
 
 // Run `fn` over `items` with at most `concurrency` in-flight at a time.
@@ -137,52 +149,42 @@ export async function POST(
     if (action === 'distribute') {
       // ── Distribute SOL from admin to trading wallets ──────────────────────
       const adminBalance = await connection.getBalance(adminKeypair.publicKey)
-      const feeLamports = Math.floor(adminBalance * PLATFORM_FEE_BPS / 10000)
-      const distributableLamports = adminBalance - feeLamports - TX_FEE_BUFFER * (wallets.length + 1)
+      const requestedLamports = resolveDistributionTargetLamports(session, body)
+      const maxFeeLamports = Math.floor(requestedLamports * PLATFORM_FEE_BPS / 10000)
+      const requiredLamports = requestedLamports + maxFeeLamports + TX_FEE_BUFFER * (wallets.length + 1)
 
-      if (distributableLamports <= 0) {
-        return NextResponse.json({ ok: false, error: 'Insufficient admin balance for distribution' }, { status: 400 })
+      if (adminBalance < requiredLamports) {
+        return NextResponse.json({
+          ok: false,
+          error: 'Insufficient admin balance for requested distribution',
+          details: {
+            balanceSol: adminBalance / LAMPORTS_PER_SOL,
+            requiredSol: requiredLamports / LAMPORTS_PER_SOL,
+            requestedSol: requestedLamports / LAMPORTS_PER_SOL,
+          },
+        }, { status: 400 })
       }
 
-      const baseLamportsPerWallet = Math.floor(distributableLamports / wallets.length)
+      const baseLamportsPerWallet = Math.floor(requestedLamports / wallets.length)
       const txs: string[] = []
 
-      // Platform fee transfer
-      if (feeLamports > 0) {
-        const feeTx = new Transaction().add(
-          SystemProgram.transfer({
-            fromPubkey: adminKeypair.publicKey,
-            toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-            lamports: feeLamports,
-          }),
-        )
-        const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
-        txs.push(feeSig)
-        // Record fee collection in analytics store
-        recordFeeCollection({
-          sessionId: id,
-          adminBalanceLamports: adminBalance,
-          feeLamports,
-          walletCount: wallets.length,
-          txHash: feeSig,
-        })
-      }
-
-      // Pre-compute jittered amounts and normalize so total never exceeds distributableLamports.
+      // Pre-compute jittered amounts and normalize so total never exceeds the requested amount.
       // Without normalization, random jitter (up to +25%) across N wallets could sum to more than
-      // admin has available, causing mid-batch transaction failures and partial funding.
+      // the configured funding target, causing the bot to over-fund wallets.
       const walletAmountList: { w: any; lamports: number }[] = wallets.map((w) => {
         const jitter = 1 + ((Math.random() * 2 - 1) * DIST_JITTER_PERCENT / 100)
         return { w, lamports: Math.floor(baseLamportsPerWallet * jitter) }
       })
       const rawTotal = walletAmountList.reduce((s, e) => s + e.lamports, 0)
-      const scale = rawTotal > distributableLamports && rawTotal > 0 ? distributableLamports / rawTotal : 1
+      const scale = rawTotal > requestedLamports && rawTotal > 0 ? requestedLamports / rawTotal : 1
       if (scale < 1) {
         walletAmountList.forEach((e) => { e.lamports = Math.floor(e.lamports * scale) })
       }
 
       // Distribute to each wallet — batched parallel (RECOVERY_BATCH at a time)
       const distSigs: string[] = []
+      const failedWallets: string[] = []
+      let distributedLamports = 0
 
       await batchProcess(walletAmountList, RECOVERY_BATCH, async ({ w, lamports }) => {
         if (!w.privateKey || lamports <= 0) return
@@ -206,18 +208,57 @@ export async function POST(
             return sendAndConfirmTransaction(connection, tx, [adminKeypair])
           })
           distSigs.push(sig)
-        } catch { /* skip failed wallet — funds stay in admin */ }
+          distributedLamports += lamports
+        } catch {
+          failedWallets.push(w.address || 'unknown-wallet')
+        }
       })
 
       txs.push(...distSigs)
+
+      // Collect platform fee based only on successfully distributed funds.
+      const feeLamports = Math.floor(distributedLamports * PLATFORM_FEE_BPS / 10000)
+      if (feeLamports > 0) {
+        const feeTx = new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: adminKeypair.publicKey,
+            toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
+            lamports: feeLamports,
+          }),
+        )
+        const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+        txs.push(feeSig)
+        recordFeeCollection({
+          sessionId: id,
+          adminBalanceLamports: distributedLamports,
+          feeLamports,
+          walletCount: wallets.length,
+          txHash: feeSig,
+        })
+      }
+
+      if (distributedLamports <= 0) {
+        return NextResponse.json({
+          ok: false,
+          error: 'Distribution failed for all wallets. No funds were sent.',
+          details: {
+            requestedSol: parseFloat((requestedLamports / LAMPORTS_PER_SOL).toFixed(6)),
+            failedWallets: failedWallets.length,
+          },
+        }, { status: 502 })
+      }
 
       return NextResponse.json({
         ok: true,
         data: {
           action: 'distribute',
-          distributed: parseFloat((distributableLamports / LAMPORTS_PER_SOL).toFixed(6)),
+          requested: parseFloat((requestedLamports / LAMPORTS_PER_SOL).toFixed(6)),
+          distributed: parseFloat((distributedLamports / LAMPORTS_PER_SOL).toFixed(6)),
+          successfulWallets: distSigs.length,
+          failedWallets: failedWallets.length,
           txCount: txs.length,
           txs: txs.slice(0, 20),
+          ...(failedWallets.length > 0 ? { warning: 'Partial distribution completed. Some wallets failed and retained admin-side funds.' } : {}),
         },
       })
     }

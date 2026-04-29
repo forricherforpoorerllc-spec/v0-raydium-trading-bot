@@ -20,6 +20,18 @@ rayvolume.example.com {
         }
     }
 
+    # Long-running wallet recovery / funding operations
+    @long path_regexp long ^/api/(sessions/[^/]+/(close|sweep|wallets)|admin/sweep)$
+    handle @long {
+        reverse_proxy localhost:3000 {
+            transport http {
+                read_timeout 600s
+                write_timeout 600s
+                response_header_timeout 600s
+            }
+        }
+    }
+
     # Everything else
     reverse_proxy localhost:3000
 

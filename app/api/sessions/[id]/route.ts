@@ -56,6 +56,15 @@ export async function DELETE(
       return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
     }
 
+    // Refuse deletion while the session process is running — orphaned processes
+    // would continue trading with no session record to recover from.
+    if (mgr.getStatus(id) === 'running') {
+      return NextResponse.json(
+        { ok: false, error: 'Stop the session before deleting it' },
+        { status: 409 },
+      )
+    }
+
     const dir = getSessionDir()
     const fileName = id.endsWith('_session.json') ? id : `${id}_session.json`
     const filePath = path.join(dir, fileName)

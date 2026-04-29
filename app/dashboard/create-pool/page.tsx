@@ -108,9 +108,10 @@ function CreatePoolInner() {
 
   // Step 2 — Pool Config
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("5")
-  const [snipeCount, setSnipeCount] = useState(0)
   const [burnLp, setBurnLp] = useState(true)
   const [liquidityTokenPct, setLiquidityTokenPct] = useState("20")
+  const [raydiumSnipeCount, setRaydiumSnipeCount] = useState(0)
+  const [raydiumSnipeSolPerWallet, setRaydiumSnipeSolPerWallet] = useState("0.1")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
 
   // Step 3 (pool+volume only) — Volume Config
@@ -121,7 +122,14 @@ function CreatePoolInner() {
   // Deploy
   const [deploying, setDeploying] = useState(false)
   const [deployError, setDeployError] = useState("")
-  const [result, setResult] = useState<{ mintAddress: string; poolId: string; tradingSession?: { sessionId: string } } | null>(null)
+  const [result, setResult] = useState<{
+    mintAddress: string
+    poolId: string
+    snipeCount?: number
+    snipeBundleStatus?: string
+    tradingSession?: { sessionId: string }
+    note?: string
+  } | null>(null)
   const [fromPipeline, setFromPipeline] = useState(false)
 
   // Admin wallet resolution — derives address + live balance from the private key in real time
@@ -196,6 +204,17 @@ function CreatePoolInner() {
   const startTrading = mode === "pool+volume"
   const reviewStep = mode === "pool+volume" ? 4 : 3
   const successStep = mode === "pool+volume" ? 5 : 4
+  const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
+  const snipeSolPerWalletNum = parseFloat(raydiumSnipeSolPerWallet) || 0
+  const totalSnipeSol = raydiumSnipeCount * snipeSolPerWalletNum
+  const snipeFeeBufferSol = raydiumSnipeCount * 0.005
+  const estimatedRequiredSol =
+    Number(initialLiquiditySol) +
+    Math.max(0.01, Number(initialLiquiditySol) * 0.01) +
+    0.03 +
+    totalSnipeSol +
+    snipeFeeBufferSol +
+    (startTrading ? totalVolumeSol + (totalVolumeSol * 0.015) + 0.02 : 0)
 
   const handleDeploy = async () => {
     setDeploying(true); setDeployError("")
@@ -204,6 +223,17 @@ function CreatePoolInner() {
       const pct = Number(liquidityTokenPct)
       const name = tokenCard?.token?.name || "Token"
       const symbol = tokenCard?.token?.symbol || "TOKEN"
+      const totalTradingSol = totalVolumeSol
+      const requiredDeploySol = estimatedRequiredSol
+
+      const pre = await api.walletPreflight(adminPrivateKey.trim(), requiredDeploySol)
+      if (!pre.data?.sufficient) {
+        setDeployError(
+          `Admin wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${requiredDeploySol.toFixed(4)} SOL for pool deploy${startTrading ? " + auto-trading" : ""}.`
+        )
+        setDeploying(false)
+        return
+      }
 
       const json = await api.launchToken({
         mode: "raydium",
@@ -214,26 +244,29 @@ function CreatePoolInner() {
         description: `${name} Raydium pool launch`,
         initialLiquiditySol: liq,
         liquidityTokenPct: pct,
-        snipeCount, burnLp,
+        burnLp,
+        snipeCount: raydiumSnipeCount,
+        snipeSolPerWallet: snipeSolPerWalletNum || 0.1,
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
         tradingWalletCount: startTrading ? tradingWalletCount : undefined,
-        tradingSolToDistribute: startTrading ? (parseFloat(tradingSol) || 1) : undefined,
+        tradingSolToDistribute: startTrading ? totalTradingSol : undefined,
       })
       setResult({
         mintAddress: json.data?.mintAddress || tokenAddress.trim(),
         poolId: json.data?.poolId || "",
+        snipeCount: json.data?.snipeCount,
+        snipeBundleStatus: json.data?.snipeBundleStatus,
         tradingSession: json.data?.tradingSession,
+        note: json.data?.note,
       })
       setStep(successStep)
     } catch (e: any) {
       setDeployError(e.message || "Pool deployment failed")
     } finally { setDeploying(false) }
   }
-
   const tokenPreview = tokenCard?.token || null
   const priceHint = tokenCard?.pool?.priceUsd
-  const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
@@ -247,7 +280,7 @@ function CreatePoolInner() {
         </div>
         <p className="text-xs text-muted-foreground">
           {mode === "pool+volume"
-            ? "Deploy pool, snipe, and start volume trading — all in one flow."
+            ? "Deploy pool and immediately start volume trading — all in one flow."
             : mode === "pool"
             ? "Deploy a Raydium CPMM pool for your token."
             : "Choose your flow below, or "}
@@ -274,7 +307,7 @@ function CreatePoolInner() {
               <div>
                 <p className="font-semibold text-sm mb-1">Create Pool + Volume</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Deploy liquidity pool → snipe → immediately start volume trading. One flow, fully automated. Most users choose this.
+                  Deploy liquidity pool and immediately start volume trading. One flow, fully automated. Most users choose this.
                 </p>
               </div>
             </div>
@@ -351,17 +384,6 @@ function CreatePoolInner() {
             </div>
           </Field>
 
-          <Field label="Snipe Wallets" tip="Reserved wallets to buy immediately after pool creation. 0-3.">
-            <div className="flex gap-2">
-              {[0, 1, 2, 3].map((n) => (
-                <button key={n} type="button" onClick={() => setSnipeCount(n)}
-                  className={`w-10 h-10 rounded-md text-sm font-semibold border transition-colors ${snipeCount === n ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}>
-                  {n}
-                </button>
-              ))}
-            </div>
-          </Field>
-
           <Field label="Burn LP" tip="Burn LP tokens after launch so liquidity cannot be removed.">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={burnLp} onChange={(e) => setBurnLp(e.target.checked)} className="accent-primary" />
@@ -373,6 +395,32 @@ function CreatePoolInner() {
             <input type="number" min={1} max={100} value={liquidityTokenPct} onChange={(e) => setLiquidityTokenPct(e.target.value)}
               className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
           </Field>
+
+          <Field label="Snipe Wallets" tip="Fresh wallets funded from admin wallet and launched right after pool bundle lands. 0–3.">
+            <div className="flex gap-2">
+              {[0, 1, 2, 3].map((n) => (
+                <button key={n} type="button" onClick={() => setRaydiumSnipeCount(n)}
+                  className={`px-3.5 py-2 rounded-md text-sm font-mono font-semibold border transition-colors ${
+                    raydiumSnipeCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"
+                  }`}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </Field>
+
+          {raydiumSnipeCount > 0 && (
+            <Field label="SOL per Snipe Wallet" tip="Each snipe wallet buys with this SOL amount; a small fee buffer is added automatically.">
+              <div className="flex items-center gap-2">
+                <input type="number" min={0.01} step={0.1} value={raydiumSnipeSolPerWallet} onChange={(e) => setRaydiumSnipeSolPerWallet(e.target.value)}
+                  className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
+                <span className="text-sm text-muted-foreground">SOL each</span>
+              </div>
+              <p className="text-[10px] text-muted-foreground mt-1">
+                Total snipe capital {totalSnipeSol.toFixed(2)} SOL + {snipeFeeBufferSol.toFixed(3)} SOL fee buffer.
+              </p>
+            </Field>
+          )}
 
           <Field label="Admin Private Key" required tip="This wallet signs pool deployment and must hold SOL + tokens.">
             <input type="password" value={adminPrivateKey} onChange={(e) => setAdminPrivateKey(e.target.value)} className={INPUT_CLS} placeholder="Base58 private key" />
@@ -398,11 +446,11 @@ function CreatePoolInner() {
                     <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
                   ) : adminWalletBalance !== null ? (
                     <>
-                      <span className={`text-xs font-mono font-bold ${adminWalletBalance >= Number(initialLiquiditySol) ? "text-buy" : "text-destructive"}`}>
+                      <span className={`text-xs font-mono font-bold ${adminWalletBalance >= estimatedRequiredSol ? "text-buy" : "text-destructive"}`}>
                         {adminWalletBalance.toFixed(4)} SOL
                       </span>
-                      <span className="text-xs text-muted-foreground">/ {initialLiquiditySol} SOL required</span>
-                      {adminWalletBalance < Number(initialLiquiditySol) && (
+                      <span className="text-xs text-muted-foreground">/ {estimatedRequiredSol.toFixed(2)} SOL required</span>
+                      {adminWalletBalance < estimatedRequiredSol && (
                         <span className="text-xs text-destructive ml-1">— insufficient funds</span>
                       )}
                     </>
@@ -441,7 +489,7 @@ function CreatePoolInner() {
           <div className="rounded-lg border border-buy/20 bg-buy/5 p-3 flex items-start gap-2">
             <TrendingUp className="w-4 h-4 text-buy mt-0.5 shrink-0" />
             <p className="text-xs text-muted-foreground">
-              After your pool deploys and snipe executes, these wallets will immediately start generating volume on your token.
+              After your pool deploys, these wallets will immediately start generating volume on your token.
             </p>
           </div>
 
@@ -518,8 +566,8 @@ function CreatePoolInner() {
             <p className="text-sm">Mint: <span className="font-mono text-xs break-all">{tokenAddress}</span></p>
             <p className="text-sm">SOL liquidity: <span className="font-mono">{initialLiquiditySol} SOL</span></p>
             <p className="text-sm">Token allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
-            <p className="text-sm">Snipe wallets: <span className="font-mono">{snipeCount}</span></p>
             <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>
+            <p className="text-sm">Launch snipes: <span className="font-mono">{raydiumSnipeCount} wallet{raydiumSnipeCount !== 1 ? "s" : ""} × {snipeSolPerWalletNum.toFixed(2)} SOL</span></p>
             {priceHint && <p className="text-xs text-muted-foreground">Price ref: ${Number(priceHint).toFixed(6)}</p>}
           </div>
 
@@ -544,22 +592,38 @@ function CreatePoolInner() {
                 <span className="text-muted-foreground">Pool liquidity</span>
                 <span className="font-mono">{initialLiquiditySol} SOL</span>
               </div>
-              {snipeCount > 0 && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Snipe ({snipeCount} wallets)</span>
-                  <span className="font-mono">~{(snipeCount * 0.5).toFixed(1)} SOL</span>
-                </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Launch fee + buffer</span>
+                <span className="font-mono">~{(Math.max(0.01, Number(initialLiquiditySol) * 0.01) + 0.03).toFixed(2)} SOL</span>
+              </div>
+              {raydiumSnipeCount > 0 && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Launch snipe capital</span>
+                    <span className="font-mono">{totalSnipeSol.toFixed(2)} SOL</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Snipe fee buffer</span>
+                    <span className="font-mono">~{snipeFeeBufferSol.toFixed(3)} SOL</span>
+                  </div>
+                </>
               )}
               {mode === "pool+volume" && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Volume capital</span>
-                  <span className="font-mono">{totalVolumeSol.toFixed(2)} SOL</span>
-                </div>
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Volume capital</span>
+                    <span className="font-mono">{totalVolumeSol.toFixed(2)} SOL</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Volume fee + gas reserve</span>
+                    <span className="font-mono">~{((totalVolumeSol * 0.015) + 0.02).toFixed(2)} SOL</span>
+                  </div>
+                </>
               )}
               <div className="flex justify-between border-t border-border pt-1 mt-1 font-semibold">
                 <span>Total</span>
                 <span className="font-mono text-primary">
-                  ~{(Number(initialLiquiditySol) + snipeCount * 0.5 + (mode === "pool+volume" ? totalVolumeSol : 0)).toFixed(2)} SOL
+                  ~{estimatedRequiredSol.toFixed(2)} SOL
                 </span>
               </div>
             </div>
@@ -599,7 +663,23 @@ function CreatePoolInner() {
                 ? `${tradingWalletCount} wallets are now pushing volume on your token.`
                 : "Your Raydium CPMM pool is live on Solana."}
             </p>
+            {typeof result.snipeCount === "number" && result.snipeCount > 0 && (
+              <p className="text-xs text-muted-foreground mt-1">
+                Launch snipe requested: {result.snipeCount} wallet{result.snipeCount !== 1 ? "s" : ""}
+                {result.snipeBundleStatus ? ` (${result.snipeBundleStatus})` : ""}
+              </p>
+            )}
           </div>
+
+          {result.note && (
+            <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <p className="text-sm font-semibold text-amber-400">Pool deployed with follow-up issue</p>
+              </div>
+              <p className="text-xs text-muted-foreground">{result.note}</p>
+            </div>
+          )}
 
           {/* DexScreener embed */}
           <div className="rounded-lg border border-border overflow-hidden">

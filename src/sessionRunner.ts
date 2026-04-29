@@ -216,7 +216,7 @@ async function main(): Promise<void> {
     process.exit(0);
   } catch (err: any) {
     emitEvent('error', { message: err.message });
-    emitEvent('status', { status: 'completed' });
+    emitEvent('status', { status: 'error' });
     process.exit(1);
   }
 }

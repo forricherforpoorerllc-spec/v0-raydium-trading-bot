@@ -963,6 +963,12 @@ export default function NewSessionPage() {
                     },
                   })
                   if (res.data?.sessionId) {
+                    setCreatePhase("Distributing SOL to trading wallets")
+                    try {
+                      await api.distributeCollect(res.data.sessionId, 'distribute')
+                    } catch (distErr: any) {
+                      throw new Error(`Session created but SOL distribution failed: ${distErr.message || distErr}. Fund wallets manually from the Sessions page before starting.`)
+                    }
                     setCreatePhase("Loading created wallets and balances")
                     setCreatedSessionId(res.data.sessionId)
                     setCreatedAdminKey(adminKey)

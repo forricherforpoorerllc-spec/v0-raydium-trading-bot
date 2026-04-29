@@ -156,11 +156,12 @@ export default function LaunchPage() {
     if (mode === "pumpfun") {
       return (parseFloat(devBuySol) || 0) + pumpSnipeSol + jitoTipSol + 0.1
     }
+    const raydiumSnipeBufferSol = snipeCount * 0.005
     const initialLiquidity = parseFloat(initialLiquiditySol) || 0
     const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
     const mintRentSol = 0.0021
     const bufferSol = 0.03
-    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol + bufferSol
+    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol + bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
   })()
 
   useEffect(() => {
@@ -216,15 +217,13 @@ export default function LaunchPage() {
     try {
       // Preflight balance check — block early with a useful message instead of a raw API error
       if (!dryRun && adminPrivateKey.trim()) {
-        const estSol = mode === "pumpfun"
-          ? (parseFloat(devBuySol) || 0) + 0.1
-          : (parseFloat(initialLiquiditySol) || 0) + 0.1
+        const estSol = estimatedRequiredSol
         try {
           const pre = await api.walletPreflight(adminPrivateKey.trim(), estSol)
           if (!pre.data?.sufficient) {
             setLaunchError(
               `Wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ~${estSol.toFixed(2)} SOL ` +
-              `(${mode === "pumpfun" ? "dev buy" : "initial liquidity"} + fees). Fund the wallet and try again.`
+              `(${mode === "pumpfun" ? "dev buy + snipes" : "liquidity + snipes"} + fees). Fund the wallet and try again.`
             )
             setLaunching(false)
             return
@@ -420,8 +419,14 @@ export default function LaunchPage() {
       )}
 
       {/* Sniper wallets */}
-      {mode === "pumpfun" ? (
-      <Section title="Snipe Configuration" icon={Zap} sub="Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)">
+      {(mode === "pumpfun" || mode === "raydium") ? (
+      <Section
+        title="Snipe Configuration"
+        icon={Zap}
+        sub={mode === "pumpfun"
+          ? "Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)"
+          : "Fresh wallets that buy right after pool launch in an immediate follow-up Jito bundle (max 3)"}
+      >
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Snipe Wallet Count" tooltip="Number of fresh wallets to snipe the launch. These are funded from admin, included in the bundle. Max 3 (Jito bundle limit).">
             <div className="flex gap-2">
@@ -455,7 +460,7 @@ export default function LaunchPage() {
       ) : (
       <div className="flex items-start gap-2 p-3 rounded-md border border-amber/20 bg-amber/5 text-sm text-amber">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />
-        Sniper wallets are currently only executed on pump.fun launches. Raydium launch uses your admin wallet for token mint and pool creation only.
+        Sniper wallets are currently unavailable for this launch mode.
       </div>
       )}
 

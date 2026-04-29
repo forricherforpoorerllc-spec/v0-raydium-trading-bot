@@ -146,7 +146,7 @@ export default function RecoveryBanner() {
             </div>
 
             <p className="text-sm text-muted-foreground mb-4">
-              Paste the 32-character recovery code you saved earlier. This will replace your current identity — make sure you&apos;ve saved the current one first if you have active sessions.
+              Paste the 32-character recovery code you saved earlier. For safety, restore works on a fresh browser profile (or after clearing cookies), not by switching identities in-place.
             </p>
 
             <input

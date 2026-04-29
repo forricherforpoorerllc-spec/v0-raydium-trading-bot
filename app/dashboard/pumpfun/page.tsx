@@ -20,6 +20,7 @@ interface LaunchResult {
   note?: string
   tradingSession?: { sessionId: string }
   generatedPrivateKey?: string
+  failedSnipeWallets?: Array<{ publicKey: string; privateKey: string }>
 }
 
 // ── Tooltip ────────────────────────────────────────────────────────────────────
@@ -217,7 +218,21 @@ export default function PumpfunLaunchPage() {
   const handleStep2Next = () => { if (validateStep2()) setStep(mode === "launch+volume" ? 3 : reviewStep) }
 
   useEffect(() => {
-    const requiredSol = Math.max(0, (parseFloat(devBuySol) || 0) + (parseInt(jitoTip) || 100_000) / 1e9 + (snipeCount * 0.1))
+    const devBuy = parseFloat(devBuySol) || 0
+    const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
+    const launchFeeSol = Math.max(0.01, devBuy * 0.01)
+    const autoTradeRequiredSol = mode === "launch+volume"
+      ? totalVolumeSol + (totalVolumeSol * 0.015) + 0.02
+      : 0
+    const requiredSol = Math.max(
+      0,
+      devBuy +
+      launchFeeSol +
+      ((parseInt(jitoTip) || 100_000) / 1e9) +
+      (snipeCount * 0.1) +
+      autoTradeRequiredSol +
+      0.03,
+    )
     const effectiveKey = adminKeyMode === "import" ? adminPrivKey.trim() : genPrivkey
 
     if (step !== reviewStep || dryRun || !effectiveKey) {
@@ -244,7 +259,7 @@ export default function PumpfunLaunchPage() {
       })
 
     return () => { cancelled = true }
-  }, [step, reviewStep, dryRun, adminKeyMode, adminPrivKey, genPrivkey, devBuySol, jitoTip, snipeCount])
+  }, [step, reviewStep, dryRun, adminKeyMode, adminPrivKey, genPrivkey, devBuySol, jitoTip, snipeCount, mode, tradingWalletCount, tradingSol])
 
   useEffect(() => {
     if (step !== successStep || dryRun || !result?.mintAddress) {
@@ -282,6 +297,7 @@ export default function PumpfunLaunchPage() {
         const upJson = await api.uploadImage(imageFile)
         finalImageUri = upJson.uri || imageUri
       }
+      const totalTradingSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
 
       const res = await api.launchToken({
         mode: "pumpfun",
@@ -298,7 +314,7 @@ export default function PumpfunLaunchPage() {
         startTrading,
         tradingStrategy,
         tradingWalletCount,
-        tradingSolToDistribute: parseFloat(tradingSol) || 1,
+        tradingSolToDistribute: totalTradingSol,
       })
       const d = res.data
       setResult({
@@ -310,6 +326,7 @@ export default function PumpfunLaunchPage() {
         note: d?.note,
         tradingSession: d?.tradingSession,
         generatedPrivateKey: d?.generatedPrivateKey,
+        failedSnipeWallets: d?.failedSnipeWallets,
       })
       setStep(successStep)
     } catch (e: any) {
@@ -920,6 +937,16 @@ export default function PumpfunLaunchPage() {
             </p>
           </div>
 
+          {result.note && (
+            <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <p className="text-sm font-semibold text-amber-400">Launch completed with follow-up issue</p>
+              </div>
+              <p className="text-xs text-muted-foreground">{result.note}</p>
+            </div>
+          )}
+
           {/* Mint address */}
           {result.mintAddress && (
             <div className="rounded-lg border border-border bg-card p-4">
@@ -953,6 +980,36 @@ export default function PumpfunLaunchPage() {
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
+              </div>
+            </div>
+          )}
+
+          {result.failedSnipeWallets && result.failedSnipeWallets.length > 0 && (
+            <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertCircle className="w-4 h-4 text-destructive shrink-0" />
+                <p className="text-sm font-semibold text-destructive">Manual refund required for failed snipe wallets</p>
+              </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                These wallets were funded for the launch bundle but could not be swept back automatically. Save these keys and recover the SOL manually.
+              </p>
+              <div className="flex flex-col gap-3">
+                {result.failedSnipeWallets.map((wallet) => (
+                  <div key={wallet.publicKey} className="rounded-md border border-border bg-background p-3 text-xs">
+                    <p className="text-muted-foreground uppercase tracking-wide mb-1">Wallet</p>
+                    <p className="font-mono break-all text-foreground mb-2">{wallet.publicKey}</p>
+                    <p className="text-muted-foreground uppercase tracking-wide mb-1">Private Key</p>
+                    <div className="flex items-start gap-2">
+                      <p className="font-mono break-all text-foreground flex-1">{wallet.privateKey}</p>
+                      <button
+                        onClick={() => navigator.clipboard.writeText(wallet.privateKey).catch(() => {})}
+                        className="shrink-0 p-1.5 rounded border border-border hover:bg-secondary transition-colors"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

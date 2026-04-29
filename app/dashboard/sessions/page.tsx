@@ -11,14 +11,14 @@ import { toast } from "@/lib/components"
 import * as api from "@/lib/api-client"
 import type { SessionSummary, SwapEvent, SessionEvent } from "@/lib/types"
 
-// Restart checkpoints from index.ts restartOpt options
+// Restart checkpoints — each number sets the starting lap for the trading subprocess
 const RESTART_CHECKPOINTS = [
-  { id: 1, label: "After Token Discovery",         desc: "Re-create admin wallet, deposit funds, and continue" },
-  { id: 2, label: "After Admin Wallet Creation",   desc: "Deposit SOL, generate wallets, distribute" },
-  { id: 3, label: "After Wallet Generation",       desc: "Re-distribute SOL to existing wallets" },
-  { id: 4, label: "After Wallet Funding",          desc: "Resume trading with existing wallets" },
-  { id: 5, label: "Token Transfer to Wallets",     desc: "Re-distribute admin token balance, then trade" },
-  { id: 6, label: "Close Accounts & Recover",      desc: "Burn tokens, close accounts, sweep SOL to admin" },
+  { id: 1, label: "Fresh Start (Lap 1)",         desc: "Start trading from lap 1. Wallets must already have SOL distributed." },
+  { id: 2, label: "Resume from Lap 2",           desc: "Skip lap 1, begin the second trading lap cycle." },
+  { id: 3, label: "Resume from Lap 3",           desc: "Skip laps 1-2, begin from lap 3. Wallets should be funded." },
+  { id: 4, label: "Resume from Lap 4",           desc: "Skip laps 1-3, resume mid-session from lap 4." },
+  { id: 5, label: "Resume from Lap 5",           desc: "Skip laps 1-4, continue from lap 5 of a long-running session." },
+  { id: 6, label: "Resume from Lap 6",           desc: "Skip laps 1-5, continue from lap 6. Verify wallet funding first." },
 ]
 
 const STATUS: Record<string, string> = {

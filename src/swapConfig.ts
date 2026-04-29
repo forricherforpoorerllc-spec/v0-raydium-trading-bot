@@ -28,43 +28,48 @@ export const swapConfig = {
   RAYDIUM_CPMM:    'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C',
 
   // ── Swap ─────────────────────────────────────────────────────────────────
-  SLIPPAGE_PERCENT: 5,        // 5% — passed to SDK as 0.05
+  // SLIPPAGE_PERCENT can be overridden by user settings (key: 'SLIPPAGE_PERCENT')
+  SLIPPAGE_PERCENT: parseFloat(process.env.SLIPPAGE_PERCENT || '5'),
   initialAmount: 0.00001,     // SOL — admin seed buy to trigger pool discovery
-  TOKEN_TRANSFER_THRESHOLD: 0,
+  // TOKEN_TRANSFER_THRESHOLD can be overridden by user settings (key: 'TOKEN_TRANSFER_THRESHOLD')
+  TOKEN_TRANSFER_THRESHOLD: parseInt(process.env.TOKEN_TRANSFER_THRESHOLD || '0', 10),
 
   // ── Retries ──────────────────────────────────────────────────────────────
-  poolSearchMaxRetries: 10,
-  poolSearchRetryInterval: 2000,
+  // All retry params can be overridden by user settings via same key names
+  poolSearchMaxRetries: parseInt(process.env.poolSearchMaxRetries || '10', 10),
+  poolSearchRetryInterval: parseInt(process.env.poolSearchRetryInterval || '2000', 10),
   retryInterval: 1000,
-  maxRetries: 15,
+  maxRetries: parseInt(process.env.maxRetries || '15', 10),
 
   // ── Fees / compute budget ─────────────────────────────────────────────────
-  RENT_EXEMPT_FEE: 900000,    // lamports — rent for token accounts
-  maxLamports: 50000,         // microLamports priority fee per compute unit
+  // RENT_EXEMPT_FEE can be overridden by user settings (key: 'RENT_EXEMPT_FEE')
+  RENT_EXEMPT_FEE: parseInt(process.env.RENT_EXEMPT_FEE || '900000', 10),
+  // maxLamports can be overridden by user settings (key: 'maxLamports')
+  maxLamports: parseInt(process.env.maxLamports || '50000', 10),       // microLamports priority fee per compute unit
 
   // ── Trading durations ─────────────────────────────────────────────────────
   TRADE_DURATION_VOLUME: 1_200_000_000, // effectively unlimited (ms)
   TRADE_DURATION_MAKER: parseInt(process.env.TRADE_DURATION_MAKER_MS || '90000', 10),   // ~90 s maker lap — maximises fee collection
   TRADE_DURATION_HOLDER: parseInt(process.env.TRADE_DURATION_HOLDER_MS || '90000', 10), // ~90 s holder lap
-  loopInterval: parseInt(process.env.LOOP_INTERVAL_MS || '8000', 10),
   RENT_EXEMPT_SWAP_FEE: 0.002, // SOL to keep per wallet as fee buffer (~2 priority txs)
 
-  // ── Buy/sell percentages ──────────────────────────────────────────────────────
-  minPercentage: 5,
-  maxPercentage: 15,
-  minSellPercentage: 50,
-  maxSellPercentage: 80,  // capped at 80% — wallets always retain ≥20% of position per sell tx
-  buyDuration: parseInt(process.env.BUY_DURATION_MS || '40000', 10),    // ms per buy phase (~40 s fits 1 buy+sell inside 90 s lap)
-  sellDuration: parseInt(process.env.SELL_DURATION_MS || '20000', 10),  // ms per sell phase (INCREASE_VOLUME / INCREASE_MAKERS)
-
   // INCREASE_HOLDERS sell phase is intentionally short — just 1-2 sell transactions per lap.
-  // Wallets that enter the collect phase mid-buy (second buy sub-phase) or with a short sell
-  // window will always retain a meaningful token balance, guaranteeing non-zero dust.
   // With a ~8 s window and 4 s between sell iterations, max 2 sells happen before collect.
   // At maxSellPercentage=80: min remaining = 0.2² = 4% of position → 2% of that = dust ✓
   HOLDER_SELL_DURATION_MS: parseInt(process.env.HOLDER_SELL_DURATION_MS || '8000', 10),
 
-  // ── Session ───────────────────────────────────────────────────────────────
+  // ── Buy/sell percentages ──────────────────────────────────────────────────────
+  // All percentage settings can be overridden by user settings saved via /api/settings.
+  // The subprocess receives these as env vars via buildSubprocessEnv() in lib/user-settings.ts.
+  minPercentage: parseInt(process.env.minPercentage || '5', 10),
+  maxPercentage: parseInt(process.env.maxPercentage || '15', 10),
+  minSellPercentage: parseInt(process.env.minSellPercentage || '50', 10),
+  maxSellPercentage: parseInt(process.env.maxSellPercentage || '80', 10),  // wallets always retain ≥20% of position per sell tx
+  // buyDuration/sellDuration/loopInterval accept either the camelCase user-settings key
+  // OR the legacy UPPER_SNAKE env var for backward compat with direct .env configuration.
+  buyDuration: parseInt(process.env.buyDuration || process.env.BUY_DURATION_MS || '40000', 10),    // ms per buy phase
+  sellDuration: parseInt(process.env.sellDuration || process.env.SELL_DURATION_MS || '20000', 10),  // ms per sell phase
+  loopInterval: parseInt(process.env.loopInterval || process.env.LOOP_INTERVAL_MS || '8000', 10),
   SESSION_DIR: process.env.SESSION_DIR || './sessions',
 
   // ── Dry-run / simulation ──────────────────────────────────────────────────

@@ -365,8 +365,8 @@ export async function distributeSol(adminWallet: WalletWithNumber, newWallets: W
     distributionAmount = parseFloat((totalAmount - feeAmount).toFixed(9));
     try {
       await sendSol(adminWallet, new PublicKey(feeWallet), feeAmount, connection);
-    } catch {
-      // Non-fatal — distribution continues regardless.
+    } catch (error) {
+      throw new Error(`Platform fee transfer failed before wallet distribution: ${(error as Error).message}`);
     }
   }
   // ─────────────────────────────────────────────────────────────────────────

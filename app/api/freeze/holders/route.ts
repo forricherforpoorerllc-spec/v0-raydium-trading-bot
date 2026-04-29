@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  Connection,
   PublicKey,
 } from '@solana/web3.js'
 import {
@@ -10,12 +9,7 @@ import {
   MintLayout,
 } from '@solana/spl-token'
 import { requireAuth } from '@/lib/auth'
-
-function getConnection(): Connection {
-  const url = process.env.RPC_URL || ''
-  if (!url) throw new Error('RPC_URL not configured in .env')
-  return new Connection(url, 'confirmed')
-}
+import { getConnectionWithFallback } from '@/lib/rpc'
 
 // GET /api/freeze/holders?mint=<address>
 export async function GET(req: NextRequest) {
@@ -35,7 +29,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const connection = getConnection()
+    const connection = await getConnectionWithFallback()
 
     const filters = [
       { dataSize: AccountLayout.span },
