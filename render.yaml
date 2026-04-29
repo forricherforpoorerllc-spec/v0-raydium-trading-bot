@@ -28,6 +28,8 @@ services:
         value: "false"
       - key: SESSION_DIR
         value: /data/sessions
+      - key: USER_SETTINGS_DIR
+        value: /data/users
       - key: RECOVERY_DIR
         value: /data/.wallet-recovery
     disk:
