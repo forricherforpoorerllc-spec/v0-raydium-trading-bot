@@ -36,8 +36,8 @@ function getCronSecret(): string | null {
 
 function timingSafeEqual(a: string, b: string): boolean {
   try {
-    const ab = Buffer.from(a, 'utf8')
-    const bb = Buffer.from(b, 'utf8')
+    const ab = new Uint8Array(Buffer.from(a, 'utf8'))
+    const bb = new Uint8Array(Buffer.from(b, 'utf8'))
     if (ab.length !== bb.length) {
       crypto.timingSafeEqual(ab, ab)
       return false

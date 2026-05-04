@@ -2350,7 +2350,10 @@ export default function LandingPage() {
           </div>
           <div className="mt-6 pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
             <p>Built for Solana degens. Not financial advice. Use at your own risk.</p>
-            <p className="font-mono">SOL · RAY · PUMP · DEXSCREENER</p>
+            <div className="flex items-center gap-4">
+              <Link href="/terms" className="hover:text-foreground transition-colors">Terms of Service</Link>
+              <p className="font-mono">SOL · RAY · PUMP · DEXSCREENER</p>
+            </div>
           </div>
         </div>
       </footer>
