@@ -5,7 +5,7 @@ import { getAnalyticsSummary, projectEarnings } from '@/lib/analytics'
 /**
  * GET /api/analytics
  * Returns operator revenue analytics — summary, 30-day buckets, and
- * projection tables. Requires admin token (X-Admin-Token header).
+ * projection tables. Requires owner token (X-Owner-Token header).
  * This endpoint exposes business-sensitive fee data and must never be
  * accessible to regular users.
  */

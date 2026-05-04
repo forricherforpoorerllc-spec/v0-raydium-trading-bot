@@ -102,7 +102,7 @@ export default function AdminConsolePage() {
 }
 
 function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void }) {
-  const headers = { 'x-admin-token': token }
+  const headers = { 'x-owner-token': token }
 
   // ── Users list ────────────────────────────────────────────────────────────
   const [users, setUsers] = useState<UserRow[]>([])

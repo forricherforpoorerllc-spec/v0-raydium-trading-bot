@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { UID_COOKIE, generateUserId } from '@/lib/user'
 
-// ── Admin console path guard ──────────────────────────────────────────────────
-// Set ADMIN_CONSOLE_PATH in .env to a secret segment, e.g. "x7k2m9qr".
+// ── Owner console path guard ──────────────────────────────────────────────────
+// Set OWNER_CONSOLE_PATH in .env to a secret segment, e.g. "x7k2m9qr".
 // Requests to /<secret> are internally rewritten to /admin-console.
 // Direct requests to /admin-console return 404 — the page is only reachable
-// via the secret path. If ADMIN_CONSOLE_PATH is not set, the console is
+// via the secret path. If OWNER_CONSOLE_PATH is not set, the console is
 // unreachable entirely (the secret path check never matches).
-const ADMIN_PATH = process.env.ADMIN_CONSOLE_PATH?.trim()
+const ADMIN_PATH = process.env.OWNER_CONSOLE_PATH?.trim()
 const CONSOLE_REAL = '/admin-console'
 
 /**

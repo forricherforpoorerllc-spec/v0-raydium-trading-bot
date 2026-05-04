@@ -1,11 +1,11 @@
 /**
- * lib/admin-auth.ts — simple token gate for admin API routes.
+ * lib/admin-auth.ts — simple token gate for owner/operator API routes.
  *
- * Set ADMIN_TOKEN in .env to a long random secret, e.g.:
+ * Set OWNER_TOKEN in .env to a long random secret, e.g.:
  *   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
  *
  * Every admin API route calls requireAdminToken(req).
- * The UI sends the token via the X-Admin-Token header.
+ * The UI sends the token via the X-Owner-Token header.
  * The token is never exposed in the URL or response body.
  */
 
@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as crypto from 'crypto'
 
 function getAdminToken(): string | null {
-  return process.env.ADMIN_TOKEN?.trim() || null
+  return process.env.OWNER_TOKEN?.trim() || null
 }
 
 /**
@@ -41,11 +41,11 @@ function safeCompare(a: string, b: string): boolean {
 export function requireAdminToken(req: NextRequest): NextResponse | null {
   const expected = getAdminToken()
   if (!expected) {
-    // ADMIN_TOKEN not configured — admin console is disabled
+    // OWNER_TOKEN not configured — owner console is disabled
     return NextResponse.json({ ok: false, error: 'Admin console not configured' }, { status: 503 })
   }
 
-  const provided = req.headers.get('x-admin-token') ?? ''
+  const provided = req.headers.get('x-owner-token') ?? ''
   if (!safeCompare(provided, expected)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
@@ -53,7 +53,7 @@ export function requireAdminToken(req: NextRequest): NextResponse | null {
   return null
 }
 
-/** Returns true if ADMIN_TOKEN is set and matches the provided value. */
+/** Returns true if OWNER_TOKEN is set and matches the provided value. */
 export function checkAdminToken(token: string): boolean {
   const expected = getAdminToken()
   if (!expected) return false

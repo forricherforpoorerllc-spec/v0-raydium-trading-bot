@@ -13,16 +13,16 @@ const jetbrainsMono = JetBrains_Mono({
 })
 
 export const metadata: Metadata = {
-  title: "RaydiumPump — Free Solana Volume Bot | Raydium, pump.fun & DexScreener Token Launcher",
+  title: "RaydiumPump — Free Solana Volume Bot | DexScreener & Raydium",
   description:
-    "Free Solana volume bot used by top DexScreener tokens. Launch on pump.fun or Raydium, generate real trading volume with multi-wallet bots, manage freeze authority & recover funds. Raydium AMM, CLMM, CPMM & PumpSwap supported.",
+    "Free Solana volume bot for Raydium & pump.fun. Drive real DexScreener trending volume, launch tokens & manage freeze authority with multi-wallet bots. Start free →",
   keywords: [
     "raydium", "raydium volume bot", "raydium dex", "raydium exchange", "raydium crypto",
     "pump fun", "pump swap", "pumpfun launch", "pump fun token",
     "solana volume bot", "solana trading bot", "solana token launcher",
     "volume bot", "volume bot crypto", "volume trading bot", "crypto volume bot",
     "dex volume bot", "dex trading bot",
-    "dexscreener", "dex screener", "dexscreener token", "dexscreener crypto",
+    "dexscreener", "dex screener", "dexscreener token", "dexscreener crypto", "dexscreener trending",
     "raydium sniper", "solana sniper bot", "jito bundle",
     "token launch solana", "create solana token", "SPL token creator",
     "raydium CPMM", "raydium AMM", "raydium CLMM",
@@ -33,9 +33,9 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://raydiumPump.com"),
   alternates: { canonical: "/" },
   openGraph: {
-    title: "RaydiumPump — Free Solana Volume Bot | Raydium, pump.fun & DexScreener",
+    title: "RaydiumPump — Free Solana Volume Bot | DexScreener & Raydium",
     description:
-      "Launch tokens on pump.fun or Raydium. Generate real DexScreener volume with multi-wallet bots. Manage freeze authority. Always free.",
+      "Launch tokens on pump.fun or Raydium. Drive real DexScreener trending volume with multi-wallet bots. Manage freeze authority. Always free. Start now →",
     type: "website",
     siteName: "RaydiumPump",
     locale: "en_US",
@@ -44,7 +44,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "RaydiumPump — Free Solana Volume Bot | DexScreener & Raydium",
-    description: "Top DexScreener volume on pump.fun & Raydium. Multi-wallet trading bot, token launcher, freeze authority. Always free.",
+    description: "Drive DexScreener trending volume on pump.fun & Raydium. Multi-wallet bot, token launcher, freeze authority. Always free. Start →",
     creator: "@raydiumPump",
   },
   robots: {

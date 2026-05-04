@@ -92,15 +92,15 @@ describe('safeCompare', () => {
 // ── checkAdminToken ──────────────────────────────────────────────────────────
 
 describe('checkAdminToken', () => {
-  test('returns false when ADMIN_TOKEN env var is not set', () => {
+  test('returns false when OWNER_TOKEN env var is not set', () => {
     expect(checkAdminToken('any-token', undefined)).toBe(false)
   })
 
-  test('returns false when ADMIN_TOKEN env var is empty string', () => {
+  test('returns false when OWNER_TOKEN env var is empty string', () => {
     expect(checkAdminToken('any-token', '')).toBe(false)
   })
 
-  test('returns false when ADMIN_TOKEN is only whitespace', () => {
+  test('returns false when OWNER_TOKEN is only whitespace', () => {
     expect(checkAdminToken('any-token', '   ')).toBe(false)
   })
 
@@ -138,20 +138,20 @@ describe('checkAdminToken', () => {
 describe('requireAdminToken', () => {
   const VALID_TOKEN = 'test-admin-token-xyz-987654'
 
-  test('returns 503 when ADMIN_TOKEN env not set', () => {
+  test('returns 503 when OWNER_TOKEN env not set', () => {
     const result = requireAdminToken('any-token', undefined)
     expect(result).not.toBeNull()
     expect(result!.status).toBe(503)
     expect(result!.body.ok).toBe(false)
   })
 
-  test('returns 503 when ADMIN_TOKEN env is empty string', () => {
+  test('returns 503 when OWNER_TOKEN env is empty string', () => {
     const result = requireAdminToken('any-token', '')
     expect(result).not.toBeNull()
     expect(result!.status).toBe(503)
   })
 
-  test('returns 401 when no X-Admin-Token header provided', () => {
+  test('returns 401 when no X-Owner-Token header provided', () => {
     const result = requireAdminToken(null, VALID_TOKEN)
     expect(result).not.toBeNull()
     expect(result!.status).toBe(401)

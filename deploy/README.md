@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/forricherforpoorerllc-spec/v0-raydi
 # 4. Fill in secrets
 sudo nano /etc/rayvolume/secrets.env
 #    Set RPC_URL (Helius free tier), SESSION_ENCRYPTION_KEY (openssl rand -hex 32),
-#    ADMIN_TOKEN, ADMIN_CONSOLE_PATH, PLATFORM_FEE_WALLET (your Solana address)
+#    OWNER_TOKEN, OWNER_CONSOLE_PATH, PLATFORM_FEE_WALLET (your Solana address)
 
 # 5. Start service
 sudo systemctl start rayvolume

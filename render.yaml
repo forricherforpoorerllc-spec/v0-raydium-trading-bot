@@ -15,17 +15,25 @@ services:
       - key: RPC_URL_3
         sync: false
       - key: SESSION_ENCRYPTION_KEY
+        sync: false
+      - key: OWNER_TOKEN
         generateValue: true
-      - key: ADMIN_TOKEN
-        generateValue: true
-      - key: ADMIN_CONSOLE_PATH
+      - key: OWNER_CONSOLE_PATH
         sync: false
       - key: PLATFORM_FEE_WALLET
         sync: false
       - key: JITO_TIP_LAMPORTS
         sync: false
+      - key: CRON_SECRET
+        generateValue: true
+      - key: SWEEP_FUNDER_KEY
+        sync: false
       - key: DRY_RUN
         value: "false"
+      - key: MAX_ACTIVE_SESSIONS_GLOBAL
+        value: "3"
+      - key: MAX_ACTIVE_SESSIONS_PER_USER
+        value: "1"
       - key: SESSION_DIR
         value: /data/sessions
       - key: USER_SETTINGS_DIR
@@ -36,3 +44,21 @@ services:
       name: session-data
       mountPath: /data
       sizeGB: 1
+
+  - type: cron
+    name: raydium-pump-auto-sweep
+    runtime: node
+    schedule: "0 3 */2 * *"  # every other day at 03:00 UTC
+    buildCommand: npm install && npm run build
+    startCommand: >-
+      curl -s -X POST
+      -H "Authorization: Bearer $CRON_SECRET"
+      -H "Content-Type: application/json"
+      https://raydium-pump.onrender.com/api/internal/auto-sweep
+      | node -e "process.stdin.resume();let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const r=JSON.parse(d);console.log(JSON.stringify(r,null,2));if(!r.ok)process.exit(1)})"
+    envVars:
+      - key: CRON_SECRET
+        fromService:
+          name: raydium-pump
+          type: web
+          envVarKey: CRON_SECRET

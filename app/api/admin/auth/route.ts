@@ -4,7 +4,7 @@ import { checkAdminToken } from '@/lib/admin-auth'
 // POST /api/admin/auth
 // Body: { token: string }
 // Returns 200 ok:true on success, 401 on failure.
-// The client stores the token in sessionStorage and sends it as X-Admin-Token on every subsequent request.
+// The client stores the token in sessionStorage and sends it as X-Owner-Token on every subsequent request.
 export async function POST(req: NextRequest) {
   try {
     const { token } = await req.json()

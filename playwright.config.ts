@@ -70,8 +70,8 @@ export default defineConfig({
           SELL_DURATION_MS: '6000',
           LOOP_INTERVAL_MS: '2000',
           TRADE_DURATION_MAKER_MS: '90000',
-          ADMIN_TOKEN: 'raydiumPump-test-admin-token-12345',
-          ADMIN_CONSOLE_PATH: 'test-admin-console-path',
+          OWNER_TOKEN: 'raydiumPump-test-admin-token-12345',
+          OWNER_CONSOLE_PATH: 'test-admin-console-path',
         },
       },
 })

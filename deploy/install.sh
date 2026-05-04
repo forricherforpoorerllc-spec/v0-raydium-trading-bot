@@ -120,7 +120,7 @@ cat <<EOF
 
   Next steps:
     1. Edit /etc/rayvolume/secrets.env  (RPC_URL, SESSION_ENCRYPTION_KEY,
-       ADMIN_TOKEN, ADMIN_CONSOLE_PATH, PLATFORM_FEE_WALLET)
+       OWNER_TOKEN, OWNER_CONSOLE_PATH, PLATFORM_FEE_WALLET)
     2. Point your domain's A record to this server's IP
     3. systemctl start rayvolume
     4. systemctl status rayvolume
