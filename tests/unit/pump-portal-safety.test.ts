@@ -4,7 +4,7 @@
  */
 import {
   Keypair, PublicKey, TransactionInstruction, TransactionMessage,
-  VersionedTransaction, SystemProgram,
+  VersionedTransaction, SystemProgram, ComputeBudgetProgram,
 } from '@solana/web3.js'
 import { createTransferInstruction, getAssociatedTokenAddressSync } from '@solana/spl-token'
 import { assertPumpPortalTradeIntent } from '../../src/pumpPortalSafety'
@@ -92,6 +92,16 @@ describe('PumpPortal unsigned transaction boundary',()=>{
     await expect(expectIntent('pump-amm','buy',[wrap,fee,trade('pump-amm','buy',9000000n)])).resolves.toBeUndefined()
   })
 
+  test('blocks malicious compute-budget priority fee escalation', async()=>{
+    const price=SystemProgram.programId // harmless reference to ensure fixture program setup
+    const highPrice=ComputeBudgetProgram.setComputeUnitPrice({microLamports:500_000_000})
+    const sanePrice=ComputeBudgetProgram.setComputeUnitPrice({microLamports:10_000})
+    await expect(expectIntent('bonding-curve','buy',[highPrice,trade('bonding-curve','buy',9000000n)]))
+      .rejects.toThrow(/priority fee exceeds/)
+    await expect(expectIntent('bonding-curve','buy',[sanePrice,trade('bonding-curve','buy',9000000n)]))
+      .resolves.toBeUndefined()
+  })
+  
   test('rejects unrequested signer and incomplete trade',async()=>{
     await expect(expectIntent('pump-amm','buy',[trade('pump-amm','buy',9000000n)],Keypair.generate().publicKey)).rejects.toThrow(/unexpected signer/)
     await expect(expectIntent('bonding-curve','buy',[])).rejects.toThrow(/exactly one/)
