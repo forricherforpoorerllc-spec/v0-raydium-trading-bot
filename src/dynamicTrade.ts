@@ -389,14 +389,18 @@ export async function dynamicTrade(
 
     console.log(chalk.white(`Starting Trading Lap ${lapNumber}...`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-    globalTradingFlag.value = true;
-    // Propagate strategy into swapLoop/sellPhase so sell duration is correct.
-    setTradeStrategy(tradeStrategy);
-    // Pass current tradingWallets so swapLoop uses the correct private keys
-    // each lap — not the stale lap-1 keys still sitting in process.env.
-    await startTrading(globalTradingFlag, tradingWallets);
+    if (isShutdownRequested()) {
+      // A signal can arrive during the pre-lap delay. Do not accidentally
+      // restart trading after shutdown; collect already funded wallets.
+      continueTrading = false;
+      globalTradingFlag.value = false;
+    } else {
+      globalTradingFlag.value = true;
+      setTradeStrategy(tradeStrategy);
+      await startTrading(globalTradingFlag, tradingWallets);
+    }
 
-    while (elapsedTime < duration) {
+    while (elapsedTime < duration && !isShutdownRequested()) {
       // ── Graceful shutdown check ────────────────────────────────────────────
       if (isShutdownRequested()) {
         console.log(chalk.yellow('  [Shutdown] Graceful shutdown requested — finishing current lap...'));
@@ -405,15 +409,12 @@ export async function dynamicTrade(
       }
 
       if (!globalTradingFlag.value) {
-        const pauseStartTime = Date.now();
-        pauseStartTimes.push(pauseStartTime);
-
-        while (!globalTradingFlag.value) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        }
-
-        const resumeTime = Date.now();
-        resumeTimes.push(resumeTime);
+        // A cleared flag means shutdown or a wallet-task failure. Pausing uses
+        // the separate tradingPaused flag in startTrading.ts; awaiting a flag
+        // that cannot recover made Stop & Collect hang indefinitely.
+        console.log(chalk.yellow('  [Handoff] Trading flag cleared; draining wallet tasks before collection.'));
+        continueTrading = false;
+        break;
       }
 
       elapsedTime = getElapsedTime(lapStartTime, pauseStartTimes, resumeTimes);
@@ -612,6 +613,12 @@ export async function dynamicTrade(
     }
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
+    if (successWallets.length !== tradingWallets.length) {
+      // Some fresh wallets may have received tokens before their SOL funding
+      // failed. Their keys are persisted. Do not enter another trading cycle
+      // with an inconsistent funding inventory.
+      throw new Error(`Partial SOL distribution: ${successWallets.length}/${tradingWallets.length} wallets funded; stop and reconcile every new wallet`);
+    }
     tradingWallets = successWallets;
 
     if (tradingWallets.length === 0) {
