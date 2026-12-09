@@ -99,7 +99,8 @@ async function collectSolAndTokensFromTradingWallets(
   const sendTokenTransaction = async (wallet: WalletWithNumber) => {
     const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
     const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, walletInstance.privateKey);
-    let tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+    // Collection is fund-critical: unknown RPC state must never become zero.
+    let tokenBalance = await raydiumSwap.getTokenBalance(tokenAddress);
     let attempt = 0;
 
     const retainFraction = dustHolderSet.has(wallet.publicKey)
@@ -151,7 +152,7 @@ async function collectSolAndTokensFromTradingWallets(
         }
       }
 
-      tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+      tokenBalance = await raydiumSwap.getTokenBalance(tokenAddress);
       await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
     }
 
@@ -200,14 +201,15 @@ async function collectSolAndTokensFromTradingWallets(
   // Process tokens first
   console.log(chalk.white('Starting token transfers...'));
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const tokenResults = await Promise.all(
+  const tokenResults = await Promise.allSettled(
     tradingWallets.map(async (wallet, index) => {
       await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
       return sendTokenTransaction(wallet);
     })
   );
   await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay after token transfers
-  const tokenFailCount = tokenResults.filter(r => !r).length;
+  // Even if token RPC fails, still attempt SOL recovery for the other wallets.
+  const tokenFailCount = tokenResults.filter(r => r.status !== 'fulfilled' || !r.value).length;
   if (tokenFailCount > 0) {
     console.log(chalk.red(`  [Collect] ${tokenFailCount}/${tradingWallets.length} token transfers FAILED — funds may be stuck in trading wallets.`));
   }
@@ -216,14 +218,14 @@ async function collectSolAndTokensFromTradingWallets(
   // Process SOL next
   console.log(chalk.white('Starting SOL transfers...'));
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const solResults = await Promise.all(
+  const solResults = await Promise.allSettled(
     tradingWallets.map(async (wallet, index) => {
       await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
       return sendSolTransaction(wallet);
     })
   );
   await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay after SOL transfers
-  const solFailCount = solResults.filter(r => !r).length;
+  const solFailCount = solResults.filter(r => r.status !== 'fulfilled' || !r.value).length;
   if (solFailCount > 0) {
     console.log(chalk.red(`  [Collect] ${solFailCount}/${tradingWallets.length} SOL transfers FAILED — funds may be stuck in trading wallets.`));
   }
