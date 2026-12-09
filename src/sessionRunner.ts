@@ -29,6 +29,7 @@ import { setTradingEventCallback, setTradingPaused, sellAllTokens, loadTradingCo
 import { setLapEventCallback, setWalletBackupCallback, dynamicTrade } from './dynamicTrade';
 import WalletWithNumber from './wallet';
 import { swapConfig } from './swapConfig';
+import { requestShutdown } from './shutdown';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -162,28 +163,16 @@ process.on('SIGUSR2', () => {
   emitEvent('status', { status: 'running' });
 });
 
-process.on('SIGTERM', async () => {
+process.on('SIGTERM', () => {
   if (shutdownInProgress) return;
   shutdownInProgress = true;
 
+  // Request stop; do not exit. dynamicTrade must drain all pending wallet
+  // operations, collect confirmed balances, and report recovery failures.
+  requestShutdown();
   globalTradingFlag.value = false;
-  setTradingPaused(false); // unpause so loops can exit
-
-  const isSellAll = fs.existsSync(sellAllFlag);
-  if (isSellAll) {
-    emitEvent('status', { status: 'selling' });
-    try {
-      // loadTradingConfig ensures walletKeys/tokenAddress are current
-      loadTradingConfig();
-      await sellAllTokens();
-      fs.unlinkSync(sellAllFlag);
-    } catch (err: any) {
-      emitEvent('error', { message: `Sell-all failed: ${err.message}` });
-    }
-  }
-
-  emitEvent('status', { status: 'completed' });
-  process.exit(0);
+  setTradingPaused(false);
+  emitEvent('status', { status: 'stopping' });
 });
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -215,6 +204,15 @@ async function main(): Promise<void> {
       startLap,
       sessionFile,  // pass the actual filename so dynamicTrade never has to reconstruct it
     );
+    // SIGTERM may have requested a Sell All. Never race liquidation with
+    // the trading tasks or wallet collection. The main path reaches here
+    // only after dynamicTrade has finished the custody handoff.
+    if (fs.existsSync(sellAllFlag)) {
+      emitEvent('status', { status: 'selling' });
+      loadTradingConfig();
+      await sellAllTokens();
+      fs.unlinkSync(sellAllFlag);
+    }
     emitEvent('status', { status: 'completed' });
     process.exit(0);
   } catch (err: any) {
