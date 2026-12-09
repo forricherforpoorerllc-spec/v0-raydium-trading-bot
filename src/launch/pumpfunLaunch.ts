@@ -92,7 +92,7 @@ async function buildCreateTx(
   mintKeypair: Keypair,
   metadataUri: string,
 ): Promise<VersionedTransaction> {
-  const body: Record<string, string | number> = {
+  const body: Record<string, string | number | { name: string; symbol: string; uri: string }> = {
     publicKey:        adminKeypair.publicKey.toBase58(),
     action:           'create',
     tokenMetadata:    {
