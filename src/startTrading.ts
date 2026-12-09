@@ -82,6 +82,20 @@ let tokenName: string = '';
 let tokenSymbol: string = '';
 let tradingPaused = false;
 
+// Track every asynchronous wallet task. The collector MUST wait for these
+// promises to settle before touching a trading wallet's tokens or SOL.
+let activeTradingTasks: Promise<void>[] = [];
+export async function waitForTradingSettlement(): Promise<void> {
+  const tasks = activeTradingTasks;
+  if (tasks.length === 0) return;
+  const results = await Promise.allSettled(tasks);
+  activeTradingTasks = [];
+  const failures = results.filter(r => r.status === 'rejected');
+  if (failures.length > 0) {
+    throw new Error(`Trading handoff failed: ${failures.length} tasks rejected; halt collection and reconcile`);
+  }
+}
+
 /**
  * Invalidate the cached pool state.
  * Called by dynamicTrade when graduation is detected (bonding curve → PumpSwap AMM)
@@ -648,6 +662,9 @@ export const listenForPauseCommand = () => {
 };
 
 export const startTrading = async (globalTradingFlag: { value: boolean }, wallets?: WalletWithNumber[]) => {
+  if (activeTradingTasks.length > 0) {
+    throw new Error('Previous trading wallet tasks have not been settled; refusing overlapping session');
+  }
   loadTradingConfig();
 
   // If wallets are passed directly (lap 2+), override the env-sourced keys.
@@ -685,11 +702,12 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
       `[JITO] Mode active — ${walletInstances.length} wallets, bundles of 4, ` +
       `tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports, engine: ${swapConfig.JITO_BLOCK_ENGINE_URL}`
     ));
-    jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag);
+    activeTradingTasks = [jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag)];
   } else {
-    for (let i = 1; i <= walletKeys.length; i++) {
-      swapLoop(i, globalTradingFlag);
-    }
+    activeTradingTasks = Array.from(
+      { length: walletKeys.length },
+      (_, i) => swapLoop(i + 1, globalTradingFlag),
+    );
   }
   // listenForPauseCommand() is intentionally NOT called here.
   // It is called once at the start of dynamicTrade() to avoid duplicate
