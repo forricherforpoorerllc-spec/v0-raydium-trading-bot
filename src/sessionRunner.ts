@@ -30,6 +30,7 @@ import { setLapEventCallback, setWalletBackupCallback, dynamicTrade } from './dy
 import WalletWithNumber from './wallet';
 import { swapConfig } from './swapConfig';
 import { requestShutdown } from './shutdown';
+import { reconcileCustodyJournal } from './custodyJournal';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -125,6 +126,7 @@ setLapEventCallback((data) => emitEvent('lap', data));
 
 // ── Sell-all flag file path ───────────────────────────────────────────────────
 const sessionId   = sessionFile.replace('_session.json', '');
+process.env.BOT_SESSION_ID = sessionId;
 const sellAllFlag = path.join(sessionDir, `${sessionId}_sellall.flag`);
 
 // Back up each new batch of lap wallets so funds can always be manually recovered
@@ -180,6 +182,15 @@ async function main(): Promise<void> {
   emitEvent('status', { status: 'running' });
 
   const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
+
+  // A crash may have occurred after a custody transfer was submitted. Before
+  // any resumed trades, reconcile EVERY journaled signature. A missing RPC
+  // status must not be mistaken for a failed, safely retryable transaction.
+  const journal = await reconcileCustodyJournal(connection, sessionId);
+  if (journal.unresolved > 0) {
+    throw new Error('Unresolved signed custody transfers after restart: ' +
+      journal.unresolved + '. Manual signature/balance reconciliation required.');
+  }
 
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
   const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
