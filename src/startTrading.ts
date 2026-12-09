@@ -85,14 +85,28 @@ let tradingPaused = false;
 // Track every asynchronous wallet task. The collector MUST wait for these
 // promises to settle before touching a trading wallet's tokens or SOL.
 let activeTradingTasks: Promise<void>[] = [];
+let failedTradingTasks: unknown[] = [];
+function trackTradingTasks(tasks: Promise<void>[], tradingFlag: { value: boolean }): void {
+  failedTradingTasks = [];
+  // A rejection handler must be attached in the SAME event-loop turn the
+  // wallet task starts. Waiting until collection makes an earlier rejected
+  // task an unhandled rejection that could crash with funds in its wallet.
+  activeTradingTasks = tasks.map(task => task.catch(error => {
+    failedTradingTasks.push(error);
+    tradingFlag.value = false; // stop all other wallets as soon as one fails
+  }));
+}
 export async function waitForTradingSettlement(): Promise<void> {
   const tasks = activeTradingTasks;
   if (tasks.length === 0) return;
-  const results = await Promise.allSettled(tasks);
+  await Promise.all(tasks); // all tasks settle after immediate rejection handlers
   activeTradingTasks = [];
-  const failures = results.filter(r => r.status === 'rejected');
+  const failures = failedTradingTasks;
+  failedTradingTasks = [];
   if (failures.length > 0) {
-    throw new Error(`Trading handoff failed: ${failures.length} tasks rejected; halt collection and reconcile`);
+    const first = failures[0];
+    const detail = first instanceof Error ? first.message : String(first);
+    throw new Error(`Trading handoff failed: ${failures.length} tasks rejected; original error: ${detail}`);
   }
 }
 
@@ -668,6 +682,11 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   if (activeTradingTasks.length > 0) {
     throw new Error('Previous trading wallet tasks have not been settled; refusing overlapping session');
   }
+  // Jito's builder/bundle submission is a separate transport from the
+  // per-wallet DRY_RUN swap adapter. Never treat it as a nonbroadcast test.
+  if (swapConfig.DRY_RUN && swapConfig.JITO_ENABLED) {
+    throw new Error('Jito bundle simulation is not offline-safe; disable JITO_ENABLED for DRY_RUN');
+  }
   loadTradingConfig();
 
   // If wallets are passed directly (lap 2+), override the env-sourced keys.
@@ -705,12 +724,12 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
       `[JITO] Mode active — ${walletInstances.length} wallets, bundles of 4, ` +
       `tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports, engine: ${swapConfig.JITO_BLOCK_ENGINE_URL}`
     ));
-    activeTradingTasks = [jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag)];
+    trackTradingTasks([jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag)], globalTradingFlag);
   } else {
-    activeTradingTasks = Array.from(
+    trackTradingTasks(Array.from(
       { length: walletKeys.length },
       (_, i) => swapLoop(i + 1, globalTradingFlag),
-    );
+    ), globalTradingFlag);
   }
   // listenForPauseCommand() is intentionally NOT called here.
   // It is called once at the start of dynamicTrade() to avoid duplicate
