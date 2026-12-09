@@ -525,6 +525,16 @@ export async function dynamicTrade(
       continue;
     }
 
+    // A lap may have spent almost all its working SOL while recovering
+    // mostly tokens. The next cycle is impossible to fund from that SOL.
+    // Stop with collected assets in admin BEFORE assigning fresh wallets or
+    // distributing tokens, instead of stranding tokens in unfunded wallets.
+    if (!Number.isFinite(totalSolCollected) || totalSolCollected < swapConfig.RENT_EXEMPT_SWAP_FEE) {
+      console.log(chalk.yellow('  [Guard] Collected SOL below minimum new-wallet funding; keep recovered funds and tokens in admin.'));
+      continueTrading = false;
+      continue;
+    }
+
     // Capture retiring wallets BEFORE reassignment so INCREASE_HOLDERS can persist them
     const retiredTradingWallets = [...tradingWallets];
 
