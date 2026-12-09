@@ -13,7 +13,7 @@ import type {
 } from './types'
 import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
-import { backupWallets } from './wallet-recovery'
+import { backupWalletsVerified } from './wallet-recovery'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
 type Listener = (event: SessionEvent) => void
@@ -68,7 +68,12 @@ function getSessionDir(): string {
 // Returns the value unchanged if no encryption key is configured.
 function encryptKey(plaintext: string): string {
   const hex = process.env.SESSION_ENCRYPTION_KEY
-  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) return plaintext
+  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('SESSION_ENCRYPTION_KEY must be a valid 64-character hex value before creating a funded session')
+    }
+    return plaintext
+  }
   const { createCipheriv, randomBytes } = require('crypto') as typeof import('crypto')
   const key = new Uint8Array(Buffer.from(hex, 'hex'))
   const iv  = randomBytes(16)
@@ -320,8 +325,13 @@ class SessionManager {
     poolInfo: PoolInfo
     userId: string
   }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
+    // Reject unencrypted private-key storage before generating or importing wallets.
+    if (process.env.NODE_ENV === 'production' &&
+        !/^[a-fA-F0-9]{64}$/.test(process.env.SESSION_ENCRYPTION_KEY || '')) {
+      throw new Error('SESSION_ENCRYPTION_KEY must be configured for secure wallet sessions')
+    }
     const dir = getSessionDir()
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 
     // Admin wallet
     let adminKeypair: Keypair
@@ -342,7 +352,18 @@ class SessionManager {
     // Trading wallets — use pre-generated keys from client if provided, otherwise generate fresh
     const wallets: WalletInfo[] = []
     if (params.tradingWallets && params.tradingWallets.length > 0) {
+      const seen = new Set<string>()
       for (const w of params.tradingWallets) {
+        let actual: Keypair
+        try {
+          actual = Keypair.fromSecretKey(bs58.decode(w.privateKey))
+        } catch {
+          throw new Error('Invalid imported trading wallet private key')
+        }
+        if (actual.publicKey.toBase58() !== w.address || seen.has(w.address)) {
+          throw new Error('Imported trading wallet address/key mismatch or duplicate address')
+        }
+        seen.add(w.address)
         wallets.push({
           number: w.number,
           address: w.address,
@@ -400,7 +421,7 @@ class SessionManager {
     // Back up admin + initial trading wallets (lap 0) so we can recover funds
     // even if the session file is lost or corrupted.
     const createdAt = now.toISOString()
-    backupWallets([
+    backupWalletsVerified([
       {
         sessionId,
         userId: params.userId,
