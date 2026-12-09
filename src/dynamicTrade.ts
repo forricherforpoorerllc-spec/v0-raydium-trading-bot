@@ -5,7 +5,7 @@ import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction,
 import { createTransferCheckedInstruction } from '@solana/spl-token';
 import { readTokenCustodySnapshot, planTokenRecovery } from './walletTokenCustody';
 import { submitCustodyTransfer } from './custodySettlement';
-import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy } from './startTrading';
+import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy, waitForTradingSettlement } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
 import RaydiumSwap, { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 import * as path from 'path';
@@ -236,14 +236,14 @@ async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallet
     totalSolBalance += solBalance;
 
     const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, wallet.privateKey);
-    const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+    const tokenBalance = await raydiumSwap.getTokenBalance(tokenAddress);
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
     totalTokenBalance += tokenBalance;
   }
 
   const adminSolBalanceBefore = await getSolBalance(adminWallet, connection);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const adminTokenBalanceBefore = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey), tokenAddress);
+  const adminTokenBalanceBefore = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey).getTokenBalance(tokenAddress);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
   
   console.log(chalk.cyanBright(`Trading Lap ${lapNumber} Results:
@@ -263,7 +263,7 @@ async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallet
 
   const adminSolBalanceAfter = await getSolBalance(adminWallet, connection);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const adminTokenBalanceAfter = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey), tokenAddress);
+  const adminTokenBalanceAfter = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey).getTokenBalance(tokenAddress);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
   const totalSolCollected = adminSolBalanceAfter - adminSolBalanceBefore;
@@ -454,10 +454,19 @@ export async function dynamicTrade(
 
     globalTradingFlag.value = false;
 
+    // Funds must not be collected until every in-flight swap has finished.
+    try {
+      await waitForTradingSettlement();
+    } catch (error: any) {
+      console.error(chalk.red('Unable to drain trading tasks; wallet collection cancelled: ' + error.message));
+      continueTrading = false;
+      break;
+    }
+
     let totalSolCollected = 0;
     let totalTokensCollected = 0;
     try {
-      const results = await timeoutPromise(logTradingLapResults(adminWallet, tradingWallets, tokenAddress, connection, lapNumber, dustHolderSet, holderRetainPercent), TIMEOUT_DURATION);
+      const results = await logTradingLapResults(adminWallet, tradingWallets, tokenAddress, connection, lapNumber, dustHolderSet, holderRetainPercent);
       totalSolCollected = results.totalSolCollected;
       totalTokensCollected = results.totalTokensCollected;
     } catch (error) {
@@ -558,10 +567,15 @@ export async function dynamicTrade(
     if (tradeStrategy !== 'INCREASE_HOLDERS') {
       console.log(chalk.white('Starting token distribution...'));
       try {
-        await timeoutPromise(distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, 9, connection), TIMEOUT_DURATION);
+        if (totalTokensCollected > 0) {
+          const realDecimals = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey).getTokenDecimals(tokenAddress);
+          await distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, realDecimals, connection);
+        }
         console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
       } catch (error) {
-        console.log(chalk.red(`Error or timeout during token distribution: ${error.message}`));
+        console.log(chalk.red(`Token distribution not confirmed: ${error.message}`));
+        continueTrading = false;
+        break;
       }
       await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
     } else {
@@ -589,11 +603,13 @@ export async function dynamicTrade(
     // Notify before distributing SOL
     console.log(chalk.white('Starting SOL distribution...'));
     try {
-      const distributeResult = await timeoutPromise(distributeSol(adminWallet, tradingWallets, totalSolCollected, connection), TIMEOUT_DURATION);
+      const distributeResult = await distributeSol(adminWallet, tradingWallets, totalSolCollected, connection);
       successWallets = distributeResult.successWallets;
       console.log(chalk.greenBright(`Successfully distributed SOL to ${chalk.white(successWallets.length)} wallets for the next round.`));
     } catch (error) {
-      console.log(chalk.red(`Error or timeout during SOL distribution: ${error.message}`));
+      console.log(chalk.red(`SOL distribution not confirmed: ${error.message}`));
+      continueTrading = false;
+      break;
     }
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
