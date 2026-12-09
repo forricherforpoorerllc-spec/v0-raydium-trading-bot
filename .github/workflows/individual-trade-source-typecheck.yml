@@ -1,0 +1,22 @@
+name: Individual trade module typecheck
+on:
+  push:
+    branches:
+      - fix/pump-trade-validation-2026-12-09
+permissions:
+  contents: read
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install runtime dependencies (no lifecycle scripts)
+        working-directory: src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Compile-check source without executing financial code
+        working-directory: src
+        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
