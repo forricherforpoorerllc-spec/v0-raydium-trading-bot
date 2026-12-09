@@ -32,7 +32,7 @@ import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import * as fs from 'fs';
 import chalk from 'chalk';
-import FormData from 'form-data';
+import { uploadPumpMetadata } from './pinataMetadata';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
 import { sendJitoBundle, BundleResult } from '../jito';
@@ -47,50 +47,42 @@ export interface PumpfunLaunchResult {
 }
 
 // ── IPFS metadata upload ──────────────────────────────────────────────────────
-// pump.fun provides a free IPFS gateway for token metadata.
-// Returns the IPFS metadata URI used in the create transaction.
+// Pump.fun discontinued its direct /api/ipfs upload endpoint. Use the current
+// supported public-IPFS provider (Pinata); requires PINATA_JWT.
 async function uploadMetadataToIPFS(): Promise<string> {
-  const form = new FormData();
-
-  // Image — either from a local file path or a remote URI
+  let image: Buffer;
+  let imageMime = 'image/png';
   if (launchConfig.TOKEN_IMAGE_PATH && fs.existsSync(launchConfig.TOKEN_IMAGE_PATH)) {
-    form.append('file', fs.createReadStream(launchConfig.TOKEN_IMAGE_PATH));
+    image = fs.readFileSync(launchConfig.TOKEN_IMAGE_PATH);
+    const ext = launchConfig.TOKEN_IMAGE_PATH.split('.').pop()?.toLowerCase();
+    imageMime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' :
+      ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/png';
   } else if (launchConfig.TOKEN_IMAGE_URI) {
-    // Fetch the remote image and attach it
-    const imgRes = await fetch(launchConfig.TOKEN_IMAGE_URI);
-    if (!imgRes.ok) throw new Error(`Failed to fetch image from ${launchConfig.TOKEN_IMAGE_URI}: ${imgRes.status}`);
-    const imgBuf = Buffer.from(await imgRes.arrayBuffer());
-    form.append('file', imgBuf, { filename: 'token.png', contentType: 'image/png' });
+    if (launchConfig.TOKEN_IMAGE_URI.startsWith('data:')) {
+      const comma = launchConfig.TOKEN_IMAGE_URI.indexOf(',');
+      if (comma < 0) throw new Error('Invalid image data URI');
+      imageMime = launchConfig.TOKEN_IMAGE_URI.slice(5,comma).split(';')[0] || 'image/png';
+      image = Buffer.from(launchConfig.TOKEN_IMAGE_URI.slice(comma+1),'base64');
+    } else {
+      const response = await fetch(launchConfig.TOKEN_IMAGE_URI);
+      if (!response.ok) throw new Error('Token image fetch failed: '+response.status);
+      image = Buffer.from(await response.arrayBuffer());
+      imageMime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
+    }
   } else {
     throw new Error('No token image provided — set LAUNCH_TOKEN_IMAGE_PATH or LAUNCH_TOKEN_IMAGE_URI');
   }
-
-  form.append('name', launchConfig.TOKEN_NAME);
-  form.append('symbol', launchConfig.TOKEN_SYMBOL);
-  form.append('description', launchConfig.TOKEN_DESCRIPTION || `${launchConfig.TOKEN_NAME} token`);
-
-  if (launchConfig.TOKEN_TWITTER)  form.append('twitter', launchConfig.TOKEN_TWITTER);
-  if (launchConfig.TOKEN_TELEGRAM) form.append('telegram', launchConfig.TOKEN_TELEGRAM);
-  if (launchConfig.TOKEN_WEBSITE)  form.append('website', launchConfig.TOKEN_WEBSITE);
-  form.append('showName', 'true');
-
-  const response = await fetch('https://pump.fun/api/ipfs', {
-    method: 'POST',
-    body: form as any,
+  const metadataUri = await uploadPumpMetadata({
+    name:launchConfig.TOKEN_NAME,
+    symbol:launchConfig.TOKEN_SYMBOL,
+    description:launchConfig.TOKEN_DESCRIPTION,
+    image,imageMime,
+    twitter:launchConfig.TOKEN_TWITTER,
+    telegram:launchConfig.TOKEN_TELEGRAM,
+    website:launchConfig.TOKEN_WEBSITE,
   });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`pump.fun IPFS upload failed (${response.status}): ${errText.slice(0, 300)}`);
-  }
-
-  const data = await response.json() as { metadataUri?: string };
-  if (!data.metadataUri) {
-    throw new Error('pump.fun IPFS upload returned no metadataUri');
-  }
-
-  console.log(chalk.green(`  Metadata uploaded to IPFS: ${data.metadataUri}`));
-  return data.metadataUri;
+  console.log(chalk.green('  Metadata uploaded to IPFS: '+metadataUri));
+  return metadataUri;
 }
 
 // ── Build the create transaction ──────────────────────────────────────────────
@@ -103,11 +95,11 @@ async function buildCreateTx(
   const body: Record<string, string | number> = {
     publicKey:        adminKeypair.publicKey.toBase58(),
     action:           'create',
-    tokenMetadata:    JSON.stringify({
+    tokenMetadata:    {
       name:    launchConfig.TOKEN_NAME,
       symbol:  launchConfig.TOKEN_SYMBOL,
       uri:     metadataUri,
-    }),
+    },
     mint:             mintKeypair.publicKey.toBase58(),
     denominatedInSol: 'true',
     amount:           String(launchConfig.PUMPFUN_DEV_BUY_SOL),
@@ -129,7 +121,13 @@ async function buildCreateTx(
 
   const bytes = Buffer.from(await response.arrayBuffer());
   const tx = VersionedTransaction.deserialize(bytes);
-  // Sign with both admin (payer) and mint keypair (new token mint authority)
+  // Never sign a third-party mint creation unless the only required keys are
+  // the requested creator/fee payer and the exact newly generated mint.
+  if (tx.message.header.numRequiredSignatures !== 2 ||
+      !tx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey) ||
+      !tx.message.staticAccountKeys[1]?.equals(mintKeypair.publicKey)) {
+    throw new Error('PUMP_CREATE_TX_UNSAFE: unexpected signers or mint/fee payer');
+  }
   tx.sign([adminKeypair, mintKeypair]);
   return tx;
 }
