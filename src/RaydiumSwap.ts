@@ -49,6 +49,23 @@ const COMPUTE_UNITS = 600_000;
 const MICRO_LAMPORTS = 50_000;
 const TX_CONFIRM_TIMEOUT_MS = 60_000; // status can be unknown after timeout; never assume a dropped transaction
 
+/** Exact decimal-to-base-unit conversion, with unsigned-64 size validation. */
+export function toSwapBaseUnits(amount: number, decimals: number): BN {
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+    throw new Error('Invalid token amount or decimal precision');
+  }
+  // BN(number) and floating-point scaling can silently lose base units for
+  // larger token positions. Work in decimal strings until conversion to BN.
+  const raw = new Decimal(amount.toString()).mul(new Decimal(10).pow(decimals)).floor();
+  if (raw.lte(0)) throw new Error('Swap amount below one token base unit');
+  const baseUnits = new BN(raw.toFixed(0));
+  if (baseUnits.gt(new BN('18446744073709551615'))) {
+    throw new Error('Swap amount exceeds the Solana u64 token amount limit');
+  }
+  return baseUnits;
+}
+
+
 /**
  * Raydium CPMM's fee-on setting controls whether creator fees are taken from
  * input or output. The documented current SDK uses FeeOn; older releases used
@@ -373,7 +390,7 @@ class RaydiumSwap {
 
     const inputMint = direction === 'buy' ? WSOL : tokenAddress;
     const decimals = direction === 'buy' ? 9 : await this.getTokenDecimals(tokenAddress);
-    const amountIn = new BN(Math.floor(amount * Math.pow(10, decimals)));
+    const amountIn = toSwapBaseUnits(amount, decimals);
     const computeBudgetConfig = { units: COMPUTE_UNITS, microLamports: MICRO_LAMPORTS };
 
     // ── AMM v4 ──────────────────────────────────────────────────────────────
@@ -501,7 +518,7 @@ class RaydiumSwap {
 
     const inputMint = direction === 'buy' ? WSOL : tokenAddress;
     const decimals = direction === 'buy' ? 9 : await this.getTokenDecimals(tokenAddress);
-    const amountIn = new BN(Math.floor(amount * Math.pow(10, decimals)));
+    const amountIn = toSwapBaseUnits(amount, decimals);
     const computeBudgetConfig = { units: COMPUTE_UNITS, microLamports: MICRO_LAMPORTS };
 
     let builtTx: VersionedTransaction | undefined;
