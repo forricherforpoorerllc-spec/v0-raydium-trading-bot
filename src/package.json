@@ -10,7 +10,7 @@
     "test:integration": "DRY_RUN=true node -r ts-node/register test-integration.ts"
   },
   "dependencies": {
-    "@raydium-io/raydium-sdk-v2": "0.2.39-alpha",
+    "@raydium-io/raydium-sdk-v2": "0.2.88-alpha",
     "@solana/spl-token": "^0.4.9",
     "@solana/web3.js": "^1.98.0",
     "axios": "^1.7.2",
