@@ -10,6 +10,7 @@ import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
+import { submitCustodyTransfer } from './custodySettlement';
 import { encrypt, decrypt } from './sessionEncryption';
 import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
@@ -53,38 +54,17 @@ export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicK
     return fakeSig;
   }
   const fromKeypair = Keypair.fromSecretKey(bs58.decode(fromWallet.privateKey));
-
-  // A confirmation error can occur after broadcast. Retrying a newly built
-  // transaction may duplicate payment; surface UNKNOWN instead of auto-resend.
-  const MAX_SOL_SEND_ATTEMPTS = 1;
-  const SOL_SEND_BACKOFF_MS = 2000;
-  let lastErr: Error | null = null;
-
-  for (let attempt = 1; attempt <= MAX_SOL_SEND_ATTEMPTS; attempt++) {
-    try {
-      const transaction = new Transaction().add(
-        SystemProgram.transfer({
-          fromPubkey: fromKeypair.publicKey,
-          toPubkey: toPublicKey,
-          lamports,
-        })
-      );
-      const { blockhash } = await connection.getLatestBlockhash();
-      transaction.recentBlockhash = blockhash;
-      transaction.feePayer = fromKeypair.publicKey;
-      const signature = await sendAndConfirmTransaction(connection, transaction, [fromKeypair]);
-      console.log(chalk.yellow(`Sent ${chalk.white(amountSol)} SOL from ${chalk.gray(fromKeypair.publicKey.toBase58())} to ${chalk.gray(toPublicKey.toBase58())}, tx hash: ${chalk.gray(signature)}`));
-      return signature;
-    } catch (err: any) {
-      lastErr = err;
-      if (attempt < MAX_SOL_SEND_ATTEMPTS) {
-        console.log(chalk.yellow(`sendSol attempt ${attempt} failed: ${err.message} — retrying in ${SOL_SEND_BACKOFF_MS * attempt}ms`));
-        await new Promise(resolve => setTimeout(resolve, SOL_SEND_BACKOFF_MS * attempt));
-      }
-    }
-  }
-  throw new Error('SOL transaction outcome UNKNOWN; reconcile sender/recipient on-chain before retrying: ' +
-    (lastErr?.message ?? 'unavailable'));
+  const transaction = new Transaction().add(
+    SystemProgram.transfer({
+      fromPubkey: fromKeypair.publicKey,
+      toPubkey: toPublicKey,
+      lamports,
+    }),
+  );
+  // Use signature-based confirmation; an uncertain result is NOT a retryable failure.
+  const signature = await submitCustodyTransfer(connection, transaction, fromKeypair);
+  console.log(chalk.yellow(`Sent ${chalk.white(amountSol)} SOL from ${chalk.gray(fromKeypair.publicKey.toBase58())} to ${chalk.gray(toPublicKey.toBase58())}, tx hash: ${chalk.gray(signature)}`));
+  return signature;
 }
 
 async function retrySaveSession(fileName: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
@@ -504,15 +484,8 @@ export async function getOrCreateAssociatedTokenAccount(
       )
     );
 
-    // Set the fee payer to the admin wallet
-    transaction.feePayer = adminKeypair.publicKey;
-
-    // Fetch latest blockhash and set it in the transaction
-    const { blockhash } = await connection.getLatestBlockhash();
-    transaction.recentBlockhash = blockhash;
-
     try {
-      const signature = await sendAndConfirmTransaction(connection, transaction, [adminKeypair]);
+      const signature = await submitCustodyTransfer(connection, transaction, adminKeypair);
       console.log(chalk.green(`Created associated token account for wallet ${wallet.publicKey} with address ${associatedTokenAddress.toBase58()} and mint ${mint.toBase58()}, tx hash: ${signature}`));
     } catch (error) {
       console.error(chalk.red(`Failed to create associated token account for wallet ${wallet.publicKey}, address ${associatedTokenAddress.toBase58()} and mint ${mint.toBase58()}`), error);
@@ -595,14 +568,8 @@ export async function distributeTokens(
           )
         );
 
-        // Fetch latest blockhash and set it in the transaction
-        const { blockhash } = await connection.getLatestBlockhash();
-        transaction.recentBlockhash = blockhash;
-        transaction.feePayer = new PublicKey(adminWallet.publicKey);
-
         const keypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-
-        const signature = await sendAndConfirmTransaction(connection, transaction, [keypair]);
+        const signature = await submitCustodyTransfer(connection, transaction, keypair);
         console.log(chalk.cyan(`Transferred ${chalk.white(amountPerWallet / Math.pow(10, decimals))} tokens to ${chalk.blue(wallet.publicKey)} (token account: ${chalk.blue(toTokenAccountPubkey.toBase58())}), tx hash: ${chalk.green(signature)}`));
       } catch (error) {
         failedWallets.push(wallet.publicKey);
