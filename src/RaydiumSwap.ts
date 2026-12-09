@@ -593,37 +593,57 @@ class RaydiumSwap {
     assertPumpPortalSigningEnvelope(tx, this.keypair.publicKey);
     tx.sign([this.keypair]);
 
-    const txid = await this.connection.sendTransaction(tx, {
-      skipPreflight: false,
-      preflightCommitment: 'confirmed',
-      maxRetries:    3,
-    });
+    // Compute the signature BEFORE broadcasting. A failed HTTP/RPC reply is
+    // not proof that the transaction was rejected: a validator may have received
+    // it and only the acknowledgement got lost. Never make a second trade with
+    // a different blockhash/signature while that original outcome is unknown.
+    if (!tx.signatures[0] || tx.signatures[0].every(byte => byte === 0)) {
+      throw new Error('PumpPortal produced an unsigned fee-payer transaction');
+    }
+    const txid = bs58.encode(Buffer.from(tx.signatures[0]));
+    let submissionError = '';
+    try {
+      await this.connection.sendRawTransaction(tx.serialize(), {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed',
+        maxRetries: 3,
+      });
+    } catch (error: any) {
+      submissionError = error instanceof Error ? error.message : String(error);
+      // A server can reject after broadcasting. Continue polling ONLY the
+      // already signed signature, never create or submit a replacement swap.
+    }
 
-    // Poll for confirmation — avoids the blockhash mismatch problem that occurs
-    // when calling getLatestBlockhash() after the fact (different block, wrong
-    // lastValidBlockHeight for the blockhash actually embedded in the tx).
+    // Poll the transaction's original signature. Do not attach a newly fetched
+    // blockhash to PumpPortal's transaction; that would be a different block.
     const POLL_INTERVAL_MS = 2_000;
-    const POLL_TIMEOUT_MS  = 60_000;
+    const POLL_TIMEOUT_MS = 60_000;
     const deadline = Date.now() + POLL_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      let status;
+    let lastStatusError = '';
+    do {
       try {
-        status = await this.connection.getSignatureStatus(txid, {
+        const response = await this.connection.getSignatureStatus(txid, {
           searchTransactionHistory: true,
         });
-      } catch (error) {
-        throw new Error(`PumpPortal transaction ${txid} was submitted but status lookup failed. Outcome UNKNOWN; verify on-chain before resubmitting. ${error instanceof Error ? error.message : String(error)}`);
-      }
-      if (status.value?.err) {
-        throw new Error(`PumpSwap tx failed on-chain: ${JSON.stringify(status.value.err)}`);
-      }
-      const conf = status.value?.confirmationStatus;
-      if (conf === 'confirmed' || conf === 'finalized') {
-        return txid;
+        const status = response.value;
+        if (status?.err) {
+          throw new Error(`SWAP_ONCHAIN_FAILED: PumpPortal signature ${txid}: ${JSON.stringify(status.err)}`);
+        }
+        if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
+          return txid;
+        }
+      } catch (error: any) {
+        if (String(error?.message).startsWith('SWAP_ONCHAIN_FAILED:')) throw error;
+        lastStatusError = error instanceof Error ? error.message : String(error);
       }
       await new Promise<void>(r => setTimeout(r, POLL_INTERVAL_MS));
-    }
-    throw new Error(`PumpPortal transaction ${txid} was submitted but not confirmed within 60s. Outcome UNKNOWN; verify on-chain before resubmitting.`);
+    } while (Date.now() <= deadline);
+    throw new Error(
+      'SWAP_OUTCOME_UNKNOWN: PumpPortal signed signature ' + txid +
+      ' was not confirmed. Reconcile this exact signature before another swap. ' +
+      (submissionError ? 'Submission acknowledgement: ' + submissionError + '. ' : '') +
+      (lastStatusError ? 'Status lookup: ' + lastStatusError : '')
+    );
   }
 
   // PumpSwap buildTx — same request to pumpportal but returns signed tx without
