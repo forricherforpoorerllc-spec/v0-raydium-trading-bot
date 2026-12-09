@@ -14,7 +14,8 @@ import chalk from 'chalk';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { submitCustodyTransfer } from './custodySettlement';
-import { resolveTokenProgram } from './walletTokenCustody';
+import { resolveTokenProgram, readTokenCustodySnapshot } from './walletTokenCustody';
+import Decimal from 'decimal.js';
 import { encrypt, decrypt, isEncryptionEnabled } from './sessionEncryption';
 import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
@@ -522,62 +523,61 @@ export async function distributeTokens(
   }
   // ─────────────────────────────────────────────────────────────────────────
 
-  try {
-    // Ensure the admin wallet's token account is valid
-    const validatedFromTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(connection, adminWallet, adminWallet, mintPubkey);
-
-    // Check if the admin wallet's token account has enough tokens
-    const fromTokenBalance = await connection.getTokenAccountBalance(validatedFromTokenAccountPubkey);
-    const fromTokenBalanceAmount = parseInt(fromTokenBalance.value.amount);
-    const totalAmountRequired = totalAmount * Math.pow(10, decimals);
-
-    if (fromTokenBalanceAmount < totalAmountRequired) {
-      throw new Error(chalk.red(`Admin wallet token account does not have enough tokens. Required: ${chalk.white(totalAmount)}, Available: ${chalk.white(fromTokenBalance.value.uiAmount)}`));
-    }
-
-    const amountPerWallet = Math.floor(totalAmountRequired / wallets.length); // Convert to integer amount in smallest unit
-
-    const failedWallets: string[] = [];
-    const distributeTasks = wallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, index * 700)); // 700ms delay
-      try {
-        // Log wallet before creating associated token account
-        console.log(chalk.green(`Processing wallet ${wallet.publicKey}`));
-
-        const toTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(connection, adminWallet, wallet, mintPubkey);
-
-        // Log recipient wallet information after creating associated token account
-        console.log(chalk.green(`Recipient wallet ${wallet.publicKey}, token account address: ${toTokenAccountPubkey.toBase58()}, mint: ${mintPubkey.toBase58()}`));
-
-        const transaction = new Transaction().add(
-          createTransferCheckedInstruction(
-            validatedFromTokenAccountPubkey, // from (should be a token account)
-            mintPubkey, // mint
-            toTokenAccountPubkey, // to (should be a token account)
-            new PublicKey(adminWallet.publicKey), // from's owner
-            BigInt(amountPerWallet), // amount, ensure amount is an integer
-            decimals // decimals
-          )
-        );
-
-        const keypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-        const signature = await submitCustodyTransfer(connection, transaction, keypair);
-        console.log(chalk.cyan(`Transferred ${chalk.white(amountPerWallet / Math.pow(10, decimals))} tokens to ${chalk.blue(wallet.publicKey)} (token account: ${chalk.blue(toTokenAccountPubkey.toBase58())}), tx hash: ${chalk.green(signature)}`));
-      } catch (error) {
-        failedWallets.push(wallet.publicKey);
-        console.log(chalk.red(`Failed to distribute tokens to wallet ${wallet.publicKey}`), error);
-        if (error.logs) {
-          console.log(chalk.red('Transaction logs:'), error.logs);
-        }
-      }
-    });
-
-    await Promise.all(distributeTasks);
-    if (failedWallets.length > 0) {
-      throw new Error(`Token distribution incomplete: ${failedWallets.length}/${wallets.length} wallet transfers failed; reconcile before retrying`);
-    }
-  } catch (error) {
-    console.error(chalk.red(`Error in distributeTokens: ${error.message}`));
-    throw error;
+  const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
+  const snapshot = await readTokenCustodySnapshot(connection, adminKeypair.publicKey, mintPubkey);
+  if (decimals !== snapshot.decimals) {
+    throw new Error(`Token decimals mismatch: requested ${decimals}, mint reports ${snapshot.decimals}`);
   }
+  const baseAmount = new Decimal(totalAmount.toString())
+    .mul(new Decimal(10).pow(snapshot.decimals)).floor();
+  if (!baseAmount.isFinite() || !baseAmount.isPositive()) {
+    throw new Error('Token distribution amount is smaller than one base unit');
+  }
+  const totalUnits = BigInt(baseAmount.toFixed(0));
+  if (snapshot.totalAmount < totalUnits) {
+    throw new Error('Admin wallet insufficient aggregate token balance for distribution');
+  }
+  const unitsPerWallet = totalUnits / BigInt(wallets.length);
+  if (unitsPerWallet <= 0n) {
+    throw new Error('Token distribution too small to fund each recipient by one base unit');
+  }
+  const totalToSend = unitsPerWallet * BigInt(wallets.length);
+  const sources = snapshot.accounts.filter(a => a.amount > 0n && !a.isFrozen)
+    .map(a => ({ address: a.address, remaining: a.amount }));
+  if (sources.reduce((sum, a) => sum + a.remaining, 0n) < totalToSend) {
+    throw new Error('Insufficient transferable tokens; one or more token accounts may be frozen');
+  }
+
+  let sentUnits = 0n;
+  // Process sequentially, so multiple recipients never race to spend the same
+  // token account. Every receipt must confirm before the next transfer.
+  for (const wallet of wallets) {
+    const dest = await getOrCreateAssociatedTokenAccount(connection, adminWallet, wallet, mintPubkey);
+    let remainingForRecipient = unitsPerWallet;
+    for (const source of sources) {
+      if (remainingForRecipient === 0n) break;
+      if (source.remaining === 0n) continue;
+      const units = source.remaining < remainingForRecipient ? source.remaining : remainingForRecipient;
+      const transaction = new Transaction().add(
+        createTransferCheckedInstruction(
+          source.address, mintPubkey, dest, adminKeypair.publicKey,
+          units, snapshot.decimals, [], snapshot.programId,
+        ),
+      );
+      const signature = await submitCustodyTransfer(connection, transaction, adminKeypair);
+      source.remaining -= units;
+      remainingForRecipient -= units;
+      sentUnits += units;
+      console.log(chalk.cyan(`Distributed ${units.toString()} base token units to ${wallet.publicKey}: ${signature}`));
+    }
+    if (remainingForRecipient !== 0n) {
+      throw new Error('Token distribution incomplete: insufficient verified source accounts');
+    }
+  }
+
+  const after = await readTokenCustodySnapshot(connection, adminKeypair.publicKey, mintPubkey);
+  if (after.totalAmount !== snapshot.totalAmount - sentUnits) {
+    throw new Error('Token distribution reconciliation mismatch; stop before further funding');
+  }
+  console.log(chalk.green(`Successfully distributed ${sentUnits.toString()} base token units to ${wallets.length} wallets`));
 }
