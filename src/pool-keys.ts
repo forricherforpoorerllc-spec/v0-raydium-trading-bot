@@ -91,6 +91,33 @@ async function _checkPumpFunBondingCurve(tokenAddress: string): Promise<PoolStat
   }
 }
 
+// Validate Raydium's returned base/quote and on-chain program orientation.
+// Both mint orders are supported, but arbitrary token/token or USDC pairs are not.
+export function selectSolQuotedRaydiumPool(pools: any[], tokenAddress: string): PoolState | null {
+  const programs: Record<'AMM' | 'CLMM' | 'CPMM', string> = {
+    AMM: swapConfig.RAYDIUM_AMM_V4,
+    CLMM: swapConfig.RAYDIUM_CLMM,
+    CPMM: swapConfig.RAYDIUM_CPMM,
+  };
+  for (const pool of pools) {
+    const type = RAYDIUM_POOL_TYPE_MAP[pool?.type];
+    if (!type || type === 'PumpSwap') continue;
+    const mintA = pool?.mintA?.address;
+    const mintB = pool?.mintB?.address;
+    const exactSOLPair =
+      (mintA === tokenAddress && mintB === WSOL) ||
+      (mintA === WSOL && mintB === tokenAddress);
+    if (!exactSOLPair || pool?.programId !== programs[type]) continue;
+    try {
+      if (new PublicKey(pool.id).toBase58() !== pool.id) continue;
+    } catch {
+      continue;
+    }
+    return { poolId: pool.id, poolType: type, poolInfo: pool };
+  }
+  return null;
+}
+
 // ── Raydium pool lookup (internal) ───────────────────────────────────────────
 async function _getRaydiumPool(tokenAddress: string): Promise<PoolState | null> {
   try {
@@ -113,15 +140,14 @@ async function _getRaydiumPool(tokenAddress: string): Promise<PoolState | null> 
 
     if (pools.length === 0) return null;
 
-    const pool     = pools[0];
-    const poolType = RAYDIUM_POOL_TYPE_MAP[pool.type];
-
-    if (!poolType) {
-      console.log(chalk.yellow(`Unknown Raydium pool type: ${pool.type}`));
+    // The API can return stale, unexpected or misidentified pools. Never pass
+    // an unverified pool to a SOL-denominated swap just because it is ranked #1.
+    const matching = selectSolQuotedRaydiumPool(pools, tokenAddress);
+    if (!matching) {
+      console.log(chalk.yellow('No verified SOL-quoted Raydium pool among API results.'));
       return null;
     }
-
-    return { poolId: pool.id, poolType, poolInfo: pool };
+    return matching;
   } catch (err: any) {
     console.log(chalk.red(`Raydium API error: ${err.message}`));
     return null;
