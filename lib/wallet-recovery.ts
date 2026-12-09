@@ -189,3 +189,53 @@ export function readRecoveryFile(safeUserId: string): WalletRecord[] {
   }
   return records
 }
+
+/**
+ * Verified persistence for money-bearing wallet keys.
+ * Unlike backupWallets(), this cannot silently accept a failed write.
+ * The plaintext fallback is forbidden in production.
+ */
+export function backupWalletsVerified(records: WalletRecord[]): void {
+  if (records.length === 0) return;
+  const configured = process.env.SESSION_ENCRYPTION_KEY || '';
+  if (process.env.NODE_ENV === 'production' && !/^[a-fA-F0-9]{64}$/.test(configured)) {
+    throw new Error('SESSION_ENCRYPTION_KEY is required for production wallet recovery backups');
+  }
+  const baseline = new Map<string, number>();
+  const grouped = new Map<string, WalletRecord[]>();
+  for (const record of records) {
+    if (!record.userId || !record.publicKey || !record.privateKey || !record.sessionId) {
+      throw new Error('Invalid recovery backup record');
+    }
+    const safeId = record.userId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    if (!grouped.has(safeId)) grouped.set(safeId, []);
+    grouped.get(safeId)!.push(record);
+  }
+  for (const [safeId] of grouped) {
+    baseline.set(safeId, readRecoveryFile(safeId).length);
+  }
+  backupWallets(records);
+  for (const [safeId, expected] of grouped) {
+    const persisted = readRecoveryFile(safeId).slice(baseline.get(safeId)!);
+    if (persisted.length !== expected.length) {
+      throw new Error('Recovery backup was not saved completely for ' + safeId);
+    }
+    for (let i = 0; i < expected.length; i++) {
+      const saved = persisted[i];
+      const actual = expected[i];
+      if (saved.userId !== actual.userId || saved.sessionId !== actual.sessionId ||
+          saved.publicKey !== actual.publicKey || saved.privateKey !== actual.privateKey ||
+          saved.lap !== actual.lap || saved.role !== actual.role) {
+        throw new Error('Recovery backup verification mismatch for ' + actual.publicKey);
+      }
+    }
+    if (configured) {
+      const raw = fs.readFileSync(path.join(getRecoveryDir(), safeId + '.csv'), 'utf8');
+      for (const actual of expected) {
+        if (raw.includes(actual.privateKey)) {
+          throw new Error('Recovery backup contains an unencrypted wallet key');
+        }
+      }
+    }
+  }
+}
