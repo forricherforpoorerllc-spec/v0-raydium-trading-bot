@@ -45,7 +45,7 @@ export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap';
 const WSOL = 'So11111111111111111111111111111111111111112';
 const COMPUTE_UNITS = 600_000;
 const MICRO_LAMPORTS = 50_000;
-const TX_CONFIRM_TIMEOUT_MS = 60_000; // treat tx as dropped if unconfirmed after 60 s
+const TX_CONFIRM_TIMEOUT_MS = 60_000; // status can be unknown after timeout; never assume a dropped transaction
 
 // Wraps the SDK execute function with:
 //   1. A hard 60-second timeout — guards against RPC hangs and dropped txs
@@ -78,6 +78,17 @@ async function executeWithTimeout(
   }
 
   return result.txId;
+}
+
+// A third-party builder must not introduce an unexpected signer or fee payer.
+// This checks the signing envelope only; it does not replace validation of
+// the exact instructions, recipients and intended token effects.
+function assertPumpPortalSigningEnvelope(tx: VersionedTransaction, expectedSigner: PublicKey): void {
+  const message = tx.message;
+  if (message.header.numRequiredSignatures !== 1 ||
+      !message.staticAccountKeys[0]?.equals(expectedSigner)) {
+    throw new Error('Refusing PumpPortal transaction: unexpected signer or fee payer');
+  }
 }
 
 // ── Dry-run simulation state ─────────────────────────────────────────────────
@@ -504,6 +515,7 @@ class RaydiumSwap {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify(body),
+      signal:  AbortSignal.timeout(12_000),
     });
 
     if (!response.ok) {
@@ -513,10 +525,12 @@ class RaydiumSwap {
 
     const bytes = Buffer.from(await response.arrayBuffer());
     const tx = VersionedTransaction.deserialize(bytes);
+    assertPumpPortalSigningEnvelope(tx, this.keypair.publicKey);
     tx.sign([this.keypair]);
 
     const txid = await this.connection.sendTransaction(tx, {
-      skipPreflight: true,
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
       maxRetries:    3,
     });
 
@@ -527,19 +541,24 @@ class RaydiumSwap {
     const POLL_TIMEOUT_MS  = 60_000;
     const deadline = Date.now() + POLL_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const status = await this.connection.getSignatureStatus(txid, {
-        searchTransactionHistory: false,
-      });
+      let status;
+      try {
+        status = await this.connection.getSignatureStatus(txid, {
+          searchTransactionHistory: true,
+        });
+      } catch (error) {
+        throw new Error(`PumpPortal transaction ${txid} was submitted but status lookup failed. Outcome UNKNOWN; verify on-chain before resubmitting. ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (status.value?.err) {
+        throw new Error(`PumpSwap tx failed on-chain: ${JSON.stringify(status.value.err)}`);
+      }
       const conf = status.value?.confirmationStatus;
       if (conf === 'confirmed' || conf === 'finalized') {
-        if (status.value?.err) {
-          throw new Error(`PumpSwap tx failed on-chain: ${JSON.stringify(status.value.err)}`);
-        }
         return txid;
       }
       await new Promise<void>(r => setTimeout(r, POLL_INTERVAL_MS));
     }
-    throw new Error(`PumpSwap tx ${txid} not confirmed within 60s`);
+    throw new Error(`PumpPortal transaction ${txid} was submitted but not confirmed within 60s. Outcome UNKNOWN; verify on-chain before resubmitting.`);
   }
 
   // PumpSwap buildTx — same request to pumpportal but returns signed tx without
@@ -570,6 +589,7 @@ class RaydiumSwap {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify(body),
+      signal:  AbortSignal.timeout(12_000),
     });
 
     if (!response.ok) {
@@ -579,6 +599,7 @@ class RaydiumSwap {
 
     const bytes = Buffer.from(await response.arrayBuffer());
     const tx = VersionedTransaction.deserialize(bytes);
+    assertPumpPortalSigningEnvelope(tx, this.keypair.publicKey);
     tx.sign([this.keypair]);
     return tx;
   }
