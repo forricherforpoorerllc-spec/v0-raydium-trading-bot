@@ -122,7 +122,7 @@ class SessionManager {
     const perUser: Record<string, number> = {}
     let global = 0
     for (const live of this.sessions.values()) {
-      if (live.status === 'running' || live.status === 'paused') {
+      if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
         global++
         perUser[live.userId] = (perUser[live.userId] || 0) + 1
       }
@@ -133,7 +133,7 @@ class SessionManager {
   private countActive(userId?: string): number {
     let n = 0
     for (const live of this.sessions.values()) {
-      if (live.status !== 'running' && live.status !== 'paused') continue
+      if (live.status !== 'running' && live.status !== 'paused' && live.status !== 'stopping') continue
       if (userId && live.userId !== userId) continue
       n++
     }
@@ -555,6 +555,7 @@ class SessionManager {
 
     return this.withSessionLock(live.fileName, async () => {
       if (live.status === 'running') return true
+      if (live.status === 'stopping') return false
 
       live.status = 'running'
       live.pauseFlag.value = false
@@ -595,13 +596,26 @@ class SessionManager {
       }
 
       if (proc?.pid) {
-        try { process.kill(proc.pid, 'SIGTERM') } catch { /* process may have already exited */ }
+        live.status = 'stopping'
+        this.events.emit(sessionId, { kind: 'status', data: { status: 'stopping', sessionId }, ts: Date.now() })
+        try {
+          process.kill(proc.pid, 'SIGTERM')
+        } catch {
+          live.status = 'error'
+          this.events.emit(sessionId, { kind: 'error', data: { message: 'Failed to signal bot; verify balances and recover wallets manually', sessionId }, ts: Date.now() })
+          this.events.emit(sessionId, { kind: 'status', data: { status: 'error', sessionId }, ts: Date.now() })
+        }
       } else {
-        // No subprocess running, mark completed immediately
-        live.status = 'completed'
+        // An absent process does NOT prove funds were collected.
+        live.status = 'error'
+        this.events.emit(sessionId, {
+          kind: 'error',
+          data: { message: 'No active trading process to collect funds; inspect archived wallets and recover manually', sessionId },
+          ts: Date.now(),
+        })
         this.events.emit(sessionId, {
           kind: 'status',
-          data: { status: 'completed', sessionId },
+          data: { status: 'error', sessionId },
           ts: Date.now(),
         })
       }
@@ -629,8 +643,14 @@ class SessionManager {
       }
 
       if (proc?.pid) {
-        // Send SIGTERM — subprocess checks for the flag and sells all before exiting
-        try { process.kill(proc.pid, 'SIGTERM') } catch { /* process may have already exited */ }
+        // The subprocess must complete custody collection before liquidation.
+        live.status = 'stopping'
+        this.events.emit(sessionId, { kind: 'status', data: { status: 'stopping', sessionId }, ts: Date.now() })
+        try { process.kill(proc.pid, 'SIGTERM') } catch {
+          live.status = 'error'
+          this.events.emit(sessionId, { kind: 'error', data: { message: 'Unable to request Sell All; inspect wallet balances', sessionId }, ts: Date.now() })
+          this.events.emit(sessionId, { kind: 'status', data: { status: 'error', sessionId }, ts: Date.now() })
+        }
       } else {
         // No subprocess running — clean up flag and emit completed
         try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
@@ -881,7 +901,7 @@ class SessionManager {
     proc.on('exit', (code) => {
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName)
-      if (live.status === 'running' || live.status === 'paused') {
+      if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
         if (code !== null && code !== 0) {
           // Non-zero exit — session crashed, surface error state to UI
           this.events.emit(live.id, {
@@ -919,8 +939,14 @@ class SessionManager {
         } else if (s === 'running' || s === 'selling') {
           live.status = 'running'
           live.pauseFlag.value = false
+        } else if (s === 'stopping') {
+          live.status = 'stopping'
+          live.tradingFlag.value = false
         } else if (s === 'completed') {
           live.status = 'completed'
+          live.tradingFlag.value = false
+        } else if (s === 'error') {
+          live.status = 'error'
           live.tradingFlag.value = false
         }
         this.events.emit(live.id, { kind: 'status', data: { status: s as SessionStatus, sessionId: live.id }, ts: ev.ts ?? Date.now() })
