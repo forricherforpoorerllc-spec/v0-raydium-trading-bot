@@ -15,7 +15,7 @@ import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { submitCustodyTransfer } from './custodySettlement';
 import { resolveTokenProgram } from './walletTokenCustody';
-import { encrypt, decrypt } from './sessionEncryption';
+import { encrypt, decrypt, isEncryptionEnabled } from './sessionEncryption';
 import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
 const { SESSION_DIR } = swapConfig;
@@ -97,17 +97,10 @@ async function retrySaveSession(fileName: string, sessionData: object, retries: 
 
 function updateEnvFile(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], tokenAddress: string) {
   try {
-    const envFilePath = path.resolve('.env');
-
-    // Only preserve RPC_URL and TOKEN_ADDRESS in .env.
-    // Private keys are NEVER written to disk in plaintext — session file is the
-    // source of truth (AES-256-GCM encrypted). Writing keys to .env is a security
-    // risk if the server is compromised; process.env is updated in-memory instead.
-    let newEnvContent = `RPC_URL=${process.env.RPC_URL || ''}\n`;
-    newEnvContent += `TOKEN_ADDRESS=${tokenAddress}\n`;
-
-    fs.writeFileSync(envFilePath, newEnvContent);
-
+    // NEVER rewrite .env here. A previous implementation replaced it with just
+    // RPC_URL and TOKEN_ADDRESS, permanently discarding the encryption key,
+    // RPC fallbacks, and other settings required to recover saved wallet keys.
+    // Set only the in-memory values needed by the current process.
     // ── Update process.env in-memory so loadTradingConfig() sees fresh keys
     // ── without requiring a process restart.
     process.env.ADMIN_WALLET_PRIVATE_KEY = adminWallet.privateKey;
@@ -139,6 +132,9 @@ export async function saveSession(
   currentSessionFileName: string
 ): Promise<boolean> {
   console.log(chalk.blue(`Saving session to ${sessionDir}`));
+  if (!swapConfig.DRY_RUN && !isEncryptionEnabled()) {
+    throw new Error('SESSION_ENCRYPTION_KEY is required before saving funded wallet keys');
+  }
 
   const sessionData = {
     admin: {
@@ -202,6 +198,9 @@ export async function appendWalletsToSession(
 ): Promise<boolean> {
   console.log(chalk.blue(`Appending wallets to session file: ${sessionFilePath}`));
 
+  if (!swapConfig.DRY_RUN && !isEncryptionEnabled()) {
+    throw new Error('SESSION_ENCRYPTION_KEY is required before rotating funded wallet keys');
+  }
   try {
     const sessionData = JSON.parse(await fs.promises.readFile(sessionFilePath, 'utf-8'));
 
