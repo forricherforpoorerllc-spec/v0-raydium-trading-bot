@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
         if (!Number.isSafeInteger(lamports) || lamports < 0) {
           throw new Error('Unverified admin wallet SOL balance for ' + r.publicKey)
         }
-        let tokenUnits = 0n
+        let tokenUnits = BigInt(0)
         let decimals: number | null = null
         if (r.tokenAddress) {
           const mint = new PublicKey(r.tokenAddress)
