@@ -186,6 +186,13 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
       );
       return txid;
     } catch (err: any) {
+      const reason = err instanceof Error ? err.message : String(err);
+      // Do not auto-retry after a possibly broadcast transaction. A timeout,
+      // lost status lookup, or on-chain failure needs reconciliation before
+      // the bot is allowed to perform a distinct second swap.
+      if (/SWAP_OUTCOME_UNKNOWN|CUSTODY_OUTCOME_UNKNOWN|SWAP_ONCHAIN_FAILED|submitted but|Outcome UNKNOWN|PumpSwap tx failed on-chain/i.test(reason)) {
+        throw new Error('Swap stopped pending manual receipt/balance reconciliation: ' + reason);
+      }
       const isLast = attempt === MAX_SWAP_ATTEMPTS;
       const backoffMs = Math.min(SWAP_BACKOFF_BASE_MS * Math.pow(2, attempt - 1), SWAP_BACKOFF_MAX_MS);
       if (isLast) {
@@ -200,11 +207,9 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
 };
 
 export const getTokenBalance = async (raydiumSwap: RaydiumSwap, mintAddress: string): Promise<number> => {
-  try {
-    return await raydiumSwap.getTokenBalance(mintAddress);
-  } catch {
-    return 0;
-  }
+  // An RPC outage is not a zero balance. Returning zero here previously made
+  // sell-all and trading logic silently skip still-funded wallets.
+  return raydiumSwap.getTokenBalance(mintAddress);
 };
 
 const getRandomAmount = (minPercentage: number, maxPercentage: number, baseAmount: number) => {
