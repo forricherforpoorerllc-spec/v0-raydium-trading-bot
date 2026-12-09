@@ -105,7 +105,7 @@ export async function assertSweepAccountsEmpty(
     for (const account of response.value) {
       const balance = await connection.getTokenAccountBalance(account.pubkey, 'confirmed')
       const units = BigInt(balance.value.amount)
-      if (units !== 0n) {
+      if (units !== BigInt(0)) {
         throw new Error('Wallet still holds tokens; auto-sweep prohibited for ' + account.pubkey.toBase58())
       }
       found.push({ programId, pubkey: account.pubkey })
