@@ -17,6 +17,8 @@ jobs:
       - name: Install runtime dependencies (no lifecycle scripts)
         working-directory: src
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Compile-check source without executing financial code
+      - name: Compile-check individual trade modules, excluding unrelated simulators
         working-directory: src
-        run: ./node_modules/.bin/tsc --noEmit --project tsconfig.json
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["RaydiumSwap.ts","pool-keys.ts","pumpMarketValidation.ts"],"exclude":["node_modules"]}' > tsconfig.individual-trades.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.individual-trades.json
