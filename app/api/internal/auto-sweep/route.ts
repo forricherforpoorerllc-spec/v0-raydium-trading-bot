@@ -4,15 +4,16 @@ import * as fs from 'fs'
 import * as path from 'path'
 import {
   Keypair, PublicKey, Transaction, SystemProgram,
-  sendAndConfirmTransaction, LAMPORTS_PER_SOL,
+  LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 import {
   TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID,
-  createCloseAccountInstruction, AccountLayout,
+  createCloseAccountInstruction,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { submitCustodyTransfer } from '@/src/custodySettlement'
 
 // POST /api/internal/auto-sweep
 //
@@ -157,94 +158,48 @@ async function closeTokenAccounts(
   destPubkey: PublicKey,
   connection: import('@solana/web3.js').Connection,
   funder: Keypair | null,
+  sessionId: string,
 ): Promise<{ txSigs: string[] }> {
   const txSigs: string[] = []
+  // All program and account queries must succeed; a rate-limited RPC is not
+  // proof of no tokens. Token-2022 accounts need not be only 165 bytes.
+  const zeroAccounts = await assertSweepAccountsEmpty(keypair.publicKey, connection)
 
   for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
-    let accounts: { pubkey: PublicKey }[]
-    try {
-      accounts = await connection.getProgramAccounts(programId, {
-        filters: [
-          { dataSize: AccountLayout.span },
-          { memcmp: { offset: 32, bytes: keypair.publicKey.toBase58() } },
-        ],
-      }) as any
-    } catch {
-      continue
-    }
-
-    if (accounts.length === 0) continue
-
-    // Batch up to 8 close instructions per tx — well within the 1232-byte limit
+    const accounts = zeroAccounts.filter(a => a.programId.equals(programId))
     for (let i = 0; i < accounts.length; i += 8) {
       const batch = accounts.slice(i, i + 8)
       const closeTx = new Transaction()
       for (const acc of batch) {
-        closeTx.add(
-          createCloseAccountInstruction(
-            acc.pubkey,         // token account to close
-            destPubkey,         // rent goes directly to your fee wallet
-            keypair.publicKey,  // owner (must sign)
-            [],
-            programId,
-          ),
-        )
+        closeTx.add(createCloseAccountInstruction(
+          acc.pubkey,
+          destPubkey, // Rent belongs to this session's admin, not the platform.
+          keypair.publicKey, [], programId,
+        ))
       }
-
-      // The owner wallet pays the close fee. Check if it can afford it.
-      const walletBalance = await connection.getBalance(keypair.publicKey)
+      const walletBalance = await connection.getBalance(keypair.publicKey, 'confirmed')
       const exactFee = await getExactFee(closeTx, keypair.publicKey, connection)
-      if (exactFee === null) continue
-
-      let signers: Keypair[] = [keypair]
-
+      if (exactFee === null || !Number.isSafeInteger(exactFee) || exactFee < 0) {
+        throw new Error('Cannot verify token-account closure transaction fee')
+      }
       if (walletBalance < exactFee) {
-        // Wallet is broke — can't self-fund the close fee.
-        // Each account in this batch holds ~2,039,280 lam rent. The funder
-        // spends exactFee (~5,000 lam) to unlock batch.length * 2,039,280 lam.
-        // Net profit to funder: (batch.length * 2,039,280) - exactFee >> 0.
-        if (!funder) continue // no funder configured — skip, leave rent stranded
-        const funderBalance = await connection.getBalance(funder.publicKey)
-        if (funderBalance < exactFee + 5_000) continue // funder itself is too low — skip
-
-        // Fund the wallet with exactly enough to cover the close fee
-        const fundTx = new Transaction().add(
-          SystemProgram.transfer({
-            fromPubkey: funder.publicKey,
-            toPubkey: keypair.publicKey,
-            lamports: exactFee,
-          }),
-        )
+        if (!funder) throw new Error('Insufficient close fee; no funder available')
+        const funderBalance = await connection.getBalance(funder.publicKey, 'confirmed')
+        const fundTx = new Transaction().add(SystemProgram.transfer({
+          fromPubkey: funder.publicKey,
+          toPubkey: keypair.publicKey,
+          lamports: exactFee,
+        }))
         const fundFee = await getExactFee(fundTx, funder.publicKey, connection)
-        if (fundFee === null) continue
-        // Re-check funder can cover both its own transfer fee and the close fee it's fronting
-        if (funderBalance < exactFee + fundFee + 5_000) continue
-
-        try {
-          const { blockhash } = await connection.getLatestBlockhash()
-          fundTx.recentBlockhash = blockhash
-          fundTx.feePayer = funder.publicKey
-          await sendAndConfirmTransaction(connection, fundTx, [funder], { commitment: 'confirmed' })
-        } catch {
-          continue // fund tx failed — skip this batch
+        if (fundFee === null || funderBalance < exactFee + fundFee + 5000) {
+          throw new Error('Insufficient funded rescue reserve')
         }
-
-        // Now the wallet can afford the close fee
-        signers = [keypair]
+        await submitCustodyTransfer(connection, fundTx, funder, [], { sessionId })
       }
-
-      try {
-        const { blockhash } = await connection.getLatestBlockhash()
-        closeTx.recentBlockhash = blockhash
-        closeTx.feePayer = keypair.publicKey
-        const sig = await sendAndConfirmTransaction(connection, closeTx, signers, { commitment: 'confirmed' })
-        txSigs.push(sig)
-      } catch {
-        // Close failed — continue with next batch
-      }
+      const sig = await submitCustodyTransfer(connection, closeTx, keypair, [], { sessionId })
+      txSigs.push(sig)
     }
   }
-
   return { txSigs }
 }
 
