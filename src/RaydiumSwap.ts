@@ -14,7 +14,13 @@ import Decimal from 'decimal.js';
 import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
-import { verifySolQuotedPumpMarket } from './pumpMarketValidation';
+import { verifySolQuotedPumpMarket, PumpMarketVenue } from './pumpMarketValidation';
+
+export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
+  if (venue === 'bonding-curve') return 'pump';
+  if (venue === 'pump-amm') return 'pump-amm';
+  throw new Error('Unsupported Pump market venue; refusing to ask external builder to route');
+}
 
 // ── RPC connection with automatic failover ───────────────────────────────────
 // Builds a Connection, testing each endpoint in order. Falls back to the next
@@ -413,8 +419,8 @@ class RaydiumSwap {
     if (poolType === 'PumpSwap') {
       // Validate the requested mint, quote currency and active on-chain venue
       // before trusting an unsigned transaction from an external provider.
-      await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
-      return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage);
+      const verifiedVenue = await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
+      return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue));
     }
 
     // ── Real swap ────────────────────────────────────────────────────────────
@@ -540,8 +546,8 @@ class RaydiumSwap {
     if (!Number.isFinite(slippage) || slippage < 0 || slippage > 1) throw new Error('Slippage must be a fraction from 0 to 1');
     // PumpSwap — builds via pumpportal API (no Raydium SDK needed)
     if (poolType === 'PumpSwap') {
-      await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
-      return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage);
+      const verifiedVenue = await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
+      return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue));
     }
 
     const raydium = await this.getSDK();
@@ -628,6 +634,7 @@ class RaydiumSwap {
     amount: number,
     tokenAddress: string,
     slippage: number,
+    venue: 'pump' | 'pump-amm',
   ): Promise<string> {
     // pumpportal expects `denominatedInSol` as the string literal 'true'/'false',
     // not a boolean — their API JSON-parses it as a string field.
@@ -639,7 +646,7 @@ class RaydiumSwap {
       denominatedInSol: direction === 'buy' ? 'true' : 'false',
       slippage:         slippage * 100, // internal fractional input -> PumpPortal percent
       priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
-      pool:             'auto', // documented selector for bonding curve or migrated AMM
+      pool:             venue, // pin to the on-chain-verified venue, never route to another DEX
     };
 
     const response = await fetch(swapConfig.PUMPPORTAL_URL, {
@@ -724,6 +731,7 @@ class RaydiumSwap {
     amount: number,
     tokenAddress: string,
     slippage: number,
+    venue: 'pump' | 'pump-amm',
   ): Promise<VersionedTransaction> {
     const body: Record<string, string | number> = {
       publicKey:        this.keypair.publicKey.toBase58(),
@@ -733,7 +741,7 @@ class RaydiumSwap {
       denominatedInSol: direction === 'buy' ? 'true' : 'false',
       slippage:         slippage * 100, // internal fractional input -> PumpPortal percent
       priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
-      pool:             'auto', // documented selector for bonding curve or migrated AMM
+      pool:             venue, // pin to the on-chain-verified venue, never route to another DEX
     };
 
     const response = await fetch(swapConfig.PUMPPORTAL_URL, {
