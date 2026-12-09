@@ -268,9 +268,9 @@ class RaydiumSwap {
       return fakeTxid;
     }
     // ── PumpSwap (pump.fun bonding curve + graduated AMM) ───────────────────
-    // pumpportal.fun builds and returns a signed VersionedTransaction that we
-    // sign with the wallet keypair and broadcast. pool:"pump" auto-routes to
-    // the bonding curve pre-graduation and the PumpSwap AMM post-graduation.
+    // PumpPortal builds an unsigned VersionedTransaction; this adapter signs
+    // and broadcasts it. Pool selection uses the documented "auto" option,
+    // which can select the current venue when a market migrates.
     if (poolType === 'PumpSwap') {
       return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage);
     }
@@ -477,7 +477,7 @@ class RaydiumSwap {
 
   // ── PumpSwap swap via pumpportal.fun ─────────────────────────────────────
   // pumpportal returns raw VersionedTransaction bytes (unsigned). We sign and
-  // broadcast. pool:"pump" handles both bonding curve and graduated AMM.
+  // broadcast. pool:"auto" allows current-market selection.
   // Confirmation uses signature polling — NOT getLatestBlockhash+confirmTransaction
   // because pumpportal bakes its own blockhash into the tx, so any blockhash we
   // fetch afterward belongs to a different block and gives the wrong lastValidBlockHeight.
