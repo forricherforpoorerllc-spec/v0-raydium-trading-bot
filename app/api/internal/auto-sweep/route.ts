@@ -215,16 +215,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
 
-  // ── Destination ─────────────────────────────────────────────────────────
-  const destination = process.env.PLATFORM_FEE_WALLET?.trim()
-  if (!destination) {
-    return NextResponse.json({ ok: false, error: 'PLATFORM_FEE_WALLET not set' }, { status: 503 })
-  }
-  let destPubkey: PublicKey
-  try {
-    destPubkey = new PublicKey(destination)
-  } catch {
-    return NextResponse.json({ ok: false, error: 'PLATFORM_FEE_WALLET is not a valid Solana address' }, { status: 503 })
+  // Protect existing accounts against unreviewed scheduled sweeps.
+  if (process.env.AUTO_SWEEP_ENABLED !== 'true') {
+    return NextResponse.json({ ok: false, error: 'Auto-sweep disabled pending operator authorization' }, { status: 503 })
   }
 
   // ── Sweep all users ──────────────────────────────────────────────────────
@@ -257,12 +250,13 @@ export async function POST(req: NextRequest) {
         keypair = Keypair.fromSecretKey(bs58.decode(r.privateKey))
       } catch { walletsSkipped++; return }
       if (keypair.publicKey.toBase58() !== r.publicKey) { walletsSkipped++; return }
-      if (keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
+      const destPubkey = getEligibleSweepDestination(r)
+      if (!destPubkey || keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
 
       try {
         // ── Step 1: close all token accounts ───────────────────────────
         // Rent goes directly to destPubkey. Funder rescues broke wallets.
-        const { txSigs: closeSigs } = await closeTokenAccounts(keypair, destPubkey, connection, funder)
+        const { txSigs: closeSigs } = await closeTokenAccounts(keypair, destPubkey, connection, funder, r.sessionId)
         allTxs.push(...closeSigs)
 
         // ── Step 2: get the wallet's remaining SOL balance ──────────────
@@ -300,13 +294,7 @@ export async function POST(req: NextRequest) {
             lamports: sendLamports,
           }),
         )
-        const { blockhash } = await connection.getLatestBlockhash()
-        finalTx.recentBlockhash = blockhash
-        finalTx.feePayer = keypair.publicKey
-
-        const sig = await sendAndConfirmTransaction(connection, finalTx, [keypair], {
-          commitment: 'confirmed',
-        })
+        const sig = await submitCustodyTransfer(connection, finalTx, keypair, [], { sessionId: r.sessionId })
 
         totalSweptLamports += sendLamports
         walletsSwept++
@@ -321,7 +309,7 @@ export async function POST(req: NextRequest) {
 
   const totalSweptSol = parseFloat((totalSweptLamports / LAMPORTS_PER_SOL).toFixed(6))
   console.log(
-    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} sol=${totalSweptSol} → ${destination}`
+    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} recoveredSol=${totalSweptSol} to session admin wallets`
   )
 
   return NextResponse.json({
@@ -333,7 +321,7 @@ export async function POST(req: NextRequest) {
       walletsSwept,
       walletsSkipped,
       totalSweptSol,
-      destination,
+      destination: 'per-session admin wallet',
       txCount: allTxs.length,
       txs: allTxs.slice(0, 50),
     },
