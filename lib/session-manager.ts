@@ -678,55 +678,44 @@ class SessionManager {
     const detail = await this.getSession(sessionId)
     if (!detail) return []
 
-    // Use getConnectionWithFallback so we always get a live RPC node
-    let conn: Awaited<ReturnType<typeof getConnectionWithFallback>> | null = null
-    try { conn = await getConnectionWithFallback() } catch { /* all RPC endpoints down */ }
-    let mintPubkey: PublicKey | null = null
-    if (detail.tokenAddress) {
-      try {
-        mintPubkey = new PublicKey(detail.tokenAddress)
-      } catch { /* invalid address, skip token lookups */ }
-    }
+    // Fail closed on any RPC outage. Previously this endpoint claimed an
+    // unverified zero balance and read only the first token account, which can
+    // make recoverable wallet funds appear lost.
+    const conn = await getConnectionWithFallback()
+    if (!conn) throw new Error('Cannot verify wallet balances: no RPC connection')
+    const mintPubkey = detail.tokenAddress ? new PublicKey(detail.tokenAddress) : null
 
-    // Fetch all wallet balances in parallel — reduces latency from O(n) serial to O(1)
-    const results = await Promise.allSettled(
-      detail.wallets.map(async (w) => {
-        let sol = 0
-        let tokens = 0
-
-        try {
-          const lamports = conn ? await conn.getBalance(new PublicKey(w.address)) : 0
-          sol = lamports / LAMPORTS_PER_SOL
-        } catch { /* RPC failure, default to 0 */ }
-
-        if (mintPubkey && conn) {
-          try {
-            const accounts = await conn.getTokenAccountsByOwner(
-              new PublicKey(w.address),
-              { mint: mintPubkey },
-            )
-            if (accounts.value.length > 0) {
-              const balance = await conn.getTokenAccountBalance(accounts.value[0].pubkey)
-              tokens = Number(balance.value.uiAmount) || 0
-            }
-          } catch { /* no token account or RPC failure */ }
+    const results = await Promise.all(
+      detail.wallets.map(async w => {
+        const owner = new PublicKey(w.address)
+        const lamports = await conn.getBalance(owner, 'confirmed')
+        if (!Number.isSafeInteger(lamports) || lamports < 0) {
+          throw new Error('Unverifiable SOL balance for ' + w.address)
         }
-
+        let tokens = 0
+        if (mintPubkey) {
+          const accounts = await conn.getTokenAccountsByOwner(owner, { mint: mintPubkey }, 'confirmed')
+          for (const account of accounts.value) {
+            const result = await conn.getTokenAccountBalance(account.pubkey, 'confirmed')
+            const balance = Number(result.value.uiAmountString ?? result.value.uiAmount)
+            if (!Number.isFinite(balance) || balance < 0) {
+              throw new Error('Unverifiable token balance for ' + account.pubkey.toBase58())
+            }
+            tokens += balance
+          }
+        }
         return {
           address: w.address,
           number: w.number,
           role: w.role,
-          sol,
+          sol: lamports / LAMPORTS_PER_SOL,
           tokens,
           tokenSymbol: detail.symbol,
           txCount: 0,
         }
-      })
+      }),
     )
-
     return results
-      .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
-      .map(r => r.value)
   }
 
   // Get session status for a specific session
