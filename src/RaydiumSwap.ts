@@ -86,7 +86,7 @@ export function cpmmCreatorFeeOnInput(
     (data.feeOn === FeeOn.OnlyTokenB && !baseIn);
 }
 
-function quoteCpmmExactInput(
+export function quoteCpmmExactInput(
   rpcData: {
     baseReserve: BN;
     quoteReserve: BN;
