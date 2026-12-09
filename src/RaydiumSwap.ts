@@ -15,6 +15,7 @@ import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
 import { verifySolQuotedPumpMarket, PumpMarketVenue } from './pumpMarketValidation';
+import { assertPumpPortalTradeIntent } from './pumpPortalSafety';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
   if (venue === 'bonding-curve') return 'pump';
@@ -420,7 +421,7 @@ class RaydiumSwap {
       // Validate the requested mint, quote currency and active on-chain venue
       // before trusting an unsigned transaction from an external provider.
       const verifiedVenue = await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
-      return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue));
+      return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
     }
 
     // ── Real swap ────────────────────────────────────────────────────────────
@@ -547,7 +548,7 @@ class RaydiumSwap {
     // PumpSwap — builds via pumpportal API (no Raydium SDK needed)
     if (poolType === 'PumpSwap') {
       const verifiedVenue = await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
-      return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue));
+      return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
     }
 
     const raydium = await this.getSDK();
@@ -635,6 +636,7 @@ class RaydiumSwap {
     tokenAddress: string,
     slippage: number,
     venue: 'pump' | 'pump-amm',
+    pairAddress?: string,
   ): Promise<string> {
     // pumpportal expects `denominatedInSol` as the string literal 'true'/'false',
     // not a boolean — their API JSON-parses it as a string field.
@@ -664,6 +666,18 @@ class RaydiumSwap {
     const bytes = Buffer.from(await response.arrayBuffer());
     const tx = VersionedTransaction.deserialize(bytes);
     assertPumpPortalSigningEnvelope(tx, this.keypair.publicKey);
+    await assertPumpPortalTradeIntent(tx, this.connection, {
+      direction,
+      venue: venue === 'pump' ? 'bonding-curve' : 'pump-amm',
+      mint: tokenAddress,
+      pairAddress,
+      signer: this.keypair.publicKey,
+      buySol: direction === 'buy' ? amount : undefined,
+      sellTokenBaseUnits: direction === 'sell'
+        ? BigInt(toSwapBaseUnits(amount, await this.getTokenDecimals(tokenAddress)).toString())
+        : undefined,
+      slippageFraction: slippage,
+    });
     tx.sign([this.keypair]);
 
     // Compute the signature BEFORE broadcasting. A failed HTTP/RPC reply is
@@ -732,6 +746,7 @@ class RaydiumSwap {
     tokenAddress: string,
     slippage: number,
     venue: 'pump' | 'pump-amm',
+    pairAddress?: string,
   ): Promise<VersionedTransaction> {
     const body: Record<string, string | number> = {
       publicKey:        this.keypair.publicKey.toBase58(),
@@ -759,6 +774,18 @@ class RaydiumSwap {
     const bytes = Buffer.from(await response.arrayBuffer());
     const tx = VersionedTransaction.deserialize(bytes);
     assertPumpPortalSigningEnvelope(tx, this.keypair.publicKey);
+    await assertPumpPortalTradeIntent(tx, this.connection, {
+      direction,
+      venue: venue === 'pump' ? 'bonding-curve' : 'pump-amm',
+      mint: tokenAddress,
+      pairAddress,
+      signer: this.keypair.publicKey,
+      buySol: direction === 'buy' ? amount : undefined,
+      sellTokenBaseUnits: direction === 'sell'
+        ? BigInt(toSwapBaseUnits(amount, await this.getTokenDecimals(tokenAddress)).toString())
+        : undefined,
+      slippageFraction: slippage,
+    });
     tx.sign([this.keypair]);
     return tx;
   }
