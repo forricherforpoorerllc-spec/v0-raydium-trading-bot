@@ -3,6 +3,7 @@ import {
   Raydium,
   TxVersion,
   CurveCalculator,
+  FeeOn,
   PoolUtils,
   ApiV3PoolInfoStandardItem,
   ApiV3PoolInfoConcentratedItem,
@@ -47,6 +48,24 @@ const WSOL = 'So11111111111111111111111111111111111111112';
 const COMPUTE_UNITS = 600_000;
 const MICRO_LAMPORTS = 50_000;
 const TX_CONFIRM_TIMEOUT_MS = 60_000; // status can be unknown after timeout; never assume a dropped transaction
+
+/**
+ * Raydium CPMM's fee-on setting controls whether creator fees are taken from
+ * input or output. The documented current SDK uses FeeOn; older releases used
+ * enableCreatorFee. Never treat missing fee fields as false silently.
+ */
+export function cpmmCreatorFeeOnInput(
+  data: { feeOn?: number; enableCreatorFee?: boolean }
+): boolean {
+  if (data.feeOn !== undefined && data.feeOn !== null) {
+    if (![FeeOn.BothToken, FeeOn.OnlyTokenA, FeeOn.OnlyTokenB].includes(data.feeOn)) {
+      throw new Error('Unknown CPMM feeOn setting; cannot safely quote swap');
+    }
+    return data.feeOn === FeeOn.BothToken || data.feeOn === FeeOn.OnlyTokenB;
+  }
+  if (typeof data.enableCreatorFee === 'boolean') return data.enableCreatorFee;
+  throw new Error('CPMM fee setting unavailable; refusing to quote with an assumed fee');
+}
 
 // Wraps the SDK execute function with:
 //   1. A hard 60-second timeout — guards against RPC hangs and dropped txs
@@ -439,7 +458,7 @@ class RaydiumSwap {
       rpcData.configInfo!.creatorFeeRate,
       rpcData.configInfo!.protocolFeeRate,
       rpcData.configInfo!.fundFeeRate,
-      rpcData.enableCreatorFee,
+      cpmmCreatorFeeOnInput(rpcData),
     );
 
     const { execute } = await raydium.cpmm.swap({
@@ -529,7 +548,7 @@ class RaydiumSwap {
         baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
         rpcData.configInfo!.tradeFeeRate, rpcData.configInfo!.creatorFeeRate,
         rpcData.configInfo!.protocolFeeRate, rpcData.configInfo!.fundFeeRate,
-        rpcData.enableCreatorFee,
+        cpmmCreatorFeeOnInput(rpcData),
       );
       ({ transaction: builtTx } = await raydium.cpmm.swap({
         poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, inputAmount: amountIn,
