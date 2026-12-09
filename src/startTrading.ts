@@ -204,7 +204,7 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
       // Do not auto-retry after a possibly broadcast transaction. A timeout,
       // lost status lookup, or on-chain failure needs reconciliation before
       // the bot is allowed to perform a distinct second swap.
-      if (/SWAP_OUTCOME_UNKNOWN|CUSTODY_OUTCOME_UNKNOWN|SWAP_ONCHAIN_FAILED|submitted but|Outcome UNKNOWN|PumpSwap tx failed on-chain/i.test(reason)) {
+      if (/SWAP_OUTCOME_UNKNOWN|CUSTODY_OUTCOME_UNKNOWN|SWAP_ONCHAIN_FAILED|PUMPPORTAL_TX_UNSAFE|PUMP_MARKET_MINT_MISMATCH|PUMP_MARKET_UNVERIFIED|PUMP_UNSUPPORTED_QUOTE_MINT|PUMP_CURVE_COMPLETE|PUMPPORTAL_API\s*400|submitted but|Outcome UNKNOWN|PumpSwap tx failed on-chain/i.test(reason)) {
         throw new Error('Swap stopped pending manual receipt/balance reconciliation: ' + reason);
       }
       const isLast = attempt === MAX_SWAP_ATTEMPTS;
