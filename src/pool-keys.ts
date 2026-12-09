@@ -61,8 +61,16 @@ async function _checkPumpFunBondingCurve(tokenAddress: string): Promise<PoolStat
 
     const accountInfo = await connection.getAccountInfo(bondingCurvePDA);
     if (accountInfo && accountInfo.owner.equals(PUMP_FUN_PROGRAM)) {
+      // Official BondingCurve IDL: discriminator(8), five u64 fields,
+      // complete(bool) at offset 48. A completed curve is not an active
+      // bonding-curve venue; never classify it as available for buying.
+      const data = Buffer.from(accountInfo.data);
+      const curveDisc = Buffer.from([23, 183, 248, 55, 96, 216, 172, 96]);
+      if (data.length < 49 || !data.subarray(0, 8).equals(curveDisc) || data[48] !== 0) {
+        return null;
+      }
       console.log(chalk.green(
-        `Detected pump.fun bonding curve on-chain — PDA: ${bondingCurvePDA.toBase58().slice(0, 20)}…`
+        `Detected active pump.fun bonding curve on-chain — PDA: ${bondingCurvePDA.toBase58().slice(0, 20)}…`
       ));
       return {
         poolId:    bondingCurvePDA.toBase58(),
@@ -139,6 +147,8 @@ export async function getPoolInfoForToken(tokenAddress: string): Promise<PoolSta
     const eligiblePairs = pairs.filter(pair =>
       pair?.chainId === 'solana' &&
       pair?.baseToken?.address === tokenAddress &&
+      // This adapter's buy amount is SOL, not USDC or an arbitrary quote.
+      pair?.quoteToken?.address === WSOL &&
       typeof pair?.pairAddress === 'string' &&
       pair.pairAddress.length > 0
     );
