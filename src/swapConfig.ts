@@ -18,8 +18,10 @@ export const swapConfig = {
   RPC_URL: process.env.RPC_URL,
   // Optional fallbacks — tried in order when the primary fails or times out.
   // Get free endpoints at helius.dev, quicknode.com, or alchemy.com.
-  RPC_URL_FALLBACK_1: process.env.RPC_URL_FALLBACK_1 || '',
-  RPC_URL_FALLBACK_2: process.env.RPC_URL_FALLBACK_2 || '',
+  // Match the RPC_URL_2 / RPC_URL_3 naming used in the Render manifest,
+  // while honoring the original runtime-specific aliases when provided.
+  RPC_URL_FALLBACK_1: process.env.RPC_URL_FALLBACK_1 || process.env.RPC_URL_2 || '',
+  RPC_URL_FALLBACK_2: process.env.RPC_URL_FALLBACK_2 || process.env.RPC_URL_3 || '',
 
   // ── Raydium pool program IDs (all three active pool types) ───────────────
   WSOL_ADDRESS: 'So11111111111111111111111111111111111111112',
@@ -101,8 +103,9 @@ export const swapConfig = {
 
   // ── PumpSwap (pump.fun AMM) ────────────────────────────────────────────────
   // pumpportal.fun is the standard transaction builder for both pump.fun bonding
-  // curve and the graduated PumpSwap AMM.  Using pool:"pump" (auto-routing)
-  // means no code change is required when a token graduates — the API adapts.
+  // curve and the graduated PumpSwap AMM. The local trading API documents
+  // pool:"pump" as bonding-curve-only and pool:"auto" as automatic venue selection.
+  // The transaction adapter verifies SOL-quoted on-chain market state first.
   //
   // You can self-host the transaction builder or replace this with a different
   // provider if pumpportal is unavailable.
