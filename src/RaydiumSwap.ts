@@ -677,6 +677,7 @@ class RaydiumSwap {
         ? BigInt(toSwapBaseUnits(amount, await this.getTokenDecimals(tokenAddress)).toString())
         : undefined,
       slippageFraction: slippage,
+      priorityFeeSol: swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
     });
     tx.sign([this.keypair]);
 
@@ -785,6 +786,7 @@ class RaydiumSwap {
         ? BigInt(toSwapBaseUnits(amount, await this.getTokenDecimals(tokenAddress)).toString())
         : undefined,
       slippageFraction: slippage,
+      priorityFeeSol: swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
     });
     tx.sign([this.keypair]);
     return tx;
