@@ -133,11 +133,19 @@ export async function getPoolInfoForToken(tokenAddress: string): Promise<PoolSta
   // Step 1 — DexScreener: fast DEX identification
   try {
     const res = await axios.get(`${DEXSCREENER_API}/${tokenAddress}`, { timeout: 8000 });
-    const pairs: any[] = res.data?.pairs ?? [];
+    const pairs: any[] = Array.isArray(res.data?.pairs) ? res.data.pairs : [];
+    // DexScreener can return cross-chain pairs or a pair where the requested
+    // mint is the quote instead of the purchased asset. Reject both.
+    const eligiblePairs = pairs.filter(pair =>
+      pair?.chainId === 'solana' &&
+      pair?.baseToken?.address === tokenAddress &&
+      typeof pair?.pairAddress === 'string' &&
+      pair.pairAddress.length > 0
+    );
 
-    if (pairs.length > 0) {
-      // Pick the pair with the highest USD liquidity
-      const sorted = [...pairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
+    if (eligiblePairs.length > 0) {
+      // Rank only matching Solana markets by liquidity.
+      const sorted = [...eligiblePairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
       const top    = sorted[0];
 
       // Normalize dexId: lower-case, replace dots/underscores/spaces with dashes
