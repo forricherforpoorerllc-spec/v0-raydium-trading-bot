@@ -35,7 +35,7 @@ function journalDir(): string {
   return root;
 }
 function safeSessionId(value: string): string {
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(value)) {
+  if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(value)) {
     throw new Error('Invalid custody session ID');
   }
   return value;
