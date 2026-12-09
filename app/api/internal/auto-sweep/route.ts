@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as crypto from 'crypto'
+import * as fs from 'fs'
+import * as path from 'path'
 import {
   Keypair, PublicKey, Transaction, SystemProgram,
   sendAndConfirmTransaction, LAMPORTS_PER_SOL,
@@ -28,7 +30,7 @@ export const maxDuration = 300
 // A plain SOL wallet has no rent minimum — draining to 0 is valid.
 // We skip a wallet only if there is literally nothing to recover after fees.
 const MIN_NET_LAMPORTS = 1          // 1 lamport — skip only if net is zero or negative
-const BATCH_CONCURRENCY = 6         // conservative: each wallet does several RPC calls
+const BATCH_CONCURRENCY = 1  // funder/SOL reservations must not race across wallets         // conservative: each wallet does several RPC calls
 
 function getCronSecret(): string | null {
   return process.env.CRON_SECRET?.trim() || null
@@ -56,6 +58,59 @@ async function batchProcess<T>(
   for (let i = 0; i < items.length; i += concurrency) {
     await Promise.allSettled(items.slice(i, i + concurrency).map(fn))
   }
+}
+
+
+/**
+ * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
+ * generations (including admin and active wallets), not only abandoned ones.
+ * Do not drain a wallet without a matching archived session record.
+ */
+export function getEligibleSweepDestination(
+  record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string },
+  sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
+): PublicKey | null {
+  if (record.role !== 'trading' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
+  const file = path.join(sessionDir, record.sessionId + '_session.json')
+  const pidFile = path.join(sessionDir, record.sessionId + '.pid')
+  if (fs.existsSync(pidFile) || !fs.existsSync(file)) return null
+  let session: any
+  try { session = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
+  if (!session || session.userId !== record.userId) return null
+  const admin = session.admin?.address
+  if (!admin || admin === record.publicKey) return null
+  const archived = Array.isArray(session.archivedWallets) ? session.archivedWallets : []
+  const active = Array.isArray(session.wallets) ? session.wallets : []
+  const holders = Array.isArray(session.holderWallets) ? session.holderWallets : []
+  if (!archived.some((w: any) => w.address === record.publicKey)) return null
+  if (active.some((w: any) => w.address === record.publicKey)) return null
+  if (holders.some((w: any) => w.address === record.publicKey)) return null
+  const createdTime = new Date(record.createdAt).getTime()
+  if (!Number.isFinite(createdTime) || Date.now() - createdTime < 48 * 60 * 60 * 1000) return null
+  try { return new PublicKey(admin) } catch { return null }
+}
+
+/**
+ * Read all classic SPL and Token-2022 token accounts. A failed RPC call is
+ * UNKNOWN, not empty. Never attempt account closure if ANY balance is nonzero.
+ */
+export async function assertSweepAccountsEmpty(
+  owner: PublicKey,
+  connection: import('@solana/web3.js').Connection,
+): Promise<{ programId: PublicKey; pubkey: PublicKey }[]> {
+  const found: { programId: PublicKey; pubkey: PublicKey }[] = []
+  for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+    const response = await connection.getTokenAccountsByOwner(owner, { programId }, 'confirmed')
+    for (const account of response.value) {
+      const balance = await connection.getTokenAccountBalance(account.pubkey, 'confirmed')
+      const units = BigInt(balance.value.amount)
+      if (units !== 0n) {
+        throw new Error('Wallet still holds tokens; auto-sweep prohibited for ' + account.pubkey.toBase58())
+      }
+      found.push({ programId, pubkey: account.pubkey })
+    }
+  }
+  return found
 }
 
 // ── Precise fee calculation ──────────────────────────────────────────────────
