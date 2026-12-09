@@ -26,6 +26,7 @@ import {
   MINT_SIZE,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
+import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const PUMPPORTAL_URL = process.env.PUMPPORTAL_URL || 'https://pumpportal.fun/api/trade-local'
@@ -204,48 +205,16 @@ async function uploadToIPFS(params: {
     imgMime = imgRes.headers.get('content-type')?.split(';')[0] || 'image/png'
   }
 
-  // Build multipart form — use node-compatible FormData approach
-  const boundary = `----FormBoundary${Date.now().toString(16)}`
-  const parts: Uint8Array[] = []
-
-  function addField(name: string, value: string) {
-    parts.push(new TextEncoder().encode(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
-    ))
-  }
-
-  function addFile(name: string, filename: string, contentType: string, data: Uint8Array) {
-    parts.push(new TextEncoder().encode(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`
-    ))
-    parts.push(data)
-    parts.push(new TextEncoder().encode('\r\n'))
-  }
-
-  const imgExt = imgMime.split('/')[1] || 'png'
-  addFile('file', `token.${imgExt}`, imgMime, new Uint8Array(imgBuf))
-  addField('name', params.name)
-  addField('symbol', params.symbol)
-  addField('description', params.description || `${params.name} on Solana`)
-  if (params.twitter)  addField('twitter', params.twitter)
-  if (params.telegram) addField('telegram', params.telegram)
-  if (params.website)  addField('website', params.website)
-  addField('showName', 'true')
-  parts.push(new TextEncoder().encode(`--${boundary}--\r\n`))
-
-  const body = new Uint8Array(Buffer.concat(parts))
-  const res = await fetch('https://pump.fun/api/ipfs', {
-    method: 'POST',
-    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
-    body,
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => '(no body)')
-    throw new Error(`IPFS upload failed (${res.status}): ${text.slice(0, 300)}`)
-  }
-  const data = await res.json() as { metadataUri?: string }
-  if (!data.metadataUri) throw new Error('IPFS upload returned no metadataUri')
-  return data.metadataUri
+  return uploadPumpMetadata({
+    name:params.name,
+    symbol:params.symbol,
+    description:params.description,
+    image:imgBuf,
+    imageMime:imgMime,
+    twitter:params.twitter,
+    telegram:params.telegram,
+    website:params.website,
+  });
 }
 
 async function buildPumpfunCreateTx(
@@ -253,17 +222,19 @@ async function buildPumpfunCreateTx(
   mintKeypair: Keypair,
   metadataUri: string,
   devBuySol: number,
+  tokenName: string,
+  tokenSymbol: string,
   slippage = 5,
   priorityFee = 0.0001,
 ): Promise<VersionedTransaction> {
   const body = {
     publicKey: adminKeypair.publicKey.toBase58(),
     action: 'create',
-    tokenMetadata: JSON.stringify({
-      name: '', // filled by pumpportal from metadataUri
-      symbol: '',
+    tokenMetadata: {
+      name: tokenName,
+      symbol: tokenSymbol,
       uri: metadataUri,
-    }),
+    },
     mint: mintKeypair.publicKey.toBase58(),
     denominatedInSol: 'true',
     amount: String(devBuySol),
@@ -279,6 +250,11 @@ async function buildPumpfunCreateTx(
   if (!res.ok) throw new Error(`PumpPortal create API ${res.status}: ${(await res.text()).slice(0, 300)}`)
   const bytes = new Uint8Array(await res.arrayBuffer())
   const tx = VersionedTransaction.deserialize(bytes)
+  if (tx.message.header.numRequiredSignatures !== 2 ||
+      !tx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey) ||
+      !tx.message.staticAccountKeys[1]?.equals(mintKeypair.publicKey)) {
+    throw new Error('PUMP_CREATE_TX_UNSAFE: unexpected signer or mint authority')
+  }
   tx.sign([adminKeypair, mintKeypair])
   return tx
 }
@@ -617,6 +593,7 @@ export async function POST(req: NextRequest) {
       const createTx = await buildPumpfunCreateTx(
         adminKeypair, mintKeypair, metadataUri,
         body.devBuySol ?? 0,
+        name, symbol,
         5, 0.0001,
       )
 
