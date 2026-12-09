@@ -13,6 +13,7 @@ import { prepareCustodyJournal, markCustodyJournal } from './custodyJournal';
 export interface CustodyTransferOptions {
   pollIntervalMs?: number;
   timeoutMs?: number;
+  sessionId?: string;
 }
 
 export async function submitCustodyTransfer(
@@ -31,7 +32,8 @@ export async function submitCustodyTransfer(
   const signature = bs58.encode(transaction.signature);
   // Persist the signed transaction identity BEFORE any network submission.
   // If the process dies after broadcast, restart can reconcile this signature.
-  prepareCustodyJournal(transaction, signature, latest.lastValidBlockHeight);
+  const sessionId = options.sessionId || process.env.BOT_SESSION_ID || 'standalone';
+  prepareCustodyJournal(transaction, signature, latest.lastValidBlockHeight, sessionId);
   const intervalMs = Math.max(1, options.pollIntervalMs ?? 1500);
   const timeoutMs = Math.max(1, options.timeoutMs ?? 45000);
   let sendError: string | null = null;
@@ -44,16 +46,16 @@ export async function submitCustodyTransfer(
     });
     if (submittedSignature !== signature) {
       sendError = 'RPC returned a signature different from the signed transaction';
-      markCustodyJournal(signature, 'unknown', sendError);
+      markCustodyJournal(signature, 'unknown', sendError, sessionId);
     } else {
-      markCustodyJournal(signature, 'submitted');
+      markCustodyJournal(signature, 'submitted', '', sessionId);
     }
   } catch (error: any) {
     // Network failure can occur after the RPC accepted the transaction.
     // Poll the SAME signature; do not construct a replacement transfer.
     sendError = error?.message || String(error);
     // The RPC may have accepted the transfer before losing the response.
-    markCustodyJournal(signature, 'unknown', sendError);
+    markCustodyJournal(signature, 'unknown', sendError, sessionId);
   }
 
   const deadline = Date.now() + timeoutMs;
@@ -65,18 +67,18 @@ export async function submitCustodyTransfer(
       });
       const status = response.value[0];
       if (status?.err) {
-        markCustodyJournal(signature, 'failed', JSON.stringify(status.err));
+        markCustodyJournal(signature, 'failed', JSON.stringify(status.err), sessionId);
         throw new Error('CUSTODY_ONCHAIN_FAILED: ' + signature + ': ' + JSON.stringify(status.err));
       }
       if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
-        markCustodyJournal(signature, 'confirmed');
+        markCustodyJournal(signature, 'confirmed', '', sessionId);
         return signature;
       }
       const currentHeight = await connection.getBlockHeight('confirmed');
       if (currentHeight > latest.lastValidBlockHeight) {
         // Do not automatically resubmit even after expiry; a delayed RPC
         // status can still conceal an already landed transfer.
-        markCustodyJournal(signature, 'unknown', 'Blockhash expired without verified receipt');
+        markCustodyJournal(signature, 'unknown', 'Blockhash expired without verified receipt', sessionId);
         throw new Error('CUSTODY_OUTCOME_UNKNOWN: blockhash expired without verified receipt: ' + signature);
       }
     } catch (error: any) {
@@ -85,7 +87,7 @@ export async function submitCustodyTransfer(
     }
     await new Promise<void>(resolve => setTimeout(resolve, intervalMs));
   }
-  markCustodyJournal(signature, 'unknown', 'Signature receipt timeout');
+  markCustodyJournal(signature, 'unknown', 'Signature receipt timeout', sessionId);
   throw new Error(
     'CUSTODY_OUTCOME_UNKNOWN: transfer ' + signature + ' was not verified within ' +
     timeoutMs + 'ms; reconcile signature and balances before any retry. ' +
