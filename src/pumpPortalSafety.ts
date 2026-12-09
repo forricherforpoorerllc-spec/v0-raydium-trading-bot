@@ -63,6 +63,7 @@ export interface PumpPortalTradeIntent {
   buySol?: number
   sellTokenBaseUnits?: bigint
   slippageFraction: number
+  priorityFeeSol?: number
 }
 function problem(message: string): never {
   throw new Error('PUMPPORTAL_TX_UNSAFE: ' + message)
@@ -105,6 +106,10 @@ export async function assertPumpPortalTradeIntent(
   let tradeCount = 0
   let extraLamports = 0n
   let principalLamports = 0n
+  let computeUnitLimit = 200_000n
+  let computeUnitPriceMicroLamports = 0n
+  let computeLimitSet = false
+  let computePriceSet = false
   const userWsolAta = getAssociatedTokenAddressSync(WSOL, intent.signer)
   for (const compiled of tx.message.compiledInstructions) {
     const program = messageKeys.get(compiled.programIdIndex)
@@ -179,6 +184,17 @@ export async function assertPumpPortalTradeIntent(
     }
     if (program.equals(ComputeBudgetProgram.programId)) {
       if (![1,2,3,4].includes(data[0])) problem('unapproved compute budget change')
+      if (data[0] === 2) {
+        if (computeLimitSet || data.length !== 5) problem('invalid or duplicate CU limit')
+        computeUnitLimit = BigInt(data.readUInt32LE(1))
+        computeLimitSet = true
+        if (computeUnitLimit <= 0n || computeUnitLimit > 1_400_000n) problem('unsafe CU limit')
+      }
+      if (data[0] === 3) {
+        if (computePriceSet || data.length !== 9) problem('invalid or duplicate CU price')
+        computeUnitPriceMicroLamports = data.readBigUInt64LE(1)
+        computePriceSet = true
+      }
     }
   }
   if (tradeCount !== 1) problem('expected exactly one Pump buy/sell instruction')
@@ -189,4 +205,13 @@ export async function assertPumpPortalTradeIntent(
     problem('WSOL principal exceeds authorized SOL buy budget')
   }
   if (extraLamports > maxExtra) problem('unexpected extra SOL debits outside the trade')
+  const expectedPrioritySol = intent.priorityFeeSol ?? 0.00005
+  if (!Number.isFinite(expectedPrioritySol) || expectedPrioritySol < 0 || expectedPrioritySol > 0.01) {
+    problem('invalid configured priority fee')
+  }
+  // Priority fee in lamports is ceil(CU_limit * microLamports / 1e6).
+  // A third-party transaction must not silently turn 0.00005 SOL into 1 SOL.
+  const priorityLamports = (computeUnitLimit * computeUnitPriceMicroLamports + 999_999n) / 1_000_000n
+  const priorityCeiling = BigInt(Math.ceil(expectedPrioritySol * 1e9 * 4 + 50_000))
+  if (priorityLamports > priorityCeiling) problem('compute priority fee exceeds authorized budget')
 }
