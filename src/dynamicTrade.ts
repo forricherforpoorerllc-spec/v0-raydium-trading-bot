@@ -397,7 +397,13 @@ export async function dynamicTrade(
     } else {
       globalTradingFlag.value = true;
       setTradeStrategy(tradeStrategy);
-      await startTrading(globalTradingFlag, tradingWallets);
+      try {
+        await startTrading(globalTradingFlag, tradingWallets);
+      } catch (error: any) {
+        globalTradingFlag.value = false;
+        throw new Error('Failed to initialize trading; wallet keys retained for recovery: ' +
+          (error instanceof Error ? error.message : String(error)));
+      }
     }
 
     while (elapsedTime < duration && !isShutdownRequested()) {
