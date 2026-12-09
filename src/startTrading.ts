@@ -337,8 +337,11 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
         }
       }
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error(chalk.redBright(`Error in swap loop for wallet ${walletNumber}: ${error.message}`));
+    // A wallet task that fails due to an unknown transaction outcome must not
+    // resolve successfully; the custody handoff must fail closed.
+    throw error;
   }
 };
 
@@ -572,6 +575,7 @@ const jitoTradingLoop = async (
     }
   } catch (err: any) {
     console.error(chalk.redBright(`[JITO] Trading loop error: ${err.message}`));
+    throw err;
   }
 };
 // ──────────────────────────────────────────────────────────────────────────────────
