@@ -279,6 +279,7 @@ class RaydiumSwap {
         process.stdout.write(
           `\x1b[90m[DRY-RUN] BUY  ${pubkey.slice(0, 8)}…  -${amount.toFixed(6)} SOL  +${tokensOut.toFixed(2)} tokens  SOL=${sim.sol.toFixed(6)}  tx=${fakeTxid}\x1b[0m\n`
         );
+        return fakeTxid;
       } else {
         const available = sim.tokens.get(tokenAddress) ?? 0;
         if (!Number.isFinite(available) || available + 1e-9 < amount) {
@@ -292,8 +293,8 @@ class RaydiumSwap {
         process.stdout.write(
           `\x1b[90m[DRY-RUN] SELL ${pubkey.slice(0, 8)}…  -${amount.toFixed(2)} tokens  +${solOut.toFixed(6)} SOL  SOL=${sim.sol.toFixed(6)}  tx=${fakeTxid}\x1b[0m\n`
         );
+        return fakeTxid;
       }
-      return fakeTxid;
     }
     // ── PumpSwap (pump.fun bonding curve + graduated AMM) ───────────────────
     // PumpPortal builds an unsigned VersionedTransaction; this adapter signs
