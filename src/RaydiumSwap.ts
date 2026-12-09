@@ -13,6 +13,7 @@ import Decimal from 'decimal.js';
 import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
+import { verifySolQuotedPumpMarket } from './pumpMarketValidation';
 
 // ── RPC connection with automatic failover ───────────────────────────────────
 // Builds a Connection, testing each endpoint in order. Falls back to the next
@@ -283,6 +284,9 @@ class RaydiumSwap {
     // and broadcasts it. Pool selection uses the documented "auto" option,
     // which can select the current venue when a market migrates.
     if (poolType === 'PumpSwap') {
+      // Validate the requested mint, quote currency and active on-chain venue
+      // before trusting an unsigned transaction from an external provider.
+      await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
       return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage);
     }
 
@@ -411,6 +415,7 @@ class RaydiumSwap {
     if (!Number.isFinite(slippage) || slippage < 0 || slippage > 1) throw new Error('Slippage must be a fraction from 0 to 1');
     // PumpSwap — builds via pumpportal API (no Raydium SDK needed)
     if (poolType === 'PumpSwap') {
+      await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
       return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage);
     }
 
