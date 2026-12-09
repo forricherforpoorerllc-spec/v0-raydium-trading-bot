@@ -199,6 +199,15 @@ class RaydiumSwap {
   }
 
   async getTokenDecimals(mintAddress: string): Promise<number> {
+    if (swapConfig.DRY_RUN) {
+      // A no-funds simulation must never query RPC to determine a fake token's
+      // decimals; require a sane explicit synthetic mint precision.
+      const decimals = Number(process.env.SIM_TOKEN_DECIMALS ?? '6');
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+        throw new Error('SIM_TOKEN_DECIMALS must be an integer from 0 to 18');
+      }
+      return decimals;
+    }
     if (this.tokenDecimals[mintAddress] !== undefined) return this.tokenDecimals[mintAddress];
     const info = await this.connection.getParsedAccountInfo(new PublicKey(mintAddress));
     if (info.value && 'parsed' in info.value.data) {
