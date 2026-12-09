@@ -1,6 +1,6 @@
 // ─── Shared types between API routes and frontend ────────────────────────────
 
-export type SessionStatus = 'idle' | 'running' | 'paused' | 'completed' | 'error'
+export type SessionStatus = 'idle' | 'running' | 'paused' | 'stopping' | 'completed' | 'error'
 export type Strategy = 'INCREASE_MAKERS_VOLUME' | 'INCREASE_VOLUME_ONLY' | 'INCREASE_HOLDERS'
 export type SwapDirection = 'buy' | 'sell'
 
