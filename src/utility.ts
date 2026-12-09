@@ -1,7 +1,10 @@
 import {
   Connection, PublicKey, Keypair, Transaction, SystemProgram, sendAndConfirmTransaction, LAMPORTS_PER_SOL
 } from '@solana/web3.js';
-import { createTransferCheckedInstruction, createAssociatedTokenAccountInstruction, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
+import {
+  createTransferCheckedInstruction, createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync, getAccount,
+} from '@solana/spl-token';
 import { format } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import * as fs from 'fs';
@@ -11,6 +14,7 @@ import chalk from 'chalk';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { submitCustodyTransfer } from './custodySettlement';
+import { resolveTokenProgram } from './walletTokenCustody';
 import { encrypt, decrypt } from './sessionEncryption';
 import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
@@ -461,39 +465,28 @@ export async function getOrCreateAssociatedTokenAccount(
   wallet: WalletWithNumber,
   mint: PublicKey
 ): Promise<PublicKey> {
-  const keypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
+  const owner = new PublicKey(wallet.publicKey);
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-  const [associatedTokenAddress] = PublicKey.findProgramAddressSync(
-    [
-      keypair.publicKey.toBuffer(),
-      TOKEN_PROGRAM_ID.toBuffer(),
-      mint.toBuffer(),
-    ],
-    ASSOCIATED_TOKEN_PROGRAM_ID
-  );
-
-  const tokenAccount = await connection.getAccountInfo(associatedTokenAddress);
-
-  if (tokenAccount === null) {
+  const programId = await resolveTokenProgram(connection, mint);
+  const associatedTokenAddress = getAssociatedTokenAddressSync(mint, owner, false, programId);
+  let info = await connection.getAccountInfo(associatedTokenAddress, 'confirmed');
+  if (!info) {
     const transaction = new Transaction().add(
-      createAssociatedTokenAccountInstruction(
-        adminKeypair.publicKey, // payer (admin wallet)
-        associatedTokenAddress, // associated token account address
-        keypair.publicKey, // owner of the token account
-        mint // token mint address
-      )
+      createAssociatedTokenAccountIdempotentInstruction(
+        adminKeypair.publicKey, associatedTokenAddress, owner, mint, programId,
+      ),
     );
-
-    try {
-      const signature = await submitCustodyTransfer(connection, transaction, adminKeypair);
-      console.log(chalk.green(`Created associated token account for wallet ${wallet.publicKey} with address ${associatedTokenAddress.toBase58()} and mint ${mint.toBase58()}, tx hash: ${signature}`));
-    } catch (error) {
-      console.error(chalk.red(`Failed to create associated token account for wallet ${wallet.publicKey}, address ${associatedTokenAddress.toBase58()} and mint ${mint.toBase58()}`), error);
-      throw error;
-    }
-  } else {
-    console.log(chalk.blue(`Associated token account already exists for wallet ${wallet.publicKey} with address ${associatedTokenAddress.toBase58()} and mint ${mint.toBase58()}`));
+    const signature = await submitCustodyTransfer(connection, transaction, adminKeypair);
+    console.log(chalk.green(`Created token account for ${wallet.publicKey}, mint ${mint.toBase58()}: ${signature}`));
+    info = await connection.getAccountInfo(associatedTokenAddress, 'confirmed');
+    if (!info) throw new Error('Token account creation was confirmed but account is missing');
   }
+  if (!info.owner.equals(programId)) throw new Error('ATA owned by unexpected token program');
+  const verified = await getAccount(connection, associatedTokenAddress, 'confirmed', programId);
+  if (!verified.owner.equals(owner) || !verified.mint.equals(mint)) {
+    throw new Error('ATA owner/mint mismatch; refusing token custody transfer');
+  }
+  if (verified.isFrozen) throw new Error('ATA frozen; cannot transfer tokens');
   return associatedTokenAddress;
 }
 
