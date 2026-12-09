@@ -532,8 +532,15 @@ export async function dynamicTrade(
     const newWallets = Array.from({ length: numWallets }, () => new WalletWithNumber());
     tradingWallets = newWallets;
 
-    // Backup new wallets immediately after generation (lap N+1 wallets)
-    try { _walletBackupCallback?.(newWallets, lapNumber + 1); } catch { /* non-fatal */ }
+    // Persist keys before any subsequent funding. A failed recovery backup
+    // must halt the session rather than allow new funded wallets to vanish.
+    try {
+      _walletBackupCallback?.(newWallets, lapNumber + 1);
+    } catch (error: any) {
+      console.error(chalk.red('Wallet recovery backup failed; stopping before distribution: ' + error.message));
+      continueTrading = false;
+      break;
+    }
 
     console.log(chalk.green(`Generated ${numWallets} new wallets for next trading round (base: ${baseCount}, Δ${variance >= 0 ? '+' : ''}${variance}).`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
