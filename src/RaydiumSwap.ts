@@ -399,8 +399,8 @@ class RaydiumSwap {
   }
 
   // ── buildTx — for Jito bundling ──────────────────────────────────────────
-  // Identical swap-building logic as swap(), but calls execute({ sendAndConfirm: false })
-  // to obtain the signed VersionedTransaction WITHOUT broadcasting it.
+  // Construct and sign a VersionedTransaction WITHOUT invoking SDK execute().
+  // Raydium execute({ sendAndConfirm: false }) STILL BROADCASTS (only skips confirmation).
   // The caller (bundledBuyPhase) collects txs from all wallets, groups them
   // into bundles of 4, appends a tip tx, and POSTs to Jito's block engine.
   async buildTx(
@@ -427,7 +427,7 @@ class RaydiumSwap {
     const amountIn = new BN(Math.floor(amount * Math.pow(10, decimals)));
     const computeBudgetConfig = { units: COMPUTE_UNITS, microLamports: MICRO_LAMPORTS };
 
-    let execute: (params: { sendAndConfirm: boolean }) => Promise<any>;
+    let builtTx: VersionedTransaction | undefined;
 
     if (poolType === 'AMM') {
       const typedPool = poolInfo as ApiV3PoolInfoStandardItem;
@@ -440,7 +440,7 @@ class RaydiumSwap {
         amountIn,
         slippage,
       });
-      ({ execute } = await raydium.liquidity.swap({
+      ({ transaction: builtTx } = await raydium.liquidity.swap({
         poolInfo: typedPool, poolKeys, amountIn, amountOut: minAmountOut,
         fixedSide: 'in', inputMint, txVersion: TxVersion.V0, computeBudgetConfig,
       }));
@@ -454,7 +454,7 @@ class RaydiumSwap {
         baseMint: new PublicKey(inputMint), epochInfo, amountIn, slippage,
         priceLimit: new Decimal(0), catchLiquidityInsufficient: false,
       });
-      ({ execute } = await raydium.clmm.swap({
+      ({ transaction: builtTx } = await raydium.clmm.swap({
         poolInfo: apiPoolInfo, poolKeys: clmmKeys, inputMint, amountIn,
         amountOutMin: minAmountOut.amount, remainingAccounts,
         observationId: new PublicKey(clmmKeys.observationId),
@@ -473,22 +473,24 @@ class RaydiumSwap {
         rpcData.configInfo!.protocolFeeRate, rpcData.configInfo!.fundFeeRate,
         rpcData.enableCreatorFee,
       );
-      ({ execute } = await raydium.cpmm.swap({
+      ({ transaction: builtTx } = await raydium.cpmm.swap({
         poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, inputAmount: amountIn,
         swapResult, slippage, baseIn, txVersion: TxVersion.V0, computeBudgetConfig,
       }));
     }
 
-    // sendAndConfirm: false → SDK signs and returns the tx without broadcasting
-    const result = await execute({ sendAndConfirm: false });
-    const signedTx = (result as any).signedTx;
-    if (!signedTx) {
-      throw new Error(
-        'RaydiumSwap.buildTx: SDK did not return signedTx with sendAndConfirm:false. ' +
-        'Ensure raydium-sdk-v2 >= 0.2.39-alpha.'
-      );
+    // SDK v0 builder returns a transaction already signed by its keypair owner.
+    // Do not use execute() here: sendAndConfirm:false is not a build-only flag.
+    if (!(builtTx instanceof VersionedTransaction)) {
+      throw new Error('RaydiumSwap.buildTx: SDK returned no V0 transaction');
     }
-    return signedTx as VersionedTransaction;
+    if (!builtTx.message.staticAccountKeys[0]?.equals(this.keypair.publicKey)) {
+      throw new Error('RaydiumSwap.buildTx: unexpected transaction fee payer');
+    }
+    // Re-sign our own fee-payer slot (the SDK may also include temporary signers).
+    // This is an in-memory operation only, not an RPC submission.
+    builtTx.sign([this.keypair]);
+    return builtTx;
   }
 
   // ── PumpSwap swap via pumpportal.fun ─────────────────────────────────────
