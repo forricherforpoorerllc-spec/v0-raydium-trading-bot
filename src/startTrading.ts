@@ -573,53 +573,47 @@ const jitoTradingLoop = async (
 
 export const sellAllTokens = async () => {
   loadTradingConfig();
-  // Ensure sell-all uses fresh pool discovery (handles bonding-curve -> PumpSwap graduation)
   clearPoolCache();
-  console.log('Selling all tokens...');
+  const pool = await getPoolInfoForToken(tokenAddress);
+  if (!pool) throw new Error('Sell All: no validated market for the token; funds remain in wallets');
 
-  for (let index = 0; index < walletKeys.length; index++) {
-    const key = walletKeys[index];
-    const walletNumber = index + 1;
-    const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, key!);
-
-    console.log(`Wallet ${walletNumber} - Checking token balance...`);
-    let tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-
-    while (tokenBalance >= 5) {
-      console.log(chalk.yellow(`Wallet ${walletNumber} - Found token balance: ${tokenBalance.toFixed(2)} ${tokenSymbol}`));
-      console.log(`Wallet ${walletNumber} - Selling ${tokenBalance.toFixed(2)} ${tokenSymbol}...`);
-
-      let sellTxHash;
-      for (let attempt = 1; attempt <= swapConfig.maxRetries; attempt++) {
-        try {
-          sellTxHash = await performSwap(raydiumSwap, 'sell', tokenBalance, walletNumber);
-          if (sellTxHash) {
-            break;
-          }
-        } catch (error) {
-          if (error.response?.status === 429) {
-            console.error(`Wallet ${walletNumber} - Server responded with 429 Too Many Requests. Retrying after ${swapConfig.retryInterval / 1000} seconds...`);
-            await new Promise(resolve => setTimeout(resolve, swapConfig.retryInterval));
-          } else {
-            console.error(`Wallet ${walletNumber} - Sell attempt ${attempt} failed: ${error.message}.`);
-            if (attempt < swapConfig.maxRetries) {
-              console.error(`Retrying in ${swapConfig.retryInterval / 1000} seconds...`);
-              await new Promise(resolve => setTimeout(resolve, swapConfig.retryInterval));
-            } else {
-              console.error(`Wallet ${walletNumber} - Max retries reached.`);
-            }
-          }
-        }
+  // The collection phase consolidates token accounts into the admin wallet.
+  // Excluding admin would silently leave the recovered tokens unsold.
+  const participants = [
+    { key: adminWalletKey, number: 0 },
+    ...walletKeys.map((key, index) => ({ key, number: index + 1 })),
+  ];
+  const seen = new Set<string>();
+  for (const participant of participants) {
+    const swap = new RaydiumSwap(swapConfig.RPC_URL, participant.key);
+    const owner = swap.keypair.publicKey.toBase58();
+    if (seen.has(owner)) continue;
+    seen.add(owner);
+    let balance = await swap.getTokenBalance(tokenAddress); // RPC errors must propagate
+    for (let attempts = 0; balance > 0.001 && attempts < 8; attempts++) {
+      // A single attempt per observed balance. Do not use performSwap's
+      // automatic retries: an unknown receipt may represent a landed sale.
+      const signature = await swap.swap(
+        'sell', balance, tokenAddress, pool.poolInfo, pool.poolType,
+        swapConfig.SLIPPAGE_PERCENT / 100,
+      );
+      if (!signature) throw new Error('Sell All: missing confirmed transaction signature');
+      let next = balance;
+      for (let check = 0; check < 5; check++) {
+        await sleepMs(1000);
+        next = await swap.getTokenBalance(tokenAddress);
+        if (next < balance) break;
       }
-
-      await new Promise(resolve => setTimeout(resolve, 2000 + Math.random() * 1000)); // 2-3 second delay
-
-      // Check balance after the sell
-      tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+      if (next >= balance) {
+        throw new Error('Sell All: confirmed sale did not reduce the token balance for ' + owner);
+      }
+      balance = next;
+    }
+    if (balance > 0.001) {
+      throw new Error('Sell All: unsold tokens remain in wallet ' + owner + ': ' + balance);
     }
   }
-
-  console.log('All tokens sold.');
+  console.log(chalk.green('Sell All: verified remaining balances in admin and active trading wallets'));
 };
 
 const handleUserOptions = async () => {
