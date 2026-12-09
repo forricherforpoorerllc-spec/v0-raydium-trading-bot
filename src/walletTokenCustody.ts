@@ -8,6 +8,7 @@
 import { Connection, PublicKey } from '@solana/web3.js';
 import {
   TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getMint, unpackAccount,
+  ExtensionType, getExtensionTypes,
 } from '@solana/spl-token';
 
 export interface TokenCustodyAccount {
@@ -20,6 +21,32 @@ export interface TokenCustodySnapshot {
   decimals: number;
   accounts: TokenCustodyAccount[];
   totalAmount: bigint;
+}
+
+/**
+ * Conservative custody policy for Token-2022. Additional extensions may
+ * alter transferred amounts, demand extra accounts or block movement.
+ * Do not claim collection success for a mint the simple TransferChecked
+ * instruction cannot safely settle.
+ */
+export function assertSupportedTokenCustodyMintExtensions(extensions: ExtensionType[]): void {
+  const readOnlyMetadata = new Set<ExtensionType>([
+    ExtensionType.MetadataPointer,
+    ExtensionType.TokenMetadata,
+  ]);
+  for (const ext of extensions) {
+    if (!readOnlyMetadata.has(ext)) {
+      throw new Error('Unsupported Token-2022 mint extension for custody transfer: ' + ExtensionType[ext]);
+    }
+  }
+}
+export function assertSupportedTokenCustodyAccountExtensions(extensions: ExtensionType[]): void {
+  const permitted = new Set<ExtensionType>([ExtensionType.ImmutableOwner]);
+  for (const ext of extensions) {
+    if (!permitted.has(ext)) {
+      throw new Error('Unsupported Token-2022 account extension for custody transfer: ' + ExtensionType[ext]);
+    }
+  }
 }
 
 export async function resolveTokenProgram(
@@ -38,6 +65,9 @@ export async function readTokenCustodySnapshot(
 ): Promise<TokenCustodySnapshot> {
   const programId = await resolveTokenProgram(connection, mint);
   const mintInfo = await getMint(connection, mint, 'confirmed', programId);
+  if (programId.equals(TOKEN_2022_PROGRAM_ID)) {
+    assertSupportedTokenCustodyMintExtensions(getExtensionTypes(mintInfo.tlvData));
+  }
   if (!Number.isInteger(mintInfo.decimals) || mintInfo.decimals < 0 || mintInfo.decimals > 18) {
     throw new Error('Custody transfer requires verified token decimals from 0 to 18');
   }
@@ -49,6 +79,9 @@ export async function readTokenCustodySnapshot(
     // A malformed account must be treated as an unverified balance; do not silently skip it.
     const account = unpackAccount(record.pubkey, record.account, programId);
     if (!account.mint.equals(mint)) continue;
+    if (programId.equals(TOKEN_2022_PROGRAM_ID)) {
+      assertSupportedTokenCustodyAccountExtensions(getExtensionTypes(account.tlvData));
+    }
     if (!account.owner.equals(owner)) {
       throw new Error('Token account owner mismatch: ' + record.pubkey.toBase58());
     }
