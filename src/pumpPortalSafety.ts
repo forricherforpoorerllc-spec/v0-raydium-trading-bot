@@ -8,7 +8,7 @@ import {
   SystemProgram, SystemInstruction, ComputeBudgetProgram,
   TransactionInstruction,
 } from '@solana/web3.js'
-import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token'
+import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token'
 import { PumpMarketVenue } from './pumpMarketValidation'
 
 const PUMP = new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P')
@@ -104,6 +104,8 @@ export async function assertPumpPortalTradeIntent(
   const messageKeys = tx.message.getAccountKeys({addressLookupTableAccounts: lookups})
   let tradeCount = 0
   let extraLamports = 0n
+  let principalLamports = 0n
+  const userWsolAta = getAssociatedTokenAddressSync(WSOL, intent.signer)
   for (const compiled of tx.message.compiledInstructions) {
     const program = messageKeys.get(compiled.programIdIndex)
     if (!program) problem('invalid compiled program index')
@@ -156,7 +158,13 @@ export async function assertPumpPortalTradeIntent(
       try { name=SystemInstruction.decodeInstructionType(ix) } catch { problem('unrecognized System instruction') }
       if (!ALLOWED_SYSTEM.has(name)) problem('unsafe System instruction '+name)
       if (!accounts[0]?.equals(intent.signer)) problem('System instruction not funded by expected signer')
-      if (name==='Transfer') extraLamports+=BigInt(SystemInstruction.decodeTransfer(ix).lamports.toString())
+      if (name==='Transfer') {
+        const value = BigInt(SystemInstruction.decodeTransfer(ix).lamports.toString())
+        // PumpSwap can fund the user's WSOL ATA with the entire authorized
+        // swap principal. That is NOT an external platform fee or hidden drain.
+        if (intent.direction === 'buy' && accounts[1]?.equals(userWsolAta)) principalLamports += value
+        else extraLamports += value
+      }
       if (name==='Create') extraLamports+=BigInt(SystemInstruction.decodeCreateAccount(ix).lamports.toString())
       if (name==='CreateWithSeed') extraLamports+=BigInt(SystemInstruction.decodeCreateWithSeed(ix).lamports.toString())
       continue
@@ -177,5 +185,8 @@ export async function assertPumpPortalTradeIntent(
   // A third-party builder must not hide a large extra SOL payment next to
   // the trade. Allow small ATA/rent/provider fees, bounded independently.
   const maxExtra = BigInt(Math.ceil((intent.buySol ?? 0) * .025 * 1e9 + 7_000_000))
+  if (intent.direction === 'buy' && principalLamports > BigInt(Math.ceil((intent.buySol ?? 0) * 1e9 * (1+intent.slippageFraction+.04)))) {
+    problem('WSOL principal exceeds authorized SOL buy budget')
+  }
   if (extraLamports > maxExtra) problem('unexpected extra SOL debits outside the trade')
 }
