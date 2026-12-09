@@ -31,19 +31,32 @@ export async function getSolBalance(wallet: WalletWithNumber, connection: Connec
 }
 
 export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicKey, amountSol: number, connection: Connection) {
+  if (!Number.isFinite(amountSol) || amountSol <= 0) {
+    throw new Error('SOL transfer amount must be positive and finite');
+  }
+  const lamports = Math.floor(amountSol * LAMPORTS_PER_SOL);
+  if (!Number.isSafeInteger(lamports) || lamports <= 0) {
+    throw new Error('SOL transfer amount is below one lamport or exceeds the safe integer limit');
+  }
   if (swapConfig.DRY_RUN) {
     const fromPubkey = Keypair.fromSecretKey(bs58.decode(fromWallet.privateKey)).publicKey.toBase58();
     const toPubkey = toPublicKey.toBase58();
-    setSimSolBalance(fromPubkey, getSimSolBalance(fromPubkey) - amountSol);
-    setSimSolBalance(toPubkey, getSimSolBalance(toPubkey) + amountSol);
+    const sendAmount = lamports / LAMPORTS_PER_SOL;
+    const available = getSimSolBalance(fromPubkey);
+    if (!Number.isFinite(available) || available + 1e-12 < sendAmount) {
+      throw new Error('Insufficient simulated SOL balance; no funds transferred');
+    }
+    setSimSolBalance(fromPubkey, available - sendAmount);
+    setSimSolBalance(toPubkey, getSimSolBalance(toPubkey) + sendAmount);
     const fakeSig = `DRY_SOL_${Date.now().toString(36).toUpperCase()}`;
     console.log(chalk.yellow(`[DRY-RUN] SOL transfer ${amountSol.toFixed(6)} SOL  ${fromPubkey.slice(0,8)}…→${toPubkey.slice(0,8)}…  sig=${fakeSig}`));
     return fakeSig;
   }
   const fromKeypair = Keypair.fromSecretKey(bs58.decode(fromWallet.privateKey));
-  const lamports = Math.floor(amountSol * LAMPORTS_PER_SOL);
 
-  const MAX_SOL_SEND_ATTEMPTS = 3;
+  // A confirmation error can occur after broadcast. Retrying a newly built
+  // transaction may duplicate payment; surface UNKNOWN instead of auto-resend.
+  const MAX_SOL_SEND_ATTEMPTS = 1;
   const SOL_SEND_BACKOFF_MS = 2000;
   let lastErr: Error | null = null;
 
@@ -70,7 +83,8 @@ export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicK
       }
     }
   }
-  throw lastErr ?? new Error('sendSol failed after 3 attempts');
+  throw new Error('SOL transaction outcome UNKNOWN; reconcile sender/recipient on-chain before retrying: ' +
+    (lastErr?.message ?? 'unavailable'));
 }
 
 async function retrySaveSession(fileName: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
@@ -213,10 +227,20 @@ export async function appendWalletsToSession(
       privateKey: encrypt(wallet.privateKey),
       generationTimestamp: wallet.generationTimestamp || new Date().toISOString() // Handle optional generationTimestamp
     }));
-    // Replace wallets with the new set — old wallets have already been fully
-    // collected before this point, so they are empty and don't need recovery.
-    // Accumulating them would grow the session file to N_laps × walletCount
-    // entries, making close/collect routes iterate thousands of empty wallets.
+    // Preserve old keys even if collection timed out or was only partial.
+    // Never assume that a missing success receipt means the wallet is empty.
+    // Archived wallets are not active trade wallets, but remain recoverable.
+    const previousWallets: any[] = Array.isArray(sessionData.wallets) ? sessionData.wallets : [];
+    const archivedWallets: any[] = Array.isArray(sessionData.archivedWallets) ? sessionData.archivedWallets : [];
+    const archivedIds = new Set(archivedWallets.map(w => w.address));
+    const newIds = new Set(newWalletData.map(w => w.address));
+    for (const old of previousWallets) {
+      if (old.address && !newIds.has(old.address) && !archivedIds.has(old.address)) {
+        archivedWallets.push({ ...old, archivedAt: new Date().toISOString() });
+        archivedIds.add(old.address);
+      }
+    }
+    sessionData.archivedWallets = archivedWallets;
     sessionData.wallets = newWalletData;
 
     // ── INCREASE_HOLDERS: accumulate retired wallets that still hold token dust ──
@@ -354,20 +378,31 @@ export function buildRandomizedSolDistribution(totalAmount: number, walletCount:
 }
 
 export async function distributeSol(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], totalAmount: number, connection: Connection) {
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0 || newWallets.length === 0) {
+    throw new Error('Distribution requires a positive finite SOL amount and at least one destination wallet');
+  }
+  const totalLamports = Math.floor(totalAmount * LAMPORTS_PER_SOL);
+  if (!Number.isSafeInteger(totalLamports) || totalLamports <= 0) {
+    throw new Error('Distribution amount must be a safe positive lamport value');
+  }
   console.log(chalk.yellow(`Distributing ${totalAmount.toFixed(6)} SOL to ${newWallets.length} wallets`));
 
-  // ── Network optimisation reserve ──────────────────────────────────────
   const feeBps = swapConfig.PLATFORM_FEE_BPS;
   const feeWallet = swapConfig.PLATFORM_FEE_WALLET;
-  let distributionAmount = totalAmount;
-  if (feeBps > 0 && feeWallet) {
-    const feeAmount = parseFloat((totalAmount * feeBps / 10_000).toFixed(9));
-    distributionAmount = parseFloat((totalAmount - feeAmount).toFixed(9));
-    try {
-      await sendSol(adminWallet, new PublicKey(feeWallet), feeAmount, connection);
-    } catch (error) {
-      throw new Error(`Platform fee transfer failed before wallet distribution: ${(error as Error).message}`);
-    }
+  if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps >= 10000) {
+    throw new Error('Invalid platform fee basis points');
+  }
+  const feeLamports = feeBps > 0 && feeWallet ? Math.floor(totalLamports * feeBps / 10_000) : 0;
+  const feeAmount = feeLamports / LAMPORTS_PER_SOL;
+  const distributionAmount = (totalLamports - feeLamports) / LAMPORTS_PER_SOL;
+  // Reject unfundable distributions before sending any fee or wallet transfer.
+  // Reserve an additional fee margin; real RPC prices can change.
+  const availableLamports = swapConfig.DRY_RUN
+    ? Math.floor(getSimSolBalance(adminWallet.publicKey) * LAMPORTS_PER_SOL)
+    : await connection.getBalance(new PublicKey(adminWallet.publicKey));
+  const safetyReserveLamports = swapConfig.DRY_RUN ? 0 : (newWallets.length + (feeLamports > 0 ? 1 : 0)) * 50_000;
+  if (availableLamports < totalLamports + safetyReserveLamports) {
+    throw new Error('Insufficient admin SOL to fund distribution amount plus fee reserve');
   }
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -407,6 +442,7 @@ export async function distributeSol(adminWallet: WalletWithNumber, newWallets: W
   const fundableAmounts = fundableIndexes.map(i => walletAmounts[i]);
 
   const successWallets: WalletWithNumber[] = [];
+  let totalSuccessfullySent = 0;
 
   const distributeTasks = fundableWallets.map(async (wallet, index) => {
     const amountForWallet = fundableAmounts[index];
@@ -415,6 +451,7 @@ export async function distributeSol(adminWallet: WalletWithNumber, newWallets: W
       const signature = await sendSol(adminWallet, new PublicKey(wallet.publicKey), amountForWallet, connection);
       console.log(chalk.yellow(`Distributed ${chalk.white(amountForWallet.toFixed(6))} SOL to wallet ${chalk.gray(wallet.publicKey)}, tx hash: ${chalk.gray(signature)}`));
       successWallets.push(wallet);
+      totalSuccessfullySent += amountForWallet;
     } catch (error) {
       console.log(chalk.red(`Failed to distribute SOL to wallet ${wallet.publicKey}`), error);
     }
@@ -422,6 +459,19 @@ export async function distributeSol(adminWallet: WalletWithNumber, newWallets: W
 
   await Promise.all(distributeTasks);
 
+  // Charge no fee when every wallet payment fails. On partial success,
+  // charge proportionally to the SOL actually distributed.
+  if (feeLamports > 0 && feeWallet && successWallets.length > 0) {
+    const grossFunded = totalSuccessfullySent / (1 - feeBps / 10000);
+    const actualFeeLamports = Math.min(feeLamports, Math.floor(grossFunded * LAMPORTS_PER_SOL * feeBps / 10000));
+    if (actualFeeLamports > 0) {
+      try {
+        await sendSol(adminWallet, new PublicKey(feeWallet), actualFeeLamports / LAMPORTS_PER_SOL, connection);
+      } catch (error) {
+        throw new Error(`Platform fee settlement failed after ${successWallets.length} wallet(s) were funded; reconcile before retry: ${(error as Error).message}`);
+      }
+    }
+  }
   return { successWallets };
 }
 
@@ -483,13 +533,20 @@ export async function distributeTokens(
   decimals: number,
   connection: Connection
 ) {
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0 || wallets.length === 0) {
+    throw new Error('Token distribution requires a positive finite amount and recipient wallets');
+  }
   console.log(chalk.yellow(`Distributing ${totalAmount} tokens to ${wallets.length} wallets`));
 
   // ── DRY_RUN: update sim state in-memory, no real SPL transfers ───────────
   if (swapConfig.DRY_RUN) {
     const adminPubkey = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey)).publicKey.toBase58();
     const mint = mintPubkey.toBase58();
-    const tokensEach = wallets.length > 0 ? totalAmount / wallets.length : 0;
+    const available = getSimTokenBalance(adminPubkey, mint);
+    if (!Number.isFinite(available) || available + 1e-12 < totalAmount) {
+      throw new Error('Insufficient simulated token balance; no tokens distributed');
+    }
+    const tokensEach = totalAmount / wallets.length;
     for (const wallet of wallets) {
       const wPubkey = Keypair.fromSecretKey(bs58.decode(wallet.privateKey)).publicKey.toBase58();
       setSimTokenBalance(wPubkey, mint, getSimTokenBalance(wPubkey, mint) + tokensEach);
@@ -515,6 +572,7 @@ export async function distributeTokens(
 
     const amountPerWallet = Math.floor(totalAmountRequired / wallets.length); // Convert to integer amount in smallest unit
 
+    const failedWallets: string[] = [];
     const distributeTasks = wallets.map(async (wallet, index) => {
       await new Promise(resolve => setTimeout(resolve, index * 700)); // 700ms delay
       try {
@@ -547,6 +605,7 @@ export async function distributeTokens(
         const signature = await sendAndConfirmTransaction(connection, transaction, [keypair]);
         console.log(chalk.cyan(`Transferred ${chalk.white(amountPerWallet / Math.pow(10, decimals))} tokens to ${chalk.blue(wallet.publicKey)} (token account: ${chalk.blue(toTokenAccountPubkey.toBase58())}), tx hash: ${chalk.green(signature)}`));
       } catch (error) {
+        failedWallets.push(wallet.publicKey);
         console.log(chalk.red(`Failed to distribute tokens to wallet ${wallet.publicKey}`), error);
         if (error.logs) {
           console.log(chalk.red('Transaction logs:'), error.logs);
@@ -555,7 +614,11 @@ export async function distributeTokens(
     });
 
     await Promise.all(distributeTasks);
+    if (failedWallets.length > 0) {
+      throw new Error(`Token distribution incomplete: ${failedWallets.length}/${wallets.length} wallet transfers failed; reconcile before retrying`);
+    }
   } catch (error) {
     console.error(chalk.red(`Error in distributeTokens: ${error.message}`));
+    throw error;
   }
 }
