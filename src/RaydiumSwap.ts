@@ -67,21 +67,54 @@ export function toSwapBaseUnits(amount: number, decimals: number): BN {
 
 
 /**
- * Raydium CPMM's fee-on setting controls whether creator fees are taken from
- * input or output. The documented current SDK uses FeeOn; older releases used
- * enableCreatorFee. Never treat missing fee fields as false silently.
+ * CPMM creator fee direction follows Raydium's current SDK:
+ * BothToken -> input; OnlyTokenA -> input when buying with mint A;
+ * OnlyTokenB -> input when buying with mint B. The legacy
+ * enableCreatorFee flag controls WHETHER creator fees exist, not which
+ * side pays them. Incorrect orientation produces bad slippage quotes.
  */
 export function cpmmCreatorFeeOnInput(
-  data: { feeOn?: number; enableCreatorFee?: boolean }
+  data: { feeOn: FeeOn },
+  baseIn: boolean,
 ): boolean {
-  if (data.feeOn !== undefined && data.feeOn !== null) {
-    if (![FeeOn.BothToken, FeeOn.OnlyTokenA, FeeOn.OnlyTokenB].includes(data.feeOn)) {
-      throw new Error('Unknown CPMM feeOn setting; cannot safely quote swap');
-    }
-    return data.feeOn === FeeOn.BothToken || data.feeOn === FeeOn.OnlyTokenB;
+  if (typeof baseIn !== 'boolean' ||
+      ![FeeOn.BothToken, FeeOn.OnlyTokenA, FeeOn.OnlyTokenB].includes(data?.feeOn)) {
+    throw new Error('Unknown CPMM fee orientation: refusing to quote');
   }
-  if (typeof data.enableCreatorFee === 'boolean') return data.enableCreatorFee;
-  throw new Error('CPMM fee setting unavailable; refusing to quote with an assumed fee');
+  return data.feeOn === FeeOn.BothToken ||
+    (data.feeOn === FeeOn.OnlyTokenA && baseIn) ||
+    (data.feeOn === FeeOn.OnlyTokenB && !baseIn);
+}
+
+function quoteCpmmExactInput(
+  rpcData: {
+    baseReserve: BN;
+    quoteReserve: BN;
+    feeOn: FeeOn;
+    enableCreatorFee: boolean;
+    configInfo?: {
+      tradeFeeRate: BN;
+      creatorFeeRate: BN;
+      protocolFeeRate: BN;
+      fundFeeRate: BN;
+    };
+  },
+  amountIn: BN,
+  baseIn: boolean,
+): ReturnType<typeof CurveCalculator.swapBaseInput> {
+  if (!rpcData.configInfo || typeof rpcData.enableCreatorFee !== 'boolean') {
+    throw new Error('CPMM fee configuration unavailable; refusing to quote');
+  }
+  return CurveCalculator.swapBaseInput(
+    amountIn,
+    baseIn ? rpcData.baseReserve : rpcData.quoteReserve,
+    baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
+    rpcData.configInfo.tradeFeeRate,
+    rpcData.enableCreatorFee ? rpcData.configInfo.creatorFeeRate : new BN(0),
+    rpcData.configInfo.protocolFeeRate,
+    rpcData.configInfo.fundFeeRate,
+    cpmmCreatorFeeOnInput(rpcData, baseIn),
+  );
 }
 
 // Wraps the SDK execute function with:
@@ -432,13 +465,20 @@ class RaydiumSwap {
 
       const epochInfo = await raydium.fetchEpochInfo();
 
+      // SDK >=0.2.88 requires the extension bitmap for tick-array
+      // selection and a timestamp for dynamic CLMM fee calculation.
+      if (!computePoolInfo.exBitmapInfo || !tickData[typedPool.id]) {
+        throw new Error('CLMM tick-array bitmap/data unavailable; refusing to build a stale quote');
+      }
       const { minAmountOut, remainingAccounts } = PoolUtils.computeAmountOut({
         poolInfo: computePoolInfo,
+        tickarrayBitmapExtension: computePoolInfo.exBitmapInfo,
         tickArrayCache: tickData[typedPool.id],
         baseMint: new PublicKey(inputMint),
         epochInfo,
         amountIn,
         slippage,
+        blockTimestamp: Math.floor(Date.now() / 1000),
         priceLimit: new Decimal(0),
         catchLiquidityInsufficient: false,
       });
@@ -467,16 +507,7 @@ class RaydiumSwap {
 
     const baseIn = inputMint === cpmmPoolInfo.mintA.address;
 
-    const swapResult = CurveCalculator.swapBaseInput(
-      amountIn,
-      baseIn ? rpcData.baseReserve : rpcData.quoteReserve,
-      baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
-      rpcData.configInfo!.tradeFeeRate,
-      rpcData.configInfo!.creatorFeeRate,
-      rpcData.configInfo!.protocolFeeRate,
-      rpcData.configInfo!.fundFeeRate,
-      cpmmCreatorFeeOnInput(rpcData),
-    );
+    const swapResult = quoteCpmmExactInput(rpcData, amountIn, baseIn);
 
     const { execute } = await raydium.cpmm.swap({
       poolInfo: cpmmPoolInfo,
@@ -543,9 +574,15 @@ class RaydiumSwap {
       const { poolInfo: apiPoolInfo, poolKeys: clmmKeys, computePoolInfo, tickData } =
         await raydium.clmm.getPoolInfoFromRpc(typedPool.id);
       const epochInfo = await raydium.fetchEpochInfo();
+      if (!computePoolInfo.exBitmapInfo || !tickData[typedPool.id]) {
+        throw new Error('CLMM tick-array bitmap/data unavailable; refusing to build a stale quote');
+      }
       const { minAmountOut, remainingAccounts } = PoolUtils.computeAmountOut({
-        poolInfo: computePoolInfo, tickArrayCache: tickData[typedPool.id],
+        poolInfo: computePoolInfo,
+        tickarrayBitmapExtension: computePoolInfo.exBitmapInfo,
+        tickArrayCache: tickData[typedPool.id],
         baseMint: new PublicKey(inputMint), epochInfo, amountIn, slippage,
+        blockTimestamp: Math.floor(Date.now() / 1000),
         priceLimit: new Decimal(0), catchLiquidityInsufficient: false,
       });
       ({ transaction: builtTx } = await raydium.clmm.swap({
@@ -559,14 +596,7 @@ class RaydiumSwap {
       const { poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, rpcData } =
         await raydium.cpmm.getPoolInfoFromRpc(typedPool.id);
       const baseIn = inputMint === cpmmPoolInfo.mintA.address;
-      const swapResult = CurveCalculator.swapBaseInput(
-        amountIn,
-        baseIn ? rpcData.baseReserve : rpcData.quoteReserve,
-        baseIn ? rpcData.quoteReserve : rpcData.baseReserve,
-        rpcData.configInfo!.tradeFeeRate, rpcData.configInfo!.creatorFeeRate,
-        rpcData.configInfo!.protocolFeeRate, rpcData.configInfo!.fundFeeRate,
-        cpmmCreatorFeeOnInput(rpcData),
-      );
+      const swapResult = quoteCpmmExactInput(rpcData, amountIn, baseIn);
       ({ transaction: builtTx } = await raydium.cpmm.swap({
         poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, inputAmount: amountIn,
         swapResult, slippage, baseIn, txVersion: TxVersion.V0, computeBudgetConfig,
