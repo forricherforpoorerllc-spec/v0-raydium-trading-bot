@@ -129,8 +129,9 @@ const sellAllFlag = path.join(sessionDir, `${sessionId}_sellall.flag`);
 // Back up each new batch of lap wallets so funds can always be manually recovered
 setWalletBackupCallback((wallets, lap) => {
   try {
-    const { backupWallets } = require('../lib/wallet-recovery');
-    backupWallets(wallets.map((w: WalletWithNumber) => ({
+    const { backupWalletsVerified } = require('../lib/wallet-recovery');
+    if (!sessionData.userId) throw new Error('Missing session userId; cannot write a verified recovery backup');
+    backupWalletsVerified(wallets.map((w: WalletWithNumber) => ({
       sessionId,
       userId: sessionData.userId || 'unknown',
       lap,
@@ -140,7 +141,9 @@ setWalletBackupCallback((wallets, lap) => {
       tokenAddress: sessionData.tokenAddress,
       createdAt: new Date().toISOString(),
     })));
-  } catch { /* non-fatal — never break trading on backup write failure */ }
+  } catch (error: any) {
+    throw new Error('Wallet backup failed; refusing to proceed to another funded round: ' + (error?.message || String(error)));
+  }
 });
 
 // ── Trading flag (shared with dynamicTrade inner loops) ───────────────────────
