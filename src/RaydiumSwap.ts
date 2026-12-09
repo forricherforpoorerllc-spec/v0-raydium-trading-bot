@@ -55,30 +55,62 @@ const TX_CONFIRM_TIMEOUT_MS = 60_000; // status can be unknown after timeout; ne
 //      the SDK may swallow (slippage exceeded, insufficient funds on-chain, etc).
 async function executeWithTimeout(
   fn: () => Promise<{ txId: string }>,
-  connection: Connection
+  connection: Connection,
+  timeoutMs = TX_CONFIRM_TIMEOUT_MS,
+  pollIntervalMs = 2000
 ): Promise<string> {
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('Transaction timed out after 60 s — blockhash may have expired')),
-      TX_CONFIRM_TIMEOUT_MS
-    );
-  });
-
-  const result = await Promise.race([fn(), timeout]);
-  clearTimeout(timer!);
-
-  if (!result.txId) {
-    throw new Error('SDK returned no transaction ID');
+  // SDK execute() can broadcast before resolving or throwing. Never conclude
+  // "failed" on an RPC timeout; it might have landed after acknowledgement loss.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let result: { txId: string };
+  try {
+    result = await Promise.race([
+      fn(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('SWAP_OUTCOME_UNKNOWN: SDK execution did not return within timeout; reconcile wallet before a new swap')),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } catch (error: any) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/SWAP_OUTCOME_UNKNOWN|CUSTODY_OUTCOME_UNKNOWN/.test(message)) throw error;
+    // SDK execute may already have submitted a transaction before throwing.
+    // Without an independently verified absence of submission, do not retry.
+    throw new Error('SWAP_OUTCOME_UNKNOWN: SDK may have broadcast before returning an error: ' + message);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
-  // Verify the tx actually landed — surface on-chain errors to the retry loop
-  const status = await connection.getSignatureStatus(result.txId);
-  if (status.value?.err) {
-    throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.value.err)}`);
+  if (!result?.txId) {
+    throw new Error('SWAP_OUTCOME_UNKNOWN: SDK returned no signature; verify wallet before another swap');
   }
 
-  return result.txId;
+  const txId = result.txId;
+  const deadline = Date.now() + timeoutMs;
+  let lastError = '';
+  do {
+    try {
+      const response = await connection.getSignatureStatus(txId, {
+        searchTransactionHistory: true,
+      });
+      const status = response.value;
+      if (status?.err) {
+        throw new Error('SWAP_ONCHAIN_FAILED: ' + txId + ': ' + JSON.stringify(status.err));
+      }
+      if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
+        return txId;
+      }
+    } catch (error: any) {
+      if (String(error?.message).startsWith('SWAP_ONCHAIN_FAILED:')) throw error;
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await new Promise<void>(r => setTimeout(r, Math.max(1, pollIntervalMs)));
+  } while (Date.now() <= deadline);
+
+  throw new Error('SWAP_OUTCOME_UNKNOWN: ' + txId +
+    ' is not confirmed; reconcile the transaction and wallet before another trade. ' + lastError);
 }
 
 // A third-party builder must not introduce an unexpected signer or fee payer.
