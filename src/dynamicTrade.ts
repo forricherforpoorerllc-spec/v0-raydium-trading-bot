@@ -3,6 +3,8 @@ import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { createTransferCheckedInstruction } from '@solana/spl-token';
+import { readTokenCustodySnapshot, planTokenRecovery } from './walletTokenCustody';
+import { submitCustodyTransfer } from './custodySettlement';
 import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
 import RaydiumSwap, { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
@@ -97,105 +99,92 @@ async function collectSolAndTokensFromTradingWallets(
   // ───────────────────────────────────────────────────────────────────────
 
   const sendTokenTransaction = async (wallet: WalletWithNumber) => {
-    const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
-    const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, walletInstance.privateKey);
-    // Collection is fund-critical: unknown RPC state must never become zero.
-    let tokenBalance = await raydiumSwap.getTokenBalance(tokenAddress);
-    let attempt = 0;
+    const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
+    const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
+    const mint = new PublicKey(tokenAddress);
+    const snapshot = await readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint);
 
+    // TOKEN_TRANSFER_THRESHOLD is expressed in whole tokens; all collection
+    // calculations below use integer base units to prevent rounding overspends.
+    if (!Number.isSafeInteger(TOKEN_TRANSFER_THRESHOLD) || TOKEN_TRANSFER_THRESHOLD < 0) {
+      throw new Error('Invalid token transfer threshold; refusing collection');
+    }
     const retainFraction = dustHolderSet.has(wallet.publicKey)
-      ? Math.max(0, Math.min(1, retainPercent / 100))
+      ? Math.max(0, Math.min(100, retainPercent))
       : 0;
-
-    let success = false;
-    while (attempt < maxRetries) {
-      attempt++;
-      const decimals = await raydiumSwap.getTokenDecimals(tokenAddress);
-      const retainAmount = Math.max(TOKEN_TRANSFER_THRESHOLD, tokenBalance * retainFraction);
-      const amountToSend = Math.max(0, tokenBalance - retainAmount);
-      if (amountToSend <= 0) { success = true; break; } // nothing to send = success
-      const fromTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(
-        connection,
-        adminWallet, // Admin wallet as fee payer
-        walletInstance,
-        new PublicKey(tokenAddress)
-      );
-      const toTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(
-        connection,
-        adminWallet, // Admin wallet as fee payer
-        adminWallet,
-        new PublicKey(tokenAddress)
-      );
-      const transaction = new Transaction().add(
-        createTransferCheckedInstruction(
-          fromTokenAccountPubkey,
-          new PublicKey(tokenAddress),
-          toTokenAccountPubkey,
-          new PublicKey(walletInstance.publicKey),
-          BigInt(Math.floor(amountToSend * Math.pow(10, decimals))), // Convert token balance to integer
-          decimals
-        )
-      );
-
-      const keypair = Keypair.fromSecretKey(bs58.decode(walletInstance.privateKey));
-      const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-
-      try {
-        await sendAndConfirmTransaction(connection, transaction, [keypair, adminKeypair]);
-        console.log(chalk.cyanBright(`Transferred tokens from ${chalk.gray(wallet.publicKey)} to ${chalk.gray(adminWallet.publicKey)}`));
-        success = true;
-        break; // Exit the loop on success
-      } catch (error) {
-        console.log(chalk.red(`Attempt ${chalk.cyan(attempt)} failed to transfer tokens from ${chalk.gray(wallet.publicKey)}: ${chalk.red(error.message)}`));
-        if (attempt >= maxRetries) {
-          console.log(chalk.red(`Failed to transfer tokens from ${chalk.gray(wallet.publicKey)} after ${chalk.white(maxRetries)} attempts. Moving on.`));
-        }
+    const retentionPpm = Math.round(retainFraction * 10000);
+    const minimumKeepUnits = BigInt(TOKEN_TRANSFER_THRESHOLD) * 10n ** BigInt(snapshot.decimals);
+    const planned = planTokenRecovery(snapshot.accounts, retentionPpm, minimumKeepUnits);
+    const instructions = planned.filter(p => p.sendUnits > 0n);
+    if (instructions.length === 0) return true;
+    for (const plan of instructions) {
+      const source = snapshot.accounts.find(a => a.address.equals(plan.address));
+      if (!source || source.isFrozen) {
+        throw new Error('Cannot recover tokens from frozen or missing source account: ' + plan.address.toBase58());
       }
-
-      tokenBalance = await raydiumSwap.getTokenBalance(tokenAddress);
-      await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
     }
 
-    return success;
+    // This is a destination ATA, not a source ATA: wallets may hold tokens
+    // in any number of non-associated token accounts.
+    const destination = await getOrCreateAssociatedTokenAccount(connection, adminWallet, adminWallet, mint);
+    for (const plan of instructions) {
+      const tx = new Transaction().add(
+        createTransferCheckedInstruction(
+          plan.address,
+          mint,
+          destination,
+          walletKeypair.publicKey,
+          plan.sendUnits,
+          snapshot.decimals,
+          [],
+          snapshot.programId,
+        ),
+      );
+      // Fee payer is the admin, source authority is the trading wallet.
+      // Receipt is verified for this exact signature. UNKNOWN outcomes are
+      // never automatically resent or treated as successful recovery.
+      const signature = await submitCustodyTransfer(connection, tx, adminKeypair, [walletKeypair]);
+      console.log(chalk.cyanBright(`Recovered ${plan.sendUnits.toString()} base token units from ${wallet.publicKey}: ${signature}`));
+    }
+
+    // Re-query all accounts after confirmations. Never mark a wallet cleared
+    // based only on a send response or local accounting.
+    const remaining = await readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint);
+    const expectedMax = planned.reduce((s, p) => s + p.keepUnits, 0n);
+    if (remaining.totalAmount > expectedMax) {
+      throw new Error('Token recovery incomplete after confirmed receipts: ' +
+        remaining.totalAmount.toString() + ' units remain (expected max ' + expectedMax.toString() + ')');
+    }
+    return true;
   };
 
   const sendSolTransaction = async (wallet: WalletWithNumber) => {
-    const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
-    const solBalance = await getSolBalance(walletInstance, connection);
-    const amountToSend = Math.floor(solBalance * LAMPORTS_PER_SOL) - maxLamports - RENT_EXEMPT_FEE; // Only subtract necessary fees once
-
-    let attempt = 0;
-    let success = amountToSend <= 0; // nothing to send = immediate success
-
-    while (amountToSend > 0 && attempt < maxRetries) {
-      attempt++;
-      const transaction = new Transaction();
-      const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-      const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
-      transaction.add(
-        SystemProgram.transfer({
-          fromPubkey: new PublicKey(walletInstance.publicKey),
-          toPubkey: new PublicKey(adminWallet.publicKey),
-          lamports: amountToSend
-        })
-      );
-
-      try {
-        await sendAndConfirmTransaction(connection, transaction, [walletKeypair, adminKeypair]);
-        console.log(chalk.blueBright(`Transferred ${chalk.white(amountToSend / LAMPORTS_PER_SOL)} SOL from ${chalk.gray(wallet.publicKey)} to ${chalk.gray(adminWallet.publicKey)}`));
-        success = true;
-        break; // Exit the loop on success
-      } catch (error) {
-        console.log(chalk.red(`Attempt ${chalk.blueBright(attempt)} failed to transfer SOL from ${chalk.cyan(wallet.publicKey)}: ${chalk.red(error.message)}`));
-        if (attempt >= maxRetries) {
-          console.log(chalk.red(`Failed to transfer SOL from ${chalk.gray(wallet.publicKey)} after ${chalk.white(maxRetries)} attempts. Moving on.`));
-        }
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
+    const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
+    const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
+    const balanceLamports = await connection.getBalance(walletKeypair.publicKey, 'confirmed');
+    if (!Number.isSafeInteger(balanceLamports) || balanceLamports < 0) {
+      throw new Error('Invalid SOL balance returned by RPC');
     }
-
-    return success;
+    const keepLamports = maxLamports + RENT_EXEMPT_FEE;
+    if (!Number.isSafeInteger(keepLamports) || keepLamports < 0) {
+      throw new Error('Invalid SOL retention reserve');
+    }
+    const sendLamports = balanceLamports - keepLamports;
+    if (sendLamports <= 0) return true;
+    const transaction = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: walletKeypair.publicKey,
+        toPubkey: adminKeypair.publicKey,
+        lamports: sendLamports,
+      }),
+    );
+    const signature = await submitCustodyTransfer(connection, transaction, adminKeypair, [walletKeypair]);
+    const remainingLamports = await connection.getBalance(walletKeypair.publicKey, 'confirmed');
+    if (remainingLamports > keepLamports) {
+      throw new Error('SOL recovery incomplete after confirmed receipt: ' + remainingLamports + ' lamports remain');
+    }
+    console.log(chalk.blueBright(`Recovered ${sendLamports / LAMPORTS_PER_SOL} SOL from ${wallet.publicKey}: ${signature}`));
+    return true;
   };
 
   // Process tokens first
