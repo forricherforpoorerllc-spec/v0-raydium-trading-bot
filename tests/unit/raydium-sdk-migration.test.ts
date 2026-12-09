@@ -26,6 +26,11 @@ describe('Raydium SDK 0.2.88-alpha compatibility', () => {
     for (const lock of [rootLock, botLock]) {
       expect(lock.packages['node_modules/@raydium-io/raydium-sdk-v2'].version).toBe('0.2.88-alpha')
     }
+    // Render builds using yarn --frozen-lockfile before npm run build.
+    // Updating npm locks alone must never leave its install on an old SDK.
+    const yarnLock = require('fs').readFileSync(require('path').join(process.cwd(), 'yarn.lock'), 'utf8')
+    expect(yarnLock).toContain('0.2.88-alpha')
+    expect(yarnLock).not.toContain('@raydium-io/raydium-sdk-v2@0.2.39-alpha')
   })
 
   test('exact base units and u64 overflow enforce no rounding overspend', () => {
