@@ -259,19 +259,35 @@ class RaydiumSwap {
       const pubkey = this.keypair.publicKey.toBase58();
       const sim = _getSimWallet(pubkey);
       const price = swapConfig.SIM_TOKEN_PRICE_SOL;
+      if (!Number.isFinite(price) || price <= 0) {
+        throw new Error('Invalid dry-run token price');
+      }
+      if (!Number.isFinite(sim.sol) || sim.sol < 0) {
+        throw new Error('Invalid simulated SOL balance');
+      }
       const slipFactor = 1 - slippage;
-      const fakeTxid = `DRY${String(++_simTxCounter).padStart(4, '0')}_${Date.now().toString(36)}`;
 
       if (direction === 'buy') {
+        if (sim.sol + 1e-12 < amount) {
+          throw new Error('Insufficient simulated SOL for buy; no trade performed');
+        }
         const tokensOut = (amount / price) * slipFactor;
-        sim.sol = Math.max(0, sim.sol - amount);
+        if (!Number.isFinite(tokensOut) || tokensOut < 0) throw new Error('Invalid simulated buy output');
+        const fakeTxid = `DRY${String(++_simTxCounter).padStart(4, '0')}_${Date.now().toString(36)}`;
+        sim.sol -= amount;
         sim.tokens.set(tokenAddress, (sim.tokens.get(tokenAddress) ?? 0) + tokensOut);
         process.stdout.write(
           `\x1b[90m[DRY-RUN] BUY  ${pubkey.slice(0, 8)}…  -${amount.toFixed(6)} SOL  +${tokensOut.toFixed(2)} tokens  SOL=${sim.sol.toFixed(6)}  tx=${fakeTxid}\x1b[0m\n`
         );
       } else {
+        const available = sim.tokens.get(tokenAddress) ?? 0;
+        if (!Number.isFinite(available) || available + 1e-9 < amount) {
+          throw new Error('Insufficient simulated tokens for sell; no trade performed');
+        }
         const solOut = amount * price * slipFactor;
-        sim.tokens.set(tokenAddress, Math.max(0, (sim.tokens.get(tokenAddress) ?? 0) - amount));
+        if (!Number.isFinite(solOut) || solOut < 0) throw new Error('Invalid simulated sell output');
+        const fakeTxid = `DRY${String(++_simTxCounter).padStart(4, '0')}_${Date.now().toString(36)}`;
+        sim.tokens.set(tokenAddress, available - amount);
         sim.sol += solOut;
         process.stdout.write(
           `\x1b[90m[DRY-RUN] SELL ${pubkey.slice(0, 8)}…  -${amount.toFixed(2)} tokens  +${solOut.toFixed(6)} SOL  SOL=${sim.sol.toFixed(6)}  tx=${fakeTxid}\x1b[0m\n`
