@@ -1,0 +1,46 @@
+name: Read-only runtime diagnostics
+on:
+  push:
+    branches: ['audit/read-only-runtime-2026-12-08']
+permissions:
+  contents: read
+jobs:
+  public-endpoints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Production HTTP and public Solana RPC probes
+        shell: bash
+        run: |
+          set +e
+          for url in 'https://raydiumpump.com/' 'https://raydiumpump.com/api/health' 'https://raydiumpump.com/dashboard/volume' 'https://raydiumpump.com/api/token/lookup?address=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' 'https://raydium-pump.onrender.com/api/health' 'https://api.dexscreener.com/latest/dex/tokens/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'; do
+            echo "::group::$url"
+            curl -L --max-time 20 -sS -o /tmp/probe-body -w 'HTTP %{http_code} time=%{time_total} final=%{url_effective}\n' "$url"
+            if test -f /tmp/probe-body; then head -c 1200 /tmp/probe-body; echo; rm /tmp/probe-body; fi
+            echo "::endgroup::"
+          done
+          curl -sS --max-time 20 -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash","params":[{"commitment":"confirmed"}]}' https://api.mainnet-beta.solana.com
+          echo
+  build-and-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Remove committed local environment from diagnostic checkout
+        run: rm -f src/.env .env .env.local
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts && npm ci --prefix src --ignore-scripts
+      - name: Typecheck backend
+        continue-on-error: true
+        run: ./src/node_modules/.bin/tsc --project src/tsconfig.json --noEmit
+      - name: Build Next application
+        continue-on-error: true
+        env:
+          DRY_RUN: 'true'
+          RPC_URL: https://api.mainnet-beta.solana.com
+        run: ./node_modules/.bin/next build
+      - name: Inspect test configuration
+        run: cat jest.config.js
