@@ -257,8 +257,7 @@ async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallet
   const collectionResults = await collectSolAndTokensFromTradingWallets(adminWallet, tradingWallets, tokenAddress, connection, dustHolderSet, retainPercent);
 
   if (!collectionResults.tokenTransfersCompleted || !collectionResults.solTransfersCompleted) {
-    console.log(chalk.red('Error in collecting SOL or Tokens. Aborting trading lap.'));
-    return { totalSolCollected: 0, totalTokensCollected: 0 };
+    throw new Error('Wallet recovery incomplete: one or more token/SOL transfers failed or were unconfirmed');
   }
 
   const adminSolBalanceAfter = await getSolBalance(adminWallet, connection);
@@ -458,9 +457,7 @@ export async function dynamicTrade(
     try {
       await waitForTradingSettlement();
     } catch (error: any) {
-      console.error(chalk.red('Unable to drain trading tasks; wallet collection cancelled: ' + error.message));
-      continueTrading = false;
-      break;
+      throw new Error('Unable to drain trading tasks before wallet collection: ' + error.message);
     }
 
     let totalSolCollected = 0;
@@ -470,7 +467,7 @@ export async function dynamicTrade(
       totalSolCollected = results.totalSolCollected;
       totalTokensCollected = results.totalTokensCollected;
     } catch (error) {
-      console.log(chalk.red(`Error or timeout during SOL and token collection: ${error.message}`));
+      throw new Error('Wallet collection failed; wallet keys retained for manual recovery: ' + error.message);
     }
 
     // ── P&L display — shown right after all SOL is back in admin wallet ─────
@@ -537,9 +534,7 @@ export async function dynamicTrade(
     try {
       _walletBackupCallback?.(newWallets, lapNumber + 1);
     } catch (error: any) {
-      console.error(chalk.red('Wallet recovery backup failed; stopping before distribution: ' + error.message));
-      continueTrading = false;
-      break;
+      throw new Error('Wallet recovery backup failed before distribution: ' + error.message);
     }
 
     console.log(chalk.green(`Generated ${numWallets} new wallets for next trading round (base: ${baseCount}, Δ${variance >= 0 ? '+' : ''}${variance}).`));
@@ -553,8 +548,7 @@ export async function dynamicTrade(
       ? path.join(SESSION_DIR, sessionFileName.endsWith('_session.json') ? sessionFileName : `${sessionFileName}_session.json`)
       : path.join(SESSION_DIR, `${tokenName.replace(/[^a-zA-Z0-9]/g, '')}_${sessionTimestamp}_session.json`);
     if (!await appendWalletsToSession(newWallets, currentSessionFilePath, persistentHolders)) {
-      console.log(chalk.redBright('Error saving session after new wallet generation. Exiting...'));
-      return;
+      throw new Error('Failed to persist newly generated wallet keys; funding halted');
     }
 
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
@@ -580,9 +574,7 @@ export async function dynamicTrade(
         }
         console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
       } catch (error) {
-        console.log(chalk.red(`Token distribution not confirmed: ${error.message}`));
-        continueTrading = false;
-        break;
+        throw new Error('Token distribution incomplete; inspect receipts and recover wallets: ' + error.message);
       }
       await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
     } else {
@@ -605,7 +597,9 @@ export async function dynamicTrade(
         continueTrading = false;
         continue;
       }
-    } catch { /* non-fatal — proceed and let distribution surface the error */ }
+    } catch (error: any) {
+      throw new Error('Wallet redistribution preflight failed: ' + error.message);
+    }
 
     // Notify before distributing SOL
     console.log(chalk.white('Starting SOL distribution...'));
@@ -614,18 +608,14 @@ export async function dynamicTrade(
       successWallets = distributeResult.successWallets;
       console.log(chalk.greenBright(`Successfully distributed SOL to ${chalk.white(successWallets.length)} wallets for the next round.`));
     } catch (error) {
-      console.log(chalk.red(`SOL distribution not confirmed: ${error.message}`));
-      continueTrading = false;
-      break;
+      throw new Error('SOL distribution incomplete; inspect receipts and recover wallets: ' + error.message);
     }
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
     tradingWallets = successWallets;
 
     if (tradingWallets.length === 0) {
-      console.log(chalk.red('SOL distribution failed for all wallets — no wallets funded for next lap. Stopping trading.'));
-      continueTrading = false;
-      continue;
+      throw new Error('SOL distribution funded zero wallets; manually reconcile any token distribution');
     }
 
     lapNumber++;
