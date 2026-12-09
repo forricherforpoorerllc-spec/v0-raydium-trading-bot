@@ -197,10 +197,16 @@ class RaydiumSwap {
         mint: new PublicKey(mintAddress),
       });
       if (accounts.value.length === 0) return 0;
-      const balance = await this.connection.getTokenAccountBalance(accounts.value[0].pubkey);
-      return Number(balance.value.uiAmount) || 0;
-    } catch {
-      return 0;
+      const balances = await Promise.all(accounts.value.map(async (account) => {
+        const result = await this.connection.getTokenAccountBalance(account.pubkey);
+        const value = Number(result.value.uiAmountString ?? result.value.uiAmount);
+        if (!Number.isFinite(value) || value < 0) throw new Error('RPC returned an invalid token balance');
+        return value;
+      }));
+      return balances.reduce((sum, value) => sum + value, 0);
+    } catch (error) {
+      // Unknown is not zero: callers must not treat an RPC outage as an empty wallet.
+      throw new Error(`Unable to verify token balance: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -233,6 +239,8 @@ class RaydiumSwap {
     poolType: PoolType,
     slippage: number = 0.05
   ): Promise<string> {
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Trade amount must be positive and finite');
+    if (!Number.isFinite(slippage) || slippage < 0 || slippage > 1) throw new Error('Slippage must be a fraction from 0 to 1');
     // ── Dry-run interception ─────────────────────────────────────────────────
     // Must be FIRST — skips SDK load, no RPC calls, no transactions.
     if (swapConfig.DRY_RUN) {
@@ -264,7 +272,7 @@ class RaydiumSwap {
     // sign with the wallet keypair and broadcast. pool:"pump" auto-routes to
     // the bonding curve pre-graduation and the PumpSwap AMM post-graduation.
     if (poolType === 'PumpSwap') {
-      return this._swapViaPumpPortal(direction, amount, tokenAddress);
+      return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage);
     }
 
     // ── Real swap ────────────────────────────────────────────────────────────
@@ -388,9 +396,11 @@ class RaydiumSwap {
     poolType: PoolType,
     slippage: number = 0.05
   ): Promise<VersionedTransaction> {
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Trade amount must be positive and finite');
+    if (!Number.isFinite(slippage) || slippage < 0 || slippage > 1) throw new Error('Slippage must be a fraction from 0 to 1');
     // PumpSwap — builds via pumpportal API (no Raydium SDK needed)
     if (poolType === 'PumpSwap') {
-      return this._buildPumpPortalTx(direction, amount, tokenAddress);
+      return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage);
     }
 
     const raydium = await this.getSDK();
@@ -475,6 +485,7 @@ class RaydiumSwap {
     direction: 'buy' | 'sell',
     amount: number,
     tokenAddress: string,
+    slippage: number,
   ): Promise<string> {
     // pumpportal expects `denominatedInSol` as the string literal 'true'/'false',
     // not a boolean — their API JSON-parses it as a string field.
@@ -484,9 +495,9 @@ class RaydiumSwap {
       mint:             tokenAddress,
       amount:           String(amount),
       denominatedInSol: direction === 'buy' ? 'true' : 'false',
-      slippage:         swapConfig.SLIPPAGE_PERCENT,
+      slippage:         slippage * 100, // internal fractional input -> PumpPortal percent
       priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
-      pool:             'pump',
+      pool:             'auto', // documented selector for bonding curve or migrated AMM
     };
 
     const response = await fetch(swapConfig.PUMPPORTAL_URL, {
@@ -542,6 +553,7 @@ class RaydiumSwap {
     direction: 'buy' | 'sell',
     amount: number,
     tokenAddress: string,
+    slippage: number,
   ): Promise<VersionedTransaction> {
     const body: Record<string, string | number> = {
       publicKey:        this.keypair.publicKey.toBase58(),
@@ -549,9 +561,9 @@ class RaydiumSwap {
       mint:             tokenAddress,
       amount:           String(amount),
       denominatedInSol: direction === 'buy' ? 'true' : 'false',
-      slippage:         swapConfig.SLIPPAGE_PERCENT,
+      slippage:         slippage * 100, // internal fractional input -> PumpPortal percent
       priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
-      pool:             'pump',
+      pool:             'auto', // documented selector for bonding curve or migrated AMM
     };
 
     const response = await fetch(swapConfig.PUMPPORTAL_URL, {
