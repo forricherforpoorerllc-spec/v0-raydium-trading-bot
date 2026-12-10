@@ -51,6 +51,7 @@ export default function SwapWalletAction({
   const [polling,setPolling]=useState(false)
   const alive=useRef(true)
   const inFlight=useRef(false)
+  const settlementReadInFlight=useRef(false)
   useEffect(()=>{
     alive.current=true
     fetch("/api/spot/capabilities",{cache:"no-store",credentials:"include"})
@@ -75,6 +76,10 @@ export default function SwapWalletAction({
     return ()=>{alive.current=false}
   },[])
   const inspect=useCallback(async(saved:Saved)=>{
+    // Keep status reads serialized. Slow RPCs must not cause overlapping
+    // reconciliation calls or out-of-order visual states.
+    if(settlementReadInFlight.current)return
+    settlementReadInFlight.current=true
     try{
       const result=await jsonPost("/api/spot/status",{
         order:saved.order,permit:saved.permit,signature:saved.signature,
@@ -90,7 +95,12 @@ export default function SwapWalletAction({
         setStage("The server has no recorded submission. No automatic retry was made.")
       }
     }catch{
-      if(alive.current)setStage("Settlement remains unverified. Keep the original signature; do not retry automatically.")
+      if(alive.current){
+        setPolling(false) // Stop repeated requests on expired permit/RPC outage.
+        setStage("Settlement remains unverified. Check the original signature manually; no automatic trade retry.")
+      }
+    }finally{
+      settlementReadInFlight.current=false
     }
   },[])
   useEffect(()=>{
