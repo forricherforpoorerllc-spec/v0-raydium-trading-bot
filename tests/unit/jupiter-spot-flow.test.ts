@@ -111,6 +111,22 @@ describe('Phase 1 end-to-end mocked external wallet + signed transaction pipelin
       'SPOT_JOURNAL_SIGNATURE_ALREADY_REGISTERED');
     expect(network).toHaveBeenCalledTimes(1);
   });
+  test('read-only status releases a crash-stranded terminal lock without invoking /execute again',async()=>{
+    const f=order('buy'),network=provider(f),chain=rpc(f);
+    const first=await executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network});
+    expect(first.state).toBe('finalized-verified');
+    const lock=path.join(directory,'wallet-'+f.prepared.taker+'.lock');
+    fs.writeFileSync(lock,f.signature,{mode:0o600,flag:'wx'});
+    const recovered=await statusAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signature:f.signature,
+    },{rpc:chain as any});
+    expect(recovered.state).toBe('finalized-verified');
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(chain.getTransaction).toHaveBeenCalledTimes(1);
+  });
   test('sell: token spent and native SOL received are independently reconciled',async()=>{
     const f=order('sell'),network=provider(f),chain=rpc(f);
     const result=await executeAuthorizedStandaloneJupiterSpot({
