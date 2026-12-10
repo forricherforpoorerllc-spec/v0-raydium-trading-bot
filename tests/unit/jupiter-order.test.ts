@@ -1,5 +1,5 @@
 import { Keypair, SystemProgram, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
-import { prepareStandaloneJupiterOrder } from '../../src/jupiterOrder';
+import { prepareStandaloneJupiterOrder, prepareCompatibleStandaloneJupiterOrder } from '../../src/jupiterOrder';
 import { JUPITER_SOL_MINT } from '../../src/jupiterQuote';
 
 const inputMint = JUPITER_SOL_MINT;
@@ -144,5 +144,70 @@ describe('standalone Jupiter /order preparation (never signs or broadcasts)',()=
     expect(prepared.readyForAutomaticExecution).toBe(false);
     expect(prepared.signed).toBe(false);
     expect(prepared.broadcast).toBe(false);
+  });
+});
+
+describe('automatic fallback when Jupiter chooses an unsupported co-signer',()=>{
+  test('re-quotes exactly once with JupiterZ excluded for an alternate fee payer',async()=>{
+    const f=jest.fn()
+      .mockImplementationOnce(response({
+        router:'jupiterz',requestId:'rfq-first',
+        transaction:fixtureTx(Keypair.generate(),taker),
+      }))
+      .mockImplementationOnce(response({
+        router:'metis',requestId:'compatible-second',
+        transaction:fixtureTx(),
+      })) as unknown as typeof fetch;
+    const order=await prepareCompatibleStandaloneJupiterOrder(request,{fetchImpl:f});
+    expect(order.router).toBe('metis');
+    expect(order.requestId).toBe('compatible-second');
+    expect((f as jest.Mock).mock.calls).toHaveLength(2);
+    expect(new URL((f as jest.Mock).mock.calls[0][0]).searchParams.has('excludeRouters')).toBe(false);
+    expect(new URL((f as jest.Mock).mock.calls[1][0]).searchParams.get('excludeRouters')).toBe('jupiterz');
+    expect(order.broadcast).toBe(false);
+  });
+  test('no retry if normal Jupiter order is already wallet compatible',async()=>{
+    const f=response();
+    const order=await prepareCompatibleStandaloneJupiterOrder(request,{fetchImpl:f});
+    expect(order.router).toBe('metis');
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  test('no retry for provider HTTP error, quote mismatch or malformed transaction',async()=>{
+    for(const mock of [response({},429),response({inAmount:'2'}),response({transaction:'bad'})]){
+      await expect(prepareCompatibleStandaloneJupiterOrder(request,{fetchImpl:mock})).rejects.toThrow();
+      expect(mock).toHaveBeenCalledTimes(1);
+    }
+  });
+  test('explicit exclusion does not recurse on unsupported fee payer',async()=>{
+    const f=response({router:'jupiterz',transaction:fixtureTx(Keypair.generate(),taker)});
+    await expect(prepareCompatibleStandaloneJupiterOrder(
+      {...request,excludeRouters:'jupiterz'},{fetchImpl:f},
+    )).rejects.toThrow('JUPITER_ORDER_EXTERNAL_FEE_PAYER_UNSUPPORTED');
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  test('rejected re-quote remains unavailable, never signs or sends',async()=>{
+    const f=jest.fn()
+      .mockImplementationOnce(response({router:'jupiterz',
+        transaction:fixtureTx(Keypair.generate(),taker)}))
+      .mockImplementationOnce(response({transaction:''})) as unknown as typeof fetch;
+    await expect(prepareCompatibleStandaloneJupiterOrder(request,{fetchImpl:f}))
+      .rejects.toThrow('JUPITER_ORDER_TRANSACTION_UNAVAILABLE');
+    expect((f as jest.Mock).mock.calls).toHaveLength(2);
+  });
+  test('rejects incompatible transactionVersion even when bytes decode to v0',async()=>{
+    await expect(prepareStandaloneJupiterOrder(request,{
+      fetchImpl:response({transactionVersion:1}),
+    })).rejects.toThrow('JUPITER_ORDER_RESPONSE_VERSION_MISMATCH');
+    const order=await prepareStandaloneJupiterOrder(request,{
+      fetchImpl:response({transactionVersion:0}),
+    });
+    expect(order.messageVersion).toBe('v0');
+  });
+  test('refuses unrecognized router exclusion before networking',async()=>{
+    const f=response();
+    await expect(prepareCompatibleStandaloneJupiterOrder(
+      {...request,excludeRouters:'metis' as any},{fetchImpl:f},
+    )).rejects.toThrow('JUPITER_ORDER_UNSUPPORTED_ROUTER_EXCLUSION');
+    expect(f).not.toHaveBeenCalled();
   });
 });
