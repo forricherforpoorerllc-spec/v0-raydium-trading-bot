@@ -62,6 +62,7 @@ export function issueStandaloneSpotPermit(
 }
 export function verifyStandaloneSpotPermit(
   order:JupiterPreparedSpotOrder,permit:string,now=Date.now(),
+  statusOnly=false,
 ):SpotPermitPayload{
   const key=secret();
   if(typeof permit!=='string'||permit.length>2048 ||
@@ -80,7 +81,8 @@ export function verifyStandaloneSpotPermit(
      typeof p.nonce!=='string'||!/^[0-9a-f]{32}$/.test(p.nonce)||
      !Number.isSafeInteger(p.issuedAt)||!Number.isSafeInteger(p.expiresAt)||
      p.expiresAt-p.issuedAt!==30000||
-     p.issuedAt>now+1000||now>=p.expiresAt||
+     p.issuedAt>now+1000||
+     (statusOnly ? now>p.issuedAt+7*24*60*60*1000 : now>=p.expiresAt)||
      (p.direction!=='buy'&&p.direction!=='sell'))throw Error('SPOT_PERMIT_EXPIRED_OR_MISMATCH');
   validateUnits(p.inputCap);validateUnits(p.minOutput);
   validateUnits(p.maxNetSolDebit,true);
