@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import {
   Zap, LayoutDashboard, Rocket, Coins, Droplets, TrendingUp, Snowflake,
   Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink,
-  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame
+  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame, ArrowLeftRight
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -12,6 +12,12 @@ import RecoveryBanner from "./RecoveryBanner"
 
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
+  {
+    label: "Trade",
+    items: [
+      { href: "/dashboard/spot", icon: ArrowLeftRight, label: "Swap Preview", sub: "Automatic Solana routing" },
+    ],
+  },
   {
     label: "pump.fun",
     items: [
@@ -57,6 +63,7 @@ const ALL_NAV = [...NAV_SECTIONS.flatMap(s => s.items), ...BOTTOM_NAV]
 
 const SUBTITLES: Record<string, string> = {
   "/dashboard":              "Active operations & bot status",
+  "/dashboard/spot":         "Automatic Solana spot quotes · no DEX selection",
   "/dashboard/pumpfun":      "Launch a bonding curve token on pump.fun",
   "/dashboard/create-token": "Mint a new SPL token on Solana",
   "/dashboard/create-pool":  "Create a Raydium CPMM liquidity pool",
@@ -113,9 +120,9 @@ function useTps() {
 /* ── Mobile bottom tab config ──────────────────────────────────────────────── */
 const MOBILE_TABS = [
   { href: "/dashboard",              icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/dashboard/spot",         icon: ArrowLeftRight,  label: "Swap" },
   { href: "/dashboard/pumpfun",      icon: Rocket,          label: "Launch" },
   { href: "/dashboard/volume",       icon: TrendingUp,      label: "Volume" },
-  { href: "/dashboard/freeze",       icon: Snowflake,       label: "Freeze" },
   { href: "/dashboard/settings",     icon: Settings,        label: "More" },
 ]
 
