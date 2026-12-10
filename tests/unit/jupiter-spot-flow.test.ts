@@ -307,10 +307,12 @@ describe('visible preview and signed order price consistency',()=>{
   });
   test('an old signed order cannot bypass live pilot limits during execution',async()=>{
     const f=order('buy'),network=provider(f),chain=rpc(f);
+    const oversized={...f.prepared,inputAmountBaseUnits:'6000000'};
+    const permit=issueStandaloneSpotPermit(oversized,{direction:'buy',
+      inputCap:'6000000',minOutput:'1800000',maxNetSolDebit:'20000000'});
     await expect(executeAuthorizedStandaloneJupiterSpot({
-      order:{...f.prepared,inputAmountBaseUnits:'6000000'},
-      permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
-    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow();
+      order:oversized,permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow('SPOT_PILOT_BUY_LIMIT_0_005_SOL');
     expect(network).not.toHaveBeenCalled();
   });
   test('blocks an expired visual preview even if Jupiter supplies an order',async()=>{
