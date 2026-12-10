@@ -16,6 +16,7 @@ import bs58 from 'bs58';
 import { submitCustodyTransfer } from './custodySettlement';
 import { resolveTokenProgram, readTokenCustodySnapshot } from './walletTokenCustody';
 import Decimal from 'decimal.js';
+import { planExactSolDistribution } from './rotationFunding';
 import { encrypt, decrypt, isEncryptionEnabled } from './sessionEncryption';
 import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
@@ -36,11 +37,13 @@ export async function getSolBalance(wallet: WalletWithNumber, connection: Connec
   return balance / 1e9; // Convert lamports to SOL
 }
 
-export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicKey, amountSol: number, connection: Connection) {
+export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicKey, amountSol: number, connection: Connection, exactLamports?: number) {
   if (!Number.isFinite(amountSol) || amountSol <= 0) {
     throw new Error('SOL transfer amount must be positive and finite');
   }
-  const lamports = Math.floor(amountSol * LAMPORTS_PER_SOL);
+  // Preserve exact lamports: converting integer allocations through floats
+  // can lose a lamport and undermine balance conservation checks.
+  const lamports = exactLamports === undefined ? Math.floor(amountSol * LAMPORTS_PER_SOL) : exactLamports;
   if (!Number.isSafeInteger(lamports) || lamports <= 0) {
     throw new Error('SOL transfer amount is below one lamport or exceeds the safe integer limit');
   }
@@ -171,10 +174,16 @@ export async function saveSession(
 async function retryAppendWalletsToSession(sessionFilePath: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
   for (let i = 0; i < retries; i++) {
     try {
-      const tmpFile = `${sessionFilePath}.tmp`;
-      await fs.promises.writeFile(tmpFile, JSON.stringify(sessionData, null, 2));
+      // Fsync encrypted wallet records and their containing directory before
+      // permitting any funding transaction. A rename alone is not durable.
+      const tmpFile = `${sessionFilePath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.promises.writeFile(tmpFile, JSON.stringify(sessionData, null, 2), {mode: 0o600});
+      const handle = await fs.promises.open(tmpFile, 'r');
+      try { await handle.sync(); } finally { await handle.close(); }
       await fs.promises.rename(tmpFile, sessionFilePath);
-      try { await fs.promises.chmod(sessionFilePath, 0o600); } catch { /* best-effort */ }
+      const dir = await fs.promises.open(path.dirname(sessionFilePath), 'r');
+      try { await dir.sync(); } finally { await dir.close(); }
+      await fs.promises.chmod(sessionFilePath, 0o600);
       const savedData = JSON.parse(await fs.promises.readFile(sessionFilePath, 'utf-8'));
       if (JSON.stringify(savedData) === JSON.stringify(sessionData)) {
         return true;
@@ -226,6 +235,13 @@ export async function appendWalletsToSession(
     }
     sessionData.archivedWallets = archivedWallets;
     sessionData.wallets = newWalletData;
+    // Durable recovery checkpoint. If the process crashes after the file is
+    // replaced but before funding/token distribution, restart is blocked.
+    sessionData.rotation = {
+      stage: 'prepared',
+      addresses: newWalletData.map(w => w.address),
+      updatedAt: new Date().toISOString(),
+    };
 
     // ── INCREASE_HOLDERS: accumulate retired wallets that still hold token dust ──
     // These wallets are never traded again but must be persisted so their keys
@@ -265,6 +281,38 @@ export async function appendWalletsToSession(
   }
 }
 
+/**
+ * Update the wallet-rotation checkpoint only after every corresponding
+ * signed transfer has confirmed. An unexpected stage/address is fail-closed.
+ */
+export async function advanceWalletRotationStage(
+  sessionFilePath: string,
+  expectedAddresses: string[],
+  expectedStage: 'prepared' | 'sol-funded',
+  nextStage: 'sol-funded' | 'complete',
+): Promise<void> {
+  if ((expectedStage === 'prepared' && nextStage !== 'sol-funded') ||
+      (expectedStage === 'sol-funded' && nextStage !== 'complete')) {
+    throw new Error('ROTATION_INVALID_STAGE_TRANSITION');
+  }
+  const state = JSON.parse(await fs.promises.readFile(sessionFilePath,'utf8'));
+  const rotation = state?.rotation;
+  if (!rotation || rotation.stage !== expectedStage ||
+      !Array.isArray(rotation.addresses) ||
+      rotation.addresses.length !== expectedAddresses.length ||
+      rotation.addresses.some((address: string, i: number) => address !== expectedAddresses[i]) ||
+      !Array.isArray(state.wallets) ||
+      state.wallets.length !== expectedAddresses.length ||
+      state.wallets.some((w: any, i: number) => w.address !== expectedAddresses[i])) {
+    throw new Error('ROTATION_CHECKPOINT_MISMATCH: halt and inspect encrypted recovery file');
+  }
+  rotation.stage = nextStage;
+  rotation.updatedAt = new Date().toISOString();
+  if (!await retryAppendWalletsToSession(sessionFilePath,state,3,100)) {
+    throw new Error('ROTATION_CHECKPOINT_WRITE_FAILED: stop before next transfer');
+  }
+}
+
 export interface SessionData {
   admin: {
     number: number;
@@ -297,6 +345,9 @@ export async function loadSession(sessionFile: string): Promise<SessionData | nu
   try {
     const fileName = path.join(SESSION_DIR, sessionFile);
     const sessionData = JSON.parse(await fs.promises.readFile(fileName, 'utf-8'));
+    if (sessionData.rotation?.stage && sessionData.rotation.stage !== 'complete') {
+      throw new Error('ROTATION_INCOMPLETE: ' + sessionData.rotation.stage + '; reconcile transfers before loading this session');
+    }
 
     const adminWallet = createWalletWithNumber(decrypt(sessionData.admin.privateKey), sessionData.admin.number);
 
@@ -335,7 +386,8 @@ export async function loadSession(sessionFile: string): Promise<SessionData | nu
       tokenName: sessionData.tokenName,
       timestamp: sessionData.timestamp
     };
-  } catch (error) {
+  } catch (error: any) {
+    if (String(error?.message).startsWith('ROTATION_')) throw error;
     console.log(chalk.red(`Failed to load session, starting a new session instead: ${error.message}`));
     return null;
   }
@@ -361,102 +413,86 @@ export function buildRandomizedSolDistribution(totalAmount: number, walletCount:
   return rawAmounts.map(amount => (amount / rawSum) * totalAmount);
 }
 
-export async function distributeSol(adminWallet: WalletWithNumber, newWallets: WalletWithNumber[], totalAmount: number, connection: Connection) {
+export interface SolDistributionOptions {
+  /** Rotation requires brand-new empty destinations; retries cannot overpay. */
+  requireUnfunded?: boolean;
+  exactTotalLamports?: number;
+}
+
+export async function distributeSol(
+  adminWallet: WalletWithNumber,
+  newWallets: WalletWithNumber[],
+  totalAmount: number,
+  connection: Connection,
+  options: SolDistributionOptions = {},
+) {
   if (!Number.isFinite(totalAmount) || totalAmount <= 0 || newWallets.length === 0) {
-    throw new Error('Distribution requires a positive finite SOL amount and at least one destination wallet');
+    throw new Error('Distribution requires positive finite SOL and at least one recipient');
   }
-  const totalLamports = Math.floor(totalAmount * LAMPORTS_PER_SOL);
-  if (!Number.isSafeInteger(totalLamports) || totalLamports <= 0) {
-    throw new Error('Distribution amount must be a safe positive lamport value');
-  }
-  console.log(chalk.yellow(`Distributing ${totalAmount.toFixed(6)} SOL to ${newWallets.length} wallets`));
-
-  const feeBps = swapConfig.PLATFORM_FEE_BPS;
-  const feeWallet = swapConfig.PLATFORM_FEE_WALLET;
-  if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps >= 10000) {
-    throw new Error('Invalid platform fee basis points');
-  }
-  const feeLamports = feeBps > 0 && feeWallet ? Math.floor(totalLamports * feeBps / 10_000) : 0;
-  const feeAmount = feeLamports / LAMPORTS_PER_SOL;
-  const distributionAmount = (totalLamports - feeLamports) / LAMPORTS_PER_SOL;
-  // Reject unfundable distributions before sending any fee or wallet transfer.
-  // Reserve an additional fee margin; real RPC prices can change.
-  const availableLamports = swapConfig.DRY_RUN
-    ? Math.floor(getSimSolBalance(adminWallet.publicKey) * LAMPORTS_PER_SOL)
-    : await connection.getBalance(new PublicKey(adminWallet.publicKey));
-  const safetyReserveLamports = swapConfig.DRY_RUN ? 0 : (newWallets.length + (feeLamports > 0 ? 1 : 0)) * 50_000;
-  if (availableLamports < totalLamports + safetyReserveLamports) {
-    throw new Error('Insufficient admin SOL to fund distribution amount plus fee reserve');
-  }
-  // ─────────────────────────────────────────────────────────────────────────
-
-  const walletAmounts = buildRandomizedSolDistribution(
-    distributionAmount,
-    newWallets.length,
-    swapConfig.DIST_JITTER_PERCENT
-  );
-
-  // ── Per-wallet minimum floor ───────────────────────────────────────────────
-  // Any wallet that would receive less than RENT_EXEMPT_SWAP_FEE can't trade.
-  // Consolidate their allocation back into the remaining wallets to keep the
-  // total intact rather than leaving dust with unfundable wallets.
-  const minPerWallet = swapConfig.RENT_EXEMPT_SWAP_FEE; // 0.002 SOL
-  const fundableIndexes = walletAmounts
-    .map((amt, i) => ({ amt, i }))
-    .filter(({ amt }) => amt >= minPerWallet)
-    .map(({ i }) => i);
-
-  if (fundableIndexes.length === 0) {
-    console.log(chalk.red(`  [distributeSol] Total ${distributionAmount.toFixed(6)} SOL is too small to fund any wallet above ${minPerWallet} SOL floor — skipping distribution`));
-    return { successWallets: [] };
-  }
-
-  // If some wallets fell below the floor, redistribute their share evenly
-  // among the fundable wallets so no SOL is wasted.
-  if (fundableIndexes.length < newWallets.length) {
-    const droppedTotal = walletAmounts
-      .filter((_, i) => !fundableIndexes.includes(i))
-      .reduce((s, a) => s + a, 0);
-    const bonusEach = droppedTotal / fundableIndexes.length;
-    fundableIndexes.forEach(i => { walletAmounts[i] += bonusEach; });
-    console.log(chalk.yellow(`  [distributeSol] ${newWallets.length - fundableIndexes.length} wallet(s) dropped (below ${minPerWallet} SOL floor) — their share redistributed to ${fundableIndexes.length} fundable wallets`));
-  }
-
-  const fundableWallets = fundableIndexes.map(i => newWallets[i]);
-  const fundableAmounts = fundableIndexes.map(i => walletAmounts[i]);
-
-  const successWallets: WalletWithNumber[] = [];
-  let totalSuccessfullySent = 0;
-
-  const distributeTasks = fundableWallets.map(async (wallet, index) => {
-    const amountForWallet = fundableAmounts[index];
-    await new Promise(resolve => setTimeout(resolve, index * 700)); // 700ms stagger
-    try {
-      const signature = await sendSol(adminWallet, new PublicKey(wallet.publicKey), amountForWallet, connection);
-      console.log(chalk.yellow(`Distributed ${chalk.white(amountForWallet.toFixed(6))} SOL to wallet ${chalk.gray(wallet.publicKey)}, tx hash: ${chalk.gray(signature)}`));
-      successWallets.push(wallet);
-      totalSuccessfullySent += amountForWallet;
-    } catch (error) {
-      console.log(chalk.red(`Failed to distribute SOL to wallet ${wallet.publicKey}`), error);
-    }
+  const totalLamports=options.exactTotalLamports === undefined ?
+    Math.floor(totalAmount*LAMPORTS_PER_SOL) : options.exactTotalLamports;
+  if (!Number.isSafeInteger(totalLamports) || totalLamports<=0) throw new Error('Invalid distribution lamports');
+  const feeWallet=swapConfig.PLATFORM_FEE_WALLET;
+  const plan=planExactSolDistribution({
+    grossLamports:totalLamports, walletCount:newWallets.length,
+    feeBps:feeWallet?swapConfig.PLATFORM_FEE_BPS:0,
+    jitterPercent:swapConfig.DIST_JITTER_PERCENT,
+    minLamports:Math.floor(swapConfig.RENT_EXEMPT_SWAP_FEE*LAMPORTS_PER_SOL),
   });
 
-  await Promise.all(distributeTasks);
-
-  // Charge no fee when every wallet payment fails. On partial success,
-  // charge proportionally to the SOL actually distributed.
-  if (feeLamports > 0 && feeWallet && successWallets.length > 0) {
-    const grossFunded = totalSuccessfullySent / (1 - feeBps / 10000);
-    const actualFeeLamports = Math.min(feeLamports, Math.floor(grossFunded * LAMPORTS_PER_SOL * feeBps / 10000));
-    if (actualFeeLamports > 0) {
-      try {
-        await sendSol(adminWallet, new PublicKey(feeWallet), actualFeeLamports / LAMPORTS_PER_SOL, connection);
-      } catch (error) {
-        throw new Error(`Platform fee settlement failed after ${successWallets.length} wallet(s) were funded; reconcile before retry: ${(error as Error).message}`);
-      }
+  const keys=newWallets.map(w=>{
+    const derived=Keypair.fromSecretKey(bs58.decode(w.privateKey)).publicKey;
+    if(derived.toBase58()!==w.publicKey)throw Error('SOL_DISTRIBUTION_WALLET_KEY_MISMATCH');
+    return derived;
+  });
+  if(new Set(keys.map(k=>k.toBase58())).size!==keys.length ||
+     keys.some(k=>k.toBase58()===adminWallet.publicKey)) {
+    throw Error('SOL_DISTRIBUTION_DUPLICATE_OR_ADMIN_RECIPIENT');
+  }
+  const availableLamports=swapConfig.DRY_RUN?
+    Math.floor(getSimSolBalance(adminWallet.publicKey)*LAMPORTS_PER_SOL):
+    await connection.getBalance(new PublicKey(adminWallet.publicKey),'confirmed');
+  const safetyMargin=swapConfig.DRY_RUN?0:(newWallets.length+(plan.feeLamports>0?1:0))*50_000;
+  if(!Number.isSafeInteger(availableLamports)||availableLamports<totalLamports+safetyMargin) {
+    throw Error('SOL_DISTRIBUTION_INSUFFICIENT_ADMIN_BALANCE');
+  }
+  if(options.requireUnfunded) {
+    const balances=await Promise.all(keys.map(key=>swapConfig.DRY_RUN?
+      Promise.resolve(Math.floor(getSimSolBalance(key.toBase58())*LAMPORTS_PER_SOL)):
+      connection.getBalance(key,'confirmed')));
+    if(balances.some(balance=>!Number.isSafeInteger(balance)||balance!==0)) {
+      throw Error('SOL_DISTRIBUTION_RECIPIENT_NOT_EMPTY: reconcile previous payments before any new send');
     }
   }
-  return { successWallets };
+
+  // All transactions use the exact precomputed lamport amounts; all promises
+  // settle before the result is evaluated. No fee is sent on partial funding.
+  const outcomes=await Promise.all(newWallets.map(async (wallet,index)=>{
+    await new Promise(resolve=>setTimeout(resolve,Math.min(index*700,5000)));
+    try{
+      const lamports=plan.amountLamports[index];
+      const sig=await sendSol(adminWallet,keys[index],lamports/LAMPORTS_PER_SOL,connection,lamports);
+      console.log(chalk.green(`Wallet ${wallet.publicKey} funded with ${lamports} lamports: ${sig}`));
+      return {wallet,ok:true as const};
+    }catch(error:any){
+      console.log(chalk.red(`Wallet ${wallet.publicKey} funding unresolved: ${error?.message??String(error)}`));
+      return {wallet,ok:false as const};
+    }
+  }));
+  const failed=outcomes.filter(item=>!item.ok);
+  if(failed.length){
+    // Exact signed receipts are retained in custody journal. Never retry
+    // the batch or enter trading until every wallet balance is reconciled.
+    throw Error(`SOL_DISTRIBUTION_INCOMPLETE: ${outcomes.length-failed.length}/${outcomes.length} funded; manual receipt and balance reconciliation required`);
+  }
+  if(plan.feeLamports>0 && feeWallet){
+    try{
+      await sendSol(adminWallet,new PublicKey(feeWallet),plan.feeLamports/LAMPORTS_PER_SOL,connection,plan.feeLamports);
+    }catch(error:any){
+      throw Error('SOL_DISTRIBUTION_FEE_UNRESOLVED: wallets funded but fee not confirmed; reconcile before continuing: '+(error?.message??String(error)));
+    }
+  }
+  return {successWallets:newWallets};
 }
 
 export async function getOrCreateAssociatedTokenAccount(

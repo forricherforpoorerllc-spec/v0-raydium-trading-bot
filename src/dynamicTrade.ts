@@ -1,4 +1,4 @@
-import { getSolBalance, appendWalletsToSession, distributeSol, distributeTokens, getOrCreateAssociatedTokenAccount } from './utility';
+import { getSolBalance, appendWalletsToSession, distributeSol, distributeTokens, getOrCreateAssociatedTokenAccount, advanceWalletRotationStage } from './utility';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js';
@@ -13,6 +13,7 @@ import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { isShutdownRequested } from './shutdown';
 import { sweepToColdWallet, shouldSweepOnLap } from './coldSweep';
+import { planNextLapFunding } from './rotationFunding';
 import { alertPnL, alertCrash } from './alerts';
 import { createLogger } from './logger';
 
@@ -509,18 +510,9 @@ export async function dynamicTrade(
       continue;
     }
 
-    // ── Cold wallet auto-sweep ─────────────────────────────────────────────────
-    if (shouldSweepOnLap(lapNumber)) {
-      try {
-        // Preserve the planned next-lap redistribution AND its fee buffer
-        // before sending surplus SOL to cold storage.
-        const fundingReserve = isShutdownRequested() ? 0 :
-          Math.max(0, totalSolCollected) + ((tradingWallets.length + 4) * 50_000) / 1e9 + 0.005;
-        await sweepToColdWallet(adminWallet, connection, fundingReserve);
-      } catch (err: any) {
-        console.log(chalk.yellow(`  [Cold Sweep] Failed: ${err.message}`));
-      }
-    }
+    // Do not cold-sweep before the next lap has been funded and its token
+    // accounts initialized. Previously this could consume the exact SOL
+    // needed to finish a half-completed wallet rotation.
 
     // ── Graceful shutdown after collect ─────────────────────────────────────────
     if (isShutdownRequested()) {
@@ -547,8 +539,29 @@ export async function dynamicTrade(
     const baseCount = tradingWallets.length;
     const numWallets = pickNextLapWalletCount(baseCount);
     const variance = numWallets - baseCount;
+
+    // Preflight BEFORE creating/reassigning wallet identities or transferring
+    // any token. Reserve network fees, ATA rent and admin operational SOL.
+    // A low-funds lap simply stops with collected assets in the admin wallet.
+    let fundingPlan: ReturnType<typeof planNextLapFunding>;
+    try {
+      const availableAdminSol = await getSolBalance(adminWallet, connection);
+      fundingPlan = planNextLapFunding({
+        adminBalanceLamports: Math.floor(availableAdminSol * LAMPORTS_PER_SOL),
+        collectedLamports: Math.floor(totalSolCollected * LAMPORTS_PER_SOL),
+        walletCount: numWallets,
+        feeBps: swapConfig.PLATFORM_FEE_WALLET ? swapConfig.PLATFORM_FEE_BPS : 0,
+        needsTokenAccounts: tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0,
+      });
+    } catch (error: any) {
+      if (String(error?.message).startsWith('ROTATION_UNFUNDABLE')) {
+        console.log(chalk.yellow('  [Rotation] Cannot fund every wallet and preserve rent/fees; collected assets remain with admin.'));
+        continueTrading = false;
+        continue;
+      }
+      throw new Error('Wallet rotation funding preflight failed before any transfer: ' + (error?.message ?? String(error)));
+    }
     const newWallets = Array.from({ length: numWallets }, () => new WalletWithNumber());
-    tradingWallets = newWallets;
 
     // Persist keys before any subsequent funding. A failed recovery backup
     // must halt the session rather than allow new funded wallets to vanish.
@@ -571,6 +584,8 @@ export async function dynamicTrade(
     if (!await appendWalletsToSession(newWallets, currentSessionFilePath, persistentHolders)) {
       throw new Error('Failed to persist newly generated wallet keys; funding halted');
     }
+    tradingWallets = newWallets;
+    const newWalletAddresses = newWallets.map(w => w.publicKey);
 
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
@@ -580,69 +595,70 @@ export async function dynamicTrade(
     console.log(chalk.blueBright(`Total Tokens collected: ${chalk.white(totalTokensCollected.toFixed(6))} Tokens`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
-    // Notify before distributing tokens
-    // INCREASE_HOLDERS: skip token distribution — new wallets buy tokens fresh
-    // from the market at the start of the next lap. Redistributing tokens would
-    // mean retired holder wallets effectively "transferred" their dust to new
-    // wallets, undermining the holder-count compounding effect.
-    let successWallets: WalletWithNumber[] = [];
-    if (tradeStrategy !== 'INCREASE_HOLDERS') {
-      console.log(chalk.white('Starting token distribution...'));
-      try {
-        if (totalTokensCollected > 0) {
-          const realDecimals = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey).getTokenDecimals(tokenAddress);
-          await distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, realDecimals, connection);
-        }
-        console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
-      } catch (error) {
-        throw new Error('Token distribution incomplete; inspect receipts and recover wallets: ' + error.message);
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-    } else {
-      console.log(chalk.gray('  [Holders] Token distribution skipped — new wallets buy from market'));
-    }
-
-    // ── Low-balance guard ──────────────────────────────────────────────────────
-    // Admin must have enough SOL above the collected amount to pay the N
-    // distribution transaction fees. If not, stop rather than fail silently
-    // and leave wallets unfunded.
+    // 1. FUND THE FULL NEXT LAP BEFORE TOKEN TRANSFERS. No wallet gets tokens
+    // until every intended recipient has confirmed spendable SOL. If the
+    // funding batch is partial/unknown, all newly generated keys are stored,
+    // the custody journal preserves receipts, and trading stops for recovery.
+    console.log(chalk.white('Funding all next-lap wallets (before token distribution)...'));
+    let successWallets: WalletWithNumber[];
     try {
-      const adminBalancePreDist = await getSolBalance(adminWallet, connection);
-      const guard = getRedistributionGuard(adminBalancePreDist, tradingWallets.length);
-      if (!guard.ok) {
-        console.log(chalk.red(
-          `  [Guard] Admin wallet balance (${adminBalancePreDist.toFixed(6)} SOL) is too low to ` +
-          `cover distribution fees for ${tradingWallets.length} wallets ` +
-          `(~${guard.requiredSol.toFixed(3)} SOL needed). Stopping trading.`
-        ));
-        continueTrading = false;
-        continue;
+      const result = await distributeSol(
+        adminWallet, tradingWallets, fundingPlan.grossLamports / LAMPORTS_PER_SOL,
+        connection, { requireUnfunded: true, exactTotalLamports: fundingPlan.grossLamports },
+      );
+      successWallets = result.successWallets;
+      if (successWallets.length !== tradingWallets.length) {
+        throw new Error('SOL_DISTRIBUTION_INCOMPLETE: recipient count mismatch');
       }
+      console.log(chalk.greenBright(`Confirmed SOL funding for ${successWallets.length} next-lap wallets.`));
     } catch (error: any) {
-      throw new Error('Wallet redistribution preflight failed: ' + error.message);
-    }
-
-    // Notify before distributing SOL
-    console.log(chalk.white('Starting SOL distribution...'));
-    try {
-      const distributeResult = await distributeSol(adminWallet, tradingWallets, totalSolCollected, connection);
-      successWallets = distributeResult.successWallets;
-      console.log(chalk.greenBright(`Successfully distributed SOL to ${chalk.white(successWallets.length)} wallets for the next round.`));
-    } catch (error) {
-      throw new Error('SOL distribution incomplete; inspect receipts and recover wallets: ' + error.message);
-    }
-    await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-
-    if (successWallets.length !== tradingWallets.length) {
-      // Some fresh wallets may have received tokens before their SOL funding
-      // failed. Their keys are persisted. Do not enter another trading cycle
-      // with an inconsistent funding inventory.
-      throw new Error(`Partial SOL distribution: ${successWallets.length}/${tradingWallets.length} wallets funded; stop and reconcile every new wallet`);
+      throw new Error('SOL funding interrupted before token distribution; reconcile saved wallet keys, receipt journal and balances: ' +
+        (error?.message ?? String(error)));
     }
     tradingWallets = successWallets;
+    // If the checkpoint cannot be persisted, STOP with all funded wallets
+    // recoverable. Never distribute tokens to an uncheckpointed generation.
+    await advanceWalletRotationStage(
+      currentSessionFilePath, newWalletAddresses, 'prepared', 'sol-funded',
+    );
 
-    if (tradingWallets.length === 0) {
-      throw new Error('SOL distribution funded zero wallets; manually reconcile any token distribution');
+    // 2. DISTRIBUTE TOKENS ONLY TO SOL-FUNDED WALLETS. Failure leaves keys
+    // recoverable and MUST NOT advance to a new trading lap. Each token
+    // transfer uses the signed custody journal, with no automatic re-send.
+    if (tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0) {
+      console.log(chalk.white('Starting token distribution to confirmed funded wallets...'));
+      try {
+        const realDecimals = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey)
+          .getTokenDecimals(tokenAddress);
+        await distributeTokens(
+          adminWallet, new PublicKey(adminWallet.publicKey),
+          tradingWallets, new PublicKey(tokenAddress),
+          totalTokensCollected, realDecimals, connection,
+        );
+      } catch (error: any) {
+        throw new Error('Token redistribution interrupted after SOL funding; preserve keys and reconcile all receipts/balances: ' +
+          (error?.message ?? String(error)));
+      }
+    } else if (tradeStrategy === 'INCREASE_HOLDERS') {
+      console.log(chalk.gray('  [Holders] Token redistribution skipped; recovered tokens remain with admin.'));
+    }
+
+    await advanceWalletRotationStage(
+      currentSessionFilePath, newWalletAddresses, 'sol-funded', 'complete',
+    );
+
+    // 3. ONLY AFTER both stages succeed may surplus SOL be sent to cold
+    // storage. A partial funding/token handoff never triggers a cold sweep.
+    if (shouldSweepOnLap(lapNumber) && !isShutdownRequested()) {
+      try {
+        await sweepToColdWallet(adminWallet, connection);
+      } catch (error: any) {
+        // No funds required for this transition remain unallocated. An
+        // uncertain cold sweep still requires journal reconciliation before
+        // a future manual operation; do not perform any automatic replacement.
+        throw new Error('Cold-wallet sweep outcome unresolved after rotation; reconcile signature: ' +
+          (error?.message ?? String(error)));
+      }
     }
 
     lapNumber++;

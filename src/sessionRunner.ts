@@ -69,6 +69,10 @@ if (!sessionData?.admin?.privateKey) {
   process.stderr.write('sessionRunner: session file missing admin.privateKey\n');
   process.exit(1);
 }
+if (sessionData.rotation?.stage && sessionData.rotation.stage !== 'complete') {
+  process.stderr.write('sessionRunner: ROTATION_INCOMPLETE; wallet funding/token receipts require manual reconciliation before restart\n');
+  process.exit(1);
+}
 
 // ── Decrypt keys (handles both plaintext and AES-256-GCM encrypted) ───────────
 const adminPrivKey = decrypt(sessionData.admin.privateKey);
