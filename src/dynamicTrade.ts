@@ -64,7 +64,7 @@ export function getRedistributionGuard(adminBalanceSol: number, walletCount: num
   };
 }
 
-async function collectSolAndTokensFromTradingWallets(
+export async function collectSolAndTokensFromTradingWallets(
   adminWallet: WalletWithNumber,
   tradingWallets: WalletWithNumber[],
   tokenAddress: string,
