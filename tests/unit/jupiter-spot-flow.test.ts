@@ -99,7 +99,9 @@ describe('Phase 1 end-to-end mocked external wallet + signed transaction pipelin
       order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
     },{rpc:chain as any,fetchImpl:network});
     expect(result).toMatchObject({state:'finalized-verified',signature:f.signature,
-      safeToResubmit:false,reason:'EXACT_MESSAGE_AND_BALANCES_RECONCILED'});
+      safeToResubmit:false,reason:'EXACT_MESSAGE_AND_BALANCES_RECONCILED',
+      verifiedExactPreparedMessage:true,tokenDeltaBaseUnits:'2000000',
+      netSolDebitLamports:'1005000',networkFeeLamports:'5000'});
     expect(network).toHaveBeenCalledTimes(1);
     expect(network.mock.calls[0][1].body).toContain(f.prepared.requestId);
     expect(chain.simulateTransaction).toHaveBeenCalledWith(expect.anything(),
@@ -247,6 +249,69 @@ describe('visible preview and signed order price consistency',()=>{
       router:'metis',signingRequired:true,broadcast:false,
       minOutputBaseUnits:'1980000',
     });
+  });
+  test('accepts a recently displayed price within 1% without losing the user-visible quote',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    const result=await prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:new Date(Date.now()+14000).toISOString(),
+    },{
+      rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','1999000')) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    });
+    expect(result.signingRequired).toBe(true);
+  });
+  test('refuses an executable order worse than the browser-visible price',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+      displayedOutputBaseUnits:'2500000',
+      displayedQuoteExpiresAt:new Date(Date.now()+14000).toISOString(),
+    },{
+      rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    })).rejects.toThrow('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
+  });
+  test('expired browser-visible quote cannot authorize a fresh server order',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:new Date(Date.now()-1000).toISOString(),
+    },{
+      rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    })).rejects.toThrow('SPOT_DISPLAYED_QUOTE_EXPIRED_OR_INVALID');
+  });
+  test('pilot budget limits prevent larger buys and sells even before wallet signing',async()=>{
+    const buy=order('buy'),sell=order('sell');
+    const buyOrder=jest.fn(async()=>buy.prepared),sellOrder=jest.fn(async()=>sell.prepared);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.01',taker:buy.prepared.taker,
+    },{
+      rpc:rpc(buy) as any,
+      preview:jest.fn(async()=>({
+        ...previewFor('buy','2000000'),inputAmountBaseUnits:'10000000',
+      })) as any,order:buyOrder as any,
+    })).rejects.toThrow('SPOT_PILOT_BUY_LIMIT_0_005_SOL');
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'sell',amount:'1',taker:sell.prepared.taker,
+    },{
+      rpc:rpc(sell) as any,
+      preview:jest.fn(async()=>previewFor('sell','15000000')) as any,
+      order:sellOrder as any,
+    })).rejects.toThrow('SPOT_PILOT_SELL_LIMIT_0_01_SOL');
+    expect(buyOrder).not.toHaveBeenCalled();
+    expect(sellOrder).not.toHaveBeenCalled();
+  });
+  test('an old signed order cannot bypass live pilot limits during execution',async()=>{
+    const f=order('buy'),network=provider(f),chain=rpc(f);
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:{...f.prepared,inputAmountBaseUnits:'6000000'},
+      permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow();
+    expect(network).not.toHaveBeenCalled();
   });
   test('blocks an expired visual preview even if Jupiter supplies an order',async()=>{
     const f=order('buy'),chain=rpc(f);
