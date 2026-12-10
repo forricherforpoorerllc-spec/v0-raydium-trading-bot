@@ -9,6 +9,8 @@ export async function GET(){
     !!process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR?.startsWith('/');
   return NextResponse.json({
     ok:true,enabled,network:'mainnet-beta',
+    pilotMode:process.env.JUPITER_SPOT_LIVE_PILOT_MODE!=='false',
+    pilotMaxBuySOL:'0.005',pilotMaxSellOutputSOL:'0.01',
     signing:'external-wallet-only',supportedRouters:['metis'],
     requiresExplicitWalletAuthorization:true,
   },{headers:{'Cache-Control':'private, no-store, max-age=0'}});
