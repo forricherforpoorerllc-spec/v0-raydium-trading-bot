@@ -2,9 +2,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { Keypair, PublicKey } from '@solana/web3.js'
-import {
-  POST, getEligibleSweepDestination, assertSweepAccountsEmpty,
-} from '@/app/api/internal/auto-sweep/route'
+import {POST} from '@/app/api/internal/auto-sweep/route'
+import {getEligibleSweepDestination,assertSweepAccountsEmpty} from '@/lib/auto-sweep-guards'
 
 const fake = () => Keypair.generate().publicKey.toBase58()
 
