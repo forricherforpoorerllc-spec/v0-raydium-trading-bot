@@ -9,6 +9,7 @@ import { swapConfig } from './swapConfig';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
 import { journalSessionIds } from './sessionIdentity';
+import { acquireRecoveryPidFence } from './recoveryFence';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
   formatTimestampToEST,
@@ -409,9 +410,8 @@ async function main() {
         // trading restart loader: it deliberately rejects partial rotations.
         const journalIds = journalSessionIds(selectedFile);
         const custodySessionId = journalIds[0];
-        if (fs.existsSync(path.join(SESSION_DIR, custodySessionId + '.pid'))) {
-          throw new Error('CUSTODY_RECOVERY_PID_FENCE_PRESENT: inspect active or stale worker before transfer');
-        }
+        const releaseFence = acquireRecoveryPidFence(SESSION_DIR, custodySessionId);
+        try {
         const recovery = await loadSessionForRecovery(selectedFile);
         process.env.BOT_SESSION_ID = custodySessionId;
         for (const journalId of journalIds) {
@@ -430,6 +430,9 @@ async function main() {
           ' unique active/archived/holder wallets; rotation=' + (recovery.rotationStage??'none')));
         await closeTokenAccountsAndSendBalance(recovery.admin,recovery.wallets,'',connection);
         console.log(chalk.green('Recovered all enumerated wallets without burning tokens.'));
+        } finally {
+          releaseFence();
+        }
         return;
       }
 
