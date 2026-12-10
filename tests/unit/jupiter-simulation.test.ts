@@ -44,7 +44,7 @@ describe('actual Jupiter order read-only RPC simulation',()=>{
      estimatedTokenOutputBaseUnits:'190000000',outputMint:mint,slot:100,
    });
    expect(c.simulateTransaction).toHaveBeenCalledTimes(1);
-   const [actual,opts]=c.simulateTransaction.mock.calls[0];
+   const [actual,opts]=(c.simulateTransaction as jest.Mock).mock.calls[0];
    expect(actual).toBeInstanceOf(VersionedTransaction);
    expect(opts).toMatchObject({
      sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed',
