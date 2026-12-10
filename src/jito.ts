@@ -16,6 +16,8 @@ import {
 import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
+import { createHash } from 'crypto';
+import { prepareTradeJournal, markTradeJournal } from './tradeJournal';
 
 const MIN_TIP_LAMPORTS = 1_000;
 const MAX_TIP_LAMPORTS = 5_000_000;
@@ -250,6 +252,7 @@ export async function sendJitoBundle(
   connection: Connection,
   tipPayer: Keypair,
   tipLamportsOverride?: number,
+  journalSessionId?: string,
 ): Promise<BundleResult> {
   const tradeSignatures = requireSignedSwaps(transactions);
   const tipLamports = Number(tipLamportsOverride ?? swapConfig.JITO_TIP_LAMPORTS);
@@ -262,18 +265,63 @@ export async function sendJitoBundle(
   // base64 is Jito's recommended representation; base58 is deprecated.
   const encoded = bundle.map(tx => Buffer.from(tx.serialize()).toString('base64'));
 
+  // Record every exact signed byte payload, including the tip, on persistent
+  // storage BEFORE contacting Jito. Crash/restart reconciliation operates on
+  // these signatures rather than guessing from wallet balance changes.
+  const journalSession = journalSessionId || process.env.BOT_SESSION_ID || 'standalone';
+  const bundleKey = createHash('sha256').update(signatures.join('|')).digest('hex').slice(0,32);
+  for(let i=0;i<bundle.length;i++) {
+    prepareTradeJournal(bundle[i],signatures[i],'jito-bundle',journalSession,bundleKey);
+  }
+
   let bundleId: string;
   try {
     const result = await postJito(url,'sendBundle',[encoded,{encoding:'base64'}]);
     if (typeof result !== 'string' || !result) throw Error('JITO_MISSING_BUNDLE_ID');
     bundleId = result;
   } catch (e: any) {
-    // The server may have received the bundle before the HTTP connection failed.
-    // Never recreate or directly broadcast constituent transactions.
+    // HTTP timeout is NEVER a proof that a signed bundle was not submitted.
+    // The journal remains unresolved across process or server restarts.
+    for(const signature of signatures) {
+      markTradeJournal(signature,'unknown',journalSession,'Jito submission acknowledgement ambiguous');
+    }
     throw Error('JITO_SUBMISSION_OUTCOME_UNKNOWN: '+(e?.message ?? String(e))+
       ' | signatures=' + signatures.join(','));
   }
-  const status = await pollBundleStatus(bundleId,url,connection,signatures);
+  for(const signature of signatures) {
+    markTradeJournal(signature,'submitted',journalSession,'Jito bundle received: '+bundleId);
+  }
+  let status: BundleStatus;
+  try {
+    status = await pollBundleStatus(bundleId,url,connection,signatures);
+  } catch (e) {
+    for(const signature of signatures) {
+      markTradeJournal(signature,'unknown',journalSession,'Bundle status inconsistent; manual reconciliation required');
+    }
+    throw e;
+  }
+  if(status === 'landed') {
+    // Verify and persist the SAME slot for each constituent swap and tip.
+    // Never mark a bundle settled on a Jito bundle ID alone.
+    const response = await connection.getSignatureStatuses(signatures,{searchTransactionHistory:true});
+    const receipts=response?.value;
+    const slots=receipts?.map(r=>r?.slot) || [];
+    if(!receipts || receipts.length!==signatures.length ||
+       receipts.some(r=>!r || r.err || (r.confirmationStatus!=='confirmed'&&r.confirmationStatus!=='finalized')) ||
+       slots.some(slot=>!Number.isSafeInteger(slot)) || new Set(slots).size!==1) {
+      for(const signature of signatures) {
+        markTradeJournal(signature,'unknown',journalSession,'Cannot verify atomic same-slot signatures after acknowledgement');
+      }
+      throw Error('JITO_LANDED_RECEIPT_UNVERIFIED: '+bundleId);
+    }
+    for(const signature of signatures) {
+      markTradeJournal(signature,'confirmed',journalSession,'All bundle signatures confirmed in same slot',slots[0]!);
+    }
+  } else {
+    for(const signature of signatures) {
+      markTradeJournal(signature,'unknown',journalSession,'Bundle status '+status+'; outcome not proven on chain');
+    }
+  }
   return {bundleId,status,signatures:tradeSignatures};
 }
 

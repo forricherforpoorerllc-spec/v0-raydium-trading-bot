@@ -519,6 +519,9 @@ class SessionManager {
     const live = this.ensureLive(sessionId)
     if (!live) return false
     return this.withSessionLock(live.fileName, async () => {
+      if (this.interruptedSessionIds.has(live.id)) {
+        throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
+      }
       if (live.status === 'error') {
         throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
       }
@@ -589,6 +592,9 @@ class SessionManager {
     if (!live) return false
 
     return this.withSessionLock(live.fileName, async () => {
+      if (this.interruptedSessionIds.has(live.id)) {
+        throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
+      }
       if (live.status === 'error') {
         throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
       }

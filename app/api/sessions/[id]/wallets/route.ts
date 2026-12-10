@@ -352,6 +352,8 @@ export async function POST(
     return NextResponse.json({ok:true,data:responseData})
     })
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+    const message = err instanceof Error ? err.message : String(err)
+    const conflict = /CUSTODY_|SESSION_|already contains SOL|unresolved|prior funding/i.test(message)
+    return NextResponse.json({ok:false,error:message},{status:conflict?409:500})
   }
 }

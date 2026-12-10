@@ -6,6 +6,8 @@ import promptSync from 'prompt-sync';
 import { closeTokenAccountsAndSendBalance } from './addedOptions';
 import { getPoolInfoForToken } from './pool-keys';
 import { swapConfig } from './swapConfig';
+import { reconcileCustodyJournal } from './custodyJournal';
+import { reconcileTradeJournal } from './tradeJournal';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
   formatTimestampToEST,
@@ -127,6 +129,15 @@ async function runWithAutoRestart(
   name: string,
   sessionFileName?: string
 ): Promise<void> {
+  // Reconstruct durable receipts for THIS session before accepting any
+  // restart; stale wallet balances are not proof that a trade never landed.
+  const custodySessionId = (sessionFileName || 'standalone').replace(/_session\\.json$/, '');
+  process.env.BOT_SESSION_ID = custodySessionId;
+  const custodyReceipts = await reconcileCustodyJournal(conn,custodySessionId);
+  const tradeReceipts = await reconcileTradeJournal(conn,custodySessionId);
+  if (custodyReceipts.unresolved > 0 || tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
+    throw new Error('CLI restart blocked: unresolved custody/trade receipts. Reconcile signatures and balances before trading');
+  }
   await runWithAutoRestartGeneric({
     initialState: {
       admin,
@@ -615,6 +626,7 @@ async function main() {
         'LaunchRecovery', launchRecoveryTime, 'PENDING_LAUNCH', null, launchRecoveryFile)) {
         throw new Error('Encrypted launch wallet recovery file was not saved; funding aborted');
       }
+      process.env.BOT_SESSION_ID = launchRecoveryFile.replace(/_session\\.json$/, '');
 
       // Fund snipe wallets
       if (snipeWallets.length > 0) {

@@ -17,6 +17,7 @@ import { swapConfig } from './swapConfig';
 import { verifySolQuotedPumpMarket, PumpMarketVenue } from './pumpMarketValidation';
 import { assertPumpPortalTradeIntent } from './pumpPortalSafety';
 import { buildDirectPumpCurveTransaction } from './pumpCurveDirect';
+import { prepareTradeJournal, markTradeJournal } from './tradeJournal';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
   if (venue === 'bonding-curve') return 'pump';
@@ -717,15 +718,20 @@ class RaydiumSwap {
       throw new Error('PumpPortal produced an unsigned fee-payer transaction');
     }
     const txid = bs58.encode(Buffer.from(tx.signatures[0]));
+    // Persist signed trade identity BEFORE the RPC might broadcast it.
+    prepareTradeJournal(tx,txid,'swap');
     let submissionError = '';
     try {
-      await this.connection.sendRawTransaction(tx.serialize(), {
+      const rpcSignature = await this.connection.sendRawTransaction(tx.serialize(), {
         skipPreflight: false,
         preflightCommitment: 'confirmed',
         maxRetries: 3,
       });
+      if (rpcSignature !== txid) throw new Error('SWAP_RPC_SIGNED_SIGNATURE_MISMATCH: '+rpcSignature);
+      markTradeJournal(txid,'submitted');
     } catch (error: any) {
       submissionError = error instanceof Error ? error.message : String(error);
+      markTradeJournal(txid,'unknown',undefined,'Submission acknowledgement unavailable: '+submissionError);
       // A server can reject after broadcasting. Continue polling ONLY the
       // already signed signature, never create or submit a replacement swap.
     }
@@ -743,9 +749,11 @@ class RaydiumSwap {
         });
         const status = response.value;
         if (status?.err) {
+          markTradeJournal(txid,'failed',undefined,JSON.stringify(status.err));
           throw new Error(`SWAP_ONCHAIN_FAILED: PumpPortal signature ${txid}: ${JSON.stringify(status.err)}`);
         }
         if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
+          markTradeJournal(txid,'confirmed',undefined,'Verified direct Pump trade signature',status.slot);
           return txid;
         }
       } catch (error: any) {
@@ -754,6 +762,7 @@ class RaydiumSwap {
       }
       await new Promise<void>(r => setTimeout(r, POLL_INTERVAL_MS));
     } while (Date.now() <= deadline);
+    markTradeJournal(txid,'unknown',undefined,'Signature receipt timed out');
     throw new Error(
       'SWAP_OUTCOME_UNKNOWN: PumpPortal signed signature ' + txid +
       ' was not confirmed. Reconcile this exact signature before another swap. ' +
@@ -764,11 +773,9 @@ class RaydiumSwap {
 
   // PumpSwap buildTx — same request to pumpportal but returns signed tx without
   // broadcasting, for Jito bundling code paths.
-  // NOTE: Jito bundles of PumpSwap txs will be rejected if txs have different
-  // blockhashes (pumpportal bakes one per request). This path is only safe when
-  // the caller ensures all pumpportal txs share one blockhash, which requires a
-  // custom co-sign flow not yet supported. The bundledBuyPhase in startTrading.ts
-  // bypasses Jito for PumpSwap for this reason. This method exists for future use.
+  // Jito accepts individually valid recent blockhashes in the same bundle.
+  // Caller must still revalidate all signed builders and build each group
+  // immediately before submission to avoid blockhash expiry and stale quotes.
   private async _buildPumpPortalTx(
     direction: 'buy' | 'sell',
     amount: number,

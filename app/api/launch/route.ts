@@ -62,6 +62,7 @@ async function distributeToTradingWallets(
   wallets: Array<{ address: string }>,
   totalSolToDistribute: number,
   connection: Connection,
+  custodySessionId: string,
 ): Promise<void> {
   if (wallets.length === 0) return
   const PLATFORM_FEE_WALLET_ADDR = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
@@ -96,7 +97,7 @@ async function distributeToTradingWallets(
       toPubkey: new PublicKey(PLATFORM_FEE_WALLET_ADDR),
       lamports: feeLamports,
     }))
-    await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+    await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:custodySessionId})
   }
 
   // Jitter wallet balances slightly, but normalize back to the exact requested total.
@@ -128,7 +129,7 @@ async function distributeToTradingWallets(
       }
     }
     if (distTx.instructions.length > 0) {
-      await sendAndConfirmTransaction(connection, distTx, [adminKeypair])
+      await submitCustodyTransfer(connection, distTx, adminKeypair, [], {sessionId:custodySessionId})
     }
   }
 }
@@ -598,7 +599,7 @@ export async function POST(req: NextRequest) {
 
       // 4. Build tip + send bundle (max 4 user txs + 1 tip = 5)
       // Shared signed-bundle transport verifies every trade and tip receipt.
-      const launched = await sendJitoBundle([createTx,...snipeTxs],connection,adminKeypair,jitoTip)
+      const launched = await sendJitoBundle([createTx,...snipeTxs],connection,adminKeypair,jitoTip,launchRecoveryId)
       const bundleId = launched.bundleId
       const bundleStatus = launched.status
 
@@ -650,7 +651,7 @@ export async function POST(req: NextRequest) {
             },
           })
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
-          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection)
+          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection, launchRecoveryId)
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
         } catch (err: any) {
@@ -854,7 +855,7 @@ export async function POST(req: NextRequest) {
       if (!poolTx) throw new Error('Raydium SDK did not return a transaction from createPool — ensure raydium-sdk-v2 >= 0.2.39-alpha')
 
       // Phase 3: Jito bundle [poolCreateTx, tipTx]
-      const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip)
+      const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
       const bundleId = launched.bundleId
       const bundleStatus = launched.status
 
@@ -911,7 +912,7 @@ export async function POST(req: NextRequest) {
           }
 
           if (!snipeBundleStatus && snipeTxs.length > 0) {
-            const sniped = await sendJitoBundle(snipeTxs,connection,adminKeypair,jitoTip)
+            const sniped = await sendJitoBundle(snipeTxs,connection,adminKeypair,jitoTip,launchRecoveryId)
             snipeBundleId = sniped.bundleId
             snipeBundleStatus = sniped.status
           } else if (!snipeBundleStatus) {
@@ -987,7 +988,7 @@ export async function POST(req: NextRequest) {
             },
           })
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
-          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection)
+          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection, launchRecoveryId)
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
         } catch (err: any) {

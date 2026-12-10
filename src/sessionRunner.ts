@@ -31,6 +31,7 @@ import WalletWithNumber from './wallet';
 import { swapConfig } from './swapConfig';
 import { requestShutdown } from './shutdown';
 import { reconcileCustodyJournal } from './custodyJournal';
+import { reconcileTradeJournal } from './tradeJournal';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -190,6 +191,11 @@ async function main(): Promise<void> {
   if (journal.unresolved > 0) {
     throw new Error('Unresolved signed custody transfers after restart: ' +
       journal.unresolved + '. Manual signature/balance reconciliation required.');
+  }
+  const trades = await reconcileTradeJournal(connection, sessionId);
+  if (trades.unresolved > 0 || trades.failed > 0) {
+    throw new Error('Unresolved/failed signed trades or Jito receipts after restart: ' +
+      trades.unresolved + ' unknown, ' + trades.failed + ' failed. Manual settlement and wallet reconciliation required.');
   }
 
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
