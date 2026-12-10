@@ -32,6 +32,7 @@ export interface JupiterInstructionReview {
   systemTransferLamports:string;
   maxComputePriceMicroLamports:string;
   maxComputeUnits:number;
+  maxPriorityFeeLamports:string;
   approvalGranted:false;
   signed:false;
   broadcast:false;
@@ -92,6 +93,7 @@ export async function reviewStandaloneJupiterInstructions(
   const allowedMints=new Set([order.inputMint,order.outputMint,SOL_MINT]);
   const programs=new Set<string>();
   let swapCount=0, transferLamports=0n, price=0n, limit=200000;
+  let nonComputeInstructions=0;
   let limitSeen=false, priceSeen=false;
   for(const ix of message.compiledInstructions){
     const program=allKeys[ix.programIdIndex];
@@ -100,6 +102,7 @@ export async function reviewStandaloneJupiterInstructions(
     if(addresses.some(x=>!x))fail('BAD_ACCOUNT_INDEX');
     const data=Buffer.from(ix.data);
     programs.add(program);
+    if(program!==ComputeBudgetProgram.programId.toBase58())nonComputeInstructions++;
     if(program===JUPITER_METIS){
       swapCount++;
       if(!addresses.includes(payer))fail('SWAP_MISSING_TAKER');
@@ -109,7 +112,9 @@ export async function reviewStandaloneJupiterInstructions(
         if(limit<1||limit>1400000)fail('COMPUTE_LIMIT');
       }else if(data[0]===3 && data.length===9 && !priceSeen){
         priceSeen=true;price=readU64(data,1);
-        if(price>100000n)fail('COMPUTE_PRICE');
+        // Allow a dynamic per-unit quote only when the *total* priority
+        // spend is still inside the bounded lamport budget below.
+        if(price>2000000n)fail('COMPUTE_PRICE');
       }else fail('COMPUTE_INSTRUCTION');
     }else if(program===SystemProgram.programId.toBase58()){
       if(data.length!==12||data.readUInt32LE(0)!==2 ||
@@ -146,11 +151,20 @@ export async function reviewStandaloneJupiterInstructions(
     }else fail('UNAPPROVED_PROGRAM');
   }
   if(swapCount!==1)fail('REQUIRES_EXACTLY_ONE_JUPITER_SWAP');
+  // Without a SetComputeUnitLimit instruction, Solana's default budget is
+  // 200k CU per non-ComputeBudget instruction, capped at 1.4m. Using only
+  // 200k here would UNDERCOUNT possible priority fees on multi-ix swaps.
+  const effectiveComputeUnits=limitSeen?limit:Math.min(1400000,nonComputeInstructions*200000);
+  // Priority price is in micro-lamports per compute unit. Round UP to
+  // prevent fee-estimation truncation from bypassing the strict budget.
+  const priorityFeeLamports=(price*BigInt(effectiveComputeUnits)+999999n)/1000000n;
+  if(priorityFeeLamports>50000n)fail('COMPUTE_PRIORITY_TOTAL_CAP');
   return Object.freeze({
     passed:true as const,programIds:[...programs].sort(),
     instructionCount:message.compiledInstructions.length,
     lookupTables:tables.length,systemTransferLamports:transferLamports.toString(),
-    maxComputePriceMicroLamports:price.toString(),maxComputeUnits:limit,
+    maxComputePriceMicroLamports:price.toString(),maxComputeUnits:effectiveComputeUnits,
+    maxPriorityFeeLamports:priorityFeeLamports.toString(),
     approvalGranted:false as const,signed:false as const,broadcast:false as const,
   });
 }
