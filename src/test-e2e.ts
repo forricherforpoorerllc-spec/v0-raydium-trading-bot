@@ -86,9 +86,8 @@ async function printSessionFile(filePath: string) {
     console.log(chalk.gray(`\n  Holder wallets: 0 (not INCREASE_HOLDERS strategy)`));
   }
 
-  console.log(chalk.white(`\n  Raw JSON (first 1000 chars):`));
-  const raw = fs.readFileSync(filePath, 'utf-8');
-  console.log(chalk.gray(raw.slice(0, 1000) + (raw.length > 1000 ? '\n  [... truncated ...]' : '')));
+  console.log(chalk.gray('  Recovery session file exists. Wallet signing keys and raw backup data are redacted.'));
+  console.log(chalk.gray(`  File size: ${fs.statSync(filePath).size} bytes`));
 }
 
 // ── Seed sim SOL for a wallet ─────────────────────────────────────────────────
