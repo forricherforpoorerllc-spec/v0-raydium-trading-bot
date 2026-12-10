@@ -9,7 +9,7 @@ import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
 import {issueStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
 import {
   executeAuthorizedStandaloneJupiterSpot,statusAuthorizedStandaloneJupiterSpot,
-  prepareAuthorizedStandaloneJupiterSpot,
+  prepareAuthorizedStandaloneJupiterSpot,spotEffectiveMinOutput,
 } from '../../src/jupiterSpotFlow';
 import {readStandaloneSpotJournal} from '../../src/jupiterSpotJournal';
 
@@ -210,6 +210,32 @@ describe('Phase 1 end-to-end mocked external wallet + signed transaction pipelin
 });
 
 
+describe('gross-to-net live trading economics and real on-screen price limits',()=>{
+  test('buy never compounds 1% price refresh deterioration with a second 1% execution slippage',()=>{
+    // Displayed 2,000,000, refreshed executable 1,985,000.
+    // Minimum MUST be >= 1,980,000, not 1,965,150.
+    expect(spotEffectiveMinOutput('1985000','2000000','buy',100)).toBe('1980000');
+  });
+  test('sell allows actual bounded transaction fees while holding the on-screen 1% gross slippage ceiling',()=>{
+    // 0.001 SOL quoted; worst-case 0.000055 SOL of ordinary network fees.
+    expect(spotEffectiveMinOutput('995000','1000000','sell',100)).toBe('935000');
+    expect(spotEffectiveMinOutput('1000000',undefined,'sell',100)).toBe('935000');
+    expect(spotEffectiveMinOutput('1000000',undefined,'buy',100)).toBe('990000');
+  });
+  test('uneconomical micro-sells fail before wallet signing or network submission',()=>{
+    expect(()=>spotEffectiveMinOutput('55000',undefined,'sell',100))
+      .toThrow('SPOT_OUTPUT_BELOW_NET_FEE_FLOOR');
+    expect(()=>spotEffectiveMinOutput('1','2','sell',100))
+      .toThrow('SPOT_OUTPUT_BELOW_NET_FEE_FLOOR');
+  });
+  test('rejects bad numeric output or slippage instead of accepting unbounded tolerances',()=>{
+    expect(()=>spotEffectiveMinOutput('100000','100000','buy',1001))
+      .toThrow('SPOT_INVALID_SLIPPAGE');
+    expect(()=>spotEffectiveMinOutput('-100000','100000','buy',100))
+      .toThrow('SPOT_INVALID_OUTPUT_QUOTE');
+  });
+});
+
 describe('visible preview and signed order price consistency',()=>{
   const previewFor=(direction:'buy'|'sell',estimated:string)=>({
     tokenMint:mint,direction,amount:direction==='buy'?'0.001':'1',
@@ -274,6 +300,33 @@ describe('visible preview and signed order price consistency',()=>{
       rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
       order:jest.fn(async()=>f.prepared) as any,
     })).rejects.toThrow('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
+  });
+  test('server permit honors the browser quote 1% total cap after a smaller executable refresh',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    const adjustedOrder={...f.prepared,expectedOutputAmountBaseUnits:'1985000'};
+    const out=await prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:new Date(Date.now()+14000).toISOString(),
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>previewFor('buy','1990000')) as any,
+      order:jest.fn(async()=>adjustedOrder) as any,
+    });
+    expect(out.minOutputBaseUnits).toBe('1980000');
+  });
+  test('server issues net sell minimum rather than gross quote minimum',async()=>{
+    const f=order('sell'),chain=rpc(f);
+    const out=await prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'sell',amount:'1',taker:f.prepared.taker,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:new Date(Date.now()+14000).toISOString(),
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>previewFor('sell','2000000')) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    });
+    expect(out.minOutputBaseUnits).toBe('1925000');
   });
   test('expired browser-visible quote cannot authorize a fresh server order',async()=>{
     const f=order('buy'),chain=rpc(f);
