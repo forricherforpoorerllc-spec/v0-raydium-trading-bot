@@ -25,7 +25,7 @@ export interface JupiterSpotOrderRequest {
   maxFeeBps: number;
   timeoutMs?: number;
   /** Compatibility fallback only: exclude unsupported RFQ co-signers. */
-  excludeRouters?: 'jupiterz';
+  excludeRouters?: 'jupiterz' | 'jupiterz,dflow,okx';
 }
 
 export interface JupiterPreparedSpotOrder {
@@ -90,14 +90,15 @@ export async function prepareStandaloneJupiterOrder(
   const maxFeeBps = integer(request.maxFeeBps, 'MAX_FEE_BPS', 0, 1000);
   const timeout = integer(request.timeoutMs ?? 12000, 'TIMEOUT_MS', 1000, 30000);
   const apiKey = options.apiKey ?? process.env.JUPITER_API_KEY ?? '';
-  if (request.excludeRouters !== undefined && request.excludeRouters !== 'jupiterz') {
+  if (request.excludeRouters !== undefined && request.excludeRouters !== 'jupiterz' &&
+      request.excludeRouters !== 'jupiterz,dflow,okx') {
     throw Error('JUPITER_ORDER_UNSUPPORTED_ROUTER_EXCLUSION');
   }
   const query = new URLSearchParams({
     inputMint, outputMint, amount: input.toString(), taker,
     slippageBps: String(slippageBps),
   });
-  if (request.excludeRouters === 'jupiterz') query.set('excludeRouters','jupiterz');
+  if (request.excludeRouters) query.set('excludeRouters',request.excludeRouters);
   const fetchImpl = options.fetchImpl ?? fetch;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
