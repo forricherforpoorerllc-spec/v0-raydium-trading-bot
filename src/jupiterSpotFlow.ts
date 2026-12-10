@@ -178,7 +178,9 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
     inputMint:preview.inputMint,outputMint:preview.outputMint,
     inputAmountBaseUnits:preview.inputAmountBaseUnits,
     maxInputAmountBaseUnits:preview.inputAmountBaseUnits,taker,
-    slippageBps:100,maxFeeBps:200,excludeRouters:'jupiterz,dflow,okx',
+    // 0.5% signed-order slippage + max 0.5% order/visible-quote drift:
+    // cumulative downside stays inside the 1% user-visible price budget.
+    slippageBps:50,maxFeeBps:200,excludeRouters:'jupiterz,dflow,okx',
     priorityFeeLamports:50000,broadcastFeeType:'maxCap',
   });
   if(order.taker!==taker||order.inputMint!==preview.inputMint||
@@ -197,7 +199,7 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
      orderOutput*10000n<previewOutput*9900n)
     throw Error('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
   if(request.displayedOutputBaseUnits!==undefined &&
-     orderOutput*10000n<BigInt(request.displayedOutputBaseUnits)*9900n)
+     orderOutput*10000n<BigInt(request.displayedOutputBaseUnits)*9950n)
     throw Error('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
   if(!Number.isFinite(Date.parse(preview.expiresAt))||
      Date.parse(preview.expiresAt)<=Date.now())
