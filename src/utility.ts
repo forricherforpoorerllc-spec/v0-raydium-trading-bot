@@ -17,6 +17,7 @@ import { submitCustodyTransfer } from './custodySettlement';
 import { resolveTokenProgram, readTokenCustodySnapshot } from './walletTokenCustody';
 import Decimal from 'decimal.js';
 import { planExactSolDistribution } from './rotationFunding';
+import {runBoundedFailClosed,retryReadOnlyRpc,assertCompleteBatch,sleep,MAX_CUSTODY_CONCURRENCY} from './boundedCustodyBatch';
 import { encrypt, decrypt, isEncryptionEnabled } from './sessionEncryption';
 import { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 
@@ -414,9 +415,17 @@ export function buildRandomizedSolDistribution(totalAmount: number, walletCount:
 }
 
 export interface SolDistributionOptions {
-  /** Rotation requires brand-new empty destinations; retries cannot overpay. */
+  /** Rotation requires new, unfunded destinations. */
   requireUnfunded?: boolean;
   exactTotalLamports?: number;
+  /** Maximum simultaneous read or signed transfer requests, hard cap 4. */
+  maxConcurrency?: number;
+  /** Minimum spacing between new signed transfer submissions. */
+  minStartSpacingMs?: number;
+  /** Retry parameters ONLY for read-only balance queries, never signed sends. */
+  readMaxAttempts?: number;
+  readBackoffMs?: number;
+  verifyBalanceAttempts?: number;
 }
 
 export async function distributeSol(
@@ -429,70 +438,112 @@ export async function distributeSol(
   if (!Number.isFinite(totalAmount) || totalAmount <= 0 || newWallets.length === 0) {
     throw new Error('Distribution requires positive finite SOL and at least one recipient');
   }
-  const totalLamports=options.exactTotalLamports === undefined ?
-    Math.floor(totalAmount*LAMPORTS_PER_SOL) : options.exactTotalLamports;
-  if (!Number.isSafeInteger(totalLamports) || totalLamports<=0) throw new Error('Invalid distribution lamports');
-  const feeWallet=swapConfig.PLATFORM_FEE_WALLET;
-  const plan=planExactSolDistribution({
-    grossLamports:totalLamports, walletCount:newWallets.length,
-    feeBps:feeWallet?swapConfig.PLATFORM_FEE_BPS:0,
-    jitterPercent:swapConfig.DIST_JITTER_PERCENT,
-    minLamports:Math.floor(swapConfig.RENT_EXEMPT_SWAP_FEE*LAMPORTS_PER_SOL),
+  const totalLamports = options.exactTotalLamports === undefined ?
+    Math.floor(totalAmount * LAMPORTS_PER_SOL) : options.exactTotalLamports;
+  if (!Number.isSafeInteger(totalLamports) || totalLamports <= 0) {
+    throw new Error('Invalid distribution lamports');
+  }
+
+  const concurrency = options.maxConcurrency ?? MAX_CUSTODY_CONCURRENCY;
+  const minStartSpacingMs = options.minStartSpacingMs ?? (swapConfig.DRY_RUN ? 0 : 120);
+  const readOptions = {
+    attempts: options.readMaxAttempts ?? 3,
+    baseDelayMs: options.readBackoffMs ?? 300,
+  };
+  const verifyAttempts = options.verifyBalanceAttempts ?? 3;
+  if (!Number.isInteger(verifyAttempts) || verifyAttempts < 1 || verifyAttempts > 8) {
+    throw new Error('SOL_DISTRIBUTION_INVALID_VERIFY_ATTEMPTS');
+  }
+  const feeWallet = swapConfig.PLATFORM_FEE_WALLET;
+  const plan = planExactSolDistribution({
+    grossLamports: totalLamports, walletCount: newWallets.length,
+    feeBps: feeWallet ? swapConfig.PLATFORM_FEE_BPS : 0,
+    jitterPercent: swapConfig.DIST_JITTER_PERCENT,
+    minLamports: Math.floor(swapConfig.RENT_EXEMPT_SWAP_FEE * LAMPORTS_PER_SOL),
   });
 
-  const keys=newWallets.map(w=>{
-    const derived=Keypair.fromSecretKey(bs58.decode(w.privateKey)).publicKey;
-    if(derived.toBase58()!==w.publicKey)throw Error('SOL_DISTRIBUTION_WALLET_KEY_MISMATCH');
+  const keys = newWallets.map(wallet => {
+    const derived = Keypair.fromSecretKey(bs58.decode(wallet.privateKey)).publicKey;
+    if (derived.toBase58() !== wallet.publicKey) throw Error('SOL_DISTRIBUTION_WALLET_KEY_MISMATCH');
     return derived;
   });
-  if(new Set(keys.map(k=>k.toBase58())).size!==keys.length ||
-     keys.some(k=>k.toBase58()===adminWallet.publicKey)) {
-    throw Error('SOL_DISTRIBUTION_DUPLICATE_OR_ADMIN_RECIPIENT');
+  if (new Set(keys.map(key => key.toBase58())).size !== keys.length ||
+      keys.some(key => key.toBase58() === adminWallet.publicKey) ||
+      (feeWallet && keys.some(key => key.toBase58() === feeWallet))) {
+    throw Error('SOL_DISTRIBUTION_DUPLICATE_OR_RESERVED_RECIPIENT');
   }
-  const availableLamports=swapConfig.DRY_RUN?
-    Math.floor(getSimSolBalance(adminWallet.publicKey)*LAMPORTS_PER_SOL):
-    await connection.getBalance(new PublicKey(adminWallet.publicKey),'confirmed');
-  const safetyMargin=swapConfig.DRY_RUN?0:(newWallets.length+(plan.feeLamports>0?1:0))*50_000;
-  if(!Number.isSafeInteger(availableLamports)||availableLamports<totalLamports+safetyMargin) {
+  const balanceOf = async (address: PublicKey): Promise<number> => {
+    const balance = swapConfig.DRY_RUN ?
+      Math.round(getSimSolBalance(address.toBase58()) * LAMPORTS_PER_SOL) :
+      await retryReadOnlyRpc(() => connection.getBalance(address, 'confirmed'), readOptions);
+    if (!Number.isSafeInteger(balance) || balance < 0) {
+      throw Error('SOL_DISTRIBUTION_INVALID_BALANCE_RESPONSE');
+    }
+    return balance;
+  };
+
+  // Read-only RPC can safely retry a transient 429/timeout; signed transfers
+  // cannot. Check the admin and every intended recipient BEFORE broadcasting.
+  const availableLamports = await balanceOf(new PublicKey(adminWallet.publicKey));
+  const safetyMargin = swapConfig.DRY_RUN ? 0 :
+    (newWallets.length + (plan.feeLamports > 0 ? 1 : 0)) * 50_000;
+  if (availableLamports < totalLamports + safetyMargin) {
     throw Error('SOL_DISTRIBUTION_INSUFFICIENT_ADMIN_BALANCE');
   }
-  if(options.requireUnfunded) {
-    const balances=await Promise.all(keys.map(key=>swapConfig.DRY_RUN?
-      Promise.resolve(Math.floor(getSimSolBalance(key.toBase58())*LAMPORTS_PER_SOL)):
-      connection.getBalance(key,'confirmed')));
-    if(balances.some(balance=>!Number.isSafeInteger(balance)||balance!==0)) {
-      throw Error('SOL_DISTRIBUTION_RECIPIENT_NOT_EMPTY: reconcile previous payments before any new send');
-    }
+  const initialReads = await runBoundedFailClosed(keys.length, index =>
+    balanceOf(keys[index]), { concurrency, minStartSpacingMs: 0 });
+  const initialBalances = assertCompleteBatch(initialReads,'SOL_DISTRIBUTION_PREFLIGHT_RPC_FAILED');
+  if (options.requireUnfunded && initialBalances.some(balance => balance !== 0)) {
+    throw Error('SOL_DISTRIBUTION_RECIPIENT_NOT_EMPTY: reconcile previous payments before any new send');
   }
 
-  // All transactions use the exact precomputed lamport amounts; all promises
-  // settle before the result is evaluated. No fee is sent on partial funding.
-  const outcomes=await Promise.all(newWallets.map(async (wallet,index)=>{
-    await new Promise(resolve=>setTimeout(resolve,Math.min(index*700,5000)));
-    try{
-      const lamports=plan.amountLamports[index];
-      const sig=await sendSol(adminWallet,keys[index],lamports/LAMPORTS_PER_SOL,connection,lamports);
-      console.log(chalk.green(`Wallet ${wallet.publicKey} funded with ${lamports} lamports: ${sig}`));
-      return {wallet,ok:true as const};
-    }catch(error:any){
-      console.log(chalk.red(`Wallet ${wallet.publicKey} funding unresolved: ${error?.message??String(error)}`));
-      return {wallet,ok:false as const};
-    }
-  }));
-  const failed=outcomes.filter(item=>!item.ok);
-  if(failed.length){
-    // Exact signed receipts are retained in custody journal. Never retry
-    // the batch or enter trading until every wallet balance is reconciled.
-    throw Error(`SOL_DISTRIBUTION_INCOMPLETE: ${outcomes.length-failed.length}/${outcomes.length} funded; manual receipt and balance reconciliation required`);
+  // Preserve exact integer amounts. A failed/unknown transfer halts new
+  // submissions; only transfers already in flight are allowed to settle.
+  const transfers = await runBoundedFailClosed(newWallets.length, async index => {
+    const wallet = newWallets[index];
+    const lamports = plan.amountLamports[index];
+    const signature = await sendSol(
+      adminWallet, keys[index], lamports / LAMPORTS_PER_SOL, connection, lamports,
+    );
+    console.log(chalk.green(`Wallet ${wallet.publicKey} funded with ${lamports} lamports: ${signature}`));
+    return signature;
+  }, { concurrency, minStartSpacingMs });
+  const confirmed = transfers.filter(result => result.status === 'fulfilled').length;
+  if (confirmed !== keys.length) {
+    const rejected = transfers.filter(result => result.status === 'rejected').length;
+    const skipped = transfers.filter(result => result.status === 'skipped').length;
+    throw Error(`SOL_DISTRIBUTION_INCOMPLETE: ${confirmed}/${keys.length} funded; ${rejected} rejected, ${skipped} intentionally not submitted; reconcile signed custody receipts and balances`);
   }
-  if(plan.feeLamports>0 && feeWallet){
-    try{
-      await sendSol(adminWallet,new PublicKey(feeWallet),plan.feeLamports/LAMPORTS_PER_SOL,connection,plan.feeLamports);
-    }catch(error:any){
-      throw Error('SOL_DISTRIBUTION_FEE_UNRESOLVED: wallets funded but fee not confirmed; reconcile before continuing: '+(error?.message??String(error)));
+
+  // Verify actual destination balances after all confirmed receipts. Check
+  // both existing funds and credited amount so pre-funded legacy recipients
+  // cannot disguise a missing transfer. Stale reads are polled, never sends.
+  const verifiedReads = await runBoundedFailClosed(keys.length, async index => {
+    const minimum = initialBalances[index] + plan.amountLamports[index];
+    if (!Number.isSafeInteger(minimum)) throw Error('SOL_DISTRIBUTION_UNSAFE_EXPECTED_BALANCE');
+    let observed = -1;
+    for (let attempt = 0; attempt < verifyAttempts; attempt++) {
+      observed = await balanceOf(keys[index]);
+      if (observed >= minimum) return observed;
+      if (attempt + 1 < verifyAttempts) await sleep(readOptions.baseDelayMs);
+    }
+    throw Error('SOL_DISTRIBUTION_BALANCE_NOT_VERIFIED: ' + keys[index].toBase58() +
+      ' expected at least ' + minimum + ' lamports, observed ' + observed);
+  }, { concurrency, minStartSpacingMs: 0 });
+  assertCompleteBatch(verifiedReads, 'SOL_DISTRIBUTION_BALANCE_VERIFICATION_FAILED');
+
+  // Charge no platform fee on partial funding or uncertain recipient receipts.
+  // Any fee outcome unknown remains in the custody journal for reconciliation.
+  if (plan.feeLamports > 0 && feeWallet) {
+    try {
+      await sendSol(adminWallet, new PublicKey(feeWallet),
+        plan.feeLamports / LAMPORTS_PER_SOL, connection, plan.feeLamports);
+    } catch (error: any) {
+      throw Error('SOL_DISTRIBUTION_FEE_UNRESOLVED: recipients funded but fee outcome unconfirmed; reconcile before continuing: ' +
+        (error?.message ?? String(error)));
     }
   }
-  return {successWallets:newWallets};
+  return { successWallets: newWallets };
 }
 
 export async function getOrCreateAssociatedTokenAccount(
