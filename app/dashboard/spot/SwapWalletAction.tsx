@@ -57,6 +57,7 @@ export default function SwapWalletAction({
   displayedOutputBaseUnits:string;displayedQuoteExpiresAt:string;tokenDecimals:number;
 }){
   const [enabled,setEnabled]=useState(false)
+  const [pilotMode,setPilotMode]=useState(true)
   const [loadingCap,setLoadingCap]=useState(true)
   const [wallet,setWallet]=useState("")
   const [busy,setBusy]=useState(false)
@@ -72,7 +73,9 @@ export default function SwapWalletAction({
   useEffect(()=>{
     alive.current=true
     fetch("/api/spot/capabilities",{cache:"no-store",credentials:"include"})
-      .then(x=>x.json()).then(j=>{if(alive.current)setEnabled(j.enabled===true)})
+      .then(x=>x.json()).then(j=>{if(alive.current){
+        setEnabled(j.enabled===true);setPilotMode(j.pilotMode!==false)
+      }})
       .catch(()=>{if(alive.current)setEnabled(false)})
       .finally(()=>{if(alive.current)setLoadingCap(false)})
     try {
@@ -218,6 +221,11 @@ export default function SwapWalletAction({
     {!loadingCap&&!enabled&&
       <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300">
         Swap execution is not enabled on this deployment. Quotes are available.
+      </div>}
+    {enabled&&pilotMode&&
+      <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 p-3 text-xs text-sky-700 dark:text-sky-300">
+        Small-trade proof mode: buys up to 0.005 SOL; sells with up to 0.01 SOL estimated output.
+        Each swap still requires your wallet approval.
       </div>}
     {enabled&&!wallet&&
       <button type="button" onClick={connect}
