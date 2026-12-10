@@ -9,7 +9,7 @@
  * A successful simulation is NOT execution readiness. The transaction may be
  * stale seconds later, and program/account policy review is still required.
  */
-import { Connection, PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { Connection, VersionedTransaction } from '@solana/web3.js';
 import { JupiterPreparedSpotOrder } from './jupiterOrder';
 
 export interface JupiterSimulationResult {
@@ -75,28 +75,15 @@ export async function simulateStandaloneJupiterOrder(
   if (units !== null && (!Number.isSafeInteger(units) || units < 0)) {
     throw Error('JUPITER_SIMULATION_INVALID_COMPUTE_UNITS');
   }
-  // Optional: estimated token delta if RPC exposes per-owner Token-2022
-  // balances. No guessing from quotes if the RPC omits balances.
-  let outputDelta: string | null = null;
-  try {
-    const owner=new PublicKey(order.taker).toBase58();
-    const pre=value.preTokenBalances ?? [];
-    const post=value.postTokenBalances ?? [];
-    const total=(rows:typeof pre):bigint=>(rows||[])
-      .filter(x=>x.owner===owner && x.mint===order.outputMint)
-      .reduce((sum,x)=>sum + BigInt(x.uiTokenAmount.amount),0n);
-    if (post.some(x=>x.owner===owner && x.mint===order.outputMint)) {
-      outputDelta=(total(post)-total(pre)).toString();
-    }
-  } catch {
-    outputDelta=null;
-  }
+  // Solana simulateTransaction returns execution status and logs, not a
+  // confirmed post-execution token-account balance sheet. Output deltas must
+  // be computed from actual confirmed transaction meta (not from this RPC).
   return {
     status:value.err === null ? 'simulated-success' : 'simulated-failure',
     transactionSimulationOnly:true,signed:false,broadcast:false,
     unitsConsumed:units,err:value.err,
     outputMint:order.outputMint,taker:order.taker,
-    estimatedTokenOutputBaseUnits:outputDelta,
+    estimatedTokenOutputBaseUnits:null,
     slot:simulated.context.slot,
   };
 }
