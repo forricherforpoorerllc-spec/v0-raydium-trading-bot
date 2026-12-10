@@ -198,3 +198,30 @@ test('ambiguous execute response retains original signature and prohibits auto-r
     .toBeVisible();
   expect(posted).toBe(1); // No second /execute request after recovery.
 });
+
+test('definitively rejected stale signed order clears the pending state without a trade',async({page})=>{
+  await injectedWallet(page);await stubQuote(page);
+  const prepared=order();
+  let posts=0;
+  await page.route('**/api/spot/order',route=>route.fulfill({
+    status:200,contentType:'application/json',
+    body:JSON.stringify({ok:true,data:{order:prepared,permit:'e2e-permit',
+      direction:'buy',minOutputBaseUnits:'1800000'}}),
+  }));
+  await page.route('**/api/spot/execute',route=>{
+    posts++;
+    return route.fulfill({status:400,contentType:'application/json',
+      body:JSON.stringify({ok:false,
+        error:'The order is expired, altered, or not approved for execution. Refresh your quote.'})});
+  });
+  await page.goto('/dashboard/spot');
+  await page.locator('#spot-mint').fill(mint);
+  await page.getByRole('button',{name:'Connect Solana wallet'}).click();
+  await page.getByRole('button',{name:'Buy with automatic routing'}).click();
+  await expect(page.getByText('This order was rejected before submission. Refresh the quote to trade again.'))
+    .toBeVisible({timeout:15000});
+  await expect(page.getByRole('button',{name:'Buy with automatic routing'})).toBeEnabled();
+  expect(await page.evaluate(
+    ()=>localStorage.getItem('standalone-jupiter-pending-v2'))).toBeNull();
+  expect(posts).toBe(1);
+});
