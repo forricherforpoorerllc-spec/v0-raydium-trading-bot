@@ -41,7 +41,7 @@ describe('actual Jupiter order read-only RPC simulation',()=>{
    expect(result).toMatchObject({
      status:'simulated-success',transactionSimulationOnly:true,
      signed:false,broadcast:false,unitsConsumed:145000,
-     estimatedTokenOutputBaseUnits:'190000000',outputMint:mint,slot:100,
+     estimatedTokenOutputBaseUnits:null,outputMint:mint,slot:100,
    });
    expect(c.simulateTransaction).toHaveBeenCalledTimes(1);
    const [actual,opts]=(c.simulateTransaction as jest.Mock).mock.calls[0];
@@ -61,12 +61,12 @@ describe('actual Jupiter order read-only RPC simulation',()=>{
    const result=await simulateStandaloneJupiterOrder(order,c as any);
    expect(result.estimatedTokenOutputBaseUnits).toBeNull();
  });
- test('deducts existing balance when account already holds output tokens',async()=>{
+ test('never infers token delta from unofficial simulated balance fields',async()=>{
    const pre={mint,owner:taker.publicKey.toBase58(),accountIndex:3,
      uiTokenAmount:{amount:'5000000',decimals:6,uiAmount:5,uiAmountString:'5'}};
    const c=conn({...okValue,preTokenBalances:[pre]});
    const result=await simulateStandaloneJupiterOrder(order,c as any);
-   expect(result.estimatedTokenOutputBaseUnits).toBe('185000000');
+   expect(result.estimatedTokenOutputBaseUnits).toBeNull();
  });
  test('refuses tampered fee payer and does not call RPC',async()=>{
    const c=conn();
