@@ -9,6 +9,7 @@ import { Keypair, PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
 import bs58 from 'bs58'
 
 export const maxDuration = 300
@@ -73,6 +74,10 @@ export async function POST(req: NextRequest) {
       if (!keys.size) return NextResponse.json({ok:false,error:'No eligible session wallets found'},{status:404})
 
       const conn = await getConnectionWithFallback()
+      const trades = await reconcileTradeJournal(conn,sessionId)
+      if (trades.unresolved > 0) {
+        return NextResponse.json({ok:false,error:'Unresolved swap/Jito signature prevents administrative sweeping',unresolved:trades.unresolved},{status:409})
+      }
       const journal = await reconcileCustodyJournal(conn,sessionId)
       if (journal.unresolved) return NextResponse.json({
         ok:false,error:'Pending signed custody transfers must be reconciled before admin sweep',

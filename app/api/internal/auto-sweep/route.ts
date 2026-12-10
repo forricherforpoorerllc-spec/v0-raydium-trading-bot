@@ -14,6 +14,7 @@ import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
 
 // POST /api/internal/auto-sweep
 //
@@ -254,6 +255,12 @@ export async function POST(req: NextRequest) {
       if (!destPubkey || keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
 
       try {
+        // A defunct process is not proof all previously broadcast swaps have
+        // finished. No scheduled sweep may race an unknown trade or Jito tip.
+        const tradeReceipts = await reconcileTradeJournal(connection, r.sessionId)
+        if (tradeReceipts.unresolved > 0) {
+          throw new Error('Unresolved trading receipts prevent scheduled wallet sweep')
+        }
         // ── Step 1: close all token accounts ───────────────────────────
         // Rent goes directly to destPubkey. Funder rescues broke wallets.
         const { txSigs: closeSigs } = await closeTokenAccounts(keypair, destPubkey, connection, funder, r.sessionId)

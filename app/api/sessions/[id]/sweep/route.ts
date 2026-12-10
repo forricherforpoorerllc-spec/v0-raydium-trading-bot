@@ -12,6 +12,7 @@ import { recordFeeCollection } from '@/lib/analytics'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
 
 export const maxDuration = 300
 
@@ -50,6 +51,10 @@ export async function POST(
       const session = JSON.parse(fs.readFileSync(sessionFile,'utf8'))
       if (session.userId && session.userId !== userId) throw new Error('Session owner mismatch')
       const conn = await getConnectionWithFallback()
+      const trades = await reconcileTradeJournal(conn,id)
+      if (trades.unresolved > 0) {
+        return NextResponse.json({ok:false,error:'Unresolved trade/Jito receipts; sweeping is blocked until reconciliation',unresolved:trades.unresolved},{status:409})
+      }
       const journal = await reconcileCustodyJournal(conn,id)
       if (journal.unresolved) return NextResponse.json({
         ok:false,error:'Pending custody receipts must be reconciled before sweeping',

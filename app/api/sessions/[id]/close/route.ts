@@ -13,6 +13,7 @@ import { recordFeeCollection } from '@/lib/analytics'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
 
 // Maximum runtime depends on hosting plan; operations are sequential by design.
 export const maxDuration = 300
@@ -66,6 +67,10 @@ export async function POST(
       }
 
       const conn = await getConnectionWithFallback()
+      const trades = await reconcileTradeJournal(conn,id)
+      if (trades.unresolved > 0) {
+        return NextResponse.json({ok:false,error:'Unresolved trade or Jito receipts; reconcile before closing',unresolved:trades.unresolved},{status:409})
+      }
       const journal = await reconcileCustodyJournal(conn,id)
       if (journal.unresolved) {
         return NextResponse.json({ok:false,error:'Unresolved custody signatures; reconcile before closing',count:journal.unresolved},{status:409})

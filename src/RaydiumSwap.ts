@@ -436,110 +436,17 @@ class RaydiumSwap {
       return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
     }
 
-    // ── Real swap ────────────────────────────────────────────────────────────
-    const raydium = await this.getSDK();
-    await raydium.account.fetchWalletTokenAccounts();
-
-    const inputMint = direction === 'buy' ? WSOL : tokenAddress;
-    const decimals = direction === 'buy' ? 9 : await this.getTokenDecimals(tokenAddress);
-    const amountIn = toSwapBaseUnits(amount, decimals);
-    const computeBudgetConfig = { units: COMPUTE_UNITS, microLamports: MICRO_LAMPORTS };
-
-    // ── AMM v4 ──────────────────────────────────────────────────────────────
-    if (poolType === 'AMM') {
-      const typedPool = poolInfo as ApiV3PoolInfoStandardItem;
-
-      // getPoolInfoFromRpc returns poolInfo with programId as string (correct type)
-      const { poolInfo: computePoolInfo, poolKeys } =
-        await raydium.liquidity.getPoolInfoFromRpc({ poolId: typedPool.id });
-
-      const { minAmountOut } = raydium.liquidity.computeAmountOut({
-        poolInfo: computePoolInfo,
-        mintIn: inputMint,
-        mintOut: direction === 'buy' ? tokenAddress : WSOL,
-        amountIn,
-        slippage,
-      });
-
-      const { execute } = await raydium.liquidity.swap({
-        poolInfo: typedPool,
-        poolKeys,
-        amountIn,
-        amountOut: minAmountOut,
-        fixedSide: 'in',
-        inputMint,
-        txVersion: TxVersion.V0,
-        computeBudgetConfig,
-      });
-
-      return await executeWithTimeout(() => execute({ sendAndConfirm: true }), this.connection);
+    // Direct Raydium AMM/CLMM/CPMM trades and Jito now use the SAME signed
+    // SDK builder. Never call SDK execute(): it can broadcast before exposing
+    // the signature, making crash recovery and exactly-once accounting opaque.
+    // The signed V0 bytes are journaled before the ONLY network submission.
+    if (poolType !== 'AMM' && poolType !== 'CLMM' && poolType !== 'CPMM') {
+      throw new Error('Unsupported Raydium pool type: ' + poolType);
     }
-
-    // ── CLMM (Concentrated Liquidity) ───────────────────────────────────────
-    if (poolType === 'CLMM') {
-      const typedPool = poolInfo as ApiV3PoolInfoConcentratedItem;
-
-      const { poolInfo: apiPoolInfo, poolKeys: clmmKeys, computePoolInfo, tickData } =
-        await raydium.clmm.getPoolInfoFromRpc(typedPool.id);
-
-      const epochInfo = await raydium.fetchEpochInfo();
-
-      // SDK >=0.2.88 requires the extension bitmap for tick-array
-      // selection and a timestamp for dynamic CLMM fee calculation.
-      if (!computePoolInfo.exBitmapInfo || !tickData[typedPool.id]) {
-        throw new Error('CLMM tick-array bitmap/data unavailable; refusing to build a stale quote');
-      }
-      const { minAmountOut, remainingAccounts } = PoolUtils.computeAmountOut({
-        poolInfo: computePoolInfo,
-        tickarrayBitmapExtension: computePoolInfo.exBitmapInfo,
-        tickArrayCache: tickData[typedPool.id],
-        baseMint: new PublicKey(inputMint),
-        epochInfo,
-        amountIn,
-        slippage,
-        blockTimestamp: Math.floor(Date.now() / 1000),
-        priceLimit: new Decimal(0),
-        catchLiquidityInsufficient: false,
-      });
-
-      const { execute } = await raydium.clmm.swap({
-        poolInfo: apiPoolInfo,
-        poolKeys: clmmKeys,
-        inputMint,
-        amountIn,
-        amountOutMin: minAmountOut.amount,
-        remainingAccounts,
-        observationId: new PublicKey(clmmKeys.observationId),
-        ownerInfo: { useSOLBalance: true },
-        txVersion: TxVersion.V0,
-        computeBudgetConfig,
-      });
-
-      return await executeWithTimeout(() => execute({ sendAndConfirm: true }), this.connection);
-    }
-
-    // ── CPMM (Constant Product) ──────────────────────────────────────────────
-    const typedPool = poolInfo as ApiV3PoolInfoStandardItemCpmm;
-
-    const { poolInfo: cpmmPoolInfo, poolKeys: cpmmKeys, rpcData } =
-      await raydium.cpmm.getPoolInfoFromRpc(typedPool.id);
-
-    const baseIn = inputMint === cpmmPoolInfo.mintA.address;
-
-    const swapResult = quoteCpmmExactInput(rpcData, amountIn, baseIn);
-
-    const { execute } = await raydium.cpmm.swap({
-      poolInfo: cpmmPoolInfo,
-      poolKeys: cpmmKeys,
-      inputAmount: amountIn,
-      swapResult,
-      slippage,
-      baseIn,
-      txVersion: TxVersion.V0,
-      computeBudgetConfig,
-    });
-
-    return await executeWithTimeout(() => execute({ sendAndConfirm: true }), this.connection);
+    const signedTx = await this.buildTx(
+      direction, amount, tokenAddress, poolInfo, poolType, slippage
+    );
+    return this._submitSignedPumpTransaction(signedTx);
   }
 
   // ── buildTx — for Jito bundling ──────────────────────────────────────────

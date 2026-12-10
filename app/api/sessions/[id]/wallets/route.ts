@@ -22,6 +22,7 @@ import { recordFeeCollection } from '@/lib/analytics'
 import { resolveTokenProgram, readTokenCustodySnapshot } from '@/src/walletTokenCustody'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
@@ -136,6 +137,10 @@ export async function POST(
     return await mgr2.withCustodyLock(id, async () => {
     const session = loadSessionFile(id)
     const connection = await getConnectionWithFallback()
+    const trades = await reconcileTradeJournal(connection, id)
+    if (trades.unresolved > 0) {
+      return NextResponse.json({ok:false,error:'Unresolved swap or Jito receipts; reconcile before moving funds',unresolved:trades.unresolved},{status:409})
+    }
     const journal = await reconcileCustodyJournal(connection, id)
     if (journal.unresolved > 0) {
       return NextResponse.json({ok:false,error:'Unresolved prior custody transactions; reconcile signatures before moving funds',unresolved:journal.unresolved},{status:409})

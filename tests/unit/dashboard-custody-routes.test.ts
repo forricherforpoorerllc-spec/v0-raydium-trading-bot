@@ -12,6 +12,7 @@ jest.mock('@/lib/rpc',()=>({getConnectionWithFallback:jest.fn()}));
 jest.mock('@/lib/analytics',()=>({recordFeeCollection:jest.fn()}));
 jest.mock('@/src/custodySettlement',()=>({submitCustodyTransfer:jest.fn()}));
 jest.mock('@/src/custodyJournal',()=>({reconcileCustodyJournal:jest.fn()}));
+jest.mock('@/src/tradeJournal',()=>({reconcileTradeJournal:jest.fn()}));
 jest.mock('@/src/walletTokenCustody',()=>({
   resolveTokenProgram:jest.fn(),readTokenCustodySnapshot:jest.fn(),
 }));
@@ -27,6 +28,7 @@ import {getSessionManager} from '@/lib/session-manager';
 import {getConnectionWithFallback} from '@/lib/rpc';
 import {submitCustodyTransfer} from '@/src/custodySettlement';
 import {reconcileCustodyJournal} from '@/src/custodyJournal';
+import {reconcileTradeJournal} from '@/src/tradeJournal';
 import {requireEmptyCustodyTokenInventory} from '@/src/custodyInventory';
 import {resolveTokenProgram,readTokenCustodySnapshot} from '@/src/walletTokenCustody';
 import {TOKEN_PROGRAM_ID,getAccount,getMint} from '@solana/spl-token';
@@ -38,6 +40,7 @@ const mgrFactory=getSessionManager as jest.Mock;
 const rpcFactory=getConnectionWithFallback as jest.Mock;
 const submit=submitCustodyTransfer as jest.Mock;
 const journal=reconcileCustodyJournal as jest.Mock;
+const tradeJournal=reconcileTradeJournal as jest.Mock;
 const empty=requireEmptyCustodyTokenInventory as jest.Mock;
 const mintProgram=resolveTokenProgram as jest.Mock;
 const snapshot=readTokenCustodySnapshot as jest.Mock;
@@ -82,6 +85,7 @@ describe('dashboard funds route safety, completely synthetic no broadcast',()=>{
     };
     rpcFactory.mockResolvedValue(conn);
     journal.mockResolvedValue({checked:0,confirmed:0,failed:0,unresolved:0});
+    tradeJournal.mockResolvedValue({checked:0,confirmed:0,failed:0,unresolved:0});
     empty.mockResolvedValue([]);
     mintProgram.mockResolvedValue(TOKEN_PROGRAM_ID);
     getMintMock.mockResolvedValue({decimals:6});
@@ -139,6 +143,16 @@ describe('dashboard funds route safety, completely synthetic no broadcast',()=>{
       expect(response.status).toBe(409);
     }
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  test('unresolved swap/Jito receipt blocks wallet collection and closing',async()=>{
+    tradeJournal.mockResolvedValue({checked:1,confirmed:0,failed:0,unresolved:1});
+    const walletResponse=await walletPost(request('collect'),params);
+    expect(walletResponse.status).toBe(409);
+    const closeResponse=await closePost(request('close'),params);
+    expect(closeResponse.status).toBe(409);
+    expect(submit).not.toHaveBeenCalled();
+    expect(fs.existsSync(sessionPath())).toBe(true);
   });
 
   test('token transfer failure cannot become a successful collect or a SOL sweep',async()=>{

@@ -289,7 +289,8 @@ async function main() {
         if (importAdmin === '1') {    
           const adminPrivateKey = prompt('Enter admin wallet private key: ');
           adminWallet = createWalletWithNumber(adminPrivateKey, 0);
-          log(`Admin wallet imported\nPublic Key: ${adminWallet.publicKey}\nPrivate Key: ${adminWallet.privateKey}`, 'white');
+          log(`Admin wallet imported\nPublic Key: ${adminWallet.publicKey}`, 'white');
+        log('Wallet private key stored in encrypted session recovery; never print secrets to process logs.', 'yellow');
 
           log(`Updating session file with admin wallet details: ${currentSessionFileName}`, 'cyanBright');
           if (!await saveSession(adminWallet, [], SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
@@ -306,7 +307,8 @@ async function main() {
         } else {
           log('Creating admin wallet...', 'cyanBright');
           adminWallet = new WalletWithNumber();
-          log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}\nPrivate Key: ${adminWallet.privateKey}`, 'white');
+          log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}`, 'white');
+        log('Wallet private key stored in encrypted session recovery; never print secrets to process logs.', 'yellow');
 
           log(`Updating session file with admin wallet details: ${currentSessionFileName}`, 'cyanBright');
           if (!await saveSession(adminWallet, [], SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
@@ -415,7 +417,8 @@ async function main() {
       if (restartOpt === 1) {
         log('Creating admin wallet...', 'cyanBright');
         adminWallet = new WalletWithNumber();
-        log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}\nPrivate Key: ${adminWallet.privateKey}`, 'white');
+        log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}`, 'white');
+        log('Wallet private key stored in encrypted session recovery; never print secrets to process logs.', 'yellow');
 
         log(`Updating session file with admin wallet details: ${currentSessionFileName}`, 'cyanBright');
         if (!await saveSession(adminWallet, [], SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
