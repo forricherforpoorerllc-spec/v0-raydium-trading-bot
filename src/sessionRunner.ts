@@ -50,6 +50,11 @@ if (!sessionFile) {
   process.exit(1);
 }
 
+// Validate before joining or reading disk. Session IDs and paths must never
+// resolve outside the authorized session directory.
+const sessionJournalIds = journalSessionIds(sessionFile);
+const sessionId = sessionJournalIds[0];
+
 // ── Session file load ─────────────────────────────────────────────────────────
 const sessionDir  = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions');
 const sessionPath = path.join(sessionDir, sessionFile);
@@ -132,8 +137,6 @@ setTradingEventCallback((type, data) => {
 setLapEventCallback((data) => emitEvent('lap', data));
 
 // ── Sell-all flag file path ───────────────────────────────────────────────────
-const sessionJournalIds = journalSessionIds(sessionFile);
-const sessionId = sessionJournalIds[0];
 process.env.BOT_SESSION_ID = sessionId;
 const sellAllFlag = path.join(sessionDir, `${sessionId}_sellall.flag`);
 

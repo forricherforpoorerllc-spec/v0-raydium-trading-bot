@@ -142,4 +142,34 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
       .toThrow('CUSTODY_JOURNAL_SIGNATURE_MISMATCH');
     expect(listCustodyJournal(session)).toHaveLength(0);
   });
+
+  test('100 signed mock wallet transfers each persist exactly one receipt before any RPC send',async()=>{
+    const signedSignatures=new Set<string>();
+    for(let i=0;i<100;i++){
+      const recipient=Keypair.generate();
+      const transaction=new Transaction().add(SystemProgram.transfer({
+        fromPubkey:payer.publicKey,toPubkey:recipient.publicKey,lamports:5_000+i,
+      }));
+      const signature=await submitCustodyTransfer(conn,transaction,payer,[],{
+        sessionId:session,pollIntervalMs:1,timeoutMs:100,
+      });
+      expect(signedSignatures.has(signature)).toBe(false);
+      signedSignatures.add(signature);
+    }
+    expect(signedSignatures.size).toBe(100);
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(100);
+    expect(conn.getSignatureStatuses).toHaveBeenCalledTimes(100);
+    const entries=listCustodyJournal(session);
+    expect(entries).toHaveLength(100);
+    expect(entries.every(entry=>entry.state==='confirmed')).toBe(true);
+    const files=fs.readdirSync(dir);
+    expect(files).toHaveLength(100);
+    for(const file of files){
+      const onDisk=JSON.parse(fs.readFileSync(path.join(dir,file),'utf8'));
+      expect(onDisk.state).toBe('confirmed');
+      expect(onDisk.sessionId).toBe(session);
+      expect(onDisk.transactionSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(fs.statSync(path.join(dir,file)).mode & 0o777).toBe(0o600);
+    }
+  });
 });
