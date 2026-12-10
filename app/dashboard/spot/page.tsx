@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import SwapWalletAction from "./SwapWalletAction"
 import { ArrowDown, ArrowLeftRight, ArrowRight, CheckCircle2, Clock3, Loader2, RefreshCcw, Route, ShieldCheck, Zap } from "lucide-react"
 
 type Direction = "buy" | "sell"
@@ -118,7 +119,7 @@ export default function StandaloneSpotPage() {
           </p>
         </div>
         <span className="inline-flex w-fit items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
-          <ShieldCheck className="h-4 w-4 text-primary" /> Preview only · no funds move
+          <ShieldCheck className="h-4 w-4 text-primary" /> Wallet-authorized trading
         </span>
       </header>
 
@@ -256,21 +257,14 @@ export default function StandaloneSpotPage() {
             </div>
           )}
 
-          <div className="mt-2 rounded-xl border border-border bg-background p-4">
-            <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold">
-              <ShieldCheck className="h-4 w-4 text-primary" /> Transaction verification
-            </div>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              Quote preview is working. Swap authorization and settlement remain disabled
-              until the signing and execution path passes its acceptance tests.
-            </p>
-          </div>
-          <button type="button" disabled aria-disabled="true"
-            className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-muted px-4 py-3.5 text-sm font-semibold text-muted-foreground opacity-70">
-            Trading not enabled <ArrowRight className="h-4 w-4" />
-          </button>
+          <SwapWalletAction
+            tokenMint={tokenMint.trim()}
+            direction={direction}
+            amount={amount.trim()}
+            quoteReady={!!quote && !isExpired && !pending && inputReady}
+          />
           <p className="text-center text-xs text-muted-foreground">
-            No wallet key required for estimates. No transaction is sent.
+            Wallet confirmation required for every swap. No automatic retries.
           </p>
         </aside>
       </div>
