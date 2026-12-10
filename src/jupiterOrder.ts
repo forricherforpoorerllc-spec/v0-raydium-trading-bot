@@ -120,7 +120,11 @@ export async function prepareStandaloneJupiterOrder(
   }
   if (typeof body.transaction !== 'string' || !body.transaction.trim()) {
     // Includes quote-only, no builder support, or returned API errorCode.
-    throw Error('JUPITER_ORDER_TRANSACTION_UNAVAILABLE');
+    const route = typeof body.router === 'string' && /^(metis|jupiterz|dflow|okx)$/.test(body.router)
+      ? body.router : 'unknown-router';
+    const code = Number.isSafeInteger(body.errorCode) && body.errorCode >= 0 && body.errorCode <= 999
+      ? String(body.errorCode) : 'unknown-code';
+    throw Error('JUPITER_ORDER_TRANSACTION_UNAVAILABLE_' + route + '_' + code);
   }
   if (body.transaction.length > 10000 ||
       !/^[a-zA-Z0-9+/]+={0,2}$/.test(body.transaction)) {
