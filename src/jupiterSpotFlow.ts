@@ -174,37 +174,61 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
   }
   // This v0 single-signer execution path safely supports Metis only. Metis
   // automatically routes over supported Solana DEX pools.
-  const order=await (dependencies.order??prepareStandaloneJupiterOrder)({
+  // A small minority of dynamically assembled Metis routes set up an ATA
+  // for an account other than the user. Do not approve that transaction.
+  // One new /order request before signing can choose a different route.
+  // Never retry a submitted or uncertain signed transaction.
+  const rpc=dependencies.rpc??connection();
+  const orderRequest={
     inputMint:preview.inputMint,outputMint:preview.outputMint,
     inputAmountBaseUnits:preview.inputAmountBaseUnits,
     maxInputAmountBaseUnits:preview.inputAmountBaseUnits,taker,
-    // 0.5% signed-order slippage + max 0.5% order/visible-quote drift:
-    // cumulative downside stays inside the 1% user-visible price budget.
-    slippageBps:50,maxFeeBps:200,excludeRouters:'jupiterz,dflow,okx',
-    priorityFeeLamports:50000,broadcastFeeType:'maxCap',
-  });
-  if(order.taker!==taker||order.inputMint!==preview.inputMint||
-     order.outputMint!==preview.outputMint||
-     order.inputAmountBaseUnits!==preview.inputAmountBaseUnits||
-     order.readyForAutomaticExecution!==false||order.broadcast!==false)
-    throw Error('SPOT_JUPITER_ORDER_IDENTITY_MISMATCH');
-  enforcePilotLimit(order.inputMint,order.outputMint,
-    order.inputAmountBaseUnits,order.expectedOutputAmountBaseUnits);
-  // The user reviewed the recent preview. A newly assembled route must
-  // not replace that estimate with an arbitrarily worse quote: refuse to
-  // issue any signing permit if output deteriorates by more than 1%.
+    // 0.5% signed slippage plus no more than 0.5% pre-signing price drift.
+    slippageBps:50,maxFeeBps:200,
+    excludeRouters:'jupiterz,dflow,okx' as const,
+    priorityFeeLamports:50000,broadcastFeeType:'maxCap' as const,
+  };
+  const getOrder=dependencies.order??prepareStandaloneJupiterOrder;
   const previewOutput=BigInt(preview.estimatedOutputAmountBaseUnits);
-  const orderOutput=BigInt(order.expectedOutputAmountBaseUnits);
-  if(previewOutput<=0n||orderOutput<=0n||
-     orderOutput*10000n<previewOutput*9900n)
-    throw Error('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
-  if(request.displayedOutputBaseUnits!==undefined &&
-     orderOutput*10000n<BigInt(request.displayedOutputBaseUnits)*9950n)
-    throw Error('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
-  if(!Number.isFinite(Date.parse(preview.expiresAt))||
-     Date.parse(preview.expiresAt)<=Date.now())
-    throw Error('SPOT_QUOTE_EXPIRED_BEFORE_ORDER');
-  await reviewStandaloneJupiterInstructions(order,dependencies.rpc??connection());
+  if(previewOutput<=0n)throw Error('SPOT_INVALID_OUTPUT_QUOTE');
+  const shownOutput=request.displayedOutputBaseUnits===undefined?
+    undefined:BigInt(request.displayedOutputBaseUnits);
+  let order:JupiterPreparedSpotOrder|undefined;
+  for(let attempt=0;attempt<2;attempt++){
+    if(!Number.isFinite(Date.parse(preview.expiresAt))||
+       Date.parse(preview.expiresAt)<=Date.now()||
+       (request.displayedQuoteExpiresAt!==undefined&&
+        Date.parse(request.displayedQuoteExpiresAt)<=Date.now())){
+      throw Error('SPOT_QUOTE_EXPIRED_BEFORE_ORDER');
+    }
+    const candidate=await getOrder(orderRequest);
+    if(candidate.taker!==taker||candidate.inputMint!==preview.inputMint||
+       candidate.outputMint!==preview.outputMint||
+       candidate.inputAmountBaseUnits!==preview.inputAmountBaseUnits||
+       candidate.readyForAutomaticExecution!==false||candidate.broadcast!==false)
+      throw Error('SPOT_JUPITER_ORDER_IDENTITY_MISMATCH');
+    enforcePilotLimit(candidate.inputMint,candidate.outputMint,
+      candidate.inputAmountBaseUnits,candidate.expectedOutputAmountBaseUnits);
+    const output=BigInt(candidate.expectedOutputAmountBaseUnits);
+    if(output<=0n||output*10000n<previewOutput*9900n)
+      throw Error('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
+    if(shownOutput!==undefined&&output*10000n<shownOutput*9950n)
+      throw Error('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
+    try{
+      await reviewStandaloneJupiterInstructions(candidate,rpc);
+      order=candidate;
+      break;
+    }catch(error){
+      const code=error instanceof Error?error.message:'';
+      // Never soften the instruction allowlist or retry any other error.
+      // A second rejected route propagates the safety failure as-is.
+      if(attempt===0 &&
+        (code==='JUPITER_INSTRUCTION_UNSAFE_ATA_SETUP'||
+         code==='JUPITER_INSTRUCTION_ATA_IDENTITY'))continue;
+      throw error;
+    }
+  }
+  if(!order)throw Error('SPOT_SAFE_ROUTE_UNAVAILABLE');
   const floor=spotEffectiveMinOutput(order.expectedOutputAmountBaseUnits,
     request.displayedOutputBaseUnits,request.direction,100);
   const cap=request.direction==='buy'?
