@@ -137,7 +137,9 @@ export default function SwapWalletAction({
       sessionStorage.setItem(SESSION_KEY,JSON.stringify(record))
       setPending(record)
       setStage("Submitting once. Awaiting independent chain verification…")
-      setPolling(true)
+      // Do not poll while /execute is still resolving. Otherwise a slower
+      // pending status RPC can overwrite a faster finalized /execute result.
+      // The original signature is already saved for crash recovery.
       try{
         const result=await jsonPost("/api/spot/execute",{
           order:data.order,permit:data.permit,
@@ -148,11 +150,16 @@ export default function SwapWalletAction({
           if(result.state.startsWith("finalized-")){
             sessionStorage.removeItem(SESSION_KEY)
             setPending(null);setPolling(false)
+          }else{
+            setPolling(true)
           }
         }
       }catch(e){
-        if(alive.current)setError((e instanceof Error?e.message:"Submission result unknown.")+
-          " Check the original signature before trading again.")
+        if(alive.current){
+          setPolling(true)
+          setError((e instanceof Error?e.message:"Submission result unknown.")+
+            " Check the original signature before trading again.")
+        }
       }
     }catch(e){
       if(alive.current)setError(e instanceof Error?e.message:"Wallet authorization was unsuccessful.")
