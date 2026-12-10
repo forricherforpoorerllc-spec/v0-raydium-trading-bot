@@ -24,6 +24,8 @@ export interface JupiterSpotOrderRequest {
   slippageBps: number;
   maxFeeBps: number;
   timeoutMs?: number;
+  /** Compatibility fallback only: exclude unsupported RFQ co-signers. */
+  excludeRouters?: 'jupiterz';
 }
 
 export interface JupiterPreparedSpotOrder {
@@ -88,10 +90,14 @@ export async function prepareStandaloneJupiterOrder(
   const maxFeeBps = integer(request.maxFeeBps, 'MAX_FEE_BPS', 0, 1000);
   const timeout = integer(request.timeoutMs ?? 12000, 'TIMEOUT_MS', 1000, 30000);
   const apiKey = options.apiKey ?? process.env.JUPITER_API_KEY ?? '';
+  if (request.excludeRouters !== undefined && request.excludeRouters !== 'jupiterz') {
+    throw Error('JUPITER_ORDER_UNSUPPORTED_ROUTER_EXCLUSION');
+  }
   const query = new URLSearchParams({
     inputMint, outputMint, amount: input.toString(), taker,
     slippageBps: String(slippageBps),
   });
+  if (request.excludeRouters === 'jupiterz') query.set('excludeRouters','jupiterz');
   const fetchImpl = options.fetchImpl ?? fetch;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
@@ -150,6 +156,10 @@ export async function prepareStandaloneJupiterOrder(
   } catch {
     throw Error('JUPITER_ORDER_INVALID_V0_TRANSACTION');
   }
+  if (body.transactionVersion !== undefined && body.transactionVersion !== null &&
+      body.transactionVersion !== 0 && body.transactionVersion !== '0') {
+    throw Error('JUPITER_ORDER_RESPONSE_VERSION_MISMATCH');
+  }
   const { staticAccountKeys, header } = tx.message;
   const signerCount = header.numRequiredSignatures;
   if (!Number.isInteger(signerCount) || signerCount < 1 ||
@@ -158,6 +168,9 @@ export async function prepareStandaloneJupiterOrder(
   }
   const requiredSigners = staticAccountKeys.slice(0, signerCount).map(k=>k.toBase58());
   if (!requiredSigners.includes(taker)) throw Error('JUPITER_ORDER_TAKER_NOT_REQUIRED_SIGNER');
+  // This standalone path intentionally supports exactly one wallet signer.
+  // JupiterZ RFQ co-signatures require an audited partial-signing protocol.
+  if (signerCount !== 1) throw Error('JUPITER_ORDER_MULTISIGNER_UNSUPPORTED');
   // Deliberately reject sponsored / RFQ alternate fee payer for the initial
   // standalone integration; additional signers and gasless routing need a
   // separate custody and transaction validation policy.
@@ -183,4 +196,27 @@ export async function prepareStandaloneJupiterOrder(
     fetchedAt:(options.now??(()=>new Date()))().toISOString(),
     readyForAutomaticExecution:false as const,signed:false as const,broadcast:false as const,
   });
+}
+
+/**
+ * Try all Jupiter routers first. If the chosen route requires a co-signer or
+ * external fee payer that this single-wallet path cannot safely handle,
+ * re-quote once with JupiterZ excluded. No signing or submission occurs here.
+ * Other incompatible routes fail closed; we do not silently change slippage.
+ */
+export async function prepareCompatibleStandaloneJupiterOrder(
+  request: JupiterSpotOrderRequest,
+  options: { fetchImpl?: typeof fetch; apiKey?: string; now?: () => Date } = {},
+): Promise<JupiterPreparedSpotOrder> {
+  try {
+    return await prepareStandaloneJupiterOrder(request, options);
+  } catch (error: unknown) {
+    const code = error instanceof Error ? error.message : '';
+    if (!request.excludeRouters && (
+      code === 'JUPITER_ORDER_EXTERNAL_FEE_PAYER_UNSUPPORTED' ||
+      code === 'JUPITER_ORDER_MULTISIGNER_UNSUPPORTED')) {
+      return prepareStandaloneJupiterOrder({...request,excludeRouters:'jupiterz'},options);
+    }
+    throw error;
+  }
 }
