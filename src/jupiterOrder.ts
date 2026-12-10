@@ -163,8 +163,13 @@ export async function prepareStandaloneJupiterOrder(
   // separate custody and transaction validation policy.
   const feePayer = staticAccountKeys[0].toBase58();
   if (feePayer !== taker) throw Error('JUPITER_ORDER_EXTERNAL_FEE_PAYER_UNSUPPORTED');
-  const lastValidBlockHeight = body.lastValidBlockHeight == null ? null :
-    integer(body.lastValidBlockHeight,'LAST_VALID_HEIGHT',1,Number.MAX_SAFE_INTEGER);
+  // Jupiter may serialize the Solana block height as a decimal JSON string.
+  // Parse without losing integer precision or accepting coercive numeric values.
+  const rawHeight = body.lastValidBlockHeight;
+  const parsedHeight = (typeof rawHeight === 'string' && /^[1-9][0-9]*$/.test(rawHeight))
+    ? Number(rawHeight) : rawHeight;
+  const lastValidBlockHeight = rawHeight == null ? null :
+    integer(parsedHeight,'LAST_VALID_HEIGHT',1,Number.MAX_SAFE_INTEGER);
   const expiresAt = body.expireAt == null ? null :
     integer(body.expireAt,'EXPIRE_AT',1,Number.MAX_SAFE_INTEGER);
   return Object.freeze({
