@@ -7,7 +7,7 @@
  * a direct candidate with Jupiter's priced quote as though they are equivalent.
  */
 import { PublicKey } from '@solana/web3.js';
-import { getPoolInfoForToken, PoolState } from './pool-keys';
+import type { PoolState } from './pool-keys';
 import { getJupiterRouteQuote, JupiterRouteQuote, JUPITER_SOL_MINT } from './jupiterQuote';
 
 export interface SpotRouteDiscoveryRequest {
@@ -51,8 +51,8 @@ export async function discoverStandaloneSpotRoutes(
   request: SpotRouteDiscoveryRequest,
   dependencies: Dependencies = {},
 ): Promise<SpotRouteDiscoveryResult> {
-  // The existing direct code only implements token/SOL pair discovery.
-  // Do not invoke it for a reversed trade or arbitrary quote asset.
+  // Direct pool DISCOVERY is symmetric for the token/SOL pair. This only
+  // reports candidate pools, not executable buy/sell quotes.
   let inputMint: string, outputMint: string;
   try {
     inputMint = new PublicKey(request.inputMint).toBase58();
@@ -68,11 +68,17 @@ export async function discoverStandaloneSpotRoutes(
     throw Error('SPOT_ROUTE_INVALID_INPUT_AMOUNT');
   }
 
-  const supportsDirectSolBuy = inputMint === JUPITER_SOL_MINT;
+  const directToken = inputMint === JUPITER_SOL_MINT ? outputMint :
+    outputMint === JUPITER_SOL_MINT ? inputMint : null;
+  // Resolve the legacy pool adapter ONLY if a direct lookup is needed.
+  // A Jupiter-only quote or an injected test adapter must never load the
+  // entire trading configuration (and its RPC environment requirements).
+  const directLookup: Promise<PoolState | null> = directToken === null ?
+    Promise.resolve(null) : dependencies.findDirectPool ?
+    dependencies.findDirectPool(directToken) :
+    import('./pool-keys').then(mod => mod.getPoolInfoForToken(directToken));
   const [direct, jupiter] = await Promise.allSettled([
-    supportsDirectSolBuy ?
-      (dependencies.findDirectPool ?? getPoolInfoForToken)(outputMint) :
-      Promise.resolve(null),
+    directLookup,
     (dependencies.quoteJupiter ?? getJupiterRouteQuote)({
       inputMint, outputMint, amountBaseUnits: request.amountBaseUnits,
     }),
@@ -91,7 +97,7 @@ export async function discoverStandaloneSpotRoutes(
         status: 'pool-discovered-quote-required',
       };
     }
-  } else if (direct.status === 'rejected' && supportsDirectSolBuy) {
+  } else if (direct.status === 'rejected' && directToken !== null) {
     errors.push('DIRECT_DISCOVERY_UNAVAILABLE');
   }
   if (jupiter.status === 'fulfilled') {
