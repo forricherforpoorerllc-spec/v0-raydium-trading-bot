@@ -108,14 +108,28 @@ export function markStandaloneSpotJournal(
   }
   const updated={...previous,state,updatedAt:new Date().toISOString(),note:note.slice(0,120)};
   durableReplace(file,JSON.stringify(updated));
-  if(terminal(state)){
-    const lock=lockPath(dir,previous.taker);
-    if(fs.existsSync(lock)){
-      if(fs.readFileSync(lock,'utf8')!==signature)throw Error('SPOT_JOURNAL_WALLET_LOCK_MISMATCH');
-      fs.unlinkSync(lock);syncDir(dir);
-    }
-  }
+  if(terminal(state))releaseFinalizedStandaloneSpotLock(signature);
   return updated;
+}
+
+/**
+ * Crash recovery: the durable finalized record may have been committed just
+ * before process termination, leaving the old wallet lock on disk.
+ *
+ * Unlock ONLY if this exact signature has a recorded terminal result and the
+ * lock still names that same signature. If another transaction owns the lock
+ * we do not remove it. An unknown/prepared/submitted record never unlocks.
+ */
+export function releaseFinalizedStandaloneSpotLock(signature:string):boolean{
+  const entry=readStandaloneSpotJournal(signature);
+  if(!entry||!entry.state.startsWith('finalized-'))
+    throw Error('SPOT_JOURNAL_NOT_FINALIZED');
+  const dir=root(),file=lockPath(dir,entry.taker);
+  if(!fs.existsSync(file))return false;
+  if(fs.readFileSync(file,'utf8')!==signature)return false;
+  fs.unlinkSync(file);
+  syncDir(dir);
+  return true;
 }
 export function requireSpotJournalOrderIdentity(
   entry:SpotJournalRecord,order:JupiterPreparedSpotOrder,signature:string,
