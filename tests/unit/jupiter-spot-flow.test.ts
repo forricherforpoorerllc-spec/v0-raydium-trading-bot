@@ -9,6 +9,7 @@ import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
 import {issueStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
 import {
   executeAuthorizedStandaloneJupiterSpot,statusAuthorizedStandaloneJupiterSpot,
+  prepareAuthorizedStandaloneJupiterSpot,
 } from '../../src/jupiterSpotFlow';
 import {readStandaloneSpotJournal} from '../../src/jupiterSpotJournal';
 
@@ -185,5 +186,57 @@ describe('Phase 1 end-to-end mocked external wallet + signed transaction pipelin
     process.env.JUPITER_SPOT_EXECUTION_ENABLED='true';
     expect(chain.getBlockHeight).not.toHaveBeenCalled();
     expect(network).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('visible preview and signed order price consistency',()=>{
+  const previewFor=(direction:'buy'|'sell',estimated:string)=>({
+    tokenMint:mint,direction,amount:direction==='buy'?'0.001':'1',
+    inputMint:direction==='buy'?SOL:mint,
+    outputMint:direction==='buy'?mint:SOL,
+    inputAmountBaseUnits:'1000000',estimatedOutputAmountBaseUnits:estimated,
+    estimatedOutput:'2',estimatedSymbol:direction==='buy'?'tokens':'SOL',
+    tokenDecimals:6,tokenProgram:'SPL Token',
+    route:{label:'Automatic',engine:'metis',venues:['Raydium']},
+    feeBps:10,priceImpactPct:'0',
+    fetchedAt:new Date().toISOString(),
+    expiresAt:new Date(Date.now()+15000).toISOString(),
+    executionEnabled:false,estimateOnly:true,
+  });
+  test('rejects executable quote deteriorating more than the displayed 1% tolerance',async()=>{
+    const f=order('buy');
+    const chain=rpc(f);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+    },{
+      rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','3000000')) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    })).rejects.toThrow('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
+    expect(chain.getAddressLookupTable).not.toHaveBeenCalled();
+  });
+  test('accepts a fresh order matching displayed quoted output exactly',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    const result=await prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+    },{
+      rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    });
+    expect(result).toMatchObject({
+      router:'metis',signingRequired:true,broadcast:false,
+      minOutputBaseUnits:'1980000',
+    });
+  });
+  test('blocks an expired visual preview even if Jupiter supplies an order',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>({...previewFor('buy','2000000'),
+        expiresAt:new Date(Date.now()-1000).toISOString()})) as any,
+      order:jest.fn(async()=>f.prepared) as any,
+    })).rejects.toThrow('SPOT_QUOTE_EXPIRED_BEFORE_ORDER');
   });
 });
