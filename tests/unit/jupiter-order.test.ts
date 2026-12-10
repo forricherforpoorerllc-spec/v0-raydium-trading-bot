@@ -82,6 +82,18 @@ describe('standalone Jupiter /order preparation (never signs or broadcasts)',()=
       fetchImpl:response({transaction:null}),
     })).rejects.toThrow('JUPITER_ORDER_TRANSACTION_UNAVAILABLE');
   });
+  test('accepts exact decimal-string block height but rejects malformed or unsafe values',async()=>{
+    const order=await prepareStandaloneJupiterOrder(request,{
+      fetchImpl:response({lastValidBlockHeight:'457899999'}),
+    });
+    expect(order.lastValidBlockHeight).toBe(457899999);
+    await expect(prepareStandaloneJupiterOrder(request,{
+      fetchImpl:response({lastValidBlockHeight:'457899999.5'}),
+    })).rejects.toThrow('JUPITER_ORDER_INVALID_LAST_VALID_HEIGHT');
+    await expect(prepareStandaloneJupiterOrder(request,{
+      fetchImpl:response({lastValidBlockHeight:'9007199254740992'}),
+    })).rejects.toThrow('JUPITER_ORDER_INVALID_LAST_VALID_HEIGHT');
+  });
   test('enforces quoted fee cap',async()=>{
     await expect(prepareStandaloneJupiterOrder(request,{
       fetchImpl:response({feeBps:150}),
