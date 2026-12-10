@@ -21,7 +21,7 @@ import {
 } from './utility';
 import { dynamicTrade } from './dynamicTrade';
 import axios from 'axios';
-import { getTokenBalance } from './startTrading';
+import { getTokenBalance, stopListeningForPauseCommand } from './startTrading';
 import WalletWithNumber from './wallet';
 import { runWithAutoRestart as runWithAutoRestartGeneric } from './restartRunner';
 import {
@@ -1013,7 +1013,10 @@ async function main() {
     alertCrash(error instanceof Error ? error : new Error(String(error)), 'main').catch(() => {});
   } finally {
     try { await finishGracefulShutdown(); }
-    finally { closeLogStream(); }
+    finally {
+      stopListeningForPauseCommand();
+      closeLogStream();
+    }
   }
 }
 

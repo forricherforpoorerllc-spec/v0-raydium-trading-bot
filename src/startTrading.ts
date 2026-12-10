@@ -616,6 +616,7 @@ const handleUserOptions = async (tradingFlag?: { value: boolean }) => {
 };
 
 let pauseKeyHandlerInstalled = false;
+let pauseKeyHandler: ((ch: string, key: any) => void) | null = null;
 let currentTradingFlag: { value: boolean } | undefined;
 export const listenForPauseCommand = (tradingFlag?: { value: boolean }) => {
   currentTradingFlag = tradingFlag;
@@ -626,7 +627,7 @@ export const listenForPauseCommand = (tradingFlag?: { value: boolean }) => {
 
   keypress(process.stdin);
 
-  process.stdin.on('keypress', async (ch, key) => {
+  pauseKeyHandler = async (ch, key) => {
     if (key && key.ctrl && key.name === 's') {
       console.log(chalk.yellow('Pausing trading...'));
       tradingPaused = true;
@@ -638,11 +639,25 @@ export const listenForPauseCommand = (tradingFlag?: { value: boolean }) => {
       tradingPaused = false;
       console.log(chalk.yellow('Shutdown requested: draining in-flight work before recovery.'));
     }
-  });
+  };
+  process.stdin.on('keypress', pauseKeyHandler);
 
   process.stdin.setRawMode(true);
   process.stdin.resume();
 };
+
+/** Restore terminal state only after the entire CLI lifecycle has settled. */
+export function stopListeningForPauseCommand(): void {
+  if (pauseKeyHandler) process.stdin.removeListener('keypress', pauseKeyHandler);
+  pauseKeyHandler = null;
+  pauseKeyHandlerInstalled = false;
+  currentTradingFlag = undefined;
+  if (process.stdin.isTTY && process.stdin.isRaw) {
+    process.stdin.setRawMode(false);
+  }
+  rl.close();
+  process.stdin.pause();
+}
 
 export const startTrading = async (globalTradingFlag: { value: boolean }, wallets?: WalletWithNumber[]) => {
   if (activeTradingTasks.length > 0) {

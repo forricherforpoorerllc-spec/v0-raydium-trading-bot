@@ -88,9 +88,10 @@ describe('cooperative SIGINT/SIGTERM shutdown never exits active custody', () =>
     const keyboard = fs.readFileSync(path.join(root, 'startTrading.ts'), 'utf8');
     const worker = fs.readFileSync(path.join(root, 'sessionRunner.ts'), 'utf8');
     const cli = fs.readFileSync(path.join(root, 'index.ts'), 'utf8');
-    expect(keyboard).not.toMatch(/process\\.exit\\s*\\(/);
+    expect(keyboard).not.toMatch(/process\.exit\s*\(/);
     expect(keyboard).toContain('requestShutdown()');
     expect(worker).toContain("process.on('SIGINT', handleStopSignal)");
     expect(cli).toContain('await finishGracefulShutdown()');
+    expect(cli).toContain('stopListeningForPauseCommand()');
   });
 });
