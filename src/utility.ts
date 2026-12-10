@@ -387,6 +387,13 @@ export async function loadSessionForRecovery(
       if (wallet.publicKey !== admin.publicKey) unique.set(wallet.publicKey,wallet);
     }
   }
+  if (record.rotation?.addresses !== undefined) {
+    if (!Array.isArray(record.rotation.addresses) ||
+        record.rotation.addresses.some((address: unknown) =>
+          typeof address !== 'string' || !unique.has(address))) {
+      throw new Error('CUSTODY_RECOVERY_ROTATION_WALLET_MISSING_KEY');
+    }
+  }
   if (!unique.size) throw new Error('CUSTODY_RECOVERY_NO_TRADING_WALLETS');
   return {admin,wallets:[...unique.values()],rotationStage:record.rotation?.stage??null};
 }

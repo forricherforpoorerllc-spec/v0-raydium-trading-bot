@@ -8,7 +8,7 @@ import { getPoolInfoForToken } from './pool-keys';
 import { swapConfig } from './swapConfig';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
-import { reconcileTradeJournal } from './tradeJournal';
+import { journalSessionIds } from './sessionIdentity';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
   formatTimestampToEST,
@@ -133,12 +133,16 @@ async function runWithAutoRestart(
 ): Promise<void> {
   // Reconstruct durable receipts for THIS session before accepting any
   // restart; stale wallet balances are not proof that a trade never landed.
-  const custodySessionId = (sessionFileName || 'standalone').replace(/_session\\.json$/, '');
-  process.env.BOT_SESSION_ID = custodySessionId;
-  const custodyReceipts = await reconcileCustodyJournal(conn,custodySessionId);
-  const tradeReceipts = await reconcileTradeJournal(conn,custodySessionId);
-  if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0 || tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
-    throw new Error('CLI restart blocked: unresolved custody/trade receipts. Reconcile signatures and balances before trading');
+  const journalIds = journalSessionIds(sessionFileName);
+  process.env.BOT_SESSION_ID = journalIds[0];
+  for (const journalId of journalIds) {
+    const custodyReceipts = await reconcileCustodyJournal(conn,journalId);
+    const tradeReceipts = await reconcileTradeJournal(conn,journalId);
+    if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0 ||
+        tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
+      throw new Error('CLI restart blocked: unresolved custody/trade receipts for ' +
+        journalId + '. Reconcile signatures and balances before trading');
+    }
   }
   await runWithAutoRestartGeneric({
     initialState: {
@@ -403,19 +407,24 @@ async function main() {
       if (restartOpt === 6) {
         // Never load a stopped/interrupted generation through the regular
         // trading restart loader: it deliberately rejects partial rotations.
-        const custodySessionId = selectedFile.replace(/_session\.json$/, '');
+        const journalIds = journalSessionIds(selectedFile);
+        const custodySessionId = journalIds[0];
         if (fs.existsSync(path.join(SESSION_DIR, custodySessionId + '.pid'))) {
           throw new Error('CUSTODY_RECOVERY_PID_FENCE_PRESENT: inspect active or stale worker before transfer');
         }
         const recovery = await loadSessionForRecovery(selectedFile);
         process.env.BOT_SESSION_ID = custodySessionId;
-        const custody = await reconcileCustodyJournal(connection, custodySessionId);
-        const trades = await reconcileTradeJournal(connection, custodySessionId);
-        if (custody.unresolved > 0 || trades.unresolved > 0) {
-          throw new Error('CUSTODY_RECOVERY_UNRESOLVED_RECEIPTS: inspect original signatures before signing new transfers');
-        }
-        if (custody.failed > 0 || trades.failed > 0) {
-          console.log(chalk.yellow('[Recovery] Confirmed failed receipts exist; no old transfer will be resent. Re-reading balances.'));
+        for (const journalId of journalIds) {
+          const custody = await reconcileCustodyJournal(connection, journalId);
+          const trades = await reconcileTradeJournal(connection, journalId);
+          if (custody.unresolved > 0 || trades.unresolved > 0) {
+            throw new Error('CUSTODY_RECOVERY_UNRESOLVED_RECEIPTS: ' + journalId +
+              ' has unknown signatures; inspect original transactions before any new transfer');
+          }
+          if (custody.failed > 0 || trades.failed > 0) {
+            console.log(chalk.yellow('[Recovery] ' + journalId +
+              ' has confirmed failed receipts; do not resend old transactions. Read balances afresh.'));
+          }
         }
         console.log(chalk.cyan('[Recovery] Loaded ' + recovery.wallets.length +
           ' unique active/archived/holder wallets; rotation=' + (recovery.rotationStage??'none')));
@@ -643,7 +652,7 @@ async function main() {
         'LaunchRecovery', launchRecoveryTime, 'PENDING_LAUNCH', null, launchRecoveryFile)) {
         throw new Error('Encrypted launch wallet recovery file was not saved; funding aborted');
       }
-      process.env.BOT_SESSION_ID = launchRecoveryFile.replace(/_session\\.json$/, '');
+      process.env.BOT_SESSION_ID = journalSessionIds(launchRecoveryFile)[0];
 
       // Fund snipe wallets
       if (snipeWallets.length > 0) {

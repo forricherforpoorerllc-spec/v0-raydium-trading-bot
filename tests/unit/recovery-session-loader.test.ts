@@ -36,6 +36,12 @@ describe('interrupted session recovery inventory',()=>{
     write({admin:saved(admin),wallets:[saved(a)],archivedWallets:[{address:b.publicKey}]});
     await expect(loadSessionForRecovery(name,dir)).rejects.toThrow('CUSTODY_RECOVERY_MISSING_WALLET_KEY');
   });
+  test('checkpoint referencing missing funded wallet key is refused',async()=>{
+    write({admin:saved(admin),wallets:[saved(a)],
+      rotation:{stage:'prepared',addresses:[a.publicKey,b.publicKey]}});
+    await expect(loadSessionForRecovery(name,dir))
+      .rejects.toThrow('CUSTODY_RECOVERY_ROTATION_WALLET_MISSING_KEY');
+  });
   test('path traversal and no-wallet recovery are refused',async()=>{
     await expect(loadSessionForRecovery('../bad_session.json',dir))
       .rejects.toThrow('CUSTODY_RECOVERY_INVALID_SESSION_FILENAME');

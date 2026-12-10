@@ -33,6 +33,7 @@ import { requestShutdown } from './shutdown';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
 import { waitForDurableParentStart } from './parentStartGate';
+import { journalSessionIds } from './sessionIdentity';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -131,7 +132,8 @@ setTradingEventCallback((type, data) => {
 setLapEventCallback((data) => emitEvent('lap', data));
 
 // ── Sell-all flag file path ───────────────────────────────────────────────────
-const sessionId   = sessionFile.replace('_session.json', '');
+const sessionJournalIds = journalSessionIds(sessionFile);
+const sessionId = sessionJournalIds[0];
 process.env.BOT_SESSION_ID = sessionId;
 const sellAllFlag = path.join(sessionDir, `${sessionId}_sellall.flag`);
 
@@ -196,15 +198,18 @@ async function main(): Promise<void> {
   // A crash may have occurred after a custody transfer was submitted. Before
   // any resumed trades, reconcile EVERY journaled signature. A missing RPC
   // status must not be mistaken for a failed, safely retryable transaction.
-  const journal = await reconcileCustodyJournal(connection, sessionId);
-  if (journal.unresolved > 0 || journal.failed > 0) {
-    throw new Error('Custody journal requires reconciliation before restart: ' +
-      journal.unresolved + ' unknown, ' + journal.failed + ' failed. Verify wallet balances and receipts.');
-  }
-  const trades = await reconcileTradeJournal(connection, sessionId);
-  if (trades.unresolved > 0 || trades.failed > 0) {
-    throw new Error('Unresolved/failed signed trades or Jito receipts after restart: ' +
-      trades.unresolved + ' unknown, ' + trades.failed + ' failed. Manual settlement and wallet reconciliation required.');
+  for (const journalId of sessionJournalIds) {
+    const journal = await reconcileCustodyJournal(connection, journalId);
+    if (journal.unresolved > 0 || journal.failed > 0) {
+      throw new Error('Custody journal ' + journalId + ' requires reconciliation before restart: ' +
+        journal.unresolved + ' unknown, ' + journal.failed + ' failed.');
+    }
+    const trades = await reconcileTradeJournal(connection, journalId);
+    if (trades.unresolved > 0 || trades.failed > 0) {
+      throw new Error('Unresolved/failed signed trades or Jito receipts for ' +
+        journalId + ': ' + trades.unresolved + ' unknown, ' + trades.failed +
+        ' failed. Manual settlement and balance review required.');
+    }
   }
 
   // Do not advertise running until both independent journals have passed.
