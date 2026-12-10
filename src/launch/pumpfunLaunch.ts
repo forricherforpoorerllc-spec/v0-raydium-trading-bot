@@ -251,17 +251,10 @@ export async function launchPumpfun(
   // ── Step 4: Send Jito bundle ────────────────────────────────────────────
   console.log(chalk.cyan(`  Step 4/4: Sending Jito bundle [${bundleTxs.length} txs + tip]...`));
 
-  // Override Jito tip for launch (may be higher than normal trading tip)
-  const originalTip = swapConfig.JITO_TIP_LAMPORTS;
-  (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
-
-  let bundleResult: BundleResult;
-  try {
-    bundleResult = await sendJitoBundle(bundleTxs, connection, adminKeypair);
-  } finally {
-    // Restore original tip
-    (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
-  }
+  // Per-call launch tip: never mutate the shared live trading configuration.
+  const bundleResult: BundleResult = await sendJitoBundle(
+    bundleTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
+  );
 
   // ── Report result ───────────────────────────────────────────────────────
   if (bundleResult.status === 'landed') {

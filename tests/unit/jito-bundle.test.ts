@@ -93,8 +93,12 @@ describe('Jito bundle transaction transport',()=>{
     let statusSeen=false;
     fetchMock.mockImplementation(async(_url:string,init:any)=>{
       const req=JSON.parse(init.body);
-      if(req.method==='getTipAccounts')return response(TIP_ACCOUNTS);
+      if(req.method==='getTipAccounts'){
+        expect(_url).toContain('/api/v1/getTipAccounts');
+        return response(TIP_ACCOUNTS);
+      }
       if(req.method==='sendBundle'){
+        expect(_url).toContain('/api/v1/bundles');
         expect(req.params[1]).toEqual({encoding:'base64'});
         expect(req.params[0]).toHaveLength(5);
         submitted=req.params[0].map((text:string)=>VersionedTransaction.deserialize(Buffer.from(text,'base64')));
@@ -108,10 +112,12 @@ describe('Jito bundle transaction transport',()=>{
         return response('mock-bundle-id');
       }
       if(req.method==='getInflightBundleStatuses'){
+        expect(_url).toContain('/api/v1/getInflightBundleStatuses');
         statusSeen=true;
         return response({value:[{bundle_id:'mock-bundle-id',status:'Landed'}]});
       }
       if(req.method==='getBundleStatuses'){
+        expect(_url).toContain('/api/v1/getBundleStatuses');
         const sigs=submitted.map(tx=>bs58.encode(Buffer.from(tx.signatures[0])));
         return response({value:[{bundle_id:'mock-bundle-id',err:{Ok:null},confirmation_status:'confirmed',transactions:sigs}]});
       }
@@ -121,7 +127,7 @@ describe('Jito bundle transaction transport',()=>{
     c.getSignatureStatuses.mockImplementation(async(signatures:string[])=>{
       expect(signatures).toHaveLength(5);
       statusPoll++;
-      return {value:signatures.map(()=>statusPoll>1?{err:null,confirmationStatus:'confirmed'}:null)};
+      return {value:signatures.map(()=>statusPoll>1?{err:null,slot:400000001,confirmationStatus:'confirmed'}:null)};
     });
     const result=await sendJitoBundle(txs,c as any,admin);
     expect(statusSeen).toBe(true);

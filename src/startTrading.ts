@@ -508,7 +508,7 @@ const bundledBuyPhase = async (
           ' | signatures=' + result.signatures.join(',')
         );
       }
-      if (result.signatures.length !== group.length) {
+      if (!result.signatures || result.signatures.length !== group.length) {
         throw new Error('JITO_CONFIRMED_SIGNATURE_COUNT_MISMATCH');
       }
       console.log(chalk.green(

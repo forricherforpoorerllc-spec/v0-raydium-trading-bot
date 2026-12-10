@@ -358,13 +358,10 @@ export async function launchRaydium(
       );
     }
     console.log(chalk.cyan(`  Sending Jito snipe bundle [${snipeTxs.length} txs + tip]...`));
-    const originalTip = swapConfig.JITO_TIP_LAMPORTS;
-    (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
-    try {
-      bundleResult = await sendJitoBundle(snipeTxs, connection, adminKeypair);
-    } finally {
-      (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
-    }
+    // Launch tip is isolated from concurrent trading bundles.
+    bundleResult = await sendJitoBundle(
+      snipeTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
+    );
   } else {
     bundleResult = { bundleId: `NO_SNIPE_${Date.now().toString(36)}`, status: 'landed' };
   }

@@ -29,7 +29,7 @@ export interface BundleResult {
   bundleId: string;
   status: BundleStatus;
   /** Actual transaction signatures in the same order as the caller's swap txs. */
-  signatures: string[];
+  signatures?: string[];
 }
 
 interface JsonRpcReply {
@@ -57,7 +57,9 @@ async function postJito(url: string, method: string, params: unknown[]): Promise
     const timeout = setTimeout(() => controller.abort(), 9_000);
     let res: Awaited<ReturnType<typeof fetch>>;
     try {
-      res = await fetch(url, {
+      // Jito documents dedicated paths for read-only methods.
+      const endpoint = method === 'sendBundle' ? url : url.replace(/\/bundles$/, '/' + method);
+      res = await fetch(endpoint, {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         signal:controller.signal as any,
@@ -167,7 +169,12 @@ async function verifyAllSignatures(
   const completed = statuses.filter(x => x && (
     x.confirmationStatus === 'confirmed' || x.confirmationStatus === 'finalized'
   )).length;
-  if (completed === signatures.length) return 'confirmed';
+  if (completed === signatures.length) {
+    // All transactions must confirm in the same slot, including the tip.
+    const slots = statuses.map(s => s?.slot);
+    if (slots.some(s => !Number.isSafeInteger(s)) || new Set(slots).size !== 1) return 'partial';
+    return 'confirmed';
+  }
   if (completed > 0) return 'partial';
   return 'pending';
 }
@@ -241,10 +248,11 @@ async function pollBundleStatus(
 export async function sendJitoBundle(
   transactions: VersionedTransaction[],
   connection: Connection,
-  tipPayer: Keypair
+  tipPayer: Keypair,
+  tipLamportsOverride?: number,
 ): Promise<BundleResult> {
   const tradeSignatures = requireSignedSwaps(transactions);
-  const tipLamports = Number(swapConfig.JITO_TIP_LAMPORTS);
+  const tipLamports = Number(tipLamportsOverride ?? swapConfig.JITO_TIP_LAMPORTS);
   validateTip(tipLamports);
   const url = swapConfig.JITO_BLOCK_ENGINE_URL.replace(/\/$/,'') + '/api/v1/bundles';
   const tipAccount = await currentTipAccount(url);
