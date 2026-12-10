@@ -140,23 +140,53 @@ class SessionManager {
     return n
   }
 
-  private reapOrphanProcesses(): void {
-    const dir = getSessionDir()
-    if (!fs.existsSync(dir)) return
+  /** Persist this before releasing any restart or recovery fence. */
+  private markInterrupted(sessionId: string): void {
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)) throw Error('Invalid interrupted session identifier')
+    const dir=getSessionDir()
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    const file=path.join(dir,sessionId+'.interrupted')
+    const fd=fs.openSync(file,'a',0o600)
     try {
-      for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.pid'))) {
-        const sessionId = f.replace(/\.pid$/, '')
-        if (sessionId) this.interruptedSessionIds.add(sessionId)
-        const pidPath = path.join(dir, f)
-        try {
-          const pid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
-          if (Number.isFinite(pid) && pid > 0) {
-            try { process.kill(pid, 'SIGTERM') } catch { /* already dead */ }
-          }
-        } catch { /* ignore */ }
-        try { fs.unlinkSync(pidPath) } catch { /* ignore */ }
+      fs.writeSync(fd,JSON.stringify({sessionId,interruptedAt:new Date().toISOString()})+'\n')
+      fs.fsyncSync(fd)
+    } finally { fs.closeSync(fd) }
+    const dfd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
+    this.interruptedSessionIds.add(sessionId)
+  }
+
+  private reapOrphanProcesses(): void {
+    const dir=getSessionDir()
+    if (!fs.existsSync(dir)) return
+    // Persisted interruption flags survive multiple application restarts.
+    for (const f of fs.readdirSync(dir).filter(name=>name.endsWith('.interrupted'))) {
+      const sessionId=f.slice(0,-'.interrupted'.length)
+      if (/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)) this.interruptedSessionIds.add(sessionId)
+    }
+    for (const f of fs.readdirSync(dir).filter(name=>name.endsWith('.pid'))) {
+      const sessionId=f.slice(0,-'.pid'.length)
+      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)) continue
+      // On a crash, a PID can refer to an unrelated process after reuse.
+      // An interruption marker must be durable BEFORE inspecting the PID.
+      this.markInterrupted(sessionId)
+      const pidPath=path.join(dir,f)
+      const pid=Number(fs.readFileSync(pidPath,'utf8').trim())
+      if (!Number.isSafeInteger(pid) || pid<=1) continue
+      try { process.kill(pid,0) } catch (error:any) {
+        if (error?.code==='ESRCH') fs.unlinkSync(pidPath)
+        continue
       }
-    } catch { /* dir read failed, non-fatal */ }
+      if (process.platform!=='linux') continue
+      let command:string[]
+      try { command=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0').filter(Boolean) }
+      catch { continue }
+      const i=command.indexOf('--session-file')
+      if (i<0 || command[i+1]!==sessionId+'_session.json' ||
+          !command.some(arg=>arg.endsWith('sessionRunner.ts'))) continue
+      try { process.kill(pid,'SIGTERM') } catch { /* marker + pid remain fenced */ }
+      // Do not remove a live process PID file until an observed process exit.
+    }
   }
 
   private markInterruptedSessions(): void {
@@ -209,18 +239,7 @@ class SessionManager {
     const dir = getSessionDir()
     if (!fs.existsSync(dir)) return []
 
-    // Cleanup orphan sell-all flags from crashed/terminated processes
-    for (const flag of fs.readdirSync(dir).filter(f => f.endsWith('_sellall.flag'))) {
-      const sessionId = flag.replace('_sellall.flag', '')
-      const fileName = `${sessionId}_session.json`
-      const proc = this.processes.get(fileName)
-      // Only delete if no live process AND no active session tracking
-      if (!proc?.pid && !this.sessions.has(fileName)) {
-        try { fs.unlinkSync(path.join(dir, flag)) } catch { /* ignore */ }
-      }
-    }
-
-    const files = fs.readdirSync(dir).filter(f => f.endsWith('_session.json'))
+    // Pending Sell All requests survive parent crashes for recovery review.\n    const files = fs.readdirSync(dir).filter(f => f.endsWith('_session.json'))
     const summaries: SessionSummary[] = []
 
     for (const file of files) {
@@ -416,8 +435,12 @@ class SessionManager {
     }
 
     const sessionPath = path.join(dir, fileName)
-    fs.writeFileSync(sessionPath, JSON.stringify(sessionData, null, 2))
-    try { fs.chmodSync(sessionPath, 0o600) } catch { /* best-effort */ }
+    // The FIRST wallet record must also survive a hard process kill.
+    const fd=fs.openSync(sessionPath,'wx',0o600)
+    try { fs.writeFileSync(fd,JSON.stringify(sessionData,null,2));fs.fsyncSync(fd) }
+    finally { fs.closeSync(fd) }
+    const dfd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
 
     // Back up admin + initial trading wallets (lap 0) so we can recover funds
     // even if the session file is lost or corrupted.
@@ -512,6 +535,8 @@ class SessionManager {
     }
     this.sessions.delete(live.fileName)
     this.interruptedSessionIds.delete(live.id)
+    const marker=path.join(getSessionDir(),live.id+'.interrupted')
+    if (fs.existsSync(marker)) fs.unlinkSync(marker)
   }
 
   // Start trading for a session
@@ -519,7 +544,8 @@ class SessionManager {
     const live = this.ensureLive(sessionId)
     if (!live) return false
     return this.withSessionLock(live.fileName, async () => {
-      if (this.interruptedSessionIds.has(live.id)) {
+      if (this.interruptedSessionIds.has(live.id) ||
+          fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted'))) {
         throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
       }
       if (live.status === 'error') {
@@ -592,7 +618,8 @@ class SessionManager {
     if (!live) return false
 
     return this.withSessionLock(live.fileName, async () => {
-      if (this.interruptedSessionIds.has(live.id)) {
+      if (this.interruptedSessionIds.has(live.id) ||
+          fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted'))) {
         throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
       }
       if (live.status === 'error') {
@@ -885,6 +912,7 @@ class SessionManager {
     // from crashing the server process.
     proc.on('error', (err) => {
       clearTimeout(startupTimeout)
+      this.markInterrupted(live.id)
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName)
       if (live.status === 'running' || live.status === 'paused') {
@@ -935,8 +963,9 @@ class SessionManager {
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName)
       if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
-        if (code !== null && code !== 0) {
-          // Non-zero exit — session crashed, surface error state to UI
+        if (code !== 0) {
+          this.markInterrupted(live.id)
+          // Non-zero or signal exit — session crashed, surface error state to UI
           this.events.emit(live.id, {
             kind: 'error',
             data: { message: `Trading process exited unexpectedly (code ${code}). Restart the session to resume.`, sessionId: live.id },

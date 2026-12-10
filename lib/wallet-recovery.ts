@@ -237,5 +237,15 @@ export function backupWalletsVerified(records: WalletRecord[]): void {
         }
       }
     }
+    // A successful read-back is not proof the CSV reached durable media.
+    // Flush every verified backup file AND the directory containing any
+    // newly created filename before any wallet funding may begin.
+    // Unlike backupWallets(), failures are fatal and must propagate.
+    const backupFile = path.join(getRecoveryDir(), safeId + '.csv');
+    const fd = fs.openSync(backupFile, 'r');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   }
+  const recoveryDir = getRecoveryDir();
+  const fd = fs.openSync(recoveryDir, 'r');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
