@@ -122,6 +122,17 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
      order.inputAmountBaseUnits!==preview.inputAmountBaseUnits||
      order.readyForAutomaticExecution!==false||order.broadcast!==false)
     throw Error('SPOT_JUPITER_ORDER_IDENTITY_MISMATCH');
+  // The user reviewed the recent preview. A newly assembled route must
+  // not replace that estimate with an arbitrarily worse quote: refuse to
+  // issue any signing permit if output deteriorates by more than 1%.
+  const previewOutput=BigInt(preview.estimatedOutputAmountBaseUnits);
+  const orderOutput=BigInt(order.expectedOutputAmountBaseUnits);
+  if(previewOutput<=0n||orderOutput<=0n||
+     orderOutput*10000n<previewOutput*9900n)
+    throw Error('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
+  if(!Number.isFinite(Date.parse(preview.expiresAt))||
+     Date.parse(preview.expiresAt)<=Date.now())
+    throw Error('SPOT_QUOTE_EXPIRED_BEFORE_ORDER');
   await reviewStandaloneJupiterInstructions(order,dependencies.rpc??connection());
   const floor=minOutput(order.expectedOutputAmountBaseUnits,100);
   const cap=request.direction==='buy'?
