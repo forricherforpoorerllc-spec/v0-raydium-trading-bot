@@ -44,7 +44,9 @@ function localKey():Keypair{
   const st=fs.lstatSync(location);
   if(!st.isFile()||st.isSymbolicLink()||st.size>2000)
     throw Error('QA_WALLET_BACKUP_UNEXPECTED_FILE');
-  const contents:unknown=JSON.parse(fs.readFileSync(location,'utf8'));
+  let contents:unknown;
+  try{contents=JSON.parse(fs.readFileSync(location,'utf8'));}
+  catch{throw Error('QA_WALLET_BACKUP_NOT_VALID_JSON');}
   if(!Array.isArray(contents)||contents.length!==64||
      !contents.every(v=>Number.isInteger(v)&&v>=0&&v<256))
     throw Error('QA_WALLET_BACKUP_FORMAT_INVALID');
