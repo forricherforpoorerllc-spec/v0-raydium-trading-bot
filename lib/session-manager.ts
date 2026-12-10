@@ -927,7 +927,7 @@ class SessionManager {
 
     const proc = spawn(tsNodeBin, args, {
       cwd: process.cwd(),
-      env: {...buildSubprocessEnv(live.userId),BOT_START_GATE:'1'} as NodeJS.ProcessEnv,
+      env: {...buildSubprocessEnv(live.userId),BOT_START_GATE:'1'} as unknown as NodeJS.ProcessEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
 
