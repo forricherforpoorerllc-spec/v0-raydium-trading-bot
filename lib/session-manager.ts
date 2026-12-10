@@ -203,17 +203,29 @@ class SessionManager {
   }
 
   private writePidFile(fileName: string, pid: number): void {
-    try {
-      const sessionId = fileName.replace(/_session\.json$/, '')
-      fs.writeFileSync(path.join(getSessionDir(), `${sessionId}.pid`), String(pid))
-    } catch { /* non-fatal */ }
+    if (!Number.isSafeInteger(pid) || pid < 2) throw Error('SESSION_INVALID_CHILD_PID')
+    const dir=getSessionDir()
+    const id=fileName.replace(/_session\.json$/,'')
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    // wx refuses to replace an old PID fence, even across server restarts.
+    const fd=fs.openSync(path.join(dir,id+'.pid'),'wx',0o600)
+    try { fs.writeSync(fd,String(pid));fs.fsyncSync(fd) }
+    finally { fs.closeSync(fd) }
+    const dirFd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dirFd) } finally { fs.closeSync(dirFd) }
   }
 
-  private removePidFile(fileName: string): void {
+  private removePidFile(fileName: string, expectedPid: number | undefined): void {
+    // A different process might own a stale PID sentinel after a restart.
+    // Do not remove its fence when this newly spawned child fails to start.
+    if (!expectedPid || !Number.isSafeInteger(expectedPid)) return
+    const sessionId=fileName.replace(/_session\.json$/,'')
+    const file=path.join(getSessionDir(),sessionId+'.pid')
     try {
-      const sessionId = fileName.replace(/_session\.json$/, '')
-      fs.unlinkSync(path.join(getSessionDir(), `${sessionId}.pid`))
-    } catch { /* ignore */ }
+      if (Number(fs.readFileSync(file,'utf8').trim())===expectedPid) {
+        fs.unlinkSync(file)
+      }
+    } catch { /* missing file stays absent, other PID stays untouched */ }
   }
 
   private async withSessionLock<T>(fileName: string, fn: () => Promise<T>): Promise<T> {
@@ -553,6 +565,10 @@ class SessionManager {
         throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
       }
       if (live.status === 'running') return true
+      if (this.processes.get(live.fileName)?.pid ||
+          fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
+        throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
+      }
 
       // ── Concurrency caps (cheap free-tier protection) ──
       if (this.countActive() >= MAX_ACTIVE_SESSIONS_GLOBAL) {
@@ -578,7 +594,12 @@ class SessionManager {
       })
 
       // Spawn the real trading subprocess
-      this.spawnTrading(live)
+      try { this.spawnTrading(live) } catch(error) {
+        live.status='error'
+        live.tradingFlag.value=false
+        this.events.emit(sessionId,{kind:'status',data:{status:'error',sessionId},ts:Date.now()})
+        throw error
+      }
       return true
     })
   }
@@ -639,8 +660,16 @@ class SessionManager {
       if (proc?.pid) {
         try { process.kill(proc.pid, 'SIGUSR2') } catch { /* process may have already exited */ }
       } else {
-        // Process not running — respawn from current lap
-        this.spawnTrading(live)
+        // A stale or unknown PID may still own the wallet.
+        if (fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
+          throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
+        }
+        try { this.spawnTrading(live) } catch(error) {
+          live.status='error'
+          live.tradingFlag.value=false
+          this.events.emit(sessionId,{kind:'status',data:{status:'error',sessionId},ts:Date.now()})
+          throw error
+        }
       }
 
       this.events.emit(sessionId, {
@@ -870,10 +899,10 @@ class SessionManager {
 
   // ─── Real trading subprocess ────────────────────────────────────────────
   private spawnTrading(live: LiveSession): void {
-    // Kill any existing process for this session before spawning a new one
-    const existing = this.processes.get(live.fileName)
-    if (existing?.pid) {
-      try { process.kill(existing.pid, 'SIGTERM') } catch { /* ignore */ }
+    // Never replace a live subprocess without proof its custody is settled.
+    const existing=this.processes.get(live.fileName)
+    if (existing?.pid || fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
+      throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
     }
 
     const botDir = path.join(process.cwd(), 'src')
@@ -898,15 +927,14 @@ class SessionManager {
 
     const proc = spawn(tsNodeBin, args, {
       cwd: process.cwd(),
-      env: buildSubprocessEnv(live.userId) as NodeJS.ProcessEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {...buildSubprocessEnv(live.userId),BOT_START_GATE:'1'} as NodeJS.ProcessEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
 
-    // Guard against startup hangs (ts-node/module resolution deadlocks)
+    // Readiness is the child's post-reconciliation BOT_EVENT, not OS spawn.
     const startupTimeout = setTimeout(() => {
-      try { proc.kill('SIGKILL') } catch { /* ignore */ }
-    }, 15_000)
-    proc.on('spawn', () => clearTimeout(startupTimeout))
+      try { proc.kill('SIGKILL') } catch { /* already exited */ }
+    }, 45_000)
     proc.on('exit', () => clearTimeout(startupTimeout))
 
     // Prevent unhandled 'error' events (e.g. ENOENT when ts-node is missing)
@@ -915,7 +943,7 @@ class SessionManager {
       clearTimeout(startupTimeout)
       this.markInterrupted(live.id)
       this.processes.delete(live.fileName)
-      this.removePidFile(live.fileName)
+      this.removePidFile(live.fileName,proc.pid)
       if (live.status === 'running' || live.status === 'paused') {
         const errMsg = err.message.includes('ENOENT')
           ? 'Trading engine not found — run: npm install (in root and src/ directories).'
@@ -937,7 +965,22 @@ class SessionManager {
     })
 
     this.processes.set(live.fileName, proc)
-    if (proc.pid) this.writePidFile(live.fileName, proc.pid)
+    try {
+      if (!proc.pid || !proc.stdin) throw Error('SESSION_CHILD_START_FAILED')
+      // Only release the child to network work AFTER PID file+directory fsync.
+      this.writePidFile(live.fileName,proc.pid)
+      proc.stdin.on('error',(error)=>{
+        process.stderr.write('[Session '+live.id+'] startup gate error: '+error.message+'\n')
+        try { this.markInterrupted(live.id) } catch { /* halt safely */ }
+        try { proc.kill('SIGKILL') } catch { /* exited */ }
+      })
+      proc.stdin.end('START\n')
+    } catch(error) {
+      try { proc.kill('SIGKILL') } catch { /* exited */ }
+      try { this.markInterrupted(live.id) } catch { /* halt safely */ }
+      this.processes.delete(live.fileName)
+      throw error
+    }
 
     // Buffer for incomplete lines
     let lineBuffer = ''
@@ -949,6 +992,9 @@ class SessionManager {
         if (!line.startsWith('BOT_EVENT:')) continue
         try {
           const ev = JSON.parse(line.slice('BOT_EVENT:'.length))
+          if (ev.kind === 'status' && ev.data?.status === 'running') {
+            clearTimeout(startupTimeout)
+          }
           this.applyBotEvent(live, ev)
         } catch (e) {
           process.stderr.write(`[Session ${live.id}] Malformed event: ${line.slice(0, 200)}\n`)
@@ -962,7 +1008,7 @@ class SessionManager {
 
     proc.on('exit', (code) => {
       this.processes.delete(live.fileName)
-      this.removePidFile(live.fileName)
+      this.removePidFile(live.fileName,proc.pid)
       if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
         if (code !== 0) {
           this.markInterrupted(live.id)

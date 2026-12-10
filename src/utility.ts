@@ -79,10 +79,17 @@ export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicK
 async function retrySaveSession(fileName: string, sessionData: object, retries: number, delay: number): Promise<boolean> {
   for (let i = 0; i < retries; i++) {
     try {
-      const tmpFile = `${fileName}.tmp`;
-      await fs.promises.writeFile(tmpFile, JSON.stringify(sessionData, null, 2));
-      await fs.promises.rename(tmpFile, fileName);
-      try { await fs.promises.chmod(fileName, 0o600); } catch { /* best-effort */ }
+      // Initial/CLI wallet records are custody-critical too: fsync file
+      // bytes AND the directory entry before reporting successful save.
+      await fs.promises.mkdir(path.dirname(fileName),{recursive:true,mode:0o700});
+      const tmpFile = fileName+'.'+process.pid+'.'+Date.now()+'.tmp';
+      await fs.promises.writeFile(tmpFile,JSON.stringify(sessionData,null,2),{mode:0o600});
+      const fd=await fs.promises.open(tmpFile,'r');
+      try { await fd.sync(); } finally { await fd.close(); }
+      await fs.promises.rename(tmpFile,fileName);
+      const dirFd=await fs.promises.open(path.dirname(fileName),'r');
+      try { await dirFd.sync(); } finally { await dirFd.close(); }
+      await fs.promises.chmod(fileName,0o600);
       const savedData = JSON.parse(await fs.promises.readFile(fileName, 'utf-8'));
       if (JSON.stringify(savedData) === JSON.stringify(sessionData)) {
         return true;
@@ -214,6 +221,11 @@ export async function appendWalletsToSession(
   }
   try {
     const sessionData = JSON.parse(await fs.promises.readFile(sessionFilePath, 'utf-8'));
+    // Never overwrite an older prepared/partially funded generation: doing
+    // so hides its incomplete custody handoff even when old keys are archived.
+    if (sessionData.rotation?.stage && sessionData.rotation.stage !== 'complete') {
+      throw new Error('ROTATION_PREVIOUS_GENERATION_UNRESOLVED');
+    }
 
     const newWalletData = newWallets.map(wallet => ({
       number: wallet.number,

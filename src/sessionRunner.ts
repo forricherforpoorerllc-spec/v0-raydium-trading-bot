@@ -32,6 +32,7 @@ import { swapConfig } from './swapConfig';
 import { requestShutdown } from './shutdown';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
+import { waitForDurableParentStart } from './parentStartGate';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -184,6 +185,10 @@ process.on('SIGTERM', () => {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
+  // A dashboard worker must not create an RPC connection or begin any transfer
+  // until its parent has fsync'd the PID sentinel on persistent storage. If
+  // the parent is killed or its disk write fails, stdin closes and we exit.
+  await waitForDurableParentStart(process.stdin,process.env.BOT_START_GATE==='1');
   const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
 
   // A crash may have occurred after a custody transfer was submitted. Before
