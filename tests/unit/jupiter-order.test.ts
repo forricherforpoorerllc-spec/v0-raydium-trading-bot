@@ -58,6 +58,36 @@ describe('standalone Jupiter /order preparation (never signs or broadcasts)',()=
     expect(opts.method).toBe('GET');
     expect(url).not.toContain('execute');
   });
+  test('forwards an exact 50k-lamport Jupiter maxCap order fee to the provider',async()=>{
+    const f=response();
+    const o=await prepareStandaloneJupiterOrder({
+      ...request,priorityFeeLamports:50000,broadcastFeeType:'maxCap',
+      excludeRouters:'jupiterz,dflow,okx',
+    },{fetchImpl:f});
+    expect(o.router).toBe('metis');
+    const query=new URL((f as jest.Mock).mock.calls[0][0]).searchParams;
+    expect(query.get('priorityFeeLamports')).toBe('50000');
+    expect(query.get('broadcastFeeType')).toBe('maxCap');
+    expect(query.get('excludeRouters')).toBe('jupiterz,dflow,okx');
+  });
+  test('rejects unsafe priority-fee caps and non-max-cap modes before any network call',async()=>{
+    const f=response();
+    for(const input of [
+      {priorityFeeLamports:50001,broadcastFeeType:'maxCap'},
+      {priorityFeeLamports:-1,broadcastFeeType:'maxCap'},
+      {priorityFeeLamports:1.5,broadcastFeeType:'maxCap'},
+    ]as const){
+      await expect(prepareStandaloneJupiterOrder({...request,...input},{fetchImpl:f}))
+        .rejects.toThrow('JUPITER_ORDER_INVALID_PRIORITY_FEE_LAMPORTS');
+    }
+    await expect(prepareStandaloneJupiterOrder({
+      ...request,priorityFeeLamports:50000,broadcastFeeType:'exactFee' as any,
+    },{fetchImpl:f})).rejects.toThrow('JUPITER_ORDER_UNSAFE_BROADCAST_FEE_TYPE');
+    await expect(prepareStandaloneJupiterOrder({
+      ...request,broadcastFeeType:'maxCap',
+    },{fetchImpl:f})).rejects.toThrow('JUPITER_ORDER_UNSAFE_BROADCAST_FEE_TYPE');
+    expect(f).not.toHaveBeenCalled();
+  });
   test('does not request an order when amount exceeds explicit cap',async()=>{
     const f=response();
     await expect(prepareStandaloneJupiterOrder({...request,inputAmountBaseUnits:'5000001'},
