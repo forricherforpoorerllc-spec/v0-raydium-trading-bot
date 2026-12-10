@@ -441,7 +441,7 @@ async function main() {
           return;
         }
 
-        const amountToDisperse = solToSend / numWallets;
+        const amountToDisperse = solToSend;
         log(`Dispersing ${amountToDisperse.toFixed(6)} SOL to ${numWallets} wallets...`, 'cyanBright');
         const { successWallets } = await distributeSol(adminWallet, tradingWallets, amountToDisperse, connection);
         tradingWallets = successWallets;
@@ -674,7 +674,7 @@ async function main() {
       }
 
       if (!await saveSession(adminWallet, snipeWallets, SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
-        log('Error saving session. Continuing to trading...', 'red');
+        throw new Error('Launch wallet recovery file was not saved; refusing subsequent trading');
       }
 
       // ── Transition to volume trading ────────────────────────────────────

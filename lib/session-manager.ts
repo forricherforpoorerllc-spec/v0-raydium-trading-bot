@@ -482,6 +482,24 @@ class SessionManager {
     }
   }
 
+  /** Serialize wallet mutations with Start/Pause/Stop for this session.
+   * A paused or stopping child still owns funds; neither permits recovery.
+   * The PID file is checked as a second process-existence fence.
+   */
+  async withCustodyLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const live = this.ensureLive(sessionId)
+    if (!live) throw new Error('Session not found')
+    return this.withSessionLock(live.fileName, async () => {
+      const child = this.processes.get(live.fileName)
+      const pidPath = path.join(getSessionDir(), live.id + '.pid')
+      if (['running', 'paused', 'stopping'].includes(live.status) ||
+          Boolean(child?.pid) || fs.existsSync(pidPath)) {
+        throw new Error('CUSTODY_SESSION_ACTIVE: stop trading and verify the child has exited before moving funds')
+      }
+      return fn()
+    })
+  }
+
   // Start trading for a session
   async startSession(sessionId: string, checkpoint?: number): Promise<boolean> {
     const live = this.ensureLive(sessionId)

@@ -512,7 +512,11 @@ export async function dynamicTrade(
     // ── Cold wallet auto-sweep ─────────────────────────────────────────────────
     if (shouldSweepOnLap(lapNumber)) {
       try {
-        await sweepToColdWallet(adminWallet, connection);
+        // Preserve the planned next-lap redistribution AND its fee buffer
+        // before sending surplus SOL to cold storage.
+        const fundingReserve = isShutdownRequested() ? 0 :
+          Math.max(0, totalSolCollected) + ((tradingWallets.length + 4) * 50_000) / 1e9 + 0.005;
+        await sweepToColdWallet(adminWallet, connection, fundingReserve);
       } catch (err: any) {
         console.log(chalk.yellow(`  [Cold Sweep] Failed: ${err.message}`));
       }

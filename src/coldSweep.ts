@@ -19,7 +19,8 @@ const log = createLogger('cold-sweep');
  */
 export async function sweepToColdWallet(
   adminWallet: WalletWithNumber,
-  connection: Connection
+  connection: Connection,
+  reservedForNextLapSol = 0,
 ): Promise<number> {
   const coldAddress = swapConfig.COLD_WALLET_ADDRESS;
   if (!coldAddress) return 0;
@@ -40,7 +41,11 @@ export async function sweepToColdWallet(
   }
 
   const adminBalance = await getSolBalance(adminWallet, connection);
-  const keepAmount = swapConfig.COLD_WALLET_MIN_KEEP_SOL;
+  const configuredKeep = swapConfig.COLD_WALLET_MIN_KEEP_SOL;
+  if (!Number.isFinite(reservedForNextLapSol) || reservedForNextLapSol < 0) {
+    throw new Error('Invalid next-lap funding reserve; refusing cold sweep');
+  }
+  const keepAmount = Math.max(configuredKeep, reservedForNextLapSol);
   if (!Number.isFinite(keepAmount) || keepAmount < 0) {
     throw new Error('Invalid cold-wallet minimum keep amount');
   }

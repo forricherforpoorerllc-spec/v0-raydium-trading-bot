@@ -446,16 +446,21 @@ const bundledBuyPhase = async (
       continue;
     }
 
-    // Build signed buy txs for ALL wallets concurrently (parallel balance checks + SDK calls)
-    const buildResults = await Promise.allSettled(
-      walletInstances.map(async ({ swap, number }) => {
-        const startOffset = walletStartOffsets.get(number) ?? 0;
-        if (Date.now() - phaseStartTime < startOffset) return null;
+    // Only build the next 1-4 wallet transactions immediately before Jito
+    // submission. Building all wallets before waiting for earlier bundles
+    // can expire later groups' blockhashes before submission.
+    const eligible = walletInstances.filter(({ number }) =>
+      Date.now() - phaseStartTime >= (walletStartOffsets.get(number) ?? 0)
+    );
+    if (eligible.length === 0) {
+      await sleepMs(swapConfig.loopInterval / 2);
+      continue;
+    }
+    for (const nextWalletGroup of chunkArray(eligible, 4)) {
+      if (!globalTradingFlag.value || Date.now() >= deadline) break;
+      const buildResults = await Promise.allSettled(nextWalletGroup.map(async ({ swap, number }) => {
         const solBalance = await swap.getBalance();
-        if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
-          console.log(chalk.yellow(`[JITO] Wallet ${number} — SOL at floor (${solBalance.toFixed(6)}), skipping`));
-          return null;
-        }
+        if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) return null;
         const amount = getRandomAmount(
           swapConfig.minPercentage, swapConfig.maxPercentage,
           solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE
@@ -466,32 +471,17 @@ const bundledBuyPhase = async (
           swapConfig.SLIPPAGE_PERCENT / 100
         );
         return { tx, amount, number };
-      })
-    );
-
-    // A failed transaction build cannot be silently skipped as though the
-    // entire batch succeeded. Reconcile this wallet before proceeding.
-    const buildError = buildResults.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
-    if (buildError) {
-      const reason = buildError.reason instanceof Error ? buildError.reason.message : String(buildError.reason);
-      throw new Error('JITO_TRADE_CONSTRUCTION_FAILED: ' + reason);
-    }
-    // Filter out only intentional no-trade cases (staggered/floor balance).
-    type BuildItem = { tx: VersionedTransaction; amount: number; number: number };
-    const validBuilds = buildResults
-      .filter((r): r is PromiseFulfilledResult<BuildItem> =>
-        r.status === 'fulfilled' && r.value !== null
-      )
-      .map(r => r.value);
-
-    if (validBuilds.length === 0) {
-      await sleepMs(swapConfig.loopInterval / 2);
-      continue;
-    }
-
-    // Group into bundles of 4 (5th slot = tip tx, appended inside sendJitoBundle)
-    const bundleGroups = chunkArray(validBuilds, 4);
-    for (const group of bundleGroups) {
+      }));
+      const buildError = buildResults.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+      if (buildError) {
+        const reason = buildError.reason instanceof Error ? buildError.reason.message : String(buildError.reason);
+        throw new Error('JITO_TRADE_CONSTRUCTION_FAILED: ' + reason);
+      }
+      type BuildItem = { tx: VersionedTransaction; amount: number; number: number };
+      const group = buildResults
+        .filter((r): r is PromiseFulfilledResult<BuildItem | null> => r.status === 'fulfilled')
+        .map(r => r.value).filter((item): item is BuildItem => item !== null);
+      if (group.length === 0) continue;
       const labels = group.map(b => `W${b.number}`).join('+');
       // sendJitoBundle verifies all signature receipts. A bundle identifier
       // is not itself a transaction signature or evidence of a landed trade.
@@ -505,7 +495,7 @@ const bundledBuyPhase = async (
         throw new Error(
           'JITO_BUNDLE_NOT_CONFIRMED: ' + result.status +
           ' | bundle=' + result.bundleId +
-          ' | signatures=' + result.signatures.join(',')
+          ' | signatures=' + (result.signatures || []).join(',')
         );
       }
       if (!result.signatures || result.signatures.length !== group.length) {
