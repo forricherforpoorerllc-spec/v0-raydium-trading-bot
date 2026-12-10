@@ -4,7 +4,7 @@ import {
   ComputeBudgetProgram,Keypair,PublicKey,SystemProgram,TransactionInstruction,
   TransactionMessage,VersionedTransaction,
 } from '@solana/web3.js';
-import {TOKEN_PROGRAM_ID} from '@solana/spl-token';
+import {TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync} from '@solana/spl-token';
 import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
 import {reviewStandaloneJupiterInstructions} from '../../src/jupiterInstructionPolicy';
 import {issueStandaloneSpotPermit,verifyStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
@@ -115,17 +115,25 @@ describe('mandatory instruction audit: top-level transaction safety',()=>{
     expect(result).toMatchObject({passed:true,maxComputeUnits:300000,
       maxComputePriceMicroLamports:'140000',maxPriorityFeeLamports:'42000'});
   });
-  test('default compute budget accounts for every non-budget instruction, not just one',async()=>{
-    const price=ComputeBudgetProgram.setComputeUnitPrice({microLamports:125000});
+  test('default compute budget counts every non-budget instruction and rounds priority fees up',async()=>{
+    const wsolATA=getAssociatedTokenAddressSync(new PublicKey(SOL),taker.publicKey);
+    const native=new TransactionInstruction({
+      programId:TOKEN_PROGRAM_ID,
+      keys:[{pubkey:wsolATA,isSigner:false,isWritable:true}],
+      data:Buffer.from([17]),
+    });
     const swap=new TransactionInstruction({programId:new PublicKey(JUP),
       keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
-    const native=new TransactionInstruction({programId:TOKEN_PROGRAM_ID,
-      keys:[{pubkey:new PublicKey('11111111111111111111111111111111'),
-        isSigner:false,isWritable:true}],data:Buffer.from([17])});
-    // Two non-compute instructions imply 400k default CU = 50k lamports.
-    // This fixture intentionally fails on native-account identity first.
-    await expect(reviewStandaloneJupiterInstructions(fixture([price,swap,native]),rpc as any))
-      .rejects.toThrow('JUPITER_INSTRUCTION_UNSAFE_SYNC_NATIVE');
+    const price=ComputeBudgetProgram.setComputeUnitPrice({microLamports:125000});
+    const accepted=await reviewStandaloneJupiterInstructions(
+      fixture([price,swap,native]),rpc as any);
+    expect(accepted).toMatchObject({
+      maxComputeUnits:400000,maxPriorityFeeLamports:'50000',passed:true,
+    });
+    const tooHigh=ComputeBudgetProgram.setComputeUnitPrice({microLamports:125001});
+    await expect(reviewStandaloneJupiterInstructions(
+      fixture([tooHigh,swap,native]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_COMPUTE_PRIORITY_TOTAL_CAP');
   });
   test('RFQ/other router cannot masquerade as approved Metis',async()=>{
     await expect(reviewStandaloneJupiterInstructions(
