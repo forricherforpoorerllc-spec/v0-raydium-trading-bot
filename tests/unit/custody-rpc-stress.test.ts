@@ -63,6 +63,27 @@ describe('bounded custody scheduler fault behavior',()=>{
     await expect(runBoundedFailClosed(100,task,{concurrency:25})).rejects.toThrow('CUSTODY_BATCH_INVALID_OPTIONS');
     expect(task).not.toHaveBeenCalled();
   });
+  test('100-wallet recovery attempts every wallet under bounded load even when two fail',async()=>{
+    // Recovery is best-effort: preserve unrelated wallet funds, but return
+    // a failure count so the next trading lap cannot be started.
+    let active=0,peak=0;
+    const attempted:number[]=[];
+    const results=await runBoundedFailClosed(100,async index=>{
+      attempted.push(index);
+      active++;peak=Math.max(peak,active);
+      try{
+        await delay(1);
+        if(index===0 || index===37)throw Error('SYNTHETIC_RECOVERY_RECEIPT_UNKNOWN');
+        return true;
+      }catch{
+        return false; // caller records incomplete recovery; do not retry send
+      }finally{active--;}
+    },{concurrency:3,minStartSpacingMs:0});
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(new Set(attempted).size).toBe(100);
+    expect(results.every(result=>result.status==='fulfilled')).toBe(true);
+    expect(results.filter(result=>result.status==='fulfilled' && !result.value)).toHaveLength(2);
+  });
 });
 
 describe('real wallet distribution logic with mocked RPC and signed receipts',()=>{

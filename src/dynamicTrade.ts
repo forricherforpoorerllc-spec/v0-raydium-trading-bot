@@ -14,6 +14,7 @@ import bs58 from 'bs58';
 import { isShutdownRequested } from './shutdown';
 import { sweepToColdWallet, shouldSweepOnLap } from './coldSweep';
 import { planNextLapFunding } from './rotationFunding';
+import { runBoundedFailClosed, retryReadOnlyRpc } from './boundedCustodyBatch';
 import { alertPnL, alertCrash } from './alerts';
 import { createLogger } from './logger';
 
@@ -103,7 +104,7 @@ async function collectSolAndTokensFromTradingWallets(
     const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
     const mint = new PublicKey(tokenAddress);
-    const snapshot = await readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint);
+    const snapshot = await retryReadOnlyRpc(() => readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint));
 
     // TOKEN_TRANSFER_THRESHOLD is expressed in whole tokens; all collection
     // calculations below use integer base units to prevent rounding overspends.
@@ -150,7 +151,7 @@ async function collectSolAndTokensFromTradingWallets(
 
     // Re-query all accounts after confirmations. Never mark a wallet cleared
     // based only on a send response or local accounting.
-    const remaining = await readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint);
+    const remaining = await retryReadOnlyRpc(() => readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint));
     const expectedMax = planned.reduce((s, p) => s + p.keepUnits, 0n);
     if (remaining.totalAmount > expectedMax) {
       throw new Error('Token recovery incomplete after confirmed receipts: ' +
@@ -162,7 +163,7 @@ async function collectSolAndTokensFromTradingWallets(
   const sendSolTransaction = async (wallet: WalletWithNumber) => {
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
     const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
-    const balanceLamports = await connection.getBalance(walletKeypair.publicKey, 'confirmed');
+    const balanceLamports = await retryReadOnlyRpc(() => connection.getBalance(walletKeypair.publicKey, 'confirmed'));
     if (!Number.isSafeInteger(balanceLamports) || balanceLamports < 0) {
       throw new Error('Invalid SOL balance returned by RPC');
     }
@@ -180,7 +181,7 @@ async function collectSolAndTokensFromTradingWallets(
       }),
     );
     const signature = await submitCustodyTransfer(connection, transaction, adminKeypair, [walletKeypair]);
-    const remainingLamports = await connection.getBalance(walletKeypair.publicKey, 'confirmed');
+    const remainingLamports = await retryReadOnlyRpc(() => connection.getBalance(walletKeypair.publicKey, 'confirmed'));
     if (remainingLamports > keepLamports) {
       throw new Error('SOL recovery incomplete after confirmed receipt: ' + remainingLamports + ' lamports remain');
     }
@@ -188,38 +189,47 @@ async function collectSolAndTokensFromTradingWallets(
     return true;
   };
 
-  // Process tokens first
-  console.log(chalk.white('Starting token transfers...'));
-  await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const tokenResults = await Promise.allSettled(
-    tradingWallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
-      return sendTokenTransaction(wallet);
-    })
-  );
-  await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay after token transfers
-  // Even if token RPC fails, still attempt SOL recovery for the other wallets.
-  const tokenFailCount = tokenResults.filter(r => r.status !== 'fulfilled' || !r.value).length;
+  // Best-effort recovery differs from funding: we must attempt to recover
+  // each remaining wallet even if another wallet fails. Cap concurrency so
+  // 20/50/100-wallet collections do not overload RPC or fee-payer signatures.
+  // NO retry is performed around signed sends: a failed/unknown receipt stays
+  // failed for this lap and the next rotation is blocked.
+  console.log(chalk.white('Starting bounded token recovery...'));
+  const tokenResults = await runBoundedFailClosed(tradingWallets.length, async index => {
+    const wallet = tradingWallets[index];
+    try {
+      return await sendTokenTransaction(wallet);
+    } catch (error: any) {
+      console.log(chalk.red(`  [Collect] Token recovery unresolved for wallet ${wallet.publicKey}: ${error?.message ?? String(error)}`));
+      return false;
+    }
+  }, { concurrency: 3, minStartSpacingMs: 120 });
+  const tokenFailCount = tokenResults.filter(result =>
+    result.status !== 'fulfilled' || result.value !== true
+  ).length;
   if (tokenFailCount > 0) {
-    console.log(chalk.red(`  [Collect] ${tokenFailCount}/${tradingWallets.length} token transfers FAILED — funds may be stuck in trading wallets.`));
+    console.log(chalk.red(`  [Collect] ${tokenFailCount}/${tradingWallets.length} token recoveries incomplete — halt the next lap.`));
   }
-  console.log(chalk.greenBright('Token transfer phase completed.'));
 
-  // Process SOL next
-  console.log(chalk.white('Starting SOL transfers...'));
-  await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const solResults = await Promise.allSettled(
-    tradingWallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
-      return sendSolTransaction(wallet);
-    })
-  );
-  await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay after SOL transfers
-  const solFailCount = solResults.filter(r => r.status !== 'fulfilled' || !r.value).length;
+  // Once all token recoveries have settled, attempt SOL recovery from ALL
+  // wallets (even ones whose token recovery failed). Admin is fee payer for
+  // token transfers so remaining tokens can still be recovered manually.
+  console.log(chalk.white('Starting bounded SOL recovery...'));
+  const solResults = await runBoundedFailClosed(tradingWallets.length, async index => {
+    const wallet = tradingWallets[index];
+    try {
+      return await sendSolTransaction(wallet);
+    } catch (error: any) {
+      console.log(chalk.red(`  [Collect] SOL recovery unresolved for wallet ${wallet.publicKey}: ${error?.message ?? String(error)}`));
+      return false;
+    }
+  }, { concurrency: 3, minStartSpacingMs: 120 });
+  const solFailCount = solResults.filter(result =>
+    result.status !== 'fulfilled' || result.value !== true
+  ).length;
   if (solFailCount > 0) {
-    console.log(chalk.red(`  [Collect] ${solFailCount}/${tradingWallets.length} SOL transfers FAILED — funds may be stuck in trading wallets.`));
+    console.log(chalk.red(`  [Collect] ${solFailCount}/${tradingWallets.length} SOL recoveries incomplete — halt the next lap.`));
   }
-  console.log(chalk.greenBright('SOL transfer phase completed.'));
 
   return {
     tokenTransfersCompleted: tokenFailCount === 0,
