@@ -19,7 +19,7 @@ type Status={
   signature:string;state:string;reason:string;explorerUrl:string|null;
   safeToResubmit:false;
 }
-const SESSION_KEY="standalone-jupiter-pending-v1"
+const PENDING_KEY="standalone-jupiter-pending-v2"
 function walletProvider():Provider|null {
   const candidates=[window.solana,window.solflare]
   return candidates.find(p=>!!p&&typeof p.connect==="function"&&typeof p.signTransaction==="function")??null
@@ -58,11 +58,18 @@ export default function SwapWalletAction({
       .catch(()=>{if(alive.current)setEnabled(false)})
       .finally(()=>{if(alive.current)setLoadingCap(false)})
     try {
-      const saved=sessionStorage.getItem(SESSION_KEY)
+      // localStorage persists across tab/browser closure; no secret key or
+      // signed transaction bytes are stored, only the exact public order,
+      // signature, and short-lived HMAC permit needed for read-only recovery.
+      const saved=localStorage.getItem(PENDING_KEY)
       if(saved){
         const parsed=JSON.parse(saved) as Saved
         if(parsed&&typeof parsed.signature==="string"&&typeof parsed.permit==="string"&&
-           parsed.order&&typeof parsed.wallet==="string")setPending(parsed)
+           parsed.order&&typeof parsed.wallet==="string"){
+          setPending(parsed)
+          setPolling(true) // Recover the ORIGINAL signature on browser restart.
+          setStage("Recovering the previous swap outcome. No new trade will be submitted.")
+        }
       }
     }catch{}
     return ()=>{alive.current=false}
@@ -75,7 +82,7 @@ export default function SwapWalletAction({
       if(!alive.current)return
       setStatus(result)
       if(result.state.startsWith("finalized-")){
-        sessionStorage.removeItem(SESSION_KEY)
+        localStorage.removeItem(PENDING_KEY)
         setPending(null)
         setPolling(false)
       }else if(result.state==="not-submitted"){
@@ -134,7 +141,7 @@ export default function SwapWalletAction({
       const record:Saved={order:data.order,permit:data.permit,signature,wallet}
       // Persist the receipt identity BEFORE the POST: if the browser
       // disconnects, recovery checks this original signature only.
-      sessionStorage.setItem(SESSION_KEY,JSON.stringify(record))
+      localStorage.setItem(PENDING_KEY,JSON.stringify(record))
       setPending(record)
       setStage("Submitting once. Awaiting independent chain verification…")
       // Do not poll while /execute is still resolving. Otherwise a slower
@@ -148,7 +155,7 @@ export default function SwapWalletAction({
         if(alive.current){
           setStatus(result)
           if(result.state.startsWith("finalized-")){
-            sessionStorage.removeItem(SESSION_KEY)
+            localStorage.removeItem(PENDING_KEY)
             setPending(null);setPolling(false)
           }else{
             setPolling(true)
