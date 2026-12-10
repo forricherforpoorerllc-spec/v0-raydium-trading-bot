@@ -271,7 +271,7 @@ describe('visible preview and signed order price consistency',()=>{
     });
     expect(orderFn).toHaveBeenCalledWith(expect.objectContaining({
       priorityFeeLamports:50000,broadcastFeeType:'maxCap',
-      excludeRouters:'jupiterz,dflow,okx',
+      excludeRouters:'jupiterz,dflow,okx',slippageBps:50,
     }));
     expect(result).toMatchObject({
       router:'metis',signingRequired:true,broadcast:false,
@@ -303,7 +303,7 @@ describe('visible preview and signed order price consistency',()=>{
   });
   test('server permit honors the browser quote 1% total cap after a smaller executable refresh',async()=>{
     const f=order('buy'),chain=rpc(f);
-    const adjustedOrder={...f.prepared,expectedOutputAmountBaseUnits:'1985000'};
+    const adjustedOrder={...f.prepared,expectedOutputAmountBaseUnits:'1990000'};
     const out=await prepareAuthorizedStandaloneJupiterSpot({
       tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
       displayedOutputBaseUnits:'2000000',
@@ -314,6 +314,19 @@ describe('visible preview and signed order price consistency',()=>{
       order:jest.fn(async()=>adjustedOrder) as any,
     });
     expect(out.minOutputBaseUnits).toBe('1980000');
+  });
+  test('rejects refreshed order price beyond the 0.5% on-screen drift allowance',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    const worse={...f.prepared,expectedOutputAmountBaseUnits:'1988000'};
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:new Date(Date.now()+14000).toISOString(),
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>previewFor('buy','1990000')) as any,
+      order:jest.fn(async()=>worse) as any,
+    })).rejects.toThrow('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
   });
   test('server issues net sell minimum rather than gross quote minimum',async()=>{
     const f=order('sell'),chain=rpc(f);
