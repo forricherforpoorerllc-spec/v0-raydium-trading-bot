@@ -104,11 +104,33 @@ function summary(signature:string,receipt:JupiterReceiptResult,
     ...(providerOutcome?{providerOutcome}:{}),
   };
 }
-function minOutput(expected:string,slippageBps:number):string{
-  const n=BigInt(expected);
-  const floor=n*BigInt(10000-slippageBps)/10000n;
-  if(floor<1n)throw Error('SPOT_OUTPUT_BELOW_MINIMUM');
-  return floor.toString();
+const MAX_NETWORK_FEE_LAMPORTS=55000n; // 5k base + 50k priority, 1 wallet signature
+/**
+ * Limit the *aggregate* deterioration from the price shown on screen:
+ * order-refresh drift and on-chain swap slippage together cannot exceed 1%.
+ * For sells, account for bounded signature/priority network fees when
+ * comparing final net wallet SOL credit against Jupiter's gross quote.
+ * The on-chain transaction and actual balance deltas still must pass.
+ */
+export function spotEffectiveMinOutput(
+  executableQuote:string,displayedQuote:string|undefined,
+  direction:Direction,slippageBps:number,
+):string {
+  if(!Number.isSafeInteger(slippageBps)||slippageBps<0||slippageBps>1000)
+    throw Error('SPOT_INVALID_SLIPPAGE');
+  if(!/^[1-9][0-9]*$/.test(executableQuote)||
+     (displayedQuote!==undefined&&!/^[1-9][0-9]*$/.test(displayedQuote)))
+    throw Error('SPOT_INVALID_OUTPUT_QUOTE');
+  const expected=BigInt(executableQuote);
+  const shown=displayedQuote===undefined?expected:BigInt(displayedQuote);
+  const grossMinFromOrder=expected*BigInt(10000-slippageBps)/10000n;
+  const grossMinFromScreen=shown*BigInt(10000-slippageBps)/10000n;
+  const grossMinimum=grossMinFromOrder>grossMinFromScreen?
+    grossMinFromOrder:grossMinFromScreen;
+  const minNet=direction==='sell'?
+    grossMinimum-MAX_NETWORK_FEE_LAMPORTS:grossMinimum;
+  if(minNet<1n)throw Error('SPOT_OUTPUT_BELOW_NET_FEE_FLOOR');
+  return minNet.toString();
 }
 export async function prepareAuthorizedStandaloneJupiterSpot(
   request:SpotTradeRequest,
@@ -181,7 +203,8 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
      Date.parse(preview.expiresAt)<=Date.now())
     throw Error('SPOT_QUOTE_EXPIRED_BEFORE_ORDER');
   await reviewStandaloneJupiterInstructions(order,dependencies.rpc??connection());
-  const floor=minOutput(order.expectedOutputAmountBaseUnits,100);
+  const floor=spotEffectiveMinOutput(order.expectedOutputAmountBaseUnits,
+    request.displayedOutputBaseUnits,request.direction,100);
   const cap=request.direction==='buy'?
     (BigInt(order.inputAmountBaseUnits)+15000000n).toString():'0';
   const permit=issueStandaloneSpotPermit(order,{
