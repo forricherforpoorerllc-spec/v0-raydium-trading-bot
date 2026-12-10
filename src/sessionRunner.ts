@@ -171,7 +171,7 @@ process.on('SIGUSR2', () => {
   emitEvent('status', { status: 'running' });
 });
 
-process.on('SIGTERM', () => {
+const handleStopSignal = () => {
   if (shutdownInProgress) return;
   shutdownInProgress = true;
 
@@ -181,7 +181,9 @@ process.on('SIGTERM', () => {
   globalTradingFlag.value = false;
   setTradingPaused(false);
   emitEvent('status', { status: 'stopping' });
-});
+};
+process.on('SIGTERM', handleStopSignal);
+process.on('SIGINT', handleStopSignal);
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {

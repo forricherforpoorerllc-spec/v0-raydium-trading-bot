@@ -10,6 +10,7 @@ import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState } from './pool-keys';
 import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
+import { requestShutdown } from './shutdown';
 
 // ── Swap retry / backoff ───────────────────────────────────────────────────
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
@@ -593,27 +594,35 @@ export const sellAllTokens = async () => {
   console.log(chalk.green('Sell All: verified remaining balances in admin and active trading wallets'));
 };
 
-const handleUserOptions = async () => {
+const handleUserOptions = async (tradingFlag?: { value: boolean }) => {
   const option = await prompt('Choose an option:\n1. Restart Trading\n2. Restart Bot\n3. Sell All Tokens\n');
   switch (option) {
     case '1':
       tradingPaused = false;
       break;
     case '2':
-      process.exit(0);
+      requestShutdown();
+      if (tradingFlag) tradingFlag.value = false;
+      tradingPaused = false;
+      console.log(chalk.yellow('Stopping safely: awaiting wallet tasks and recovery.'));
       break;
     case '3':
       await sellAllTokens();
       break;
     default:
       console.log(chalk.red('Invalid option. Please try again.'));
-      await handleUserOptions();
+      await handleUserOptions(tradingFlag);
   }
 };
 
-export const listenForPauseCommand = () => {
+let pauseKeyHandlerInstalled = false;
+let currentTradingFlag: { value: boolean } | undefined;
+export const listenForPauseCommand = (tradingFlag?: { value: boolean }) => {
+  currentTradingFlag = tradingFlag;
+  if (pauseKeyHandlerInstalled) return;
   // Guard: subprocess stdin is not a TTY (spawned with stdio: ['ignore', ...])
   if (!process.stdin.isTTY) return;
+  pauseKeyHandlerInstalled = true;
 
   keypress(process.stdin);
 
@@ -621,10 +630,13 @@ export const listenForPauseCommand = () => {
     if (key && key.ctrl && key.name === 's') {
       console.log(chalk.yellow('Pausing trading...'));
       tradingPaused = true;
-      await handleUserOptions();
+      await handleUserOptions(currentTradingFlag);
     }
     if (key && key.ctrl && key.name === 'c') {
-      process.exit();
+      requestShutdown();
+      if (currentTradingFlag) currentTradingFlag.value = false;
+      tradingPaused = false;
+      console.log(chalk.yellow('Shutdown requested: draining in-flight work before recovery.'));
     }
   });
 

@@ -40,7 +40,7 @@ import {
   printHolderTable,
   monitorAndFreeze,
 } from './launch';
-import { installShutdownHandlers, onShutdown } from './shutdown';
+import { installShutdownHandlers, finishGracefulShutdown } from './shutdown';
 import { alertCrash, alertShutdown } from './alerts';
 import { closeLogStream } from './logger';
 
@@ -534,6 +534,7 @@ async function main() {
           await closeTokenAccountsAndSendBalance(adminWallet, tradingWallets, tokenAddress, connection);
           console.log(chalk.green('All token accounts closed and balances sent to admin wallet.'));
         } catch (error) {
+          process.exitCode = 1;
           console.log(chalk.red(`Error in closing token accounts and sending balances: ${error.message}`));
         }
       }
@@ -1006,15 +1007,18 @@ async function main() {
       return;
     }
   } catch (error) {
+    process.exitCode = 1;
     log('Unhandled error in main function', 'redBright');
     log(error, 'redBright');
     alertCrash(error instanceof Error ? error : new Error(String(error)), 'main').catch(() => {});
   } finally {
-    closeLogStream();
+    try { await finishGracefulShutdown(); }
+    finally { closeLogStream(); }
   }
 }
 
 main().catch(error => {
+  process.exitCode = 1;
   log('Unhandled error in main function', 'redBright');
   log(error, 'redBright');
   alertCrash(error instanceof Error ? error : new Error(String(error)), 'main:uncaught').catch(() => {});

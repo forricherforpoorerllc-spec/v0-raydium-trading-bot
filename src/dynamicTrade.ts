@@ -364,7 +364,7 @@ export async function dynamicTrade(
   // Register stdin pause listener once for the entire session.
   // Was previously called inside startTrading() — that caused a duplicate
   // listener to be added every lap, eventually flooding process.stdin.
-  listenForPauseCommand();
+  listenForPauseCommand(globalTradingFlag);
 
   while (continueTrading) {
     let elapsedTime = 0;
