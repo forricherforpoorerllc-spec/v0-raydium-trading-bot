@@ -10,7 +10,7 @@ import {reviewStandaloneJupiterInstructions} from '../../src/jupiterInstructionP
 import {issueStandaloneSpotPermit,verifyStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
 import {
   prepareStandaloneSpotJournal,readStandaloneSpotJournal,markStandaloneSpotJournal,
-  requireSpotJournalOrderIdentity,
+  requireSpotJournalOrderIdentity,releaseFinalizedStandaloneSpotLock,
 } from '../../src/jupiterSpotJournal';
 import bs58 from 'bs58';
 
@@ -215,6 +215,8 @@ describe('durable one-way submission journal',()=>{
     expect(()=>requireSpotJournalOrderIdentity(a,{...order,requestId:'bad'},signature))
       .toThrow('SPOT_JOURNAL_ORDER_IDENTITY_MISMATCH');
     expect(()=>markStandaloneSpotJournal(signature,'prepared')).toThrow('SPOT_JOURNAL_ILLEGAL_TRANSITION');
+    expect(()=>releaseFinalizedStandaloneSpotLock(signature))
+      .toThrow('SPOT_JOURNAL_NOT_FINALIZED');
   });
   test('only finalized outcomes release the wallet lock for a new authorized trade',()=>{
     expect(markStandaloneSpotJournal(signature,'finalized-verified').state).toBe('finalized-verified');
@@ -222,5 +224,22 @@ describe('durable one-way submission journal',()=>{
     const sig2=bs58.encode(Buffer.alloc(64,74));
     expect(prepareStandaloneSpotJournal({...order,requestId:'new'},sig2,'x').state).toBe('prepared');
     expect(markStandaloneSpotJournal(sig2,'finalized-failed').state).toBe('finalized-failed');
+  });
+  test('releases a stranded lock only after its exact transaction has finalized',()=>{
+    const lock=path.join(dirname,'wallet-'+wallet+'.lock');
+    // Emulate a crash between fsynced terminal journal record and unlink.
+    fs.writeFileSync(lock,signature,{mode:0o600,flag:'wx'});
+    expect(readStandaloneSpotJournal(signature)?.state).toBe('finalized-verified');
+    expect(releaseFinalizedStandaloneSpotLock(signature)).toBe(true);
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(releaseFinalizedStandaloneSpotLock(signature)).toBe(false);
+  });
+  test('never removes an unrelated in-flight wallet lock when healing a prior finalization',()=>{
+    const lock=path.join(dirname,'wallet-'+wallet+'.lock');
+    const otherSignature=bs58.encode(Buffer.alloc(64,103));
+    fs.writeFileSync(lock,otherSignature,{mode:0o600,flag:'wx'});
+    expect(releaseFinalizedStandaloneSpotLock(signature)).toBe(false);
+    expect(fs.readFileSync(lock,'utf8')).toBe(otherSignature);
+    fs.unlinkSync(lock);
   });
 });
