@@ -123,7 +123,17 @@ test('injected wallet signs exact Jupiter order and browser shows finalized rece
   await page.getByRole('button',{name:'Connect Solana wallet'}).click();
   await expect(page.getByText('Connected wallet')).toBeVisible();
   await page.getByRole('button',{name:'Buy with automatic routing'}).click();
-  await expect(page.getByText('Swap finalized and verified')).toBeVisible({timeout:15000});
+  try {
+    await expect(page.getByText('Swap finalized and verified')).toBeVisible({timeout:15000});
+  } catch(error) {
+    // Print only fake-wallet test UI state; no credentials or secret values.
+    console.log('PHASE1_BROWSER_DIAGNOSTICS',JSON.stringify({
+      orderCalls,executeCalls,
+      alerts:await page.locator('[role="alert"]').allTextContents(),
+      statuses:await page.locator('[role="status"]').allTextContents(),
+    }));
+    throw error;
+  }
   expect(orderCalls).toBe(1);expect(executeCalls).toBe(1);
   await expect(page.getByRole('link',{name:/View transaction/})).toHaveAttribute(
     'rel','noopener noreferrer');
