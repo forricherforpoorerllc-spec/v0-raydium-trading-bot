@@ -21,7 +21,7 @@ import {
 } from '@solana/spl-token';
 import type { JupiterPreparedSpotOrder } from './jupiterOrder';
 
-const JUPITER_METIS='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZ7tRjY9iE6s';
+const JUPITER_METIS='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 const SOL_MINT='So11111111111111111111111111111111111111112';
 const MAX_TX_BYTES=1232;
 export interface JupiterInstructionReview {
