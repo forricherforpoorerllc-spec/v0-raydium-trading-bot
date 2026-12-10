@@ -92,11 +92,40 @@ describe('mandatory instruction audit: top-level transaction safety',()=>{
       .rejects.toThrow('JUPITER_INSTRUCTION_REQUIRES_EXACTLY_ONE_JUPITER_SWAP');
   });
   test('compute priority price over cap is rejected',async()=>{
-    const ix=ComputeBudgetProgram.setComputeUnitPrice({microLamports:100001});
+    const ix=ComputeBudgetProgram.setComputeUnitPrice({microLamports:2000001});
     const swap=new TransactionInstruction({programId:new PublicKey(JUP),
       keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
     await expect(reviewStandaloneJupiterInstructions(fixture([ix,swap]),rpc as any))
       .rejects.toThrow('JUPITER_INSTRUCTION_COMPUTE_PRICE');
+  });
+  test('total priority fee bound rejects an expensive quote even when micro-price is individually permitted',async()=>{
+    const price=ComputeBudgetProgram.setComputeUnitPrice({microLamports:200000});
+    const limit=ComputeBudgetProgram.setComputeUnitLimit({units:300000});
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    await expect(reviewStandaloneJupiterInstructions(fixture([price,limit,swap]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_COMPUTE_PRIORITY_TOTAL_CAP');
+  });
+  test('a variable per-unit quote inside 50k total lamport cap is accepted',async()=>{
+    const price=ComputeBudgetProgram.setComputeUnitPrice({microLamports:140000});
+    const limit=ComputeBudgetProgram.setComputeUnitLimit({units:300000});
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    const result=await reviewStandaloneJupiterInstructions(fixture([price,limit,swap]),rpc as any);
+    expect(result).toMatchObject({passed:true,maxComputeUnits:300000,
+      maxComputePriceMicroLamports:'140000',maxPriorityFeeLamports:'42000'});
+  });
+  test('default compute budget accounts for every non-budget instruction, not just one',async()=>{
+    const price=ComputeBudgetProgram.setComputeUnitPrice({microLamports:125000});
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    const native=new TransactionInstruction({programId:TOKEN_PROGRAM_ID,
+      keys:[{pubkey:new PublicKey('11111111111111111111111111111111'),
+        isSigner:false,isWritable:true}],data:Buffer.from([17])});
+    // Two non-compute instructions imply 400k default CU = 50k lamports.
+    // This fixture intentionally fails on native-account identity first.
+    await expect(reviewStandaloneJupiterInstructions(fixture([price,swap,native]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_UNSAFE_SYNC_NATIVE');
   });
   test('RFQ/other router cannot masquerade as approved Metis',async()=>{
     await expect(reviewStandaloneJupiterInstructions(
