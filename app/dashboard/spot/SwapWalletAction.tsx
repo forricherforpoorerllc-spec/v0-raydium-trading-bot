@@ -35,8 +35,11 @@ async function jsonPost(url:string,payload:unknown){
     headers:{"Content-Type":"application/json",Accept:"application/json"},
     body:JSON.stringify(payload)})
   const body=await response.json()
-  if(!response.ok||body.ok!==true)
-    throw Error(typeof body.error==="string"?body.error:"Unable to verify swap request.")
+  if(!response.ok||body.ok!==true){
+    const error=new Error(typeof body.error==="string"?body.error:"Unable to verify swap request.")
+    ;(error as Error & {httpStatus:number}).httpStatus=response.status
+    throw error
+  }
   return body.data
 }
 const fromBase64=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
@@ -197,9 +200,22 @@ export default function SwapWalletAction({
         }
       }catch(e){
         if(alive.current){
-          setPolling(true)
-          setError((e instanceof Error?e.message:"Submission result unknown.")+
-            " Check the original signature before trading again.")
+          const message=e instanceof Error?e.message:"Submission result unknown."
+          const status=e instanceof Error?(e as Error & {httpStatus?:number}).httpStatus:undefined
+          // Only a definite server-side pre-submission rejection can clear the
+          // pending signature. 409 duplicate/unknown and network timeouts
+          // keep the original receipt for reconciliation; NEVER auto-resubmit.
+          const rejectedBeforeSend=status===400||
+            (status===409&&message.startsWith("The signed transaction could not be safely simulated."))
+          if(rejectedBeforeSend){
+            localStorage.removeItem(PENDING_KEY)
+            setPending(null);setPolling(false)
+            setStage("This order was rejected before submission. Refresh the quote to trade again.")
+            setError(message)
+          }else{
+            setPolling(true)
+            setError(message+" Check the original signature before trading again.")
+          }
         }
       }
     }catch(e){
