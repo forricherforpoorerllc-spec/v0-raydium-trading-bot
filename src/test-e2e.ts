@@ -137,8 +137,12 @@ async function runStrategy(
   const sessionFilePath = path.join(SESSION_DIR, sessionFileName);
 
   // Save initial session
-  await saveSession(adminWallet, tradingWallets, SESSION_DIR, `E2E_${label}`, sessionTimestamp, TEST_TOKEN_ADDRESS, null, sessionFileName);
-  await appendWalletsToSession(tradingWallets, sessionFilePath);
+  if (!await saveSession(adminWallet, tradingWallets, SESSION_DIR, `E2E_${label}`, sessionTimestamp, TEST_TOKEN_ADDRESS, null, sessionFileName)) {
+    throw new Error('E2E_SESSION_SAVE_FAILED: refusing to test with an unverified wallet backup');
+  }
+  if (!await appendWalletsToSession(tradingWallets, sessionFilePath)) {
+    throw new Error('E2E_SESSION_APPEND_FAILED: refusing to test with an unverified rotation backup');
+  }
 
   console.log(chalk.green(`\n  Session file created: ${sessionFileName}`));
 
@@ -146,7 +150,7 @@ async function runStrategy(
   const globalTradingFlag = { value: false };
   console.log(chalk.yellow(`\n  Starting dynamicTrade (${strategy})...\n`));
 
-  try {
+  {
     await dynamicTrade(
       adminWallet,
       tradingWallets,
@@ -159,11 +163,9 @@ async function runStrategy(
       1,
       sessionFileName
     );
-  } catch (err: any) {
-    console.log(chalk.red(`  dynamicTrade error: ${err.message}`));
   }
 
-  console.log(chalk.green(`\n  Strategy ${label} complete.`));
+  console.log(chalk.green(`\n  Strategy ${label} completed without throwing.`));
   return sessionFilePath;
 }
 
@@ -212,7 +214,7 @@ async function main() {
     console.log(chalk.red(`  Could not list sessions: ${err.message}`));
   }
 
-  console.log(chalk.bold.green('\n  ALL TESTS COMPLETE — Engine is fully functional.\n'));
+  console.log(chalk.bold.green('\n  DRY-RUN ENGINE TEST COMPLETED — live venue execution remains unverified.\n'));
 }
 
 main().catch(err => {
