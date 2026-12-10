@@ -16,6 +16,7 @@ import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
 import { verifySolQuotedPumpMarket, PumpMarketVenue } from './pumpMarketValidation';
 import { assertPumpPortalTradeIntent } from './pumpPortalSafety';
+import { buildDirectPumpCurveTransaction } from './pumpCurveDirect';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
   if (venue === 'bonding-curve') return 'pump';
@@ -421,6 +422,16 @@ class RaydiumSwap {
       // Validate the requested mint, quote currency and active on-chain venue
       // before trusting an unsigned transaction from an external provider.
       const verifiedVenue = await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
+      if (verifiedVenue === 'bonding-curve') {
+        const tx = await buildDirectPumpCurveTransaction(this.connection, {
+          direction, amount, mint: tokenAddress,
+          user: this.keypair.publicKey,
+          slippageFraction: slippage,
+          priorityFeeSol: swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
+        });
+        tx.sign([this.keypair]);
+        return this._submitSignedPumpTransaction(tx);
+      }
       return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
     }
 
@@ -548,6 +559,16 @@ class RaydiumSwap {
     // PumpSwap — builds via pumpportal API (no Raydium SDK needed)
     if (poolType === 'PumpSwap') {
       const verifiedVenue = await verifySolQuotedPumpMarket(this.connection, tokenAddress, poolInfo);
+      if (verifiedVenue === 'bonding-curve') {
+        const tx = await buildDirectPumpCurveTransaction(this.connection, {
+          direction, amount, mint: tokenAddress,
+          user: this.keypair.publicKey,
+          slippageFraction: slippage,
+          priorityFeeSol: swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
+        });
+        tx.sign([this.keypair]);
+        return tx;
+      }
       return this._buildPumpPortalTx(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
     }
 
@@ -680,7 +701,14 @@ class RaydiumSwap {
       priorityFeeSol: swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
     });
     tx.sign([this.keypair]);
+    return this._submitSignedPumpTransaction(tx);
+  }
 
+  /**
+   * Shared receipt-safe submission for first-party Pump and guarded PumpPortal.
+   * The same signed transaction is used for the only send and for reconciliation.
+   */
+  private async _submitSignedPumpTransaction(tx: VersionedTransaction): Promise<string> {
     // Compute the signature BEFORE broadcasting. A failed HTTP/RPC reply is
     // not proof that the transaction was rejected: a validator may have received
     // it and only the acknowledgement got lost. Never make a second trade with
