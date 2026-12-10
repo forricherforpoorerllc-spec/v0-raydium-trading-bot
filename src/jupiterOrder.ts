@@ -26,6 +26,9 @@ export interface JupiterSpotOrderRequest {
   timeoutMs?: number;
   /** Compatibility fallback only: exclude unsupported RFQ co-signers. */
   excludeRouters?: 'jupiterz' | 'jupiterz,dflow,okx';
+  /** Hard Jupiter managed-landing fee maximum; server limits this to 50k lamports. */
+  priorityFeeLamports?: number;
+  broadcastFeeType?: 'maxCap';
 }
 
 export interface JupiterPreparedSpotOrder {
@@ -99,6 +102,17 @@ export async function prepareStandaloneJupiterOrder(
     slippageBps: String(slippageBps),
   });
   if (request.excludeRouters) query.set('excludeRouters',request.excludeRouters);
+  // Jupiter V2 supports an upstream priority-fee cap. Keep our independent
+  // instruction-level total-lamport audit as a second, mandatory check.
+  if(request.priorityFeeLamports!==undefined){
+    const feeCap=integer(request.priorityFeeLamports,'PRIORITY_FEE_LAMPORTS',0,50000);
+    if(request.broadcastFeeType!=='maxCap')
+      throw Error('JUPITER_ORDER_UNSAFE_BROADCAST_FEE_TYPE');
+    query.set('priorityFeeLamports',String(feeCap));
+    query.set('broadcastFeeType','maxCap');
+  }else if(request.broadcastFeeType!==undefined){
+    throw Error('JUPITER_ORDER_UNSAFE_BROADCAST_FEE_TYPE');
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
