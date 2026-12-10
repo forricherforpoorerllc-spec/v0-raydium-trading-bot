@@ -57,7 +57,12 @@ export async function runBoundedFailClosed<T>(
       }
     }
   }));
-  return outcomes.map((item, index) => item ?? { index, status: 'skipped' });
+  // Array.map skips sparse holes. Those holes represent recipients we never
+  // submitted: materialize them explicitly, or assertCompleteBatch would
+  // falsely consider an interrupted distribution successful.
+  return Array.from({ length: count }, (_, index): TaskOutcome<T> =>
+    outcomes[index] ?? { index, status: 'skipped' },
+  );
 }
 
 /** Only safe for idempotent public-chain reads. Never call for signed sends. */
