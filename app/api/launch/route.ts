@@ -27,80 +27,31 @@ import {
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
+import { sendJitoBundle } from '@/src/jito'
+import { backupWalletsVerified } from '@/lib/wallet-recovery'
+import { getUserId } from '@/lib/user'
+import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { randomBytes } from 'crypto'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const PUMPPORTAL_URL = process.env.PUMPPORTAL_URL || 'https://pumpportal.fun/api/trade-local'
-const JITO_URL = process.env.JITO_BLOCK_ENGINE_URL || 'https://ny.mainnet.block-engine.jito.wtf'
-const JITO_BUNDLE_URL = `${JITO_URL}/api/v1/bundles`
-
-const JITO_TIP_ACCOUNTS = [
-  '96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5',
-  'HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe',
-  'Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY',
-  'ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1uw1nbn3M4B',
-  'DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh',
-]
-
 import { getConnection } from '@/lib/rpc'
 
-function randomTipAccount(): PublicKey {
-  return new PublicKey(JITO_TIP_ACCOUNTS[Math.floor(Math.random() * JITO_TIP_ACCOUNTS.length)]!)
-}
-
-// ── Jito bundle helpers ───────────────────────────────────────────────────────
-
-async function buildTipTx(payer: Keypair, tipLamports: number, connection: Connection): Promise<VersionedTransaction> {
-  const { blockhash } = await connection.getLatestBlockhash('confirmed')
-  const msg = new TransactionMessage({
-    payerKey: payer.publicKey,
-    recentBlockhash: blockhash,
-    instructions: [
-      SystemProgram.transfer({
-        fromPubkey: payer.publicKey,
-        toPubkey: randomTipAccount(),
-        lamports: tipLamports,
-      }),
-    ],
-  }).compileToV0Message()
-  const tx = new VersionedTransaction(msg)
-  tx.sign([payer])
-  return tx
-}
-
-async function sendBundle(bundle: VersionedTransaction[]): Promise<string> {
-  const serialized = bundle.map((tx) => bs58.encode(tx.serialize()))
-  const res = await fetch(JITO_BUNDLE_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'sendBundle', params: [serialized] }),
-  })
-  if (!res.ok) throw new Error(`Jito HTTP ${res.status}: ${await res.text().catch(() => '')}`)
-  const json = await res.json() as { result?: string; error?: { message?: string } }
-  if (json.error) throw new Error(`Jito error: ${json.error.message}`)
-  if (!json.result) throw new Error('Jito returned no bundle ID')
-  return json.result
-}
-
-async function pollBundle(bundleId: string): Promise<'landed' | 'failed' | 'invalid' | 'timeout'> {
-  const deadline = Date.now() + 60_000
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 600))
-    try {
-      const res = await fetch(JITO_BUNDLE_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBundleStatuses', params: [[bundleId]] }),
-      })
-      const json = await res.json() as any
-      const entry = json?.result?.value?.[0]
-      if (!entry) continue
-      if (entry.err) return 'failed'
-      const conf = entry.confirmation_status as string | undefined
-      if (conf === 'confirmed' || conf === 'finalized') return 'landed'
-      if (entry.status === 'Invalid') return 'invalid'
-    } catch { /* retry */ }
+/** Save encrypted admin/snipe wallet keys before any possible chain submission. */
+function backupLaunchKeys(
+  userId: string, launchRecoveryId: string, tokenAddress: string,
+  wallets: Keypair[], role: 'admin' | 'trading',
+): void {
+  const key = process.env.SESSION_ENCRYPTION_KEY || ''
+  if (!/^[0-9a-fA-F]{64}$/.test(key)) {
+    throw new Error('Launch requires SESSION_ENCRYPTION_KEY for encrypted wallet recovery')
   }
-  return 'timeout'
+  const createdAt = new Date().toISOString()
+  backupWalletsVerified(wallets.map(kp => ({
+    sessionId:launchRecoveryId, userId, lap:0, role,
+    publicKey:kp.publicKey.toBase58(),privateKey:bs58.encode(kp.secretKey),
+    tokenAddress,createdAt,
+  })))
 }
 
 // ── Distribute SOL from admin wallet to trading wallets ───────────────────────
@@ -547,6 +498,15 @@ export async function POST(req: NextRequest) {
     })
   }
 
+  const launchUserId = getUserId(req)
+  if (!launchUserId) return NextResponse.json({ok:false,error:'User identity required'},{status:401})
+  const launchRecoveryId = 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
+  try {
+    backupLaunchKeys(launchUserId,launchRecoveryId,body.existingMintAddress || 'pending-launch', [adminKeypair], 'admin')
+  } catch (error: any) {
+    return NextResponse.json({ok:false,error:'Launch wallet backup failed before any funding: ' + error.message},{status:503})
+  }
+
   let connection: Connection | undefined
   try {
     connection = getConnection()
@@ -586,7 +546,7 @@ export async function POST(req: NextRequest) {
               lamports: LAUNCH_FEE_LAMPORTS,
             }),
           )
-          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+          await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:launchRecoveryId})
         }
       }
 
@@ -622,7 +582,8 @@ export async function POST(req: NextRequest) {
           }
         }
         if (fundTx.instructions.length > 0) {
-          await sendAndConfirmTransaction(connection, fundTx, [adminKeypair])
+          backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,snipeKeypairs,'trading')
+          await submitCustodyTransfer(connection, fundTx, adminKeypair, [], {sessionId:launchRecoveryId})
         }
 
         for (const kp of snipeKeypairs) {
@@ -636,34 +597,19 @@ export async function POST(req: NextRequest) {
       }
 
       // 4. Build tip + send bundle (max 4 user txs + 1 tip = 5)
-      const tipTx = await buildTipTx(adminKeypair, jitoTip, connection)
-      const bundleId = await sendBundle([createTx, ...snipeTxs, tipTx])
-      const bundleStatus = await pollBundle(bundleId)
+      // Shared signed-bundle transport verifies every trade and tip receipt.
+      const launched = await sendJitoBundle([createTx,...snipeTxs],connection,adminKeypair,jitoTip)
+      const bundleId = launched.bundleId
+      const bundleStatus = launched.status
 
-      // Sweep snipe wallet SOL back to admin if bundle did not land.
-      // If any refund fails, return those wallet keys to the user so funds
-      // remain manually recoverable instead of being silently stranded.
+      // A Jito timeout is UNKNOWN, not proof no signed transaction executed.
+      // Never race a potential late landing with a refund. Keys are encrypted.
       const failedSnipeWallets: Array<{ publicKey: string; privateKey: string }> = []
-      if (bundleStatus !== 'landed' && snipeKeypairs.length > 0) {
-        for (const kp of snipeKeypairs) {
-          try {
-            const bal = await connection.getBalance(kp.publicKey)
-            const sweep = bal - 10_000
-            if (sweep > 0) {
-              const sweepTx = new Transaction().add(SystemProgram.transfer({
-                fromPubkey: kp.publicKey,
-                toPubkey: adminKeypair.publicKey,
-                lamports: sweep,
-              }))
-              await sendAndConfirmTransaction(connection, sweepTx, [kp])
-            }
-          } catch {
-            failedSnipeWallets.push({
-              publicKey: kp.publicKey.toBase58(),
-              privateKey: bs58.encode(kp.secretKey),
-            })
-          }
-        }
+      if (bundleStatus !== 'landed') {
+        failedSnipeWallets.push(...snipeKeypairs.map(kp => ({
+          publicKey: kp.publicKey.toBase58(),
+          privateKey: bs58.encode(kp.secretKey),
+        })))
       }
 
       // 5. Post-launch authority revocations (best-effort, after bundle lands)
@@ -715,7 +661,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (failedSnipeWallets.length > 0) {
-        const refundNote = `${failedSnipeWallets.length} pre-funded snipe wallet(s) could not be auto-refunded after the bundle result. Save the recovery keys below and sweep them manually.`
+        const refundNote = `${failedSnipeWallets.length} pre-funded snipe wallet(s) were not automatically refunded because the bundle outcome is ambiguous. Their encrypted recovery keys are retained; save the keys below and sweep them manually.`
         note = note ? `${note} ${refundNote}` : refundNote
       }
 
@@ -815,7 +761,7 @@ export async function POST(req: NextRequest) {
               lamports: LAUNCH_FEE_LAMPORTS,
             }),
           )
-          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+          await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:launchRecoveryId})
         }
       }
 
@@ -908,9 +854,9 @@ export async function POST(req: NextRequest) {
       if (!poolTx) throw new Error('Raydium SDK did not return a transaction from createPool — ensure raydium-sdk-v2 >= 0.2.39-alpha')
 
       // Phase 3: Jito bundle [poolCreateTx, tipTx]
-      const tipTx = await buildTipTx(adminKeypair, jitoTip, connection)
-      const bundleId = await sendBundle([poolTx, tipTx])
-      const bundleStatus = await pollBundle(bundleId)
+      const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip)
+      const bundleId = launched.bundleId
+      const bundleStatus = launched.status
 
       // Optional Raydium launch snipe: run immediately after pool bundle lands.
       // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
@@ -941,7 +887,8 @@ export async function POST(req: NextRequest) {
             }
           }
           if (fundTx.instructions.length > 0) {
-            await sendAndConfirmTransaction(connection, fundTx, [adminKeypair])
+            backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,snipeKeypairs,'trading')
+            await submitCustodyTransfer(connection, fundTx, adminKeypair, [], {sessionId:launchRecoveryId})
           }
 
           let snipeTxs: VersionedTransaction[] = []
@@ -964,33 +911,20 @@ export async function POST(req: NextRequest) {
           }
 
           if (!snipeBundleStatus && snipeTxs.length > 0) {
-            const snipeTipTx = await buildTipTx(adminKeypair, jitoTip, connection)
-            snipeBundleId = await sendBundle([...snipeTxs, snipeTipTx])
-            snipeBundleStatus = await pollBundle(snipeBundleId)
+            const sniped = await sendJitoBundle(snipeTxs,connection,adminKeypair,jitoTip)
+            snipeBundleId = sniped.bundleId
+            snipeBundleStatus = sniped.status
           } else if (!snipeBundleStatus) {
             snipeBundleStatus = 'skipped'
           }
 
+          // Never refund a pre-funded wallet on an ambiguous Jito outcome.
+          // All keys have already been verified in encrypted recovery storage.
           if (snipeBundleStatus !== 'landed') {
-            for (const kp of snipeKeypairs) {
-              try {
-                const bal = await connection.getBalance(kp.publicKey)
-                const sweep = bal - 10_000
-                if (sweep > 0) {
-                  const sweepTx = new Transaction().add(SystemProgram.transfer({
-                    fromPubkey: kp.publicKey,
-                    toPubkey: adminKeypair.publicKey,
-                    lamports: sweep,
-                  }))
-                  await sendAndConfirmTransaction(connection, sweepTx, [kp])
-                }
-              } catch {
-                failedSnipeWallets.push({
-                  publicKey: kp.publicKey.toBase58(),
-                  privateKey: bs58.encode(kp.secretKey),
-                })
-              }
-            }
+            failedSnipeWallets.push(...snipeKeypairs.map(kp => ({
+              publicKey:kp.publicKey.toBase58(),
+              privateKey:bs58.encode(kp.secretKey),
+            })))
           }
         }
       } else {
@@ -1071,7 +1005,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (failedSnipeWallets.length > 0) {
-        const refundNote = `${failedSnipeWallets.length} Raydium snipe wallet(s) could not be auto-refunded. Save the recovery keys below and sweep manually.`
+        const refundNote = `${failedSnipeWallets.length} Raydium snipe wallet(s) were not automatically refunded after an unconfirmed bundle. Recovery keys have been durably saved.`
         note = note ? `${note} ${refundNote}` : refundNote
       }
 

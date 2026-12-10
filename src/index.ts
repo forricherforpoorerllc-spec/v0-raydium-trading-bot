@@ -606,6 +606,16 @@ async function main() {
       }
       log(`Generated ${snipeWallets.length} snipe wallets`, 'magentaBright');
 
+      // Persist all generated launch keys BEFORE funding wallets, minting,
+      // submitting a Jito bundle or charging launch fees. This is a durable
+      // encrypted recovery copy even if the launch crashes mid-operation.
+      const launchRecoveryTime = new Date().toISOString();
+      const launchRecoveryFile = 'LaunchRecovery_' + Date.now() + '_' + require('crypto').randomBytes(3).toString('hex') + '_session.json';
+      if (!await saveSession(adminWallet, snipeWallets, SESSION_DIR,
+        'LaunchRecovery', launchRecoveryTime, 'PENDING_LAUNCH', null, launchRecoveryFile)) {
+        throw new Error('Encrypted launch wallet recovery file was not saved; funding aborted');
+      }
+
       // Fund snipe wallets
       if (snipeWallets.length > 0) {
         const fundPerWallet = launchConfig.SNIPE_SOL_PER_WALLET + 0.005; // +0.005 for fees

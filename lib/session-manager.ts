@@ -519,6 +519,9 @@ class SessionManager {
     const live = this.ensureLive(sessionId)
     if (!live) return false
     return this.withSessionLock(live.fileName, async () => {
+      if (live.status === 'error') {
+        throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
+      }
       if (live.status === 'running') return true
 
       // ── Concurrency caps (cheap free-tier protection) ──
@@ -586,6 +589,9 @@ class SessionManager {
     if (!live) return false
 
     return this.withSessionLock(live.fileName, async () => {
+      if (live.status === 'error') {
+        throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
+      }
       if (live.status === 'running') return true
       if (live.status === 'stopping') return false
 
