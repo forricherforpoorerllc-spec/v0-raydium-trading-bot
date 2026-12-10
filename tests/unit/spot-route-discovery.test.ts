@@ -91,11 +91,23 @@ describe('standalone Solana spot route discovery (never executes transactions)',
   expect(findDirectPool).not.toHaveBeenCalled();
   expect(quoteJupiter).not.toHaveBeenCalled();
  });
- test('reversed token-to-SOL pair does not attempt incompatible direct SOL-buy discovery',async()=>{
-  const findDirectPool=jest.fn();
+ test('reversed token-to-SOL pair discovers existing direct pools without pretending it is a priced quote',async()=>{
+  const findDirectPool=jest.fn(async()=>({poolId:'verified-pool',poolType:'CPMM' as const,poolInfo:{}}));
   const quoteJupiter=jest.fn(async()=>({...quote,inputMint:mint,outputMint:JUPITER_SOL_MINT}));
   const result=await discoverStandaloneSpotRoutes({
     inputMint:mint,outputMint:JUPITER_SOL_MINT,amountBaseUnits:'1000000',
+  },{findDirectPool,quoteJupiter});
+  expect(findDirectPool).toHaveBeenCalledWith(mint);
+  expect(result.selection).toBe('compare-after-direct-quote');
+  expect(result.directCandidate).toMatchObject({venue:'Raydium',poolType:'CPMM',status:'pool-discovered-quote-required'});
+  expect(result.errors).toEqual([]);
+ });
+ test('non-SOL token-to-token quote never calls a SOL-only direct adapter',async()=>{
+  const findDirectPool=jest.fn();
+  const quoteJupiter=jest.fn(async()=>({...quote,inputMint:mint,outputMint:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'}));
+  const result=await discoverStandaloneSpotRoutes({
+    inputMint:mint,outputMint:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    amountBaseUnits:'1000000',
   },{findDirectPool,quoteJupiter});
   expect(findDirectPool).not.toHaveBeenCalled();
   expect(result.selection).toBe('jupiter-only-quote');
