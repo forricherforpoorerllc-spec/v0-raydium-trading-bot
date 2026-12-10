@@ -45,6 +45,12 @@ const quote={
   executionEnabled:false,estimateOnly:true,
 };
 async function injectedWallet(page:any){
+  // The dashboard intentionally presents a first-visit recovery-code modal.
+  // Simulate a returning user who already saved that code, rather than
+  // bypassing production modal behaviour or forcing clicks through overlays.
+  await page.addInitScript(()=>{
+    window.localStorage.setItem('rv:recovery-seen','1');
+  });
   await page.exposeFunction('__testSignVersionedTx',(data:number[])=>{
     const tx=VersionedTransaction.deserialize(Uint8Array.from(data));
     tx.sign([keypair]);
