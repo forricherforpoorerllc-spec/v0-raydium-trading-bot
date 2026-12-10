@@ -3,12 +3,7 @@
  * the suite cannot broadcast or spend SOL.
  */
 import { Keypair, PublicKey } from '@solana/web3.js';
-import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, unpackAccount } from '@solana/spl-token';
-
-jest.mock('@solana/spl-token', () => {
-  const original = jest.requireActual('@solana/spl-token');
-  return {...original, unpackAccount:jest.fn()};
-});
+import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 jest.mock('../../src/utility', () => ({
   getSolBalance:jest.fn(),
   sendSol:jest.fn(),
@@ -22,7 +17,6 @@ import { sweepToColdWallet } from '../../src/coldSweep';
 import { swapConfig } from '../../src/swapConfig';
 import { getSolBalance, sendSol } from '../../src/utility';
 
-const unpack=unpackAccount as jest.Mock;
 const getSol=getSolBalance as jest.Mock;
 const send=sendSol as jest.Mock;
 
@@ -35,14 +29,21 @@ describe('SPL and Token-2022 immutable custody inventory', () => {
     const mint=Keypair.generate().publicKey;
     const pubkey=Keypair.generate().publicKey;
     const tokenOwner=wrongOwner?Keypair.generate().publicKey:owner;
-    unpack.mockReturnValue({owner:tokenOwner,mint,amount,isFrozen:false});
+    // Construct an actual 165-byte SPL/Token-2022 account wire layout.
+    // Do not mock unpackAccount: the trading engine has its own installed
+    // @solana/spl-token copy, so root Jest module mocks can miss it.
+    const data=Buffer.alloc(165);
+    mint.toBuffer().copy(data,0);
+    tokenOwner.toBuffer().copy(data,32);
+    data.writeBigUInt64LE(amount,64);
+    data.writeUInt8(1,108); // AccountState.Initialized
     const calls: string[]=[];
     const conn:any={
       getTokenAccountsByOwner:jest.fn(async (_:PublicKey,filter:any)=>{
         const is2022=filter.programId.equals(TOKEN_2022_PROGRAM_ID);
         calls.push(is2022?'2022':'classic');
         if(is2022&&failOnSecond)throw new Error('RPC outage');
-        return {value: (is2022===secondProgram) ? [{pubkey,account:{owner:filter.programId,data:Buffer.alloc(165)}}] : []};
+        return {value: (is2022===secondProgram) ? [{pubkey,account:{owner:filter.programId,data}}] : []};
       }),
     };
     return {conn,owner,tokenAccount:pubkey,calls};
@@ -93,6 +94,7 @@ describe('next-lap reserve prevents premature cold SOL sweeping',()=>{
     swapConfig.DRY_RUN=false;
     getSol.mockResolvedValue(2);
     send.mockResolvedValue('OFFLINE_NO_BROADCAST_SIGNATURE');
+    (require('../../src/alerts').alertSweep as jest.Mock).mockResolvedValue(undefined);
   });
   afterEach(()=>{
     swapConfig.COLD_WALLET_ADDRESS=oldAddress;
