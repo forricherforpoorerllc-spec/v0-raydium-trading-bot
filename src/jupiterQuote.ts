@@ -7,6 +7,7 @@
  *
  * Official API: GET https://api.jup.ag/swap/v2/order without a taker.
  */
+import {waitForJupiterGeneralApiBudget} from './jupiterApiRateGate';
 import { PublicKey } from '@solana/web3.js';
 
 export const JUPITER_SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -70,6 +71,9 @@ export async function getJupiterRouteQuote(
   }
   const apiKey = options.apiKey ?? process.env.JUPITER_API_KEY ?? '';
   const fetchImpl = options.fetchImpl ?? fetch;
+  // Share Jupiter's free-tier 1 RPS budget across both the quote and order APIs.
+  // Injected/mock fetches bypass the gate; /execute uses its separate bucket.
+  if (!options.fetchImpl) await waitForJupiterGeneralApiBudget();
   const params = new URLSearchParams({
     inputMint,
     outputMint,
