@@ -1,73 +1,146 @@
 /**
- * jito.ts — Jito bundle utilities for MEV-protected buy transactions.
+ * Jito bundle transport, deliberately separate from trade construction.
  *
- * Jito is a Solana validator client with a private mempool. Bundles of up to
- * 5 signed VersionedTransactions are submitted to Jito's block engine REST API
- * and land atomically in the same block — protecting against sandwich attacks
- * and creating a cleaner on-chain maker footprint.
+ * A bundle ID acknowledges receipt, not settlement. Never broadcast its signed
+ * component transactions over ordinary RPC after an ambiguous Jito response.
+ * Jito bundles are atomic in a normal leader slot, but skipped/uncled blocks
+ * can leak individual transactions into normal Solana processing. Therefore a
+ * bundle is "landed" here only after checking every on-chain signature.
  *
- * No auth key or gRPC SDK required. The REST API is permissionless.
- * The tip transaction (SOL transfer to a Jito tip account) is the access
- * mechanism — no tip → bundle silently dropped.
- *
- * Docs: https://jito-labs.gitbook.io/mev/searcher-resources/json-rpc-api-reference
- * Tip accounts: https://jito-labs.gitbook.io/mev/searcher-resources/tip-accounts
+ * API: https://docs.jito.wtf/lowlatencytxnsend/
  */
-
 import {
-  Connection,
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  TransactionMessage,
+  Connection, Keypair, PublicKey, SystemProgram, TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
 
-// ── Tip accounts ─────────────────────────────────────────────────────────────
-// Official Jito tip accounts — rotate randomly each bundle so validator stake
-// is distributed evenly across the Jito validator set.
-const JITO_TIP_ACCOUNTS = [
-  '96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5',
-  'HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe',
-  'Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY',
-  'ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1uw1nbn3M4B',
-  'DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh',
-  'ADuUkR4vqLUMWXxW9gh6D6L8pMSawimctcNZ5pGwDcEt',
-  'DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL',
-  '3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT',
-];
+const MIN_TIP_LAMPORTS = 1_000;
+const MAX_TIP_LAMPORTS = 5_000_000;
+const MAX_SWAP_TRANSACTIONS = 4;
+const JITO_RATE_LIMIT_MS = 1_100; // default is one HTTP request per second per IP/region
+const STATUS_POLL_MS = 2_000;
+const STATUS_TIMEOUT_MS = 45_000;
 
-function randomTipAccount(): PublicKey {
-  return new PublicKey(
-    JITO_TIP_ACCOUNTS[Math.floor(Math.random() * JITO_TIP_ACCOUNTS.length)]!
-  );
+export type BundleStatus = 'landed' | 'failed' | 'invalid' | 'timeout';
+export interface BundleResult {
+  bundleId: string;
+  status: BundleStatus;
+  /** Actual transaction signatures in the same order as the caller's swap txs. */
+  signatures: string[];
 }
 
-// ── Tip transaction ───────────────────────────────────────────────────────────
+interface JsonRpcReply {
+  result?: any;
+  error?: {code?: number; message?: string};
+}
+
+let apiQueue: Promise<void> = Promise.resolve();
+let nextCallAt = 0;
+let tipCache: {addresses: PublicKey[]; expiresAt: number} | null = null;
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve,ms));
+
+/** Serialize calls globally inside the process to respect Jito's default rate limit. */
+async function postJito(url: string, method: string, params: unknown[]): Promise<any> {
+  const previous = apiQueue;
+  let release: () => void = () => {};
+  apiQueue = new Promise<void>(resolve => { release = resolve; });
+  await previous;
+  try {
+    const delay = Math.max(0, nextCallAt-Date.now());
+    if (delay > 0) await wait(delay);
+    nextCallAt = Date.now() + JITO_RATE_LIMIT_MS;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9_000);
+    let res: Awaited<ReturnType<typeof fetch>>;
+    try {
+      res = await fetch(url, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        signal:controller.signal as any,
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (!res.ok) {
+      const errorBody = await res.text().catch(() => '');
+      throw Error('JITO_HTTP_' + res.status + ': ' + errorBody.slice(0,220));
+    }
+    const data = await res.json() as JsonRpcReply;
+    if (data.error) throw Error('JITO_RPC_' + (data.error.code ?? 'UNKNOWN') + ': ' + (data.error.message ?? 'unknown'));
+    if (data.result === undefined) throw Error('JITO_MISSING_RESULT_' + method);
+    return data.result;
+  } finally {
+    release();
+  }
+}
+
 /**
- * Build and sign the Jito tip transaction.
- * MUST be the LAST transaction in every bundle — Jito will reject bundles
- * that have the tip in any other position.
- * The tip payer is always the admin wallet; cost is JITO_TIP_LAMPORTS per bundle.
+ * Load the current on-chain tip-account allowlist from Jito's own read-only API.
+ * Never guess a tip destination, or use hardcoded addresses after they change.
  */
-async function buildTipTx(
-  payer: Keypair,
-  tipLamports: number,
-  connection: Connection
+async function currentTipAccount(url: string): Promise<PublicKey> {
+  if (!tipCache || Date.now() >= tipCache.expiresAt) {
+    const result = await postJito(url,'getTipAccounts',[]);
+    if (!Array.isArray(result) || result.length !== 8 || new Set(result).size !== 8) {
+      throw Error('JITO_TIP_ACCOUNT_RESPONSE_INVALID');
+    }
+    const addresses = result.map(address => new PublicKey(address));
+    tipCache = {addresses,expiresAt:Date.now()+10*60_000};
+  }
+  const addresses = tipCache.addresses;
+  return addresses[Math.floor(Math.random()*addresses.length)]!;
+}
+
+function requireSignedSwaps(txs: VersionedTransaction[]): string[] {
+  if (txs.length === 0 || txs.length > MAX_SWAP_TRANSACTIONS) {
+    throw Error('JITO_INVALID_BUNDLE_SIZE: only 1-4 signed trades plus one tip are supported');
+  }
+  const signatures: string[] = [];
+  const walletOwners = new Set<string>();
+  for (const tx of txs) {
+    const keys = tx.message.staticAccountKeys;
+    const requiredSignatures = tx.message.header.numRequiredSignatures;
+    if (requiredSignatures < 1 || !keys[0] ||
+        requiredSignatures !== tx.signatures.length ||
+        requiredSignatures > keys.length) {
+      throw Error('JITO_UNEXPECTED_SIGNING_ENVELOPE');
+    }
+    const payer = keys[0].toBase58();
+    if (walletOwners.has(payer)) throw Error('JITO_DUPLICATE_TRADING_WALLET');
+    walletOwners.add(payer);
+    if (tx.signatures.some(sig => sig.every(byte => byte === 0))) {
+      throw Error('JITO_SWAP_MISSING_SIGNATURE');
+    }
+    signatures.push(bs58.encode(Buffer.from(tx.signatures[0])));
+  }
+  if (new Set(signatures).size !== signatures.length) throw Error('JITO_DUPLICATE_TRANSACTION_SIGNATURE');
+  return signatures;
+}
+
+function validateTip(tipLamports: number): void {
+  if (!Number.isSafeInteger(tipLamports) ||
+      tipLamports < MIN_TIP_LAMPORTS ||
+      tipLamports > MAX_TIP_LAMPORTS) {
+    throw Error('JITO_TIP_OUT_OF_SAFE_RANGE');
+  }
+}
+
+async function buildTipTransaction(
+  tipAccount: PublicKey, payer: Keypair, connection: Connection, tipLamports: number
 ): Promise<VersionedTransaction> {
-  const { blockhash } = await connection.getLatestBlockhash('confirmed');
+  const balance = await connection.getBalance(payer.publicKey,'confirmed');
+  if (balance < tipLamports + 5_000) throw Error('JITO_TIP_PAYER_INSUFFICIENT_SOL');
+  const {blockhash} = await connection.getLatestBlockhash('confirmed');
   const message = new TransactionMessage({
-    payerKey: payer.publicKey,
-    recentBlockhash: blockhash,
-    instructions: [
-      SystemProgram.transfer({
-        fromPubkey: payer.publicKey,
-        toPubkey: randomTipAccount(),
-        lamports: tipLamports,
-      }),
+    payerKey:payer.publicKey,
+    recentBlockhash:blockhash,
+    instructions:[
+      SystemProgram.transfer({fromPubkey:payer.publicKey,toPubkey:tipAccount,lamports:tipLamports}),
     ],
   }).compileToV0Message();
   const tx = new VersionedTransaction(message);
@@ -75,136 +148,130 @@ async function buildTipTx(
   return tx;
 }
 
-// ── Bundle types ──────────────────────────────────────────────────────────────
-export type BundleStatus = 'landed' | 'failed' | 'invalid' | 'timeout';
-
-export interface BundleResult {
-  bundleId: string;
-  status: BundleStatus;
+/** Jito returns {Ok:null} on success, not always a literal null err. */
+export function jitoStatusError(err: unknown): boolean {
+  if (err === null || err === undefined) return false;
+  if (err && typeof err === 'object' && Object.keys(err).length === 1 &&
+      Object.prototype.hasOwnProperty.call(err,'Ok') && (err as any).Ok === null) return false;
+  return true;
 }
 
-// ── sendJitoBundle ────────────────────────────────────────────────────────────
+/** Actual confirmed signatures take precedence over bundle response statuses. */
+async function verifyAllSignatures(
+  connection: Connection, signatures: string[],
+): Promise<'confirmed'|'pending'|'failed'|'partial'> {
+  const answer = await connection.getSignatureStatuses(signatures,{searchTransactionHistory:true});
+  if (!answer?.value || answer.value.length !== signatures.length) return 'pending';
+  const statuses = answer.value;
+  if (statuses.some(x => x && x.err)) return 'failed';
+  const completed = statuses.filter(x => x && (
+    x.confirmationStatus === 'confirmed' || x.confirmationStatus === 'finalized'
+  )).length;
+  if (completed === signatures.length) return 'confirmed';
+  if (completed > 0) return 'partial';
+  return 'pending';
+}
+
+async function pollBundleStatus(
+  bundleId: string, url: string, connection: Connection,
+  signatures: string[],
+): Promise<BundleStatus> {
+  const deadline = Date.now() + STATUS_TIMEOUT_MS;
+  let inflight: string | null = null;
+  while (Date.now() < deadline) {
+    let confirmed: 'confirmed'|'pending'|'failed'|'partial' = 'pending';
+    try { confirmed = await verifyAllSignatures(connection,signatures); }
+    catch { /* RPC unavailable: do not assume failure */ }
+    if (confirmed === 'confirmed') return 'landed';
+    if (confirmed === 'failed' || confirmed === 'partial') {
+      // A failed/partial set of on-chain receipts cannot be assumed atomic.
+      // Halt so that funds can be reconciled before any more trades occur.
+      throw Error('JITO_ONCHAIN_INCONSISTENT_BUNDLE_RECEIPTS: ' + bundleId);
+    }
+
+    try {
+      const result = await postJito(url,'getInflightBundleStatuses',[[bundleId]]);
+      const entry = result?.value?.[0];
+      if (entry?.status) inflight = String(entry.status);
+    } catch {
+      // Keep polling on transient Jito errors. Never switch to RPC broadcast.
+    }
+    if (inflight === 'Landed') {
+      try {
+        const result = await postJito(url,'getBundleStatuses',[[bundleId]]);
+        const entry = result?.value?.[0];
+        if (entry) {
+          if (jitoStatusError(entry.err)) {
+            throw Error('JITO_BUNDLE_REPORTED_ERROR: ' + JSON.stringify(entry.err));
+          }
+          if (entry.transactions && (
+              !Array.isArray(entry.transactions) ||
+              entry.transactions.length !== signatures.length ||
+              entry.transactions.some((signature: string,i: number)=>signature!==signatures[i])
+          )) throw Error('JITO_MISMATCHED_CONFIRMED_SIGNATURES');
+          // Receipt verification, not this report, decides whether it landed.
+        }
+      } catch (e) {
+        if (String(e).includes('JITO_BUNDLE_REPORTED_ERROR') ||
+            String(e).includes('JITO_MISMATCHED_CONFIRMED_SIGNATURES')) throw e;
+      }
+    }
+    // Failed and Invalid may still be ambiguous in skipped/uncled blocks.
+    // Continue checking signatures to avoid false failure or unsafe fallback.
+    if (inflight === 'Failed' || inflight === 'Invalid') {
+      try {
+        const followUp = await verifyAllSignatures(connection,signatures);
+        if (followUp === 'confirmed') return 'landed';
+        if (followUp === 'failed' || followUp === 'partial') throw Error('JITO_INCONSISTENT_CHAIN_STATE');
+      } catch (e) {
+        if (String(e).includes('JITO_INCONSISTENT_CHAIN_STATE')) throw e;
+      }
+      // Status is known, but this is not permission to resend components.
+      return inflight === 'Failed' ? 'failed' : 'invalid';
+    }
+    await wait(STATUS_POLL_MS);
+  }
+  return 'timeout';
+}
+
 /**
- * Send a Jito bundle and poll for its final confirmed status.
- *
- * @param transactions  Up to 4 signed swap VersionedTransactions.
- *                      Tip tx is built internally and appended as tx[4].
- * @param connection    Active Solana RPC connection (used for blockhash + tip tx).
- * @param tipPayer      Admin keypair — pays JITO_TIP_LAMPORTS per bundle.
- *
- * Returns: { bundleId, status }
- *   status 'landed'  → all txs confirmed on-chain, atomic
- *   status 'failed'  → bundle included but ≥1 tx failed on-chain
- *   status 'invalid' → bundle rejected (low tip, expired blockhash, bad format)
- *   status 'timeout' → no confirmation within 30 s (may still land later)
- *
- * Throws on network/HTTP/JSON-RPC errors → caller falls back to direct broadcast.
+ * Submit only signed transactions. It is never safe to silently rebroadcast
+ * individual components after an ambiguous bundle submission.
  */
 export async function sendJitoBundle(
   transactions: VersionedTransaction[],
   connection: Connection,
   tipPayer: Keypair
 ): Promise<BundleResult> {
-  if (transactions.length === 0) {
-    throw new Error('sendJitoBundle: no transactions provided');
+  const tradeSignatures = requireSignedSwaps(transactions);
+  const tipLamports = Number(swapConfig.JITO_TIP_LAMPORTS);
+  validateTip(tipLamports);
+  const url = swapConfig.JITO_BLOCK_ENGINE_URL.replace(/\/$/,'') + '/api/v1/bundles';
+  const tipAccount = await currentTipAccount(url);
+  const tipTx = await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports);
+  const signatures = [...tradeSignatures,bs58.encode(Buffer.from(tipTx.signatures[0]))];
+  const bundle = [...transactions,tipTx];
+  // base64 is Jito's recommended representation; base58 is deprecated.
+  const encoded = bundle.map(tx => Buffer.from(tx.serialize()).toString('base64'));
+
+  let bundleId: string;
+  try {
+    const result = await postJito(url,'sendBundle',[encoded,{encoding:'base64'}]);
+    if (typeof result !== 'string' || !result) throw Error('JITO_MISSING_BUNDLE_ID');
+    bundleId = result;
+  } catch (e: any) {
+    // The server may have received the bundle before the HTTP connection failed.
+    // Never recreate or directly broadcast constituent transactions.
+    throw Error('JITO_SUBMISSION_OUTCOME_UNKNOWN: '+(e?.message ?? String(e))+
+      ' | signatures=' + signatures.join(','));
   }
-  if (transactions.length > 4) {
-    throw new Error(
-      `sendJitoBundle: max 4 swap txs per bundle (got ${transactions.length}) — tip tx occupies slot 5`
-    );
-  }
-
-  // Append tip as the final transaction
-  const tipTx = await buildTipTx(tipPayer, swapConfig.JITO_TIP_LAMPORTS, connection);
-  const bundle = [...transactions, tipTx];
-
-  // Serialize all txs to base58 strings for the JSON-RPC payload
-  const serialized = bundle.map(tx => bs58.encode(tx.serialize()));
-
-  const url = `${swapConfig.JITO_BLOCK_ENGINE_URL}/api/v1/bundles`;
-
-  const sendRes = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'sendBundle',
-      params: [serialized],
-    }),
-  });
-
-  if (!sendRes.ok) {
-    const body = await sendRes.text().catch(() => '(no body)');
-    throw new Error(`Jito block engine HTTP ${sendRes.status}: ${body}`);
-  }
-
-  const sendJson = await sendRes.json() as { result?: string; error?: { message?: string } };
-  if (sendJson.error) {
-    throw new Error(`Jito sendBundle error: ${sendJson.error.message ?? JSON.stringify(sendJson.error)}`);
-  }
-  if (!sendJson.result) {
-    throw new Error('Jito sendBundle returned no bundle ID');
-  }
-
-  const bundleId = sendJson.result;
-  const status = await pollBundleStatus(bundleId, url);
-  return { bundleId, status };
+  const status = await pollBundleStatus(bundleId,url,connection,signatures);
+  return {bundleId,status,signatures:tradeSignatures};
 }
 
-// ── Status polling ────────────────────────────────────────────────────────────
-/**
- * Poll getBundleStatuses every 500 ms for up to 30 s.
- * Jito bundles typically land (or are rejected) within 5–15 s.
- */
-async function pollBundleStatus(bundleId: string, url: string): Promise<BundleStatus> {
-  const deadline = Date.now() + 30_000;
-
-  while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 500));
-
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getBundleStatuses',
-          params: [[bundleId]],
-        }),
-      });
-
-      const json = await res.json() as any;
-      const entry = json?.result?.value?.[0];
-      if (!entry) continue;
-
-      // Check for on-chain errors FIRST — a bundle can be confirmed/finalized
-      // but still have failed transactions (slippage exceeded, insufficient funds, etc).
-      if (entry.err) return 'failed';
-
-      // confirmation_status: 'processed' | 'confirmed' | 'finalized'
-      const conf: string | undefined = entry.confirmation_status;
-      if (conf === 'confirmed' || conf === 'finalized') return 'landed';
-      if (entry.status === 'Invalid') return 'invalid';
-    } catch {
-      // transient poll error — keep trying until deadline
-    }
-  }
-
-  return 'timeout';
-}
-
-// ── Utility ───────────────────────────────────────────────────────────────────
-/**
- * Split an array into chunks of at most `size` elements.
- * wallets → bundles: chunkArray(wallets, 4) gives groups of max 4 swap txs
- * (the 5th slot in each bundle is reserved for the tip tx).
- */
-export function chunkArray<T>(arr: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) {
-    chunks.push(arr.slice(i, i + size));
-  }
-  return chunks;
+export function chunkArray<T>(items: T[],size: number): T[][] {
+  if (!Number.isSafeInteger(size) || size <= 0) throw Error('JITO_INVALID_CHUNK_SIZE');
+  const out: T[][] = [];
+  for(let i=0;i<items.length;i+=size)out.push(items.slice(i,i+size));
+  return out;
 }

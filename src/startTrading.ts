@@ -409,38 +409,19 @@ const sellPhase = async (
   }
 };
 
-// Fallback: broadcast individual txs directly when a bundle fails or times out.
-// Uses maxRetries:3 so a dropped tx retries at the RPC level before giving up.
-const fallbackBroadcast = async (
-  items: Array<{ tx: VersionedTransaction; number: number }>,
-  connection: Connection
-) => {
-  for (const { tx, number } of items) {
-    try {
-      const sig = await connection.sendTransaction(tx, { maxRetries: 3 });
-      console.log(chalk.green(`[FALLBACK] Wallet ${number} buy broadcast: ${sig}`));
-    } catch (err: any) {
-      console.error(chalk.red(`[FALLBACK] Wallet ${number} buy failed: ${err.message}`));
-    }
-  }
-};
-
+// Bundle failures are never converted to unprotected single-transaction sends.
 // Bundled buy phase — runs for buyDuration ms, coordinating all wallet txs
 // into Jito bundles of 4 per interval instead of broadcasting independently.
-// NOTE: PumpSwap bypasses Jito entirely — pumpportal bakes a blockhash per tx at
-// request time, so parallel builds produce different blockhashes. Jito requires
-// all txs in a bundle to share one blockhash → bundles would be rejected 100% of
-// the time. Direct broadcast is both correct and simpler for PumpSwap.
+// The same verified buildTx() adapter supports Raydium AMM/CLMM/CPMM,
+// direct official Pump.fun curves, and guarded PumpPortal PumpSwap AMM.
+// Different valid recent blockhashes are allowed within a Jito bundle.
 const bundledBuyPhase = async (
   walletInstances: Array<{ swap: RaydiumSwap; number: number }>,
   adminKeypair: Keypair,
   globalTradingFlag: { value: boolean }
 ) => {
   if (!poolInfoCache) {
-    // Pool discovery should have run during the admin seed buy in startTrading().
-    // If cache is somehow missing, log and return — jitoTradingLoop will retry next iteration.
-    console.error(chalk.red('[JITO] Pool info not ready — skipping bundled buy phase'));
-    return;
+    throw new Error('JITO_POOL_UNAVAILABLE: pool discovery not complete');
   }
 
   // Jitter buy duration ±LAP_DURATION_JITTER_PERCENT% so each lap's cluster of
@@ -453,40 +434,6 @@ const bundledBuyPhase = async (
       getWalletStartOffsetMs(number, Math.min(lapBuyMs * 0.6, 15_000), 250),
     ])
   );
-
-  // ── PumpSwap bypass ───────────────────────────────────────────────────────
-  // pumpportal builds each tx independently with its own blockhash. Bundling
-  // multiple pumpportal txs into Jito would require all txs to share one
-  // blockhash — impossible without a custom co-signing flow. Fall back to direct
-  // broadcast per wallet, same as the non-Jito path.
-  if (poolInfoCache.poolType === 'PumpSwap') {
-    const deadline = phaseStartTime + lapBuyMs;
-    while (globalTradingFlag.value && Date.now() < deadline) {
-      if (tradingPaused) { await sleepMs(1000); continue; }
-      await Promise.all(
-        walletInstances.map(async ({ swap, number }) => {
-          const startOffset = walletStartOffsets.get(number) ?? 0;
-          if (Date.now() - phaseStartTime < startOffset) return;
-          const solBalance = await swap.getBalance();
-          if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
-            console.log(chalk.yellow(`[PumpSwap] Wallet ${number} — SOL at floor (${solBalance.toFixed(6)}), skipping`));
-            return;
-          }
-          const amount = getRandomAmount(
-            swapConfig.minPercentage, swapConfig.maxPercentage,
-            solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE
-          );
-          const txid = await performSwap(swap, 'buy', amount, number);
-          if (txid) {
-            _swapEventCallback?.('buy', { wallet: number, amount: amount.toFixed(6), tx: txid, token: tokenAddress });
-            console.log(chalk.green(`[PumpSwap] Wallet ${number} Buy ${amount.toFixed(6)} SOL → https://solscan.io/tx/${txid}`));
-          }
-        })
-      );
-      await sleepMs(swapConfig.loopInterval / 2);
-    }
-    return;
-  }
 
   const connection = walletInstances[0]?.swap.connection;
   if (!connection) return;
@@ -522,7 +469,14 @@ const bundledBuyPhase = async (
       })
     );
 
-    // Filter: keep only successful builds with a non-null result
+    // A failed transaction build cannot be silently skipped as though the
+    // entire batch succeeded. Reconcile this wallet before proceeding.
+    const buildError = buildResults.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    if (buildError) {
+      const reason = buildError.reason instanceof Error ? buildError.reason.message : String(buildError.reason);
+      throw new Error('JITO_TRADE_CONSTRUCTION_FAILED: ' + reason);
+    }
+    // Filter out only intentional no-trade cases (staggered/floor balance).
     type BuildItem = { tx: VersionedTransaction; amount: number; number: number };
     const validBuilds = buildResults
       .filter((r): r is PromiseFulfilledResult<BuildItem> =>
@@ -539,27 +493,37 @@ const bundledBuyPhase = async (
     const bundleGroups = chunkArray(validBuilds, 4);
     for (const group of bundleGroups) {
       const labels = group.map(b => `W${b.number}`).join('+');
-      try {
-        const { bundleId, status } = await sendJitoBundle(
-          group.map(g => g.tx),
-          connection,
-          adminKeypair
+      // sendJitoBundle verifies all signature receipts. A bundle identifier
+      // is not itself a transaction signature or evidence of a landed trade.
+      const result = await sendJitoBundle(
+        group.map(g => g.tx), connection, adminKeypair
+      );
+      if (result.status !== 'landed') {
+        // Never send Jito component transactions individually after failure,
+        // timeout or ambiguity; doing so defeats atomicity and can produce
+        // unmatched funds or transactions in flight during custody collection.
+        throw new Error(
+          'JITO_BUNDLE_NOT_CONFIRMED: ' + result.status +
+          ' | bundle=' + result.bundleId +
+          ' | signatures=' + result.signatures.join(',')
         );
-        if (status === 'landed') {
-          console.log(chalk.green(`[JITO] Bundle ${bundleId.slice(0, 8)}… landed | ${labels} | tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports`));
-          for (const b of group) {
-            _swapEventCallback?.('buy', { wallet: b.number, amount: b.amount.toFixed(6), tx: bundleId, token: tokenAddress });
-            console.log(chalk.green(`  Wallet ${chalk.cyan(b.number)} Buy ${chalk.yellow(b.amount.toFixed(6))} SOL`));
-          }
-        } else {
-          // 'failed', 'invalid', or 'timeout' — fall back to direct broadcast
-          console.log(chalk.yellow(`[JITO] Bundle ${bundleId.slice(0, 8)}… ${status} | ${labels} — falling back to direct broadcast`));
-          await fallbackBroadcast(group.map(g => ({ tx: g.tx, number: g.number })), connection);
-        }
-      } catch (err: any) {
-        // Network/API error — fall back immediately, don’t let one bundle failure stop others
-        console.error(chalk.red(`[JITO] Bundle send error (${labels}): ${err.message} — falling back`));
-        await fallbackBroadcast(group.map(g => ({ tx: g.tx, number: g.number })), connection);
+      }
+      if (result.signatures.length !== group.length) {
+        throw new Error('JITO_CONFIRMED_SIGNATURE_COUNT_MISMATCH');
+      }
+      console.log(chalk.green(
+        `[JITO] Bundle ${result.bundleId.slice(0, 8)}… confirmed | ${labels} | tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports`
+      ));
+      for (let i=0;i<group.length;i++) {
+        const item = group[i];
+        const signature = result.signatures[i];
+        _swapEventCallback?.('buy', {
+          wallet:item.number, amount:item.amount.toFixed(6),
+          tx:signature, token:tokenAddress
+        });
+        console.log(chalk.green(
+          `  Wallet ${chalk.cyan(item.number)} confirmed buy ${chalk.yellow(item.amount.toFixed(6))} SOL: ${signature}`
+        ));
       }
     }
 
@@ -577,10 +541,10 @@ const jitoTradingLoop = async (
 ) => {
   try {
     while (globalTradingFlag.value) {
-      // 1. Bundled buy phase — all wallets coordinated, MEV-protected
+      // 1. Bundled buy phase — receipt-verified Jito transport
       await bundledBuyPhase(walletInstances, adminKeypair, globalTradingFlag);
 
-      // 2. Sell phase — each wallet independently (no MEV risk on sells)
+      // 2. Sell phase — direct routing still carries price/MEV risks
       if (globalTradingFlag.value) {
         await Promise.all(
           walletInstances.map(({ swap, number }) => sellPhase(swap, number, globalTradingFlag))
@@ -713,7 +677,7 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   await performSwap(adminRaydiumSwap, 'buy', swapConfig.initialAmount, 0); // Seed swap triggers pool discovery
 
   if (swapConfig.JITO_ENABLED) {
-    // Jito mode: buy phase bundles all wallets into groups of 4, sells stay direct.
+    // Jito mode: verified buys are bundled in groups of up to four; sells stay direct.
     // jitoTradingLoop is launched without await — same non-blocking pattern as swapLoop.
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWalletKey));
     const walletInstances = walletKeys.map((key, i) => ({
