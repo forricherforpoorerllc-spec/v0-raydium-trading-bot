@@ -4,7 +4,7 @@ import {
   ComputeBudgetProgram,Keypair,PublicKey,SystemProgram,TransactionInstruction,
   TransactionMessage,VersionedTransaction,
 } from '@solana/web3.js';
-import {TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync} from '@solana/spl-token';
+import {ASSOCIATED_TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync} from '@solana/spl-token';
 import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
 import {reviewStandaloneJupiterInstructions} from '../../src/jupiterInstructionPolicy';
 import {issueStandaloneSpotPermit,verifyStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
@@ -62,6 +62,94 @@ describe('mandatory instruction audit: top-level transaction safety',()=>{
       approvalGranted:false,signed:false,broadcast:false,
     });
     expect(result.programIds).toContain(JUP);
+  });
+  test('accepts bounded Metis multi-hop intermediary ATAs owned by the actual wallet',async()=>{
+    const intermediate=[Keypair.generate().publicKey,Keypair.generate().publicKey,
+      Keypair.generate().publicKey];
+    const ataSteps=intermediate.map((mintKey,index)=>{
+      const tokenProgram=index===0?TOKEN_2022_PROGRAM_ID:TOKEN_PROGRAM_ID;
+      const ata=getAssociatedTokenAddressSync(mintKey,taker.publicKey,false,tokenProgram);
+      return new TransactionInstruction({
+        programId:ASSOCIATED_TOKEN_PROGRAM_ID,
+        keys:[
+          {pubkey:taker.publicKey,isSigner:true,isWritable:true},
+          {pubkey:ata,isSigner:false,isWritable:true},
+          {pubkey:taker.publicKey,isSigner:false,isWritable:false},
+          {pubkey:mintKey,isSigner:false,isWritable:false},
+          {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},
+          {pubkey:tokenProgram,isSigner:false,isWritable:false},
+        ],
+        data:Buffer.from([1]),
+      });
+    });
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    const result=await reviewStandaloneJupiterInstructions(
+      fixture([...ataSteps,swap]),rpc as any);
+    expect(result).toMatchObject({passed:true,instructionCount:4});
+  });
+  test('rejects four extra mint ATAs to cap rent exposure',async()=>{
+    const ataSteps=Array.from({length:4},()=>Keypair.generate().publicKey).map(mintKey=>{
+      const ata=getAssociatedTokenAddressSync(mintKey,taker.publicKey);
+      return new TransactionInstruction({
+        programId:ASSOCIATED_TOKEN_PROGRAM_ID,
+        keys:[
+          {pubkey:taker.publicKey,isSigner:true,isWritable:true},
+          {pubkey:ata,isSigner:false,isWritable:true},
+          {pubkey:taker.publicKey,isSigner:false,isWritable:false},
+          {pubkey:mintKey,isSigner:false,isWritable:false},
+          {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},
+          {pubkey:TOKEN_PROGRAM_ID,isSigner:false,isWritable:false},
+        ],
+        data:Buffer.from([1]),
+      });
+    });
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    await expect(reviewStandaloneJupiterInstructions(fixture([...ataSteps,swap]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_TOO_MANY_INTERMEDIATE_ATAS');
+  });
+  test('rejects intermediate ATA created for anyone except original taker',async()=>{
+    const otherOwner=Keypair.generate().publicKey,mintKey=Keypair.generate().publicKey;
+    const ata=getAssociatedTokenAddressSync(mintKey,otherOwner);
+    const invalid=new TransactionInstruction({
+      programId:ASSOCIATED_TOKEN_PROGRAM_ID,
+      keys:[
+        {pubkey:taker.publicKey,isSigner:true,isWritable:true},
+        {pubkey:ata,isSigner:false,isWritable:true},
+        {pubkey:otherOwner,isSigner:false,isWritable:false},
+        {pubkey:mintKey,isSigner:false,isWritable:false},
+        {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},
+        {pubkey:TOKEN_PROGRAM_ID,isSigner:false,isWritable:false},
+      ],data:Buffer.from([1]),
+    });
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    await expect(reviewStandaloneJupiterInstructions(fixture([invalid,swap]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_UNSAFE_ATA_SETUP');
+  });
+  test('rejects non-idempotent or mismatched ATA for intermediary token',async()=>{
+    const mintKey=Keypair.generate().publicKey;
+    const ata=getAssociatedTokenAddressSync(mintKey,taker.publicKey);
+    const keys=[
+      {pubkey:taker.publicKey,isSigner:true,isWritable:true},
+      {pubkey:ata,isSigner:false,isWritable:true},
+      {pubkey:taker.publicKey,isSigner:false,isWritable:false},
+      {pubkey:mintKey,isSigner:false,isWritable:false},
+      {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},
+      {pubkey:TOKEN_PROGRAM_ID,isSigner:false,isWritable:false},
+    ];
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])});
+    await expect(reviewStandaloneJupiterInstructions(fixture([
+      new TransactionInstruction({programId:ASSOCIATED_TOKEN_PROGRAM_ID,
+        keys,data:Buffer.from([0])}),swap]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_UNSAFE_ATA_SETUP');
+    await expect(reviewStandaloneJupiterInstructions(fixture([
+      new TransactionInstruction({programId:ASSOCIATED_TOKEN_PROGRAM_ID,
+        keys:[...keys.slice(0,1),{...keys[1],pubkey:Keypair.generate().publicKey},...keys.slice(2)],
+        data:Buffer.from([1])}),swap]),rpc as any))
+      .rejects.toThrow('JUPITER_INSTRUCTION_ATA_IDENTITY');
   });
   test('rejects a System transfer to any unrelated beneficiary',async()=>{
     const order=fixture([SystemProgram.transfer({
