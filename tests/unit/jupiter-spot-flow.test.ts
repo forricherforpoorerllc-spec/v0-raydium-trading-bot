@@ -1,10 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import {
-  ComputeBudgetProgram,Keypair,PublicKey,TransactionInstruction,
+  ComputeBudgetProgram,Keypair,PublicKey,SystemProgram,TransactionInstruction,
   TransactionMessage,VersionedTransaction,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
+import {ASSOCIATED_TOKEN_PROGRAM_ID,TOKEN_PROGRAM_ID} from '@solana/spl-token';
 import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
 import {issueStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
 import {
@@ -236,6 +237,33 @@ describe('gross-to-net live trading economics and real on-screen price limits',(
   });
 });
 
+function unsafeNonUserAtaOrder(prepared:JupiterPreparedSpotOrder):JupiterPreparedSpotOrder {
+  const otherOwner=Keypair.generate().publicKey;
+  const ata=Keypair.generate().publicKey;
+  const mintKey=new PublicKey(mint);
+  const badAccountSetup=new TransactionInstruction({
+    programId:ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys:[
+      {pubkey:taker.publicKey,isSigner:true,isWritable:true},
+      {pubkey:ata,isSigner:false,isWritable:true},
+      {pubkey:otherOwner,isSigner:false,isWritable:false},
+      {pubkey:mintKey,isSigner:false,isWritable:false},
+      {pubkey:SystemProgram.programId,isSigner:false,isWritable:false},
+      {pubkey:TOKEN_PROGRAM_ID,isSigner:false,isWritable:false},
+    ],
+    data:Buffer.from([1]),
+  });
+  const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+    keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],
+    data:Buffer.from([1])});
+  const tx=new VersionedTransaction(new TransactionMessage({
+    payerKey:taker.publicKey,recentBlockhash:Keypair.generate().publicKey.toBase58(),
+    instructions:[badAccountSetup,swap],
+  }).compileToV0Message());
+  return {...prepared,transactionBase64:Buffer.from(tx.serialize()).toString('base64'),
+    transactionBytes:tx.serialize().length};
+}
+
 describe('visible preview and signed order price consistency',()=>{
   const previewFor=(direction:'buy'|'sell',estimated:string)=>({
     tokenMint:mint,direction,amount:direction==='buy'?'0.001':'1',
@@ -260,6 +288,61 @@ describe('visible preview and signed order price consistency',()=>{
       order:jest.fn(async()=>f.prepared) as any,
     })).rejects.toThrow('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
     expect(chain.getAddressLookupTable).not.toHaveBeenCalled();
+  });
+  test('one safe fresh Metis route is requested after non-user-owned ATA setup',async()=>{
+    const valid=order('buy'),chain=rpc(valid);
+    const invalid=unsafeNonUserAtaOrder(valid.prepared);
+    const orderFn=jest.fn().mockResolvedValueOnce(invalid)
+      .mockResolvedValueOnce(valid.prepared);
+    const result=await prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:valid.prepared.taker,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:new Date(Date.now()+14000).toISOString(),
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
+      order:orderFn as any,
+    });
+    expect(orderFn).toHaveBeenCalledTimes(2);
+    expect(result.order.requestId).toBe(valid.prepared.requestId);
+    expect(result.minOutputBaseUnits).toBe('1980000');
+    expect(result.signingRequired).toBe(true);
+  });
+  test('never weakens ATA policy if the fresh second Jupiter route is also unsafe',async()=>{
+    const valid=order('buy'),chain=rpc(valid),invalid=unsafeNonUserAtaOrder(valid.prepared);
+    const orderFn=jest.fn(async()=>invalid);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:valid.prepared.taker,
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
+      order:orderFn as any,
+    })).rejects.toThrow('JUPITER_INSTRUCTION_UNSAFE_ATA_SETUP');
+    expect(orderFn).toHaveBeenCalledTimes(2);
+  });
+  test('unapproved system-transfer route fails without even a second order fetch',async()=>{
+    const valid=order('buy'),chain=rpc(valid);
+    const transfer=SystemProgram.transfer({fromPubkey:taker.publicKey,
+      toPubkey:Keypair.generate().publicKey,lamports:5000});
+    const swap=new TransactionInstruction({programId:new PublicKey(JUP),
+      keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],
+      data:Buffer.from([1])});
+    const tx=new VersionedTransaction(new TransactionMessage({
+      payerKey:taker.publicKey,recentBlockhash:Keypair.generate().publicKey.toBase58(),
+      instructions:[transfer,swap],
+    }).compileToV0Message());
+    const malformed={...valid.prepared,
+      transactionBase64:Buffer.from(tx.serialize()).toString('base64'),
+      transactionBytes:tx.serialize().length};
+    const orderFn=jest.fn(async()=>malformed);
+    await expect(prepareAuthorizedStandaloneJupiterSpot({
+      tokenMint:mint,direction:'buy',amount:'0.001',taker:valid.prepared.taker,
+    },{
+      rpc:chain as any,
+      preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
+      order:orderFn as any,
+    })).rejects.toThrow('JUPITER_INSTRUCTION_UNSAFE_SYSTEM_INSTRUCTION');
+    expect(orderFn).toHaveBeenCalledTimes(1);
   });
   test('accepts a fresh order matching displayed quoted output exactly',async()=>{
     const f=order('buy'),chain=rpc(f),orderFn=jest.fn(async()=>f.prepared);
