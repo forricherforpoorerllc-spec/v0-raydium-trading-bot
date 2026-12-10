@@ -1,12 +1,11 @@
 import {Keypair, PublicKey, TransactionMessage, TransactionInstruction, VersionedTransaction, SystemProgram} from '@solana/web3.js';
 import BN from 'bn.js';
-import {bondingCurvePda} from '@pump-fun/pump-sdk';
 import {assertDirectPumpTransaction, DirectPumpIntent} from '../../src/pumpCurveDirect';
 
 const PUMP=new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
 const trader=Keypair.generate();
 const mint=Keypair.generate().publicKey;
-const curve=bondingCurvePda(mint);
+const curve=PublicKey.findProgramAddressSync([Buffer.from('bonding-curve'),mint.toBuffer()],PUMP)[0];
 function intent(direction:'buy'|'sell'='buy'):DirectPumpIntent {
   return {
     direction,mint:mint.toBase58(),user:trader.publicKey,amount:.01,
