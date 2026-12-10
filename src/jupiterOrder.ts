@@ -168,14 +168,12 @@ export async function prepareStandaloneJupiterOrder(
   }
   const requiredSigners = staticAccountKeys.slice(0, signerCount).map(k=>k.toBase58());
   if (!requiredSigners.includes(taker)) throw Error('JUPITER_ORDER_TAKER_NOT_REQUIRED_SIGNER');
+  // Deliberately reject sponsored / RFQ alternate fee payer.
+  const feePayer = staticAccountKeys[0].toBase58();
+  if (feePayer !== taker) throw Error('JUPITER_ORDER_EXTERNAL_FEE_PAYER_UNSUPPORTED');
   // This standalone path intentionally supports exactly one wallet signer.
   // JupiterZ RFQ co-signatures require an audited partial-signing protocol.
   if (signerCount !== 1) throw Error('JUPITER_ORDER_MULTISIGNER_UNSUPPORTED');
-  // Deliberately reject sponsored / RFQ alternate fee payer for the initial
-  // standalone integration; additional signers and gasless routing need a
-  // separate custody and transaction validation policy.
-  const feePayer = staticAccountKeys[0].toBase58();
-  if (feePayer !== taker) throw Error('JUPITER_ORDER_EXTERNAL_FEE_PAYER_UNSUPPORTED');
   // Jupiter may serialize the Solana block height as a decimal JSON string.
   // Parse without losing integer precision or accepting coercive numeric values.
   const rawHeight = body.lastValidBlockHeight;
