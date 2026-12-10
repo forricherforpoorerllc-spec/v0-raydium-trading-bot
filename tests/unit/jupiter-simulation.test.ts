@@ -45,7 +45,10 @@ describe('actual Jupiter order read-only RPC simulation',()=>{
    });
    expect(c.simulateTransaction).toHaveBeenCalledTimes(1);
    const [actual,opts]=(c.simulateTransaction as jest.Mock).mock.calls[0];
-   expect(actual).toBeInstanceOf(VersionedTransaction);
+   // Root Jest and trading subprocess install web3.js separately; their
+   // constructors differ even when the serialized v0 transaction is identical.
+   expect(actual.message.staticAccountKeys[0].toBase58()).toBe(taker.publicKey.toBase58());
+   expect(Buffer.from(actual.serialize())).toEqual(txBytes);
    expect(opts).toMatchObject({
      sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed',
    });
