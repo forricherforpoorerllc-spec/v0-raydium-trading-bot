@@ -19,7 +19,7 @@ import {reconcileFinalizedStandaloneJupiterOrder,JupiterReceiptResult} from './j
 import {reconcileFinalizedJupiterSell} from './jupiterSpotSellReceipt';
 import {
   prepareStandaloneSpotJournal,markStandaloneSpotJournal,readStandaloneSpotJournal,
-  requireSpotJournalOrderIdentity,
+  requireSpotJournalOrderIdentity,releaseFinalizedStandaloneSpotLock,
 } from './jupiterSpotJournal';
 const SOL='So11111111111111111111111111111111111111112';
 const ENDPOINT='https://api.jup.ag/swap/v2/execute';
@@ -251,6 +251,10 @@ export async function statusAuthorizedStandaloneJupiterSpot(
     finalizedSlot:null,safeToResubmit:false,explorerUrl:null};
   requireSpotJournalOrderIdentity(entry,order,signature);
   if(entry.state.startsWith('finalized-')){
+    // The disk may have a stale wallet lock from a crash between finalized
+    // journal fsync and lock unlink. Remove only if the lock still belongs to
+    // this already-finalized signature; never touch an unresolved/new trade.
+    releaseFinalizedStandaloneSpotLock(signature);
     return {signature,state:entry.state as SpotTradeProgress['state'],
       reason:entry.note,finalizedSlot:null,safeToResubmit:false,
       explorerUrl:'https://solscan.io/tx/'+signature};
