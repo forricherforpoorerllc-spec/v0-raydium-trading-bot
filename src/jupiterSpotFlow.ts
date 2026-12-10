@@ -24,9 +24,24 @@ import {
 const SOL='So11111111111111111111111111111111111111112';
 const ENDPOINT='https://api.jup.ag/swap/v2/execute';
 const MAX_SOL_BUY=5000000000n;
+// Cheap, explicitly wallet-authorized mainnet acceptance: pilot limits are
+// active by default. Never remove them merely to make a test pass.
+const PILOT_MAX_BUY_LAMPORTS=5000000n; // 0.005 SOL
+const PILOT_MAX_SELL_SOL_OUTPUT_LAMPORTS=10000000n; // 0.01 SOL quote
+function enforcePilotLimit(inputMint:string,outputMint:string,input:string,output:string):void{
+  if(process.env.JUPITER_SPOT_LIVE_PILOT_MODE==='false')return;
+  if(inputMint===SOL&&BigInt(input)>PILOT_MAX_BUY_LAMPORTS)
+    throw Error('SPOT_PILOT_BUY_LIMIT_0_005_SOL');
+  if(outputMint===SOL&&BigInt(output)>PILOT_MAX_SELL_SOL_OUTPUT_LAMPORTS)
+    throw Error('SPOT_PILOT_SELL_LIMIT_0_01_SOL');
+}
+
 type Direction='buy'|'sell';
 export interface SpotTradeRequest {
   tokenMint:string;direction:Direction;amount:string;taker:string;
+  // The precise quote shown in the browser before pressing Buy/Sell.
+  displayedOutputBaseUnits?:string;
+  displayedQuoteExpiresAt?:string;
 }
 export interface SpotAuthorizedOrder {
   order:JupiterPreparedSpotOrder;permit:string;
@@ -44,6 +59,11 @@ export interface SpotTradeProgress{
   safeToResubmit:false;
   explorerUrl:string|null;
   providerOutcome?:string;
+  // These values come exclusively from independently finalized chain metadata.
+  tokenDeltaBaseUnits?:string|null;
+  netSolDebitLamports?:string|null;
+  networkFeeLamports?:string|null;
+  verifiedExactPreparedMessage?:boolean;
 }
 function enabled():void{
   if(process.env.JUPITER_SPOT_EXECUTION_ENABLED!=='true')
@@ -77,6 +97,10 @@ function summary(signature:string,receipt:JupiterReceiptResult,
       receipt.kind==='finalized-verified'?'finalized-verified':'pending-or-unknown',
     reason:receipt.reason,finalizedSlot:receipt.finalizedSlot,
     safeToResubmit:false,explorerUrl:'https://solscan.io/tx/'+signature,
+    tokenDeltaBaseUnits:receipt.tokenIncreaseBaseUnits,
+    netSolDebitLamports:receipt.netSolDebitLamports,
+    networkFeeLamports:receipt.networkFeeLamports,
+    verifiedExactPreparedMessage:receipt.verifiedExactPreparedMessage,
     ...(providerOutcome?{providerOutcome}:{}),
   };
 }
@@ -109,6 +133,23 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
   if(request.direction==='buy' &&
       BigInt(preview.inputAmountBaseUnits)>MAX_SOL_BUY)
     throw Error('SPOT_INPUT_ABOVE_CAP');
+  enforcePilotLimit(preview.inputMint,preview.outputMint,
+    preview.inputAmountBaseUnits,preview.estimatedOutputAmountBaseUnits);
+  // Protect the quote actually displayed to the user, not just the quote
+  // this server fetches after the user clicks. No extra API call needed.
+  if(request.displayedOutputBaseUnits!==undefined||request.displayedQuoteExpiresAt!==undefined){
+    if(typeof request.displayedOutputBaseUnits!=='string'||
+       !/^[1-9][0-9]{0,19}$/.test(request.displayedOutputBaseUnits)||
+       typeof request.displayedQuoteExpiresAt!=='string'||
+       request.displayedQuoteExpiresAt.length>40||
+       !Number.isFinite(Date.parse(request.displayedQuoteExpiresAt))||
+       Date.parse(request.displayedQuoteExpiresAt)<=Date.now())
+      throw Error('SPOT_DISPLAYED_QUOTE_EXPIRED_OR_INVALID');
+    const shown=BigInt(request.displayedOutputBaseUnits);
+    if(shown>(1n<<64n)-1n ||
+       BigInt(preview.estimatedOutputAmountBaseUnits)*10000n<shown*9900n)
+      throw Error('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
+  }
   // This v0 single-signer execution path safely supports Metis only. Metis
   // automatically routes over supported Solana DEX pools.
   const order=await (dependencies.order??prepareStandaloneJupiterOrder)({
@@ -123,6 +164,8 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
      order.inputAmountBaseUnits!==preview.inputAmountBaseUnits||
      order.readyForAutomaticExecution!==false||order.broadcast!==false)
     throw Error('SPOT_JUPITER_ORDER_IDENTITY_MISMATCH');
+  enforcePilotLimit(order.inputMint,order.outputMint,
+    order.inputAmountBaseUnits,order.expectedOutputAmountBaseUnits);
   // The user reviewed the recent preview. A newly assembled route must
   // not replace that estimate with an arbitrarily worse quote: refuse to
   // issue any signing permit if output deteriorates by more than 1%.
@@ -131,6 +174,9 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
   if(previewOutput<=0n||orderOutput<=0n||
      orderOutput*10000n<previewOutput*9900n)
     throw Error('SPOT_JUPITER_ORDER_PRICE_DRIFT_EXCEEDS_LIMIT');
+  if(request.displayedOutputBaseUnits!==undefined &&
+     orderOutput*10000n<BigInt(request.displayedOutputBaseUnits)*9900n)
+    throw Error('SPOT_DISPLAYED_QUOTE_PRICE_DRIFT_EXCEEDS_LIMIT');
   if(!Number.isFinite(Date.parse(preview.expiresAt))||
      Date.parse(preview.expiresAt)<=Date.now())
     throw Error('SPOT_QUOTE_EXPIRED_BEFORE_ORDER');
@@ -182,6 +228,8 @@ export async function executeAuthorizedStandaloneJupiterSpot(
   enabled();
   const {order,permit,signedTransactionBase64}=args;
   const policy=verifyStandaloneSpotPermit(order,permit);
+  enforcePilotLimit(order.inputMint,order.outputMint,
+    order.inputAmountBaseUnits,order.expectedOutputAmountBaseUnits);
   const rpc=deps.rpc??connection();
   // Validate signature and expiry against current on-chain block height.
   let height:number;
@@ -251,6 +299,16 @@ export async function statusAuthorizedStandaloneJupiterSpot(
     finalizedSlot:null,safeToResubmit:false,explorerUrl:null};
   requireSpotJournalOrderIdentity(entry,order,signature);
   if(entry.state.startsWith('finalized-')){
+    // Return fresh, independently verifiable on-chain amounts on a reopened
+    // browser, even if the journal already records a terminal result.
+    try{
+      const receipt=await settled(deps.rpc??connection(),order,signature,
+        policy.minOutput,policy.inputCap,policy.maxNetSolDebit);
+      if(receipt.kind!=='pending-or-unknown'){
+        releaseFinalizedStandaloneSpotLock(signature);
+        return summary(signature,receipt);
+      }
+    }catch{} // Journal stays authoritative for a previously finalized state.
     // The disk may have a stale wallet lock from a crash between finalized
     // journal fsync and lock unlink. Remove only if the lock still belongs to
     // this already-finalized signature; never touch an unresolved/new trade.
