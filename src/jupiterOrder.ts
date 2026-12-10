@@ -9,6 +9,7 @@
  * a separate signer-side policy review and a fresh simulation are mandatory
  * before anybody authorizes a real trade.
  */
+import {waitForJupiterGeneralApiBudget} from './jupiterApiRateGate';
 import { PublicKey, VersionedTransaction } from '@solana/web3.js';
 
 const ENDPOINT = 'https://api.jup.ag/swap/v2/order';
@@ -114,6 +115,9 @@ export async function prepareStandaloneJupiterOrder(
     throw Error('JUPITER_ORDER_UNSAFE_BROADCAST_FEE_TYPE');
   }
   const fetchImpl = options.fetchImpl ?? fetch;
+  // Share Jupiter's free-tier 1 RPS budget across both the quote and order APIs.
+  // Injected/mock fetches bypass the gate; /execute uses its separate bucket.
+  if (!options.fetchImpl) await waitForJupiterGeneralApiBudget();
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
   let response: Response;
