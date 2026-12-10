@@ -216,13 +216,17 @@ describe('visible preview and signed order price consistency',()=>{
     expect(chain.getAddressLookupTable).not.toHaveBeenCalled();
   });
   test('accepts a fresh order matching displayed quoted output exactly',async()=>{
-    const f=order('buy'),chain=rpc(f);
+    const f=order('buy'),chain=rpc(f),orderFn=jest.fn(async()=>f.prepared);
     const result=await prepareAuthorizedStandaloneJupiterSpot({
       tokenMint:mint,direction:'buy',amount:'0.001',taker:f.prepared.taker,
     },{
       rpc:chain as any,preview:jest.fn(async()=>previewFor('buy','2000000')) as any,
-      order:jest.fn(async()=>f.prepared) as any,
+      order:orderFn as any,
     });
+    expect(orderFn).toHaveBeenCalledWith(expect.objectContaining({
+      priorityFeeLamports:50000,broadcastFeeType:'maxCap',
+      excludeRouters:'jupiterz,dflow,okx',
+    }));
     expect(result).toMatchObject({
       router:'metis',signingRequired:true,broadcast:false,
       minOutputBaseUnits:'1980000',
