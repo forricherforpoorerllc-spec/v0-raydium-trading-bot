@@ -15,6 +15,7 @@ import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
+import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 
 // POST /api/internal/auto-sweep
@@ -207,8 +208,12 @@ export async function POST(req: NextRequest) {
         // A defunct process is not proof all previously broadcast swaps have
         // finished. No scheduled sweep may race an unknown trade or Jito tip.
         const tradeReceipts = await reconcileTradeJournal(connection, r.sessionId)
-        if (tradeReceipts.unresolved > 0) {
-          throw new Error('Unresolved trading receipts prevent scheduled wallet sweep')
+        if (tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
+          throw new Error('Unresolved or failed trading receipts prevent scheduled wallet sweep')
+        }
+        const custodyReceipts = await reconcileCustodyJournal(connection, r.sessionId)
+        if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0) {
+          throw new Error('Unresolved or failed custody receipts prevent scheduled wallet sweep')
         }
         // ── Step 1: close all token accounts ───────────────────────────
         // Rent goes directly to destPubkey. Funder rescues broke wallets.

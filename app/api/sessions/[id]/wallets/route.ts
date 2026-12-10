@@ -138,11 +138,11 @@ export async function POST(
     const session = loadSessionFile(id)
     const connection = await getConnectionWithFallback()
     const trades = await reconcileTradeJournal(connection, id)
-    if (trades.unresolved > 0) {
+    if (trades.unresolved > 0 || trades.failed > 0) {
       return NextResponse.json({ok:false,error:'Unresolved swap or Jito receipts; reconcile before moving funds',unresolved:trades.unresolved},{status:409})
     }
     const journal = await reconcileCustodyJournal(connection, id)
-    if (journal.unresolved > 0) {
+    if (journal.unresolved > 0 || journal.failed > 0) {
       return NextResponse.json({ok:false,error:'Unresolved prior custody transactions; reconcile signatures before moving funds',unresolved:journal.unresolved},{status:409})
     }
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))

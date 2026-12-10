@@ -271,7 +271,7 @@ export async function sendJitoBundle(
   const journalSession = journalSessionId || process.env.BOT_SESSION_ID || 'standalone';
   const bundleKey = createHash('sha256').update(signatures.join('|')).digest('hex').slice(0,32);
   for(let i=0;i<bundle.length;i++) {
-    prepareTradeJournal(bundle[i],signatures[i],'jito-bundle',journalSession,bundleKey);
+    prepareTradeJournal(bundle[i],signatures[i],'jito-bundle',journalSession,bundleKey,bundle.length);
   }
 
   let bundleId: string;

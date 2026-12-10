@@ -184,17 +184,15 @@ process.on('SIGTERM', () => {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
-  emitEvent('status', { status: 'running' });
-
   const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
 
   // A crash may have occurred after a custody transfer was submitted. Before
   // any resumed trades, reconcile EVERY journaled signature. A missing RPC
   // status must not be mistaken for a failed, safely retryable transaction.
   const journal = await reconcileCustodyJournal(connection, sessionId);
-  if (journal.unresolved > 0) {
-    throw new Error('Unresolved signed custody transfers after restart: ' +
-      journal.unresolved + '. Manual signature/balance reconciliation required.');
+  if (journal.unresolved > 0 || journal.failed > 0) {
+    throw new Error('Custody journal requires reconciliation before restart: ' +
+      journal.unresolved + ' unknown, ' + journal.failed + ' failed. Verify wallet balances and receipts.');
   }
   const trades = await reconcileTradeJournal(connection, sessionId);
   if (trades.unresolved > 0 || trades.failed > 0) {
@@ -202,6 +200,8 @@ async function main(): Promise<void> {
       trades.unresolved + ' unknown, ' + trades.failed + ' failed. Manual settlement and wallet reconciliation required.');
   }
 
+  // Do not advertise running until both independent journals have passed.
+  emitEvent('status', { status: 'running' });
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
   const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
     WalletWithNumber.fromPrivateKey(decrypt(w.privateKey), w.number ?? 1)
@@ -243,4 +243,11 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+main().catch((error: unknown) => {
+  // Startup reconciliation is outside the dynamicTrade catch. Still emit an
+  // explicit error state and exit nonzero; never leave the session "running".
+  const message = error instanceof Error ? error.message : String(error);
+  emitEvent('error', { message });
+  emitEvent('status', { status: 'error' });
+  process.exitCode = 1;
+});

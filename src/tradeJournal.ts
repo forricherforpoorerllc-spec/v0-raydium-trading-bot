@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import { Connection, VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 
 export type TradeJournalState = 'prepared' | 'submitted' | 'confirmed' | 'failed' | 'unknown';
 export interface TradeJournalEntry {
@@ -16,6 +17,8 @@ export interface TradeJournalEntry {
   payer: string;
   kind: 'swap' | 'jito-bundle';
   bundleKey?: string;
+  /** Expected number of signed transactions including the tip. */
+  bundleSize?: number;
   sha256: string;
   state: TradeJournalState;
   slot?: number;
@@ -69,13 +72,27 @@ function readOne(filename: string): TradeJournalEntry {
 export function prepareTradeJournal(
   tx: VersionedTransaction, signature: string, kind: TradeJournalEntry['kind'],
   sessionId = process.env.BOT_SESSION_ID || 'standalone', bundleKey?: string,
+  bundleSize?: number,
 ): TradeJournalEntry {
   if (!tx.message.staticAccountKeys[0]) throw new Error('Unsigned trade payer');
   if (tx.signatures.length !== tx.message.header.numRequiredSignatures ||
       tx.signatures.some(sig=>sig.every(byte=>byte===0))) throw new Error('Unsigned trade receipt');
+  // An incorrect indexing signature would make later RPC reconciliation query
+  // the wrong transaction and could falsely authorize another transfer.
+  if (bs58.encode(Buffer.from(tx.signatures[0])) !== signature) {
+    throw new Error('TRADE_JOURNAL_SIGNATURE_MISMATCH');
+  }
+  if (kind === 'jito-bundle' && (
+      !bundleKey || !Number.isSafeInteger(bundleSize) ||
+      (bundleSize as number) < 2 || (bundleSize as number) > 5)) {
+    throw new Error('JITO_BUNDLE_INVALID_RECEIPT_GROUP');
+  }
+  if (kind !== 'jito-bundle' && (bundleKey !== undefined || bundleSize !== undefined)) {
+    throw new Error('TRADE_JOURNAL_UNEXPECTED_BUNDLE_METADATA');
+  }
   const now = new Date().toISOString();
   const entry:TradeJournalEntry={
-    version:1,sessionId:safe(sessionId),signature,kind,bundleKey,
+    version:1,sessionId:safe(sessionId),signature,kind,bundleKey,bundleSize,
     payer:tx.message.staticAccountKeys[0].toBase58(),
     sha256:createHash('sha256').update(tx.serialize()).digest('hex'),
     state:'prepared',createdAt:now,updatedAt:now,
@@ -143,6 +160,25 @@ export async function reconcileTradeJournal(
     arr.push(entry);byBundle.set(entry.bundleKey,arr);
   }
   for(const [bundle,group] of byBundle) {
+    // If a process crashed half way through fsync-ing the Jito bundle, the
+    // surviving signatures cannot prove completeness or atomicity.
+    const expectedSizes=new Set(group.map(e=>e.bundleSize));
+    if (expectedSizes.size !== 1 || [...expectedSizes][0] === undefined) {
+      throw new Error('JITO_BUNDLE_MISSING_MEMBER_COUNT: '+bundle);
+    }
+    const expected=[...expectedSizes][0]!;
+    if (group.length !== expected || new Set(group.map(e=>e.signature)).size !== expected) {
+      throw new Error('JITO_BUNDLE_INCOMPLETE_JOURNAL: '+bundle);
+    }
+    if(group.some(e=>e.kind !== 'jito-bundle')) {
+      throw new Error('JITO_BUNDLE_INVALID_GROUP_KIND: '+bundle);
+    }
+    const confirmedCount=group.filter(e=>e.state==='confirmed').length;
+    if (confirmedCount>0 && confirmedCount!==expected) {
+      // Partial landing (including uncled transaction replay) may have
+      // irreversible balance consequences. Stop ALL other operations.
+      throw new Error('JITO_BUNDLE_PARTIAL_SETTLEMENT: '+bundle);
+    }
     const settledSlots=new Set(group.filter(e=>e.state==='confirmed'&&e.slot!==undefined).map(e=>e.slot));
     if(settledSlots.size>1) throw new Error('JITO_BUNDLE_CROSS_SLOT_REPLAY: '+bundle);
     if(group.some(e=>e.state==='confirmed'&&!e.slot)) {

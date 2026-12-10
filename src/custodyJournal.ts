@@ -55,6 +55,12 @@ function writeDurable(file: string, contents: string, flags: 'wx' | 'w'): void {
     fs.closeSync(fd);
   }
 }
+function syncJournalDirectory(filename: string): void {
+  // File fsync alone cannot guarantee the NEW directory entry survives a
+  // sudden crash. Both initial create and atomic rename must sync the dir.
+  const fd=fs.openSync(path.dirname(filename),'r');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
 function readEntry(file: string): CustodyJournalEntry {
   const data = JSON.parse(fs.readFileSync(file, 'utf8')) as CustodyJournalEntry;
   if (data.version !== 1 || !data.signature || !data.sessionId ||
@@ -68,6 +74,7 @@ function replaceEntry(file: string, entry: CustodyJournalEntry): void {
   try {
     writeDurable(temp, JSON.stringify(entry), 'wx');
     fs.renameSync(temp, file);
+    syncJournalDirectory(file);
   } finally {
     try { fs.unlinkSync(temp); } catch { /* expected on successful rename */ }
   }
@@ -92,9 +99,13 @@ export function prepareCustodyJournal(
     createdAt: now, updatedAt: now,
   };
   if (!entry.payer) throw new Error('Cannot journal custody transfer without fee payer');
+  if (!transaction.signature || bs58.encode(transaction.signature) !== signature) {
+    throw new Error('CUSTODY_JOURNAL_SIGNATURE_MISMATCH');
+  }
   // O_EXCL is intentional: never overwrite a pending transfer with the same
   // transaction signature, and never submit if journal persistence fails.
   writeDurable(file, JSON.stringify(entry), 'wx');
+  syncJournalDirectory(file);
   return entry;
 }
 
@@ -134,7 +145,6 @@ export async function reconcileCustodyJournal(
   sessionId = process.env.BOT_SESSION_ID || 'standalone',
 ): Promise<{ checked: number; confirmed: number; failed: number; unresolved: number }> {
   const pending = pendingCustodyJournal(sessionId);
-  let confirmed = 0, failed = 0;
   for (const entry of pending) {
     let response;
     try {
@@ -149,13 +159,18 @@ export async function reconcileCustodyJournal(
     const status = response.value[0];
     if (status?.err) {
       markCustodyJournal(entry.signature, 'failed', JSON.stringify(status.err), sessionId);
-      failed++;
     } else if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
       markCustodyJournal(entry.signature, 'confirmed', 'Reconciled from on-chain signature status', sessionId);
-      confirmed++;
     } else {
       markCustodyJournal(entry.signature, 'unknown', 'No verified status on reconciliation', sessionId);
     }
   }
-  return { checked: pending.length, confirmed, failed, unresolved: pending.length - confirmed - failed };
+  // Include ALREADY failed records, not merely failures discovered in this
+  // invocation. Otherwise the first restart blocks and the next restart
+  // silently forgets a terminal failure.
+  const all = listCustodyJournal(sessionId);
+  const confirmed = all.filter(e => e.state === 'confirmed').length;
+  const failed = all.filter(e => e.state === 'failed').length;
+  const unresolved = all.length - confirmed - failed;
+  return { checked: pending.length, confirmed, failed, unresolved };
 }

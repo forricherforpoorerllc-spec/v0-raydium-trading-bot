@@ -135,7 +135,7 @@ async function runWithAutoRestart(
   process.env.BOT_SESSION_ID = custodySessionId;
   const custodyReceipts = await reconcileCustodyJournal(conn,custodySessionId);
   const tradeReceipts = await reconcileTradeJournal(conn,custodySessionId);
-  if (custodyReceipts.unresolved > 0 || tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
+  if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0 || tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
     throw new Error('CLI restart blocked: unresolved custody/trade receipts. Reconcile signatures and balances before trading');
   }
   await runWithAutoRestartGeneric({

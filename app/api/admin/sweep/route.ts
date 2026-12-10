@@ -75,11 +75,11 @@ export async function POST(req: NextRequest) {
 
       const conn = await getConnectionWithFallback()
       const trades = await reconcileTradeJournal(conn,sessionId)
-      if (trades.unresolved > 0) {
+      if (trades.unresolved > 0 || trades.failed > 0) {
         return NextResponse.json({ok:false,error:'Unresolved swap/Jito signature prevents administrative sweeping',unresolved:trades.unresolved},{status:409})
       }
       const journal = await reconcileCustodyJournal(conn,sessionId)
-      if (journal.unresolved) return NextResponse.json({
+      if (journal.unresolved > 0 || journal.failed > 0) return NextResponse.json({
         ok:false,error:'Pending signed custody transfers must be reconciled before admin sweep',
         unresolved:journal.unresolved,
       },{status:409})

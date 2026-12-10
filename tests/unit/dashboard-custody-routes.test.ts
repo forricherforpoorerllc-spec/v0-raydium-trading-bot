@@ -155,6 +155,28 @@ describe('dashboard funds route safety, completely synthetic no broadcast',()=>{
     expect(fs.existsSync(sessionPath())).toBe(true);
   });
 
+  test('confirmed failed Jito swap blocks all dashboard recovery paths despite zero unresolved',async()=>{
+    tradeJournal.mockResolvedValue({checked:0,confirmed:2,failed:1,unresolved:0});
+    for(const [action,fn] of [
+      ['collect',walletPost],['close',closePost],['sweep',sweepPost],
+    ] as const) {
+      const response=await fn(request(action),params);
+      expect(response.status).toBe(409);
+    }
+    expect(submit).not.toHaveBeenCalled();
+    expect(fs.existsSync(sessionPath())).toBe(true);
+  });
+  test('persistently failed custody receipt blocks recovery until explicit reconciliation',async()=>{
+    journal.mockResolvedValue({checked:0,confirmed:0,failed:1,unresolved:0});
+    for(const [action,fn] of [
+      ['collect',walletPost],['close',closePost],['sweep',sweepPost],
+    ] as const) {
+      const response=await fn(request(action),params);
+      expect(response.status).toBe(409);
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   test('token transfer failure cannot become a successful collect or a SOL sweep',async()=>{
     const tokenAccount=Keypair.generate().publicKey;
     snapshot.mockResolvedValue({

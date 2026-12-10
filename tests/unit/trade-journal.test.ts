@@ -66,8 +66,8 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
   });
   test('bundle receipts in separate slots trigger replay warning instead of resume',async()=>{
     const a=signedTrade(),b=signedTrade();
-    prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'synthetic-jito-bundle');
-    prepareTradeJournal(b.tx,b.signature,'jito-bundle',session,'synthetic-jito-bundle');
+    prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'synthetic-jito-bundle',2);
+    prepareTradeJournal(b.tx,b.signature,'jito-bundle',session,'synthetic-jito-bundle',2);
     const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
       {slot:100,confirmationStatus:'confirmed',err:null},
       {slot:101,confirmationStatus:'confirmed',err:null},
@@ -98,4 +98,67 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
     expect(()=>prepareTradeJournal(tx,signature,'swap',session)).toThrow('Unsigned');
     expect(listTradeJournal(session)).toHaveLength(0);
   });
+  test('refuses a journal entry whose index signature differs from the signed bytes',()=>{
+    const a=signedTrade();
+    const fake=bs58.encode(Buffer.from(Keypair.generate().publicKey.toBytes()));
+    expect(()=>prepareTradeJournal(a.tx,fake,'swap',session)).toThrow('TRADE_JOURNAL_SIGNATURE_MISMATCH');
+    expect(listTradeJournal(session)).toHaveLength(0);
+  });
+  test('power loss after writing only one of three Jito entries fails closed',async()=>{
+    const a=signedTrade();
+    prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'bundle-crashed-before-submit',3);
+    const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[null]}))};
+    await expect(reconcileTradeJournal(rpc,session)).rejects.toThrow('JITO_BUNDLE_INCOMPLETE_JOURNAL');
+    expect(listTradeJournal(session)[0].state).toBe('unknown');
+    expect(rpc.getSignatureStatuses).toHaveBeenCalledTimes(1);
+  });
+  test('two landed Jito trades with one unknown tip are partial, even in one slot',async()=>{
+    const a=signedTrade(),b=signedTrade(),tip=signedTrade();
+    for(const t of [a,b,tip]){
+      prepareTradeJournal(t.tx,t.signature,'jito-bundle',session,'bundle-partial',3);
+    }
+    const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
+      {slot:777,confirmationStatus:'confirmed',err:null},
+      {slot:777,confirmationStatus:'finalized',err:null},
+      null,
+    ]}))};
+    await expect(reconcileTradeJournal(rpc,session)).rejects.toThrow('JITO_BUNDLE_PARTIAL_SETTLEMENT');
+    expect(listTradeJournal(session).filter(x=>x.state==='confirmed')).toHaveLength(2);
+    expect(listTradeJournal(session).filter(x=>x.state==='unknown')).toHaveLength(1);
+  });
+  test('mixed confirmed and failed Jito receipts block even when none are unknown',async()=>{
+    const a=signedTrade(),b=signedTrade();
+    prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'bundle-mixed',2);
+    prepareTradeJournal(b.tx,b.signature,'jito-bundle',session,'bundle-mixed',2);
+    const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
+      {slot:991,confirmationStatus:'confirmed',err:null},
+      {slot:991,confirmationStatus:'confirmed',err:{InstructionError:[0,'Custom']}},
+    ]}))};
+    await expect(reconcileTradeJournal(rpc,session)).rejects.toThrow('JITO_BUNDLE_PARTIAL_SETTLEMENT');
+    expect(listTradeJournal(session).filter(x=>x.state==='failed')).toHaveLength(1);
+  });
+  test('fully confirmed group and same slot is accepted across successive restarts',async()=>{
+    const a=signedTrade(),b=signedTrade(),tip=signedTrade();
+    for(const t of [a,b,tip])prepareTradeJournal(t.tx,t.signature,'jito-bundle',session,'bundle-complete',3);
+    const rpc:any={getSignatureStatuses:jest.fn(async(signatures:string[])=>({
+      value:signatures.map(()=>({slot:1200,confirmationStatus:'finalized',err:null})),
+    }))};
+    const first=await reconcileTradeJournal(rpc,session);
+    expect(first).toEqual({checked:3,confirmed:3,failed:0,unresolved:0});
+    const second=await reconcileTradeJournal(rpc,session);
+    expect(second).toEqual({checked:0,confirmed:3,failed:0,unresolved:0});
+    expect(rpc.getSignatureStatuses).toHaveBeenCalledTimes(1);
+  });
+  test('old bundle lacking expected member count cannot prove safe recovery',async()=>{
+    const a=signedTrade();
+    prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'bundle-legacy',2);
+    const name=fs.readdirSync(dir).find(n=>n.endsWith(a.signature+'.json'))!;
+    const location=path.join(dir,name);
+    const obj=JSON.parse(fs.readFileSync(location,'utf8'));
+    delete obj.bundleSize;
+    fs.writeFileSync(location,JSON.stringify(obj));
+    const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[null]}))};
+    await expect(reconcileTradeJournal(rpc,session)).rejects.toThrow('JITO_BUNDLE_MISSING_MEMBER_COUNT');
+  });
+
 });

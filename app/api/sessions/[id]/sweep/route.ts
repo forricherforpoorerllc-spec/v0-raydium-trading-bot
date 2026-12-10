@@ -52,11 +52,11 @@ export async function POST(
       if (session.userId && session.userId !== userId) throw new Error('Session owner mismatch')
       const conn = await getConnectionWithFallback()
       const trades = await reconcileTradeJournal(conn,id)
-      if (trades.unresolved > 0) {
+      if (trades.unresolved > 0 || trades.failed > 0) {
         return NextResponse.json({ok:false,error:'Unresolved trade/Jito receipts; sweeping is blocked until reconciliation',unresolved:trades.unresolved},{status:409})
       }
       const journal = await reconcileCustodyJournal(conn,id)
-      if (journal.unresolved) return NextResponse.json({
+      if (journal.unresolved > 0 || journal.failed > 0) return NextResponse.json({
         ok:false,error:'Pending custody receipts must be reconciled before sweeping',
         unresolved:journal.unresolved,
       },{status:409})

@@ -68,11 +68,11 @@ export async function POST(
 
       const conn = await getConnectionWithFallback()
       const trades = await reconcileTradeJournal(conn,id)
-      if (trades.unresolved > 0) {
+      if (trades.unresolved > 0 || trades.failed > 0) {
         return NextResponse.json({ok:false,error:'Unresolved trade or Jito receipts; reconcile before closing',unresolved:trades.unresolved},{status:409})
       }
       const journal = await reconcileCustodyJournal(conn,id)
-      if (journal.unresolved) {
+      if (journal.unresolved > 0 || journal.failed > 0) {
         return NextResponse.json({ok:false,error:'Unresolved custody signatures; reconcile before closing',count:journal.unresolved},{status:409})
       }
       const admin = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
