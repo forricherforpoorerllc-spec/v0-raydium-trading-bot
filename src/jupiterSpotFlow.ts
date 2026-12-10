@@ -116,6 +116,7 @@ export async function prepareAuthorizedStandaloneJupiterSpot(
     inputAmountBaseUnits:preview.inputAmountBaseUnits,
     maxInputAmountBaseUnits:preview.inputAmountBaseUnits,taker,
     slippageBps:100,maxFeeBps:200,excludeRouters:'jupiterz,dflow,okx',
+    priorityFeeLamports:50000,broadcastFeeType:'maxCap',
   });
   if(order.taker!==taker||order.inputMint!==preview.inputMint||
      order.outputMint!==preview.outputMint||
