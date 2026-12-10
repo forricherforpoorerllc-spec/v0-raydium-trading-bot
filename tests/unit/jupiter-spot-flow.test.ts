@@ -1,0 +1,189 @@
+import fs from 'fs';
+import path from 'path';
+import {
+  ComputeBudgetProgram,Keypair,PublicKey,TransactionInstruction,
+  TransactionMessage,VersionedTransaction,
+} from '@solana/web3.js';
+import bs58 from 'bs58';
+import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
+import {issueStandaloneSpotPermit} from '../../src/jupiterSpotPermit';
+import {
+  executeAuthorizedStandaloneJupiterSpot,statusAuthorizedStandaloneJupiterSpot,
+} from '../../src/jupiterSpotFlow';
+import {readStandaloneSpotJournal} from '../../src/jupiterSpotJournal';
+
+const taker=Keypair.generate(),mint='J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU';
+const SOL='So11111111111111111111111111111111111111112';
+const JUP='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZ7tRjY9iE6s';
+const original={...process.env};
+const directory=path.join(process.cwd(),'.jupiter-flow-test-'+process.pid);
+beforeAll(()=>{
+  fs.mkdirSync(directory,{recursive:true});
+  process.env.JUPITER_SPOT_PERMIT_SECRET='secure-test-secret-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789';
+  process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=directory;
+  process.env.JUPITER_SPOT_EXECUTION_ENABLED='true';
+  process.env.JUPITER_API_KEY='fake-jupiter-api-key-no-live-calls';
+});
+afterAll(()=>{process.env=original;fs.rmSync(directory,{recursive:true,force:true});});
+let serial=0;
+function order(direction:'buy'|'sell'='buy'){
+  serial++;
+  const tx=new VersionedTransaction(new TransactionMessage({
+    payerKey:taker.publicKey,recentBlockhash:Keypair.generate().publicKey.toBase58(),
+    instructions:[
+      ComputeBudgetProgram.setComputeUnitLimit({units:250000}),
+      new TransactionInstruction({programId:new PublicKey(JUP),
+        keys:[{pubkey:taker.publicKey,isSigner:true,isWritable:true}],
+        data:Buffer.from([1,0,0,0])}),
+    ],
+  }).compileToV0Message());
+  const prepared:JupiterPreparedSpotOrder={
+    source:'jupiter-v2-unexecuted-order',
+    inputMint:direction==='buy'?SOL:mint,
+    outputMint:direction==='buy'?mint:SOL,
+    taker:taker.publicKey.toBase58(),
+    inputAmountBaseUnits:'1000000',expectedOutputAmountBaseUnits:'2000000',
+    quotedFeeBps:10,router:'metis',requestId:'order-'+serial,
+    transactionBase64:Buffer.from(tx.serialize()).toString('base64'),
+    transactionBytes:tx.serialize().length,messageVersion:'v0',
+    feePayer:taker.publicKey.toBase58(),requiredSigners:[taker.publicKey.toBase58()],
+    lastValidBlockHeight:9999999,expiresAt:null,
+    fetchedAt:new Date().toISOString(),
+    readyForAutomaticExecution:false,signed:false,broadcast:false,
+  };
+  tx.sign([taker]);
+  const signedTransactionBase64=Buffer.from(tx.serialize()).toString('base64');
+  const signature=bs58.encode(tx.signatures[0]);
+  const permit=issueStandaloneSpotPermit(prepared,{direction,
+    inputCap:'1000000',minOutput:'1800000',
+    maxNetSolDebit:direction==='buy'?'20000000':'0'});
+  return {prepared,tx,signedTransactionBase64,signature,permit};
+}
+function rpc(fixture:ReturnType<typeof order>,state:'finalized'|'unknown'='finalized',
+             simulateError:unknown=null){
+  const {prepared,tx,signature}=fixture;
+  const token=(amount:string)=>({accountIndex:4,
+    mint:state==='finalized'&&prepared.inputMint!==SOL?prepared.inputMint:prepared.outputMint,
+    owner:prepared.taker,uiTokenAmount:{amount,decimals:6,uiAmount:null}});
+  const buy=prepared.inputMint===SOL;
+  const receipt={version:0,slot:101,
+    transaction:{signatures:[signature],message:tx.message},
+    meta:{err:null,fee:5000,
+      preBalances:[buy?20000000:3000000],
+      postBalances:[buy?18995000:5000000],
+      preTokenBalances:[token(buy?'0':'3000000')],
+      postTokenBalances:[token(buy?'2000000':'2000000')]},
+  };
+  return {
+    getBlockHeight:jest.fn(async()=>1000),
+    getAddressLookupTable:jest.fn(async()=>({value:null})),
+    simulateTransaction:jest.fn(async()=>({context:{slot:100},
+      value:{err:simulateError,unitsConsumed:100000}})),
+    getSignatureStatuses:jest.fn(async()=>state==='unknown'?{value:[null]}:
+      {value:[{slot:101,confirmationStatus:'finalized',err:null}]}),
+    getTransaction:jest.fn(async()=>receipt),
+  };
+}
+function provider(fixture:ReturnType<typeof order>){
+  return jest.fn(async (_url:string,init:any)=>({
+    ok:true,status:200,
+    json:async()=>({status:'Success',signature:fixture.signature,code:0,
+      totalInputAmount:'1000000',totalOutputAmount:'2000000'}),
+  })) as any;
+}
+describe('Phase 1 end-to-end mocked external wallet + signed transaction pipeline',()=>{
+  test('buy: verified signature -> signed simulation -> durable journal -> single HTTP execute -> finalized balance proof',async()=>{
+    const f=order('buy'),network=provider(f),chain=rpc(f);
+    const result=await executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network});
+    expect(result).toMatchObject({state:'finalized-verified',signature:f.signature,
+      safeToResubmit:false,reason:'EXACT_MESSAGE_AND_BALANCES_RECONCILED'});
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(network.mock.calls[0][1].body).toContain(f.prepared.requestId);
+    expect(chain.simulateTransaction).toHaveBeenCalledWith(expect.anything(),
+      {commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
+    expect(readStandaloneSpotJournal(f.signature)?.state).toBe('finalized-verified');
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow(
+      'SPOT_JOURNAL_SIGNATURE_ALREADY_REGISTERED');
+    expect(network).toHaveBeenCalledTimes(1);
+  });
+  test('sell: token spent and native SOL received are independently reconciled',async()=>{
+    const f=order('sell'),network=provider(f),chain=rpc(f);
+    const result=await executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network});
+    expect(result).toMatchObject({state:'finalized-verified',
+      reason:'EXACT_MESSAGE_AND_SELL_BALANCES_RECONCILED',
+      safeToResubmit:false});
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(readStandaloneSpotJournal(f.signature)?.state).toBe('finalized-verified');
+  });
+  test('network lost after submit: no automatic retry; locks wallet until original signature finalized',async()=>{
+    const f=order('buy'),chain=rpc(f,'unknown');
+    const fetchImpl=jest.fn(async()=>{throw Error('network result unknown');}) as any;
+    const result=await executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl});
+    expect(result).toMatchObject({state:'pending-or-unknown',safeToResubmit:false});
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(readStandaloneSpotJournal(f.signature)?.state).toBe('unknown');
+    const f2=order('buy'),network2=provider(f2),chain2=rpc(f2);
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:f2.prepared,permit:f2.permit,signedTransactionBase64:f2.signedTransactionBase64,
+    },{rpc:chain2 as any,fetchImpl:network2})).rejects.toThrow();
+    expect(network2).not.toHaveBeenCalled();
+    // On restart / later polling, use the ORIGINAL signature only.
+    const recovered=await statusAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signature:f.signature,
+    },{rpc:rpc(f,'finalized') as any});
+    expect(recovered.state).toBe('finalized-verified');
+    expect(readStandaloneSpotJournal(f.signature)?.state).toBe('finalized-verified');
+  });
+  test('tampered signed message and invalid HMAC never reach RPC simulation or network submission',async()=>{
+    const f=order('buy'),chain=rpc(f),network=provider(f);
+    const invalid=VersionedTransaction.deserialize(Buffer.from(f.signedTransactionBase64,'base64'));
+    invalid.message.recentBlockhash=Keypair.generate().publicKey.toBase58();
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,
+      signedTransactionBase64:Buffer.from(invalid.serialize()).toString('base64'),
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow('JUPITER_SIGNED_MESSAGE_CHANGED');
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit.slice(0,-2)+'zz',
+      signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow('SPOT_PERMIT_INVALID_HMAC');
+    expect(chain.simulateTransaction).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+  });
+  test('failed signed simulation blocks journaling and external HTTP execution',async()=>{
+    const f=order('buy'),chain=rpc(f,'finalized',{InstructionError:[1,{Custom:6001}]}),
+      network=provider(f);
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow('SPOT_SIGNED_SIMULATION_FAILED');
+    expect(readStandaloneSpotJournal(f.signature)).toBeNull();
+    expect(network).not.toHaveBeenCalled();
+  });
+  test('readonly status requires the exact HMAC order identity',async()=>{
+    const f=order('buy'),chain=rpc(f);
+    const result=await statusAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signature:f.signature,
+    },{rpc:chain as any});
+    expect(result).toMatchObject({state:'not-submitted',safeToResubmit:false});
+    await expect(statusAuthorizedStandaloneJupiterSpot({
+      order:{...f.prepared,outputMint:SOL},permit:f.permit,signature:f.signature,
+    },{rpc:chain as any})).rejects.toThrow('SPOT_PERMIT_EXPIRED_OR_MISMATCH');
+  });
+  test('execution gate blocks all network activity when feature not enabled',async()=>{
+    const f=order('buy'),chain=rpc(f),network=provider(f);
+    process.env.JUPITER_SPOT_EXECUTION_ENABLED='false';
+    await expect(executeAuthorizedStandaloneJupiterSpot({
+      order:f.prepared,permit:f.permit,signedTransactionBase64:f.signedTransactionBase64,
+    },{rpc:chain as any,fetchImpl:network})).rejects.toThrow('SPOT_EXECUTION_NOT_ENABLED');
+    process.env.JUPITER_SPOT_EXECUTION_ENABLED='true';
+    expect(chain.getBlockHeight).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+  });
+});
