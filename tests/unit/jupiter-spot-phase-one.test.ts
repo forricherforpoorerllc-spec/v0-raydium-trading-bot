@@ -17,7 +17,7 @@ import bs58 from 'bs58';
 const taker=Keypair.generate();
 const mint='J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU';
 const SOL='So11111111111111111111111111111111111111112';
-const JUP='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZ7tRjY9iE6s';
+const JUP='JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4';
 function fixture(instructions?:TransactionInstruction[]):JupiterPreparedSpotOrder {
   const ix=instructions??[
     ComputeBudgetProgram.setComputeUnitLimit({units:300000}),
