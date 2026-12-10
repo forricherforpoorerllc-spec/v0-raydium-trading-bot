@@ -88,7 +88,9 @@ test('injected wallet signs exact Jupiter order and browser shows finalized rece
   let orderCalls=0,executeCalls=0;
   await page.route('**/api/spot/order',route=>{
     const body=route.request().postDataJSON();
-    expect(body).toMatchObject({tokenMint:mint,direction:'buy',amount:'0.001',taker:wallet});
+    expect(body).toMatchObject({tokenMint:mint,direction:'buy',amount:'0.001',taker:wallet,
+      displayedOutputBaseUnits:'2000000',
+      displayedQuoteExpiresAt:expect.any(String)});
     orderCalls++;
     return route.fulfill({status:200,contentType:'application/json',
       body:JSON.stringify({ok:true,data:{
@@ -109,6 +111,9 @@ test('injected wallet signs exact Jupiter order and browser shows finalized rece
     return route.fulfill({status:200,contentType:'application/json',
       body:JSON.stringify({ok:true,data:{signature,state:'finalized-verified',
         reason:'EXACT_MESSAGE_AND_BALANCES_RECONCILED',
+        finalizedSlot:1234567,verifiedExactPreparedMessage:true,
+        tokenDeltaBaseUnits:'2000000',netSolDebitLamports:'1005000',
+        networkFeeLamports:'5000',
         explorerUrl:'https://solscan.io/tx/'+signature,safeToResubmit:false}})});
   });
   await page.route('**/api/spot/status',route=>route.fulfill({
@@ -134,6 +139,9 @@ test('injected wallet signs exact Jupiter order and browser shows finalized rece
     }));
     throw error;
   }
+  await expect(page.getByText('Verified on Solana · Slot 1234567')).toBeVisible();
+  await expect(page.getByText('SOL balance change: −0.001005 SOL')).toBeVisible();
+  await expect(page.getByText('Token balance change: 2 tokens')).toBeVisible();
   expect(orderCalls).toBe(1);expect(executeCalls).toBe(1);
   await expect(page.getByRole('link',{name:/View transaction/})).toHaveAttribute(
     'rel','noopener noreferrer');
