@@ -174,5 +174,19 @@ test('ambiguous execute response retains original signature and prohibits auto-r
   await expect(page.getByText(/Check the original signature before trading again/))
     .toBeVisible({timeout:15000});
   await expect(page.getByRole('button',{name:'Settlement check required'})).toBeDisabled();
+  const durable=await page.evaluate(
+    ()=>window.localStorage.getItem('standalone-jupiter-pending-v2'));
+  expect(durable).toBeTruthy();
+  const pending=JSON.parse(durable!);
+  expect(pending.wallet).toBe(wallet);
+  expect(pending.signature).toMatch(/^[1-9A-HJ-NP-Za-km-z]{80,90}$/);
   expect(posted).toBe(1);
+  // Simulate closing/reopening the browser tab. localStorage survives, but
+  // component React state, pending fetches, and the wallet connection do not.
+  await page.reload();
+  await expect(page.getByText('Transaction outcome is not yet verified'))
+    .toBeVisible({timeout:15000});
+  await expect(page.getByRole('button',{name:/Check settlement again|Check original transaction status/}))
+    .toBeVisible();
+  expect(posted).toBe(1); // No second /execute request after recovery.
 });
