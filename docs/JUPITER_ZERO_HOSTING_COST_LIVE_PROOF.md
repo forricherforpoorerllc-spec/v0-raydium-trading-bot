@@ -58,8 +58,16 @@ By default, **even with execution enabled**, this code restricts:
 - Sell: token-to-SOL quote **at most 0.01 SOL expected output**.
 - Jupiter priority fee: at most **50,000 lamports (0.00005 SOL)**; the same
   cap is independently checked from the constructed instruction bytes.
-- Slippage: 100 bps for the assembled order; newly assembled prices cannot
-  deteriorate more than 1% relative to the user-visible estimate.
+- Slippage: 50 bps (0.5%) for the assembled order. The refreshed executable
+  order cannot deteriorate more than 50 bps (0.5%) from the price displayed
+  before the user clicks Buy/Sell. Together these limits stay within an
+  approximately 1% all-in on-chain price tolerance, assuming Jupiter enforces
+  the submitted on-chain threshold. The independently finalized receipt
+  checks the 1% user-visible floor again.
+- Sell net proceeds: the quote is a gross SOL amount; the actual wallet net
+  proceeds are allowed up to 55,000 lamports less (one 5,000-lamport signature
+  fee plus the 50,000-lamport capped priority fee). Small uneconomical sell
+  orders that cannot meet this minimum are rejected before signing.
 - User wallet authorization: mandatory for **each** buy or sell. The server
   cannot sign independently and never asks for a seed phrase.
 - Actual token-account rent, trading fees or network costs can still apply.
