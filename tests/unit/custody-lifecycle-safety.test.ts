@@ -46,18 +46,20 @@ describe('SPL and Token-2022 immutable custody inventory', () => {
         return {value: (is2022===secondProgram) ? [{pubkey,account:{owner:filter.programId,data}}] : []};
       }),
     };
-    return {conn,owner,tokenAccount:pubkey,calls};
+    return {conn,owner,mint,tokenAccount:pubkey,calls};
   }
 
   test('reads both token program inventories and retains exact integer balances',async()=>{
-    const {conn,owner,tokenAccount,calls}=snapshot({amount:9_007_199_254_740_993n,secondProgram:true});
+    const {conn,owner,mint,tokenAccount,calls}=snapshot({amount:9_007_199_254_740_993n,secondProgram:true});
     const entries=await readCustodyTokenInventory(conn,owner);
     expect(calls).toEqual(['classic','2022']);
     expect(entries).toHaveLength(1);
     expect(entries[0].amount).toBe(9_007_199_254_740_993n);
     expect(entries[0].programId.equals(TOKEN_2022_PROGRAM_ID)).toBe(true);
     expect(entries[0].address.equals(tokenAccount)).toBe(true);
-    expect(entries[0].mint instanceof PublicKey).toBe(true);
+    // Both engine and dashboard install web3.js separately; compare public
+    // key values, not constructor identity across package instances.
+    expect(entries[0].mint.equals(mint)).toBe(true);
   });
   test('cannot drain SOL while ANY Token-2022 account has tokens',async()=>{
     const {conn,owner}=snapshot({amount:1n,secondProgram:true});
