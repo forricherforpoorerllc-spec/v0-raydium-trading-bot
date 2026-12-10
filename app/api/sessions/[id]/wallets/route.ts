@@ -3,9 +3,12 @@ import * as fs from 'fs'
 import * as path from 'path'
 import {
   Keypair, PublicKey, Transaction, SystemProgram,
-  sendAndConfirmTransaction, LAMPORTS_PER_SOL,
+  LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
-import { getAssociatedTokenAddress, getAccount, closeAccount, TOKEN_PROGRAM_ID } from '@solana/spl-token'
+import {
+  createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction,
+  getAccount, getAssociatedTokenAddressSync, getMint,
+} from '@solana/spl-token'
 import bs58 from 'bs58'
 import { getSessionManager } from '@/lib/session-manager'
 
@@ -16,6 +19,9 @@ import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { recordFeeCollection } from '@/lib/analytics'
+import { resolveTokenProgram, readTokenCustodySnapshot } from '@/src/walletTokenCustody'
+import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { reconcileCustodyJournal } from '@/src/custodyJournal'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
@@ -59,17 +65,7 @@ async function batchProcess<T>(
   }
 }
 
-// Simple retry wrapper — retries `fn` up to `attempts` times with 1s backoff.
-async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  let lastErr: unknown
-  for (let a = 1; a <= attempts; a++) {
-    try { return await fn() } catch (e) {
-      lastErr = e
-      if (a < attempts) await new Promise(r => setTimeout(r, 1000 * a))
-    }
-  }
-  throw lastErr
-}
+// All custody operations sign once and require a verified receipt; never blindly retry.
 
 // GET /api/sessions/:id/wallets — get wallet balances for a session
 export async function GET(
@@ -129,7 +125,7 @@ export async function POST(
   }
 
   const status = mgr2.getStatus(id)
-  if (status === 'running') {
+  if (status === 'running' || status === 'paused' || status === 'stopping') {
     return NextResponse.json(
       { ok: false, error: 'Pause or stop the session before wallet fund operations' },
       { status: 409 },
@@ -137,8 +133,13 @@ export async function POST(
   }
 
   try {
+    return await mgr2.withCustodyLock(id, async () => {
     const session = loadSessionFile(id)
     const connection = await getConnectionWithFallback()
+    const journal = await reconcileCustodyJournal(connection, id)
+    if (journal.unresolved > 0) {
+      return NextResponse.json({ok:false,error:'Unresolved prior custody transactions; reconcile signatures before moving funds',unresolved:journal.unresolved},{status:409})
+    }
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
     const wallets: any[] = session.wallets || []
 
@@ -171,6 +172,16 @@ export async function POST(
       // Pre-compute jittered amounts and normalize so total never exceeds the requested amount.
       // Without normalization, random jitter (up to +25%) across N wallets could sum to more than
       // the configured funding target, causing the bot to over-fund wallets.
+      const recipientKeys = await Promise.all(wallets.map(async (w: any) => {
+        if (!w.privateKey) throw new Error('Cannot fund wallet without its recoverable key')
+        const kp = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
+        if (kp.publicKey.toBase58() !== w.address) throw new Error('Stored wallet address/key mismatch')
+        const alreadyFunded = await connection.getBalance(kp.publicKey, 'confirmed')
+        if (alreadyFunded > 0) {
+          throw new Error('Wallet already contains SOL; refuse duplicate distribution until reconciled: ' + w.address)
+        }
+        return kp.publicKey
+      }))
       const walletAmountList: { w: any; lamports: number }[] = wallets.map((w) => {
         const jitter = 1 + ((Math.random() * 2 - 1) * DIST_JITTER_PERCENT / 100)
         return { w, lamports: Math.floor(baseLamportsPerWallet * jitter) }
@@ -181,32 +192,30 @@ export async function POST(
         walletAmountList.forEach((e) => { e.lamports = Math.floor(e.lamports * scale) })
       }
 
-      // Distribute to each wallet — batched parallel (RECOVERY_BATCH at a time)
+      if (walletAmountList.some(e => e.lamports < 2_000_000)) {
+        return NextResponse.json({ok:false,error:'Distribution plan would underfund a wallet below 0.002 SOL; use fewer wallets or more SOL'},{status:400})
+      }
+      // Distribute to each wallet — custody signatures are persisted before send.
       const distSigs: string[] = []
       const failedWallets: string[] = []
       let distributedLamports = 0
 
       await batchProcess(walletAmountList, RECOVERY_BATCH, async ({ w, lamports }) => {
-        if (!w.privateKey || lamports <= 0) return
-
+        if (!w.privateKey || lamports <= 0) {
+          failedWallets.push(w.address || 'unrecoverable-wallet')
+          return
+        }
         try {
-          let recipientPubkey: PublicKey
-          try {
-            recipientPubkey = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey))).publicKey
-          } catch {
-            recipientPubkey = new PublicKey(w.address)
-          }
-
-          const sig = await withRetry(() => {
-            const tx = new Transaction().add(
-              SystemProgram.transfer({
-                fromPubkey: adminKeypair.publicKey,
-                toPubkey: recipientPubkey,
-                lamports,
-              }),
-            )
-            return sendAndConfirmTransaction(connection, tx, [adminKeypair])
-          })
+          const recipientPubkey = recipientKeys[wallets.findIndex((item: any) => item.address === w.address)]
+          if (!recipientPubkey) throw new Error('Wallet funding recipient inventory changed')
+          const tx = new Transaction().add(SystemProgram.transfer({
+            fromPubkey: adminKeypair.publicKey,
+            toPubkey: recipientPubkey,
+            lamports,
+          }))
+          // The exact signature is fsync'd before any broadcast, and an
+          // uncertain response is NEVER retried with a different blockhash.
+          const sig = await submitCustodyTransfer(connection, tx, adminKeypair, [], {sessionId:id})
           distSigs.push(sig)
           distributedLamports += lamports
         } catch {
@@ -216,7 +225,12 @@ export async function POST(
 
       txs.push(...distSigs)
 
-      // Collect platform fee based only on successfully distributed funds.
+      // Partial funding is NOT successful. Never reissue transfers to funded
+      // addresses without reconciling the exact signed receipts first.
+      if (failedWallets.length > 0) {
+        return NextResponse.json({ok:false,error:'Partial or uncertain wallet funding; inspect custody journal and wallet balances before retrying',data:{successfulWallets:distSigs.length,failedWallets,txs}},{status:409})
+      }
+      // Collect platform fee only after all planned wallets are confirmed.
       const feeLamports = Math.floor(distributedLamports * PLATFORM_FEE_BPS / 10000)
       if (feeLamports > 0) {
         const feeTx = new Transaction().add(
@@ -226,7 +240,7 @@ export async function POST(
             lamports: feeLamports,
           }),
         )
-        const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+        const feeSig = await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:id})
         txs.push(feeSig)
         recordFeeCollection({
           sessionId: id,
@@ -263,113 +277,79 @@ export async function POST(
       })
     }
 
-    // ── Collect SOL + tokens from trading wallets back to admin ────────────
+    // ── Collect all accounts for the session mint before any SOL sweep ────
+    // Preserve arbitrary non-ATA token accounts and Token-2022 compatibility.
     const mintPubkey = session.tokenAddress ? new PublicKey(session.tokenAddress) : null
-    let totalCollectedLamports = 0
-    let totalTokensCollected = 0
+    if (!mintPubkey) return NextResponse.json({ok:false,error:'Session is missing a token mint'},{status:400})
+    const tokenProgram = await resolveTokenProgram(connection, mintPubkey)
+    const mintInfo = await getMint(connection, mintPubkey, 'confirmed', tokenProgram)
+    const adminAta = getAssociatedTokenAddressSync(mintPubkey, adminKeypair.publicKey, false, tokenProgram)
+    if (!(await connection.getAccountInfo(adminAta, 'confirmed'))) {
+      const create = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(
+        adminKeypair.publicKey, adminAta, adminKeypair.publicKey, mintPubkey, tokenProgram,
+      ))
+      await submitCustodyTransfer(connection, create, adminKeypair, [], {sessionId:id})
+    }
+    const adminTokenAccount = await getAccount(connection, adminAta, 'confirmed', tokenProgram)
+    if (!adminTokenAccount.owner.equals(adminKeypair.publicKey) || !adminTokenAccount.mint.equals(mintPubkey) || adminTokenAccount.isFrozen) {
+      throw new Error('Admin custody token account failed owner/mint/frozen verification')
+    }
+
     const txs: string[] = []
-
-    // Ensure admin ATA exists before parallel collection begins (one-time check)
-    let adminAta: PublicKey | null = null
-    if (mintPubkey) {
+    const failedWallets: string[] = []
+    let totalCollectedLamports = 0
+    let totalCollectedTokenUnits = 0n
+    for (const w of wallets) {
       try {
-        const { getAssociatedTokenAddress: getAta, createAssociatedTokenAccountInstruction, TOKEN_PROGRAM_ID: tpid } = await import('@solana/spl-token')
-        adminAta = await getAta(mintPubkey, adminKeypair.publicKey)
-        const adminAtaInfo = await connection.getAccountInfo(adminAta)
-        if (!adminAtaInfo) {
-          const { createTransferInstruction } = await import('@solana/spl-token')
-          const initTx = new Transaction().add(
-            createAssociatedTokenAccountInstruction(
-              adminKeypair.publicKey, adminAta, adminKeypair.publicKey, mintPubkey,
-            ),
-          )
-          await sendAndConfirmTransaction(connection, initTx, [adminKeypair])
+        if (!w.privateKey) throw new Error('Missing wallet recovery key')
+        const walletKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
+        if (walletKeypair.publicKey.toBase58() !== w.address) throw new Error('Wallet key/address mismatch')
+        const tokenSnapshot = await readTokenCustodySnapshot(connection, walletKeypair.publicKey, mintPubkey)
+        for (const account of tokenSnapshot.accounts) {
+          if (account.amount === 0n) continue
+          if (account.isFrozen) throw new Error('Frozen token account prevents collection')
+          const transfer = new Transaction().add(createTransferCheckedInstruction(
+            account.address, mintPubkey, adminAta, walletKeypair.publicKey,
+            account.amount, tokenSnapshot.decimals, [], tokenSnapshot.programId,
+          ))
+          const sig = await submitCustodyTransfer(connection, transfer, adminKeypair, [walletKeypair], {sessionId:id})
+          txs.push(sig)
+          totalCollectedTokenUnits += account.amount
         }
-      } catch { adminAta = null }
-    }
-
-    // Collect in parallel batches of RECOVERY_BATCH — safe for all RPC tiers
-    // Each wallet does its own sequential ops (token → close ATA → SOL) but
-    // RECOVERY_BATCH wallets run concurrently per batch.
-    const collectResults: { lamports: number; tokens: number; sigs: string[] }[] = []
-
-    await batchProcess(wallets, RECOVERY_BATCH, async (w) => {
-      if (!w.privateKey) return
-      let walletKeypair: Keypair
-      try {
-        walletKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
-      } catch { return }
-
-      const result = { lamports: 0, tokens: 0, sigs: [] as string[] }
-
-      // Step 1: Collect tokens
-      if (mintPubkey && adminAta) {
-        try {
-          const { getAssociatedTokenAddress: getAta, getAccount, createTransferInstruction, closeAccount } = await import('@solana/spl-token')
-          const walletAta = await getAta(mintPubkey, walletKeypair.publicKey)
-          const tokenAccount = await getAccount(connection, walletAta).catch(() => null)
-
-          if (tokenAccount && tokenAccount.amount > BigInt(0)) {
-            const sig = await withRetry(() => {
-              const tx = new Transaction().add(
-                createTransferInstruction(walletAta, adminAta!, walletKeypair.publicKey, tokenAccount.amount),
-              )
-              return sendAndConfirmTransaction(connection, tx, [adminKeypair, walletKeypair])
-            })
-            result.tokens += Number(tokenAccount.amount)
-            result.sigs.push(sig)
-          }
-
-          // Close the wallet's ATA (rent goes back to admin)
-          if (tokenAccount) {
-            try {
-              const closeSig = await withRetry(() =>
-                closeAccount(connection, adminKeypair, walletAta, adminKeypair.publicKey, walletKeypair)
-              )
-              result.sigs.push(closeSig)
-            } catch { /* may already be closed */ }
-          }
-        } catch { /* no ATA */ }
-      }
-
-      // Step 2: Sweep SOL
-      try {
-        const lamports = await connection.getBalance(walletKeypair.publicKey)
-        const sendLamports = lamports - TX_FEE_BUFFER
+        const remaining = await readTokenCustodySnapshot(connection, walletKeypair.publicKey, mintPubkey)
+        if (remaining.totalAmount !== 0n) throw new Error('Confirmed transfers did not empty the session token holdings')
+        // An RPC failure must never be interpreted as an empty wallet.
+        const balance = await connection.getBalance(walletKeypair.publicKey, 'confirmed')
+        const sendLamports = balance - TX_FEE_BUFFER
         if (sendLamports > 0) {
-          const sig = await withRetry(() => {
-            const tx = new Transaction().add(
-              SystemProgram.transfer({
-                fromPubkey: walletKeypair.publicKey,
-                toPubkey: adminKeypair.publicKey,
-                lamports: sendLamports,
-              }),
-            )
-            return sendAndConfirmTransaction(connection, tx, [walletKeypair])
-          })
-          result.lamports += sendLamports
-          result.sigs.push(sig)
+          const transfer = new Transaction().add(SystemProgram.transfer({
+            fromPubkey: walletKeypair.publicKey,
+            toPubkey: adminKeypair.publicKey,
+            lamports: sendLamports,
+          }))
+          const sig = await submitCustodyTransfer(connection, transfer, adminKeypair, [walletKeypair], {sessionId:id})
+          txs.push(sig)
+          totalCollectedLamports += sendLamports
+          const afterSol = await connection.getBalance(walletKeypair.publicKey, 'confirmed')
+          if (afterSol > TX_FEE_BUFFER) throw new Error('SOL collection did not settle as expected')
         }
-      } catch { /* wallet empty */ }
-
-      collectResults.push(result)
-    })
-
-    for (const r of collectResults) {
-      totalCollectedLamports += r.lamports
-      totalTokensCollected += r.tokens
-      txs.push(...r.sigs)
+      } catch {
+        failedWallets.push(w.address || 'unknown-wallet')
+      }
     }
-
-    return NextResponse.json({
-      ok: true,
-      data: {
-        action: 'collect',
-        solCollected: parseFloat((totalCollectedLamports / LAMPORTS_PER_SOL).toFixed(6)),
-        tokensCollected: totalTokensCollected,
-        txCount: txs.length,
-        txs: txs.slice(0, 20),
-      },
+    const responseData = {
+      action:'collect',
+      solCollected:totalCollectedLamports / LAMPORTS_PER_SOL,
+      tokensCollected: Number(totalCollectedTokenUnits) / 10 ** mintInfo.decimals,
+      tokenUnitsCollected:totalCollectedTokenUnits.toString(),
+      txCount:txs.length,
+      txs:txs.slice(0,50),
+      failedWallets,
+    }
+    if (failedWallets.length > 0) {
+      return NextResponse.json({ok:false,error:'Incomplete wallet recovery: token/SOL receipts or balances unresolved',data:responseData},{status:409})
+    }
+    return NextResponse.json({ok:true,data:responseData})
     })
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 })

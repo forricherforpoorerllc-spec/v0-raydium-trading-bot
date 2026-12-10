@@ -190,14 +190,15 @@ class SessionManager {
     const prev = this.sessionLocks.get(fileName) || Promise.resolve()
     let release: () => void = () => {}
     const current = new Promise<void>((resolve) => { release = resolve })
-    this.sessionLocks.set(fileName, prev.then(() => current))
+    const queued = prev.then(() => current)
+    this.sessionLocks.set(fileName, queued)
 
     await prev
     try {
       return await fn()
     } finally {
       release()
-      if (this.sessionLocks.get(fileName) === current) {
+      if (this.sessionLocks.get(fileName) === queued) {
         this.sessionLocks.delete(fileName)
       }
     }
@@ -498,6 +499,19 @@ class SessionManager {
       }
       return fn()
     })
+  }
+
+  /** Retire only after every wallet has been verified empty and its encrypted
+   * session record has been durably archived. No process may still own it. */
+  retireClosedSession(sessionId: string): void {
+    const live = this.findLive(sessionId)
+    if (!live) return
+    const proc = this.processes.get(live.fileName)
+    if (proc?.pid || ['running','paused','stopping'].includes(live.status)) {
+      throw new Error('CUSTODY_SESSION_ACTIVE: cannot retire an active session')
+    }
+    this.sessions.delete(live.fileName)
+    this.interruptedSessionIds.delete(live.id)
   }
 
   // Start trading for a session
