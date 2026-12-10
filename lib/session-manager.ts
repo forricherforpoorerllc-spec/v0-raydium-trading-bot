@@ -239,7 +239,8 @@ class SessionManager {
     const dir = getSessionDir()
     if (!fs.existsSync(dir)) return []
 
-    // Pending Sell All requests survive parent crashes for recovery review.\n    const files = fs.readdirSync(dir).filter(f => f.endsWith('_session.json'))
+    // Pending Sell All requests survive parent crashes for recovery review.
+    const files = fs.readdirSync(dir).filter(f => f.endsWith('_session.json'))
     const summaries: SessionSummary[] = []
 
     for (const file of files) {
