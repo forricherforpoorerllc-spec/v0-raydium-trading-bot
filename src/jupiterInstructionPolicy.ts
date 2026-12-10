@@ -91,6 +91,11 @@ export async function reviewStandaloneJupiterInstructions(
     new PublicKey(SOL_MINT),payerKey,false,TOKEN_PROGRAM_ID,
     ASSOCIATED_TOKEN_PROGRAM_ID).toBase58();
   const allowedMints=new Set([order.inputMint,order.outputMint,SOL_MINT]);
+  // Metis can route through temporary ATAs owned by the taker. Bound how
+  // many unrelated mint accounts it may create; creation still requires the
+  // exact canonical ATA, original payer, token program and idempotent opcode.
+  const intermediateMints=new Set<string>();
+  const allCreatedATAs=new Set<string>();
   const programs=new Set<string>();
   let swapCount=0, transferLamports=0n, price=0n, limit=200000;
   let nonComputeInstructions=0;
@@ -125,10 +130,16 @@ export async function reviewStandaloneJupiterInstructions(
       if(transferLamports>BigInt(order.inputAmountBaseUnits) ||
          order.inputMint!==SOL_MINT) fail('SYSTEM_TRANSFER_CAP');
     }else if(program===ASSOCIATED_TOKEN_PROGRAM_ID.toBase58()){
-      // Only create/ensure a wallet-owned ATA for an input/output mint.
-      if(data.length>1|| (data.length===1 && data[0]!==1) ||
-         addresses.length<6||addresses[0]!==payer||addresses[2]!==payer||
-         !allowedMints.has(addresses[3])) fail('UNSAFE_ATA_SETUP');
+      // Jupiter sometimes creates wallet-owned intermediary token accounts.
+      // A route is rejected unless all accounts are exact canonical ATAs
+      // for this same wallet, and at most three intermediary mints appear.
+      if(data.length!==1||data[0]!==1 ||
+         addresses.length!==6||addresses[0]!==payer||
+         addresses[2]!==payer) fail('UNSAFE_ATA_SETUP');
+      if(!allowedMints.has(addresses[3])){
+        intermediateMints.add(addresses[3]);
+        if(intermediateMints.size>3)fail('TOO_MANY_INTERMEDIATE_ATAS');
+      }
       const mint=new PublicKey(addresses[3]);
       const tokenProgram=addresses[5]===TOKEN_2022_PROGRAM_ID.toBase58()
         ?TOKEN_2022_PROGRAM_ID:TOKEN_PROGRAM_ID;
@@ -136,6 +147,8 @@ export async function reviewStandaloneJupiterInstructions(
         ASSOCIATED_TOKEN_PROGRAM_ID).toBase58();
       if(addresses[1]!==ata || addresses[5]!==tokenProgram.toBase58() ||
          addresses[4]!==SystemProgram.programId.toBase58()) fail('ATA_IDENTITY');
+      allCreatedATAs.add(ata);
+      if(allCreatedATAs.size>5)fail('TOO_MANY_ATAS');
     }else if(program===TOKEN_PROGRAM_ID.toBase58()||
              program===TOKEN_2022_PROGRAM_ID.toBase58()){
       // Sync native and close native WSOL ATA to the original payer only.
