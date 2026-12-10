@@ -14,10 +14,15 @@ type Provider={
 declare global {
   interface Window {solana?:Provider;solflare?:Provider}
 }
-type Saved={order:unknown;permit:string;signature:string;wallet:string}
+type Saved={order:unknown;permit:string;signature:string;wallet:string;
+  direction:Direction;tokenDecimals:number}
 type Status={
   signature:string;state:string;reason:string;explorerUrl:string|null;
   safeToResubmit:false;
+  tokenDeltaBaseUnits?:string|null;
+  netSolDebitLamports?:string|null;
+  networkFeeLamports?:string|null;
+  verifiedExactPreparedMessage?:boolean;
 }
 const PENDING_KEY="standalone-jupiter-pending-v2"
 function walletProvider():Provider|null {
@@ -35,10 +40,20 @@ async function jsonPost(url:string,payload:unknown){
 }
 const fromBase64=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
 const toBase64=(b:Uint8Array)=>btoa(Array.from(b,x=>String.fromCharCode(x)).join(""))
+function decimalUnits(raw:string,decimals:number):string {
+  if(!/^-?[0-9]+$/.test(raw)||!Number.isInteger(decimals)||decimals<0||decimals>18)return "—";
+  const n=BigInt(raw),negative=n<0n,abs=negative?-n:n;
+  const unit=10n**BigInt(decimals);
+  const whole=(abs/unit).toString();
+  const fraction=(abs%unit).toString().padStart(decimals,"0").replace(/0+$/,"");
+  return (negative?"−":"") + whole + (fraction?"."+fraction:"");
+}
 export default function SwapWalletAction({
-  tokenMint,direction,amount,quoteReady,
+  tokenMint,direction,amount,quoteReady,displayedOutputBaseUnits,
+  displayedQuoteExpiresAt,tokenDecimals,
 }:{
   tokenMint:string;direction:Direction;amount:string;quoteReady:boolean;
+  displayedOutputBaseUnits:string;displayedQuoteExpiresAt:string;tokenDecimals:number;
 }){
   const [enabled,setEnabled]=useState(false)
   const [loadingCap,setLoadingCap]=useState(true)
@@ -48,6 +63,7 @@ export default function SwapWalletAction({
   const [error,setError]=useState("")
   const [status,setStatus]=useState<Status|null>(null)
   const [pending,setPending]=useState<Saved|null>(null)
+  const [lastTrade,setLastTrade]=useState<Pick<Saved,"direction"|"tokenDecimals">|null>(null)
   const [polling,setPolling]=useState(false)
   const alive=useRef(true)
   const inFlight=useRef(false)
@@ -68,6 +84,7 @@ export default function SwapWalletAction({
         if(parsed&&typeof parsed.signature==="string"&&typeof parsed.permit==="string"&&
            parsed.order&&typeof parsed.wallet==="string"){
           setPending(parsed)
+          setLastTrade({direction:parsed.direction,tokenDecimals:parsed.tokenDecimals})
           setPolling(true) // Recover the ORIGINAL signature on browser restart.
           setStage("Recovering the previous swap outcome. No new trade will be submitted.")
         }
@@ -136,6 +153,7 @@ export default function SwapWalletAction({
       setStage("Preparing and checking a current Jupiter route…")
       const data=await jsonPost("/api/spot/order",{
         tokenMint,direction,amount,taker:wallet,
+        displayedOutputBaseUnits,displayedQuoteExpiresAt,
       }) as {order:{
         transactionBase64:string;taker:string;inputAmountBaseUnits:string;
         expectedOutputAmountBaseUnits:string;router:string;
@@ -148,11 +166,13 @@ export default function SwapWalletAction({
       if(!signed||!signed.signatures?.[0])
         throw Error("Wallet did not sign the transaction.")
       const signature=bs58.encode(signed.signatures[0])
-      const record:Saved={order:data.order,permit:data.permit,signature,wallet}
+      const record:Saved={order:data.order,permit:data.permit,signature,wallet,
+        direction,tokenDecimals}
       // Persist the receipt identity BEFORE the POST: if the browser
       // disconnects, recovery checks this original signature only.
       localStorage.setItem(PENDING_KEY,JSON.stringify(record))
       setPending(record)
+      setLastTrade({direction,tokenDecimals})
       setStage("Submitting once. Awaiting independent chain verification…")
       // Do not poll while /execute is still resolving. Otherwise a slower
       // pending status RPC can overwrite a faster finalized /execute result.
@@ -227,6 +247,18 @@ export default function SwapWalletAction({
          status.state==="finalized-policy-violation"?"Settlement requires review":
          "Transaction outcome is not yet verified"}
       </div>
+      {status.state==="finalized-verified"&&status.verifiedExactPreparedMessage===true&&
+        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 text-xs">
+          <p className="mb-2 font-semibold text-emerald-600 dark:text-emerald-300">
+            Verified on Solana · Slot {status.finalizedSlot ?? "—"}
+          </p>
+          {status.netSolDebitLamports!=null&&
+            <p>SOL balance change: {decimalUnits((-BigInt(status.netSolDebitLamports)).toString(),9)} SOL</p>}
+          {status.tokenDeltaBaseUnits!=null&&
+            <p>Token balance change: {decimalUnits(status.tokenDeltaBaseUnits,lastTrade?.tokenDecimals??9)} tokens</p>}
+          {status.networkFeeLamports!=null&&
+            <p>Network fee: {decimalUnits(status.networkFeeLamports,9)} SOL</p>}
+        </div>}
       <p className="text-muted-foreground">{status.reason}</p>
       {status.explorerUrl&&<a href={status.explorerUrl} target="_blank"
         rel="noopener noreferrer" className="block break-all font-mono text-xs text-primary underline">
