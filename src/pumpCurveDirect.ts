@@ -184,7 +184,7 @@ export async function buildDirectPumpCurveTransaction(
   } else {
     requestedBaseAmount = units(intent.amount,decimals);
     quotedAmount = getSellSolAmountFromTokenAmount({
-      global,feeConfig,mintSupply,bondingCurve,quoteMint:new PublicKey('So11111111111111111111111111111111111111112'),amount:requestedBaseAmount,
+      global,feeConfig,mintSupply,bondingCurve,amount:requestedBaseAmount,
     });
     if (quotedAmount.lte(new BN(0))) throw Error('PUMP_DIRECT_SELL_QUOTE_ZERO');
     instructions = await PUMP_SDK.sellInstructions({
