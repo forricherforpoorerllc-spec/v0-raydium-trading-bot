@@ -10,6 +10,7 @@ type QuotePreview = {
   direction: Direction
   amount: string
   estimatedOutput: string
+  estimatedOutputAmountBaseUnits: string
   estimatedSymbol: "SOL" | "tokens"
   tokenDecimals: number
   tokenProgram: "SPL Token" | "Token-2022"
@@ -262,6 +263,9 @@ export default function StandaloneSpotPage() {
             direction={direction}
             amount={amount.trim()}
             quoteReady={!!quote && !isExpired && !pending && inputReady}
+            displayedOutputBaseUnits={quote?.estimatedOutputAmountBaseUnits ?? ""}
+            displayedQuoteExpiresAt={quote?.expiresAt ?? ""}
+            tokenDecimals={quote?.tokenDecimals ?? 9}
           />
           <p className="text-center text-xs text-muted-foreground">
             Wallet confirmation required for every swap. No automatic retries.
