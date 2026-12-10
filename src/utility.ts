@@ -353,6 +353,44 @@ export function createWalletWithNumber(privateKey: string, number: number): Wall
   return WalletWithNumber.fromPrivateKey(privateKey, number);
 }
 
+
+/** Load ALL known generations for manual recovery, even during an incomplete rotation.
+ * No mutation or network access; caller must reconcile receipts and fence active PIDs.
+ */
+export async function loadSessionForRecovery(
+  sessionFile: string,
+  directory: string = SESSION_DIR,
+): Promise<{admin: WalletWithNumber; wallets: WalletWithNumber[]; rotationStage: string | null}> {
+  if (path.basename(sessionFile) !== sessionFile ||
+      !/^[a-zA-Z0-9_.-]+_session\.json$/.test(sessionFile)) {
+    throw new Error('CUSTODY_RECOVERY_INVALID_SESSION_FILENAME');
+  }
+  const record: any = JSON.parse(await fs.promises.readFile(path.join(directory,sessionFile),'utf8'));
+  if (!record?.admin?.address || !record.admin.privateKey) {
+    throw new Error('CUSTODY_RECOVERY_MISSING_ADMIN_KEY');
+  }
+  const admin = WalletWithNumber.fromPrivateKey(decrypt(record.admin.privateKey),record.admin.number??0);
+  if (admin.publicKey !== record.admin.address) throw new Error('CUSTODY_RECOVERY_ADMIN_KEY_MISMATCH');
+  const unique = new Map<string,WalletWithNumber>();
+  for (const field of ['wallets','archivedWallets','holderWallets'] as const) {
+    if (record[field] !== undefined && !Array.isArray(record[field])) {
+      throw new Error('CUSTODY_RECOVERY_CORRUPT_INVENTORY: '+field);
+    }
+    for (const saved of record[field]??[]) {
+      if (!saved?.address || !saved.privateKey) {
+        throw new Error('CUSTODY_RECOVERY_MISSING_WALLET_KEY: '+field);
+      }
+      const wallet = WalletWithNumber.fromPrivateKey(decrypt(saved.privateKey),saved.number??0);
+      if (wallet.publicKey !== saved.address) {
+        throw new Error('CUSTODY_RECOVERY_WALLET_KEY_MISMATCH: '+field);
+      }
+      if (wallet.publicKey !== admin.publicKey) unique.set(wallet.publicKey,wallet);
+    }
+  }
+  if (!unique.size) throw new Error('CUSTODY_RECOVERY_NO_TRADING_WALLETS');
+  return {admin,wallets:[...unique.values()],rotationStage:record.rotation?.stage??null};
+}
+
 export async function loadSession(sessionFile: string): Promise<SessionData | null> {
   console.log(chalk.cyan(`Loading session from ${SESSION_DIR}`));
   try {

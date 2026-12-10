@@ -8,11 +8,13 @@ import { getPoolInfoForToken } from './pool-keys';
 import { swapConfig } from './swapConfig';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
+import { reconcileTradeJournal } from './tradeJournal';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
   formatTimestampToEST,
   distributeSol,
   loadSession,
+  loadSessionForRecovery,
   getSolBalance,
   distributeTokens,
   saveSession,
@@ -393,26 +395,47 @@ async function main() {
       const fileOpt = parseInt(prompt('Choose Number: '), 10);
       const selectedFile = sessionFiles[fileOpt - 1];
 
-      // Load session data
-      const sessionData = await loadSession(selectedFile) as SessionData;
+      if (!selectedFile) throw new Error('Invalid session selection');
+      console.log(chalk.blueBright('Select a point to restart or recover:'));
+      console.log(chalk.white('[1] After token discovery\n[2] After admin wallet creation\n[3] After wallet generation\n[4] After wallet funding\n[5] Token transfer to wallets\n[6] Recover all archived/active wallet assets'));
+      const restartOpt = parseInt(prompt('Choose Number: '), 10);
 
-      // Initialize admin wallet
-      adminWallet = createWalletWithNumber(sessionData.admin.privateKey, sessionData.admin.number);
+      if (restartOpt === 6) {
+        // Never load a stopped/interrupted generation through the regular
+        // trading restart loader: it deliberately rejects partial rotations.
+        const custodySessionId = selectedFile.replace(/_session\.json$/, '');
+        if (fs.existsSync(path.join(SESSION_DIR, custodySessionId + '.pid'))) {
+          throw new Error('CUSTODY_RECOVERY_PID_FENCE_PRESENT: inspect active or stale worker before transfer');
+        }
+        const recovery = await loadSessionForRecovery(selectedFile);
+        process.env.BOT_SESSION_ID = custodySessionId;
+        const custody = await reconcileCustodyJournal(connection, custodySessionId);
+        const trades = await reconcileTradeJournal(connection, custodySessionId);
+        if (custody.unresolved > 0 || trades.unresolved > 0) {
+          throw new Error('CUSTODY_RECOVERY_UNRESOLVED_RECEIPTS: inspect original signatures before signing new transfers');
+        }
+        if (custody.failed > 0 || trades.failed > 0) {
+          console.log(chalk.yellow('[Recovery] Confirmed failed receipts exist; no old transfer will be resent. Re-reading balances.'));
+        }
+        console.log(chalk.cyan('[Recovery] Loaded ' + recovery.wallets.length +
+          ' unique active/archived/holder wallets; rotation=' + (recovery.rotationStage??'none')));
+        await closeTokenAccountsAndSendBalance(recovery.admin,recovery.wallets,'',connection);
+        console.log(chalk.green('Recovered all enumerated wallets without burning tokens.'));
+        return;
+      }
 
-      // Initialize trading wallets
+      // Ordinary trading restart still refuses interrupted rotations.
+      const sessionData = await loadSession(selectedFile) as SessionData | null;
+      if (!sessionData) throw new Error('Session restart could not load wallet keys');
+      adminWallet = createWalletWithNumber(sessionData.admin.privateKey,sessionData.admin.number);
       tradingWallets = sessionData.wallets.map(wallet =>
-        createWalletWithNumber(wallet.privateKey, wallet.number)
+        createWalletWithNumber(wallet.privateKey,wallet.number)
       );
-
       tokenAddress = sessionData.tokenAddress;
       tokenName = sessionData.tokenName;
       poolKeys = sessionData.poolKeys;
       sessionTimestamp = sessionData.timestamp;
       currentSessionFileName = selectedFile;
-
-      console.log(chalk.blueBright('Select a point to restart:'));
-      console.log(chalk.white('[1] After token discovery\n[2] After admin wallet creation\n[3] After wallet generation\n[4] After wallet funding\n[5] Token transfer to wallets\n[6] Close Token Account & Send Balance to Admin'));
-      const restartOpt = parseInt(prompt('Choose Number: '), 10);
 
       if (restartOpt === 1) {
         log('Creating admin wallet...', 'cyanBright');
@@ -526,16 +549,6 @@ async function main() {
         } catch (error) {
           log(`Error in restart point 5: ${error.message}`, 'red');
           return;
-        }
-      }
-
-      if (restartOpt === 6) {
-        try {
-          await closeTokenAccountsAndSendBalance(adminWallet, tradingWallets, tokenAddress, connection);
-          console.log(chalk.green('All token accounts closed and balances sent to admin wallet.'));
-        } catch (error) {
-          process.exitCode = 1;
-          console.log(chalk.red(`Error in closing token accounts and sending balances: ${error.message}`));
         }
       }
 

@@ -32,7 +32,7 @@ export async function closeTokenAccountsAndSendBalance(
   if (swapConfig.DRY_RUN) {
     throw new Error('CUSTODY_CLOSE_REQUIRES_VERIFIED_RPC_MODE: no dry-run broadcast');
   }
-  new PublicKey(tokenAddress); // Preserve the existing CLI token argument validation.
+  // tokenAddress is a legacy argument: every mint is discovered from the wallet inventory.
   const admin = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
   if (admin.publicKey.toBase58() !== adminWallet.publicKey) {
     throw new Error('CUSTODY_CLOSE_ADMIN_KEY_MISMATCH');
