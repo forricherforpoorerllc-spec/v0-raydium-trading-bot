@@ -18,6 +18,7 @@ type Saved={order:unknown;permit:string;signature:string;wallet:string;
   direction:Direction;tokenDecimals:number}
 type Status={
   signature:string;state:string;reason:string;explorerUrl:string|null;
+  finalizedSlot?:number|null;
   safeToResubmit:false;
   tokenDeltaBaseUnits?:string|null;
   netSolDebitLamports?:string|null;
