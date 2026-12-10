@@ -127,7 +127,9 @@ describe('Phase 1 end-to-end mocked external wallet + signed transaction pipelin
     expect(recovered.state).toBe('finalized-verified');
     expect(fs.existsSync(lock)).toBe(false);
     expect(network).toHaveBeenCalledTimes(1);
-    expect(chain.getTransaction).toHaveBeenCalledTimes(1);
+    // One chain read after the actual submission and a second independent
+    // receipt read after status recovery, to prove the displayed deltas.
+    expect(chain.getTransaction).toHaveBeenCalledTimes(2);
   });
   test('sell: token spent and native SOL received are independently reconciled',async()=>{
     const f=order('sell'),network=provider(f),chain=rpc(f);
