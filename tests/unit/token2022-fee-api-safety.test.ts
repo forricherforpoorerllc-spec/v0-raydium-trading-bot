@@ -36,7 +36,7 @@ describe('Token-2022 withheld-fee authority API — reject unsafe sends, no broa
    transferFeeConfigAuthority:owner.publicKey,
   })
   spl.getAccount.mockImplementation(async(_conn:any,addr:PublicKey)=>({
-   mint,owner:addr.equals(dest)?owner.publicKey:Keypair.generate().publicKey,
+   mint,owner:owner.publicKey,
    amount:0n,isFrozen:false,
   }))
   spl.getTransferFeeAmount.mockReturnValue({withheldAmount:100n})
@@ -54,6 +54,24 @@ describe('Token-2022 withheld-fee authority API — reject unsafe sends, no broa
   spl.getTransferFeeConfig.mockReturnValue({withdrawWithheldAuthority:Keypair.generate().publicKey})
   const res=await POST(request(body))
   expect(res.status).toBe(403)
+  expect(submitCustodyTransfer).not.toHaveBeenCalled()
+ })
+ test('refuses fee withdrawal from a third-party token account even when mint authority matches',async()=>{
+  spl.getAccount.mockImplementation(async(_conn:any,addr:PublicKey)=>({
+   mint,owner:addr.equals(dest)?owner.publicKey:Keypair.generate().publicKey,
+   amount:0n,isFrozen:false,
+  }))
+  const res=await POST(request(body))
+  expect(res.status).toBe(403)
+  expect(submitCustodyTransfer).not.toHaveBeenCalled()
+ })
+ test('permits read-only withdrawal when both mint and source owner match',async()=>{
+  spl.getAccount.mockImplementation(async()=>({
+   mint,owner:owner.publicKey,amount:0n,isFrozen:false,
+  }))
+  const res=await POST(request(body)),json=await res.json()
+  expect(res.status).toBe(200)
+  expect(json.data.noTransactionSubmitted).toBe(true)
   expect(submitCustodyTransfer).not.toHaveBeenCalled()
  })
  test('no pending withheld fees blocks sending',async()=>{
