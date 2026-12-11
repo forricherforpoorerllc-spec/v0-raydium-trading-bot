@@ -654,7 +654,10 @@ class RaydiumSwap {
       const rpcSignature=await Promise.race([
         this.connection.sendRawTransaction(tx.serialize(), {
           skipPreflight:false,preflightCommitment:'confirmed',
-          minContextSlot:context.context.slot,
+          // Do not set minContextSlot here. Load-balanced RPC may forward
+          // sends to a backend behind the just-read context slot; requiring
+          // the slot rejects an otherwise valid signed transaction before
+          // preflight. The actual signed blockhash is verified above.
           // RPC retransmission uses IDENTICAL bytes and signature; this
           // does not create another trade or bypass exactly-once protection.
           maxRetries:12,
