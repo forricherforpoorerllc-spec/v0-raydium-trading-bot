@@ -196,6 +196,10 @@ export async function freezeAction(body: Record<string, unknown>) {
 }
 
 // ─── Burn ──────────────────────────────────────────────────────────────────
+export async function closeOwnedTokenAccount(body:{mint:string;adminPrivateKey:string}) {
+ return apiFetch<any>('/api/token/close-account',{method:'POST',body:JSON.stringify(body)})
+}
+
 export async function burnTokens(body: { mint: string; adminPrivateKey: string; amount?: number | string; burnAll?: boolean }) {
   return apiFetch<any>('/api/burn', {
     method: 'POST',
