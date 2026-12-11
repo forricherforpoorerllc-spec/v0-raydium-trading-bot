@@ -63,6 +63,12 @@ function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
 }
 
+/** Restart uses the original strategy stored in the session file. */
+function persistedStrategy(value: unknown): Strategy {
+  return value === 'INCREASE_VOLUME_ONLY' || value === 'INCREASE_HOLDERS' ||
+    value === 'INCREASE_MAKERS_VOLUME' ? value : 'INCREASE_MAKERS_VOLUME'
+}
+
 // ── Per-session key encryption (AES-256-GCM, mirrors src/sessionEncryption.ts) ──
 // Encrypts private keys in session files when SESSION_ENCRYPTION_KEY is set.
 // Returns the value unchanged if no encryption key is configured.
@@ -267,9 +273,9 @@ class SessionManager {
           id: file.replace('_session.json', ''),
           fileName: file,
           token: raw.tokenName || file.split('_')[0],
-          symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+          symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
           tokenAddress: raw.tokenAddress || '',
-          strategy: live?.strategy || 'INCREASE_MAKERS_VOLUME',
+          strategy: live?.strategy || persistedStrategy(raw.strategy),
           status: live?.status || (this.interruptedSessionIds.has(file.replace('_session.json', '')) ? 'error' : 'completed'),
           walletCount: raw.wallets?.length || 0,
           lap: live?.lap || 0,
@@ -319,11 +325,11 @@ class SessionManager {
         id: sessionId,
         fileName,
         token: raw.tokenName || '',
-        symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+        symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
         tokenAddress: raw.tokenAddress || '',
-        strategy: live?.strategy || 'INCREASE_MAKERS_VOLUME',
+        strategy: live?.strategy || persistedStrategy(raw.strategy),
         status: live?.status || (this.interruptedSessionIds.has(sessionId) ? 'error' : 'completed'),
-        walletCount: wallets.length,
+        walletCount: (raw.wallets || []).length,
         lap: live?.lap || 0,
         buys: live?.buys || 0,
         sells: live?.sells || 0,
@@ -332,10 +338,12 @@ class SessionManager {
         startedAt: raw.timestamp || '',
         timestamp: raw.timestamp || '',
         poolInfo: raw.poolKeys ? {
-          poolId: raw.poolKeys.id || '',
-          poolType: 'AMM',
+          poolId: raw.poolKeys.poolId || raw.poolKeys.id || '',
+          poolType: raw.poolKeys.poolType || 'AMM',
+          pumpStage: raw.poolKeys.pumpStage,
           baseMint: raw.poolKeys.baseMint || '',
           quoteMint: raw.poolKeys.quoteMint || '',
+          lpMint: raw.poolKeys.lpMint,
         } : null,
         wallets,
       }
@@ -444,6 +452,8 @@ class SessionManager {
       tokenAddress: params.tokenAddress,
       poolKeys: params.poolInfo,
       tokenName: params.tokenName,
+      tokenSymbol: params.tokenSymbol,
+      strategy: params.strategy,
       timestamp,
     }
 
@@ -847,9 +857,9 @@ class SessionManager {
         fileName,
         userId: raw.userId || '',
         status: 'idle',
-        strategy: 'INCREASE_MAKERS_VOLUME',
+        strategy: persistedStrategy(raw.strategy),
         token: raw.tokenName || '',
-        symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+        symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
         tokenAddress: raw.tokenAddress || '',
         adminWallet: raw.admin?.address || '',
         wallets: (raw.wallets || []).map((wallet: any, index: number) => ({
@@ -859,10 +869,12 @@ class SessionManager {
           generationTimestamp: wallet.generationTimestamp,
         })),
         poolInfo: raw.poolKeys ? {
-          poolId: raw.poolKeys.id || raw.poolKeys.poolId || '',
+          poolId: raw.poolKeys.poolId || raw.poolKeys.id || '',
           poolType: raw.poolKeys.poolType || 'AMM',
+          pumpStage: raw.poolKeys.pumpStage,
           baseMint: raw.poolKeys.baseMint || '',
           quoteMint: raw.poolKeys.quoteMint || '',
+          lpMint: raw.poolKeys.lpMint,
         } : null,
         lap: 0,
         buys: 0,
