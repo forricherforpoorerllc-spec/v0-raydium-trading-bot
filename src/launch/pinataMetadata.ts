@@ -56,7 +56,7 @@ export async function uploadPumpMetadata(
     // The shared ipfs.io gateway returned HTTP 429 in real integration tests.
     // Pinata's public gateway successfully served the uploaded JSON and image.
     // Allow a dedicated HTTPS gateway to be configured as usage grows.
-    const gateway = (process.env.PINATA_PUBLIC_GATEWAY_BASE || 'https://gateway.pinata.cloud/ipfs/').replace(new RegExp('/+
+    const gateway = (process.env.PINATA_PUBLIC_GATEWAY_BASE || 'https://gateway.pinata.cloud/ipfs/').replace(new RegExp('/+$'), '')
     const parsed = new URL(gateway)
     if (parsed.protocol !== 'https:' || !parsed.pathname.endsWith('/ipfs') || parsed.search || parsed.hash) {
       throw new Error('PINATA_GATEWAY_INVALID: expected an HTTPS /ipfs gateway base')
