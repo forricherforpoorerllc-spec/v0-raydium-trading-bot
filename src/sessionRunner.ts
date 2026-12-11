@@ -22,7 +22,8 @@
 import 'dotenv/config';
 import * as path from 'path';
 import * as fs from 'fs';
-import { Connection } from '@solana/web3.js';
+import { Connection, Keypair } from '@solana/web3.js';
+import bs58 from 'bs58';
 
 import { decrypt } from './sessionEncryption';
 import { setTradingEventCallback, setTradingPaused, sellAllTokens, loadTradingConfig } from './startTrading';
@@ -105,6 +106,43 @@ let clearIdx = latestWallets.length + 1;
 while (process.env[`WALLET_PRIVATE_KEY_${clearIdx}`]) {
   delete process.env[`WALLET_PRIVATE_KEY_${clearIdx}`];
   clearIdx++;
+}
+
+/**
+ * Sell All must use the FINAL persisted wallet generation, not the env snapshot
+ * captured before trading/rotation. Include archived and retained wallets:
+ * a session with several funded laps can hold balances in any of them.
+ * Every wallet key is verified against its saved public address before use.
+ */
+function loadSellAllWalletInventory():void {
+  const latest=JSON.parse(fs.readFileSync(sessionPath,'utf8'));
+  if(latest?.rotation?.stage && latest.rotation.stage!=='complete')
+    throw Error('SELL_ALL_ROTATION_UNRESOLVED: recover saved wallet custody first')
+  const records=[
+    ...(Array.isArray(latest.wallets)?latest.wallets:[]),
+    ...(Array.isArray(latest.archivedWallets)?latest.archivedWallets:[]),
+    ...(Array.isArray(latest.holderWallets)?latest.holderWallets:[]),
+  ];
+  const unique=new Map<string,string>();
+  const adminId=Keypair.fromSecretKey(bs58.decode(adminPrivKey)).publicKey.toBase58();
+  for(const item of records){
+    if(!item?.address||!item?.privateKey)
+      throw Error('SELL_ALL_WALLET_INVENTORY_CORRUPT: missing address or recovery key')
+    const secret=decrypt(item.privateKey);
+    const verified=Keypair.fromSecretKey(bs58.decode(secret)).publicKey.toBase58();
+    if(verified!==item.address)
+      throw Error('SELL_ALL_WALLET_KEY_MISMATCH: '+item.address)
+    if(verified!==adminId)unique.set(verified,secret);
+  }
+  // Reset old startup keys before filling in each original wallet.
+  for(let i=1;process.env[`WALLET_PRIVATE_KEY_${i}`];i++)
+    delete process.env[`WALLET_PRIVATE_KEY_${i}`];
+  [...unique.values()].forEach((secret,i)=>{
+    process.env[`WALLET_PRIVATE_KEY_${i+1}`]=secret;
+  });
+  if(unique.size===0)throw Error('SELL_ALL_WALLET_INVENTORY_EMPTY')
+  process.env.ADMIN_WALLET_PRIVATE_KEY=adminPrivKey;
+  process.env.TOKEN_ADDRESS=latest.tokenAddress;
 }
 
 // ── Event emission ────────────────────────────────────────────────────────────
@@ -245,6 +283,7 @@ async function main(): Promise<void> {
     // only after dynamicTrade has finished the custody handoff.
     if (fs.existsSync(sellAllFlag)) {
       emitEvent('status', { status: 'selling' });
+      loadSellAllWalletInventory();
       loadTradingConfig();
       await sellAllTokens();
       fs.unlinkSync(sellAllFlag);

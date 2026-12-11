@@ -593,7 +593,7 @@ export const sellAllTokens = async () => {
       throw new Error('Sell All: unsold tokens remain in wallet ' + owner + ': ' + balance);
     }
   }
-  console.log(chalk.green('Sell All: verified remaining balances in admin and active trading wallets'));
+  console.log(chalk.green('Sell All: verified remaining balances in admin and every persisted session wallet'));
 };
 
 const handleUserOptions = async (tradingFlag?: { value: boolean }) => {

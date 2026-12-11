@@ -44,6 +44,7 @@ import { sendJitoBundle } from '@/src/jito'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { planExactSolDistribution } from '@/src/rotationFunding'
 import { randomBytes } from 'crypto'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -69,7 +70,7 @@ function backupLaunchKeys(
 
 // ── Distribute SOL from admin wallet to trading wallets ───────────────────────
 // Called before startSession so wallets have SOL on lap 1.
-// Non-fatal: wrapped in try/catch by callers. Max 20 wallets per tx (Solana size limit).
+// Transfer receipts are persisted with the existing custody journal.
 async function distributeToTradingWallets(
   adminKeypair: Keypair,
   wallets: Array<{ address: string }>,
@@ -96,8 +97,21 @@ async function distributeToTradingWallets(
     )
   }
 
-  const afterFee = requestedLamports
-  const perWalletBase = Math.floor(afterFee / wallets.length)
+  // Apply the SAME lamport-preserving plan as normal wallet distribution.
+  // Reject an underfunded or non-unique set before a fee is sent.
+  if(!Number.isInteger(LAUNCH_FEE_BPS)||LAUNCH_FEE_BPS<0||LAUNCH_FEE_BPS>=10_000)
+    throw Error('Invalid launch distribution platform fee')
+  const recipients=wallets.map(w=>new PublicKey(w.address))
+  if(new Set(recipients.map(x=>x.toBase58())).size!==recipients.length ||
+      recipients.some(x=>x.equals(adminKeypair.publicKey)))
+    throw Error('Launch distribution requires distinct non-admin wallets')
+  const plan=planExactSolDistribution({
+    grossLamports:requestedLamports,walletCount:wallets.length,
+    feeBps:0,jitterPercent:10,minLamports:2_000_000,
+  })
+  const walletAmountList=wallets.map((wallet,i)=>({
+    wallet,lamports:plan.amountLamports[i],
+  }))
 
   // Platform fee tx
   if (feeLamports > 0) {
@@ -111,17 +125,6 @@ async function distributeToTradingWallets(
       lamports: feeLamports,
     }))
     await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:custodySessionId})
-  }
-
-  // Jitter wallet balances slightly, but normalize back to the exact requested total.
-  const walletAmountList = wallets.map((wallet) => {
-    const jitter = 1 + (Math.random() * 0.2 - 0.1) // ±10% per wallet
-    return { wallet, lamports: Math.floor(perWalletBase * jitter) }
-  })
-  const rawTotal = walletAmountList.reduce((sum, entry) => sum + entry.lamports, 0)
-  const scale = rawTotal > afterFee && rawTotal > 0 ? afterFee / rawTotal : 1
-  if (scale < 1) {
-    walletAmountList.forEach((entry) => { entry.lamports = Math.floor(entry.lamports * scale) })
   }
 
   // Distribute to trading wallets in batches of 20 to stay within tx size limits
