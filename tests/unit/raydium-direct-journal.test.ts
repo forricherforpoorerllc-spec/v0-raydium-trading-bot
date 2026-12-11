@@ -70,8 +70,11 @@ describe('all six direct Raydium execution routes use signed-and-journaled trans
       expect(build).toHaveBeenCalledWith(direction,0.001,mint,{id:'synthetic-pool'},poolType,0.05);
       expect(sendRawTransaction).toHaveBeenCalledTimes(1);
       expect(sendRawTransaction.mock.calls[0][1]).toMatchObject({
-        skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,minContextSlot:440088,
+        skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,
       });
+      // Requiring the read node's slot on a separate send backend caused
+      // "Minimum context slot has not been reached" on mainnet.
+      expect(sendRawTransaction.mock.calls[0][1]).not.toHaveProperty('minContextSlot');
       expect(Buffer.from(sendRawTransaction.mock.calls[0][0]).equals(Buffer.from(tx.serialize()))).toBe(true);
       expect(getSignatureStatus).toHaveBeenCalledWith(sig,{searchTransactionHistory:true});
       const journal=listTradeJournal('synthetic_direct_raydium');
