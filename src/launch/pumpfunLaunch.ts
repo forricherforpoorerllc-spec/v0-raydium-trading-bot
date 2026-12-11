@@ -33,6 +33,7 @@ import fetch from 'node-fetch';
 import * as fs from 'fs';
 import chalk from 'chalk';
 import { uploadPumpMetadata } from './pinataMetadata';
+import { buildSharedPumpCreateTx } from './pumpfunSharedCreate';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
 import { sendJitoBundle, BundleResult } from '../jito';
@@ -92,44 +93,16 @@ export async function buildCreateTx(
   mintKeypair: Keypair,
   metadataUri: string,
 ): Promise<VersionedTransaction> {
-  const body: Record<string, string | number | { name: string; symbol: string; uri: string }> = {
-    publicKey:        adminKeypair.publicKey.toBase58(),
-    action:           'create',
-    tokenMetadata:    {
-      name:    launchConfig.TOKEN_NAME,
-      symbol:  launchConfig.TOKEN_SYMBOL,
-      uri:     metadataUri,
-    },
-    mint:             mintKeypair.publicKey.toBase58(),
-    denominatedInSol: 'true',
-    amount:           String(launchConfig.PUMPFUN_DEV_BUY_SOL),
-    slippage:         swapConfig.SLIPPAGE_PERCENT,
-    priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
-    pool:             'pump',
-  };
-
-  const response = await fetch(swapConfig.PUMPPORTAL_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  return buildSharedPumpCreateTx(adminKeypair,mintKeypair,{
+    name:launchConfig.TOKEN_NAME,
+    symbol:launchConfig.TOKEN_SYMBOL,
+    uri:metadataUri,
+  },{
+    devBuySol:launchConfig.PUMPFUN_DEV_BUY_SOL,
+    slippagePercent:swapConfig.SLIPPAGE_PERCENT,
+    priorityFeeSol:swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
+    portalUrl:swapConfig.PUMPPORTAL_URL,
   });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`PumpPortal create API ${response.status}: ${errText.slice(0, 400)}`);
-  }
-
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const tx = VersionedTransaction.deserialize(bytes);
-  // Never sign a third-party mint creation unless the only required keys are
-  // the requested creator/fee payer and the exact newly generated mint.
-  if (tx.message.header.numRequiredSignatures !== 2 ||
-      !tx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey) ||
-      !tx.message.staticAccountKeys[1]?.equals(mintKeypair.publicKey)) {
-    throw new Error('PUMP_CREATE_TX_UNSAFE: unexpected signers or mint/fee payer');
-  }
-  tx.sign([adminKeypair, mintKeypair]);
-  return tx;
 }
 
 // ── Build a snipe-buy transaction ─────────────────────────────────────────────
