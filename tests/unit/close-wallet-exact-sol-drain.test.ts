@@ -81,7 +81,7 @@ describe('rent-safe last wallet SOL transfer (never broadcasts)',()=>{
     expect(args[4]).toBe(945000);
     expect(conn.getFeeForMessage).toHaveBeenCalledTimes(1);
     expect(getBalance()).toBe(0);
-    expect(inventory).toHaveBeenCalledTimes(2);
+    expect(inventory).toHaveBeenCalledTimes(3); // initial, emptied, final
   });
   test('another positive fee drains exactly to zero, no hardcoded 50000 buffer',async()=>{
     const {conn,getBalance}=setup(1_100_000,10000);
