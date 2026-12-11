@@ -647,6 +647,8 @@ export async function POST(req: NextRequest) {
       // unconfirmed/failed token launch. A fee failure must never provoke a
       // duplicate token creation.
       let feeNote: string | undefined
+      let pumpPlatformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
+      let pumpPlatformFeeSignature:string|undefined
       if(bundleStatus==='landed' && launchBudget.platformFeeLamports>0){
         try{
           const recipient=process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
@@ -655,10 +657,14 @@ export async function POST(req: NextRequest) {
             toPubkey:new PublicKey(recipient),
             lamports:launchBudget.platformFeeLamports,
           }))
-          await submitCustodyTransfer(connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId})
+          pumpPlatformFeeSignature=await submitCustodyTransfer(
+            connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId},
+          )
+          pumpPlatformFeeStatus='confirmed'
         }catch(error:any){
           // The token is still launched. The fee journal must be reconciled
           // before attempting payment; do not repeat the launch.
+          pumpPlatformFeeStatus='needs_review'
           feeNote='Token launch confirmed, but platform fee status requires journal reconciliation; do not retry token creation.'
         }
       }
@@ -741,6 +747,8 @@ export async function POST(req: NextRequest) {
         try {
           recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
             note,postLaunchTxs,postLaunchErrors,
+            platformFeeStatus:pumpPlatformFeeStatus,
+            platformFeeSignature:pumpPlatformFeeSignature,
             tradingSessionId:tradingSession?.sessionId,
           })
         }catch(error:any){
@@ -757,6 +765,8 @@ export async function POST(req: NextRequest) {
           bundleId,
           bundleStatus,
           recoveryId:launchRecoveryId,
+          platformFeeStatus:pumpPlatformFeeStatus,
+          platformFeeSignature:pumpPlatformFeeSignature,
           snipeCount,
           metadataUri,
           postLaunchTxs,

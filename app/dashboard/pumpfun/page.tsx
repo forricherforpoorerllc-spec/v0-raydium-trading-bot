@@ -22,6 +22,8 @@ interface LaunchResult {
   generatedPrivateKey?: string
   failedSnipeWallets?: Array<{ publicKey: string; privateKey: string }>
   recoveryId?: string
+  platformFeeStatus?: string
+  platformFeeSignature?: string
 }
 
 // ── Tooltip ────────────────────────────────────────────────────────────────────
@@ -308,6 +310,8 @@ export default function PumpfunLaunchPage() {
         setResult({
           mintAddress:d.mintAddress,bundleStatus:'landed',snipeCount:0,
           bundleId:d.bundleId,note:d.note,
+          platformFeeStatus:d.platformFeeStatus,
+          platformFeeSignature:d.platformFeeSignature,
           tradingSession:d.tradingSessionId?{sessionId:d.tradingSessionId}:undefined,
         })
         setStep(4)
@@ -374,6 +378,8 @@ export default function PumpfunLaunchPage() {
         tradingSession: d?.tradingSession,
         generatedPrivateKey: d?.generatedPrivateKey,
         failedSnipeWallets: d?.failedSnipeWallets,
+        platformFeeStatus:d?.platformFeeStatus,
+        platformFeeSignature:d?.platformFeeSignature,
       })
       setStep(successStep)
     } catch (e: any) {
@@ -1019,6 +1025,16 @@ export default function PumpfunLaunchPage() {
             </div>
           )}
 
+          {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
+            <div className="rounded-lg border border-border bg-card p-3 text-xs">
+              <span>Platform fee: <strong>{result.platformFeeStatus}</strong></span>
+              {result.platformFeeSignature && (
+                <a href={`https://solscan.io/tx/${result.platformFeeSignature}`}
+                  target="_blank" rel="noopener noreferrer"
+                  className="ml-2 text-primary underline">View confirmed fee transaction</a>
+              )}
+            </div>
+          )}
           {/* Mint address */}
           {result.mintAddress && (
             <div className="rounded-lg border border-border bg-card p-4">
