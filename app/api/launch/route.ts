@@ -997,7 +997,6 @@ export async function POST(req: NextRequest) {
           // Mint was saved as confirmed before any fee collection. Subsequent
           // receipts update that terminal record without creating a new mint.
           recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
-            state:'confirmed',
             mintAddress,
             mintSignature,
             metadataUri,
