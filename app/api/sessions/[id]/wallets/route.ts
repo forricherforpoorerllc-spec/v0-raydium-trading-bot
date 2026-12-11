@@ -23,6 +23,7 @@ import { resolveTokenProgram, readTokenCustodySnapshot } from '@/src/walletToken
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
+import { planExactSolDistribution } from '@/src/rotationFunding'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
@@ -113,7 +114,7 @@ export async function POST(
   if (!mgr2.checkOwnership(id, userId)) {
     return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
   }
-  let body: { action?: string; solAmount?: number }
+  let body: { action?: string; solAmount?: number; distributeTokens?: boolean }
   try {
     body = await req.json()
   } catch {
@@ -163,7 +164,43 @@ export async function POST(
       const adminBalance = await connection.getBalance(adminKeypair.publicKey)
       const requestedLamports = resolveDistributionTargetLamports(session, body)
       const maxFeeLamports = Math.floor(requestedLamports * PLATFORM_FEE_BPS / 10000)
-      const requiredLamports = requestedLamports + maxFeeLamports + TX_FEE_BUFFER * (wallets.length + 1)
+
+      // The New Session wizard's optional token-distribution checkbox must
+      // activate an actual token transfer, not disappear in the API request.
+      // Plan checked amounts BEFORE moving any SOL.
+      let tokensToDistribute: {
+        mint:PublicKey;programId:PublicKey;decimals:number;
+        perWalletUnits:bigint;
+        sources:Array<{address:PublicKey;remaining:bigint}>;
+      }|null=null
+      if(body.distributeTokens===true){
+        if(!session.tokenAddress)throw Error('Token distribution requires a session mint')
+        const mint=new PublicKey(session.tokenAddress)
+        const snapshot=await readTokenCustodySnapshot(connection,adminKeypair.publicKey,mint)
+        if(snapshot.totalAmount>0n){
+          const perWalletUnits=snapshot.totalAmount/BigInt(wallets.length)
+          if(perWalletUnits===0n)
+            return NextResponse.json({ok:false,error:'Admin token balance cannot fund each requested wallet by one base unit'},{status:400})
+          const sources=snapshot.accounts.filter(a=>a.amount>0n&&!a.isFrozen)
+            .map(a=>({address:a.address,remaining:a.amount}))
+          const sendTotal=perWalletUnits*BigInt(wallets.length)
+          if(sources.reduce((sum,x)=>sum+x.remaining,0n)<sendTotal)
+            return NextResponse.json({ok:false,error:'Insufficient transferable admin tokens (frozen or unavailable accounts)'},{status:400})
+          tokensToDistribute={mint,programId:snapshot.programId,decimals:snapshot.decimals,
+            perWalletUnits,sources}
+        }
+      }
+
+      // Existing exact-lamport allocator is already part of the tested core.
+      // Use it here as well. The prior independent jitter plan often funded
+      // less than the amount the user configured.
+      const distributionPlan=planExactSolDistribution({
+        grossLamports:requestedLamports,walletCount:wallets.length,
+        feeBps:0,jitterPercent:DIST_JITTER_PERCENT,minLamports:2_000_000,
+      })
+      const tokenAtaReserve=tokensToDistribute?wallets.length*3_000_000:0
+      const requiredLamports = requestedLamports + maxFeeLamports +
+        TX_FEE_BUFFER * (wallets.length + 1) + tokenAtaReserve
 
       if (adminBalance < requiredLamports) {
         return NextResponse.json({
@@ -177,12 +214,9 @@ export async function POST(
         }, { status: 400 })
       }
 
-      const baseLamportsPerWallet = Math.floor(requestedLamports / wallets.length)
       const txs: string[] = []
 
-      // Pre-compute jittered amounts and normalize so total never exceeds the requested amount.
-      // Without normalization, random jitter (up to +25%) across N wallets could sum to more than
-      // the configured funding target, causing the bot to over-fund wallets.
+      // Verify every recipient before any payment, then apply one exact plan.
       const recipientKeys = await Promise.all(wallets.map(async (w: any) => {
         if (!w.privateKey) throw new Error('Cannot fund wallet without its recoverable key')
         const kp = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
@@ -193,19 +227,10 @@ export async function POST(
         }
         return kp.publicKey
       }))
-      const walletAmountList: { w: any; lamports: number }[] = wallets.map((w) => {
-        const jitter = 1 + ((Math.random() * 2 - 1) * DIST_JITTER_PERCENT / 100)
-        return { w, lamports: Math.floor(baseLamportsPerWallet * jitter) }
-      })
-      const rawTotal = walletAmountList.reduce((s, e) => s + e.lamports, 0)
-      const scale = rawTotal > requestedLamports && rawTotal > 0 ? requestedLamports / rawTotal : 1
-      if (scale < 1) {
-        walletAmountList.forEach((e) => { e.lamports = Math.floor(e.lamports * scale) })
-      }
+      const walletAmountList = wallets.map((w,i)=>({
+        w,lamports:distributionPlan.amountLamports[i],
+      }))
 
-      if (walletAmountList.some(e => e.lamports < 2_000_000)) {
-        return NextResponse.json({ok:false,error:'Distribution plan would underfund a wallet below 0.002 SOL; use fewer wallets or more SOL'},{status:400})
-      }
       // Distribute to each wallet — custody signatures are persisted before send.
       const distSigs: string[] = []
       const failedWallets: string[] = []
@@ -262,6 +287,56 @@ export async function POST(
         })
       }
 
+      // Optional verified SPL token distribution, performed only AFTER all
+      // SOL-funding signatures are confirmed. The same session custody
+      // journal is used for recipient ATA creation and token transfers.
+      const tokenTxs:string[]=[]
+      const failedTokenWallets:string[]=[]
+      let tokenUnitsDistributed=0n
+      if(tokensToDistribute){
+        const {mint,programId,decimals,perWalletUnits,sources}=tokensToDistribute
+        for(const w of wallets){
+          const recipient=new PublicKey(w.address)
+          const dest=getAssociatedTokenAddressSync(mint,recipient,false,programId)
+          let left=perWalletUnits
+          try {
+            for(const source of sources){
+              if(left===0n)break
+              if(source.remaining<=0n)continue
+              const units=source.remaining<left?source.remaining:left
+              const tokenTx=new Transaction().add(
+                createAssociatedTokenAccountIdempotentInstruction(
+                  adminKeypair.publicKey,dest,recipient,mint,programId,
+                ),
+                createTransferCheckedInstruction(
+                  source.address,mint,dest,adminKeypair.publicKey,units,decimals,[],programId,
+                ),
+              )
+              const tokenSig=await submitCustodyTransfer(
+                connection,tokenTx,adminKeypair,[],{sessionId:id},
+              )
+              tokenTxs.push(tokenSig)
+              txs.push(tokenSig)
+              tokenUnitsDistributed+=units
+              source.remaining-=units
+              left-=units
+            }
+            if(left!==0n)throw Error('No verified token source has remaining balance')
+          }catch(error:any){
+            failedTokenWallets.push(w.address)
+            break // Stop on the first partial transfer: preserve exact receipts.
+          }
+        }
+        if(failedTokenWallets.length){
+          return NextResponse.json({
+            ok:false,error:'Token distribution incomplete; SOL funded but token receipts require recovery before starting',
+            data:{action:'distribute',solDistributed:distributedLamports/LAMPORTS_PER_SOL,
+              tokenUnitsDistributed:tokenUnitsDistributed.toString(),
+              tokenTxs,failedTokenWallets,txs:txs.slice(0,40)},
+          },{status:409})
+        }
+      }
+
       if (distributedLamports <= 0) {
         return NextResponse.json({
           ok: false,
@@ -281,6 +356,11 @@ export async function POST(
           distributed: parseFloat((distributedLamports / LAMPORTS_PER_SOL).toFixed(6)),
           successfulWallets: distSigs.length,
           failedWallets: failedWallets.length,
+          tokensRequested:body.distributeTokens===true,
+          tokenDistributionStatus:!body.distributeTokens?'not-requested':
+            tokensToDistribute?'transferred':'no-admin-token-balance',
+          tokenUnitsDistributed:tokenUnitsDistributed.toString(),
+          tokenTxs,
           txCount: txs.length,
           txs: txs.slice(0, 20),
           ...(failedWallets.length > 0 ? { warning: 'Partial distribution completed. Some wallets failed and retained admin-side funds.' } : {}),

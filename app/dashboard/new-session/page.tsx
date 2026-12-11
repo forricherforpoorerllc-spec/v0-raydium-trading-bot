@@ -965,7 +965,7 @@ export default function NewSessionPage() {
                   if (res.data?.sessionId) {
                     setCreatePhase("Distributing SOL to trading wallets")
                     try {
-                      await api.distributeCollect(res.data.sessionId, 'distribute')
+                      await api.distributeCollect(res.data.sessionId, 'distribute', {distributeTokens})
                     } catch (distErr: any) {
                       throw new Error(`Session created but SOL distribution failed: ${distErr.message || distErr}. Fund wallets manually from the Sessions page before starting.`)
                     }

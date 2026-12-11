@@ -114,10 +114,11 @@ export async function getWalletBalances(sessionId: string) {
 }
 
 // ─── Wallet actions ────────────────────────────────────────────────────────
-export async function distributeCollect(sessionId: string, action: 'distribute' | 'collect') {
+export async function distributeCollect(sessionId: string, action: 'distribute' | 'collect',
+  options?:{distributeTokens?:boolean}) {
   return apiFetch<any>(`/api/sessions/${encodeURIComponent(sessionId)}/wallets`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...(action==='distribute' && options ? options : {}) }),
   })
 }
 
