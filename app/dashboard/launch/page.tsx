@@ -193,8 +193,13 @@ export default function LaunchPage() {
     const initialLiquidity = parseFloat(initialLiquiditySol) || 0
     const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
     const mintRentSol = 0.0021
+    const metadataRentSol = 0.02
+    const cpmmCreateSol = 0.15
+    const cpmmPoolRentSol = 0.05
     const bufferSol = 0.03
-    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol + bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
+    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol +
+      metadataRentSol + cpmmCreateSol + cpmmPoolRentSol +
+      bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
   })()
 
   useEffect(() => {
@@ -634,7 +639,7 @@ export default function LaunchPage() {
               </div>
               <p className="text-sm text-amber font-medium mt-1">⚠ Only use a dedicated launch wallet — never your main wallet</p>
             </div>
-            <Field label="Private Key (base58)" required tooltip="The private key of your admin wallet. Never stored or sent to any server.">
+            <Field label="Private Key (base58)" required tooltip="Dedicated admin wallet key used by the launch server to sign your requested transaction.">
               <div className="relative">
                 <input
                   type={showAdminKey ? "text" : "password"}
