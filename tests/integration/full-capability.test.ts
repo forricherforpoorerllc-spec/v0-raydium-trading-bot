@@ -82,6 +82,8 @@ const ANALYTICS_DIR  = '/tmp/raydiumPump-test-sessions'
 const ANALYTICS_FILE = path.join(ANALYTICS_DIR, '_analytics.json')
 const RESULTS_FILE   = '/tmp/raydiumPump-full-capability-results.json'
 const USDC           = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+// This is the fixed dev-server-only owner token set in playwright.config.ts.
+const QA_OWNER_HEADER = { 'X-Owner-Token': 'raydiumPump-test-admin-token-12345' }
 
 // ── Results collector ─────────────────────────────────────────────────────────
 const R: Record<string, any> = { runAt: new Date().toISOString(), tests: {} }
@@ -974,8 +976,9 @@ test.describe('WALLET MANAGEMENT', () => {
       data: { action: 'distribute' },
       failOnStatusCode: false,
     })
-    // Admin wallet has no SOL in test → may get 400 (insufficient balance), RPC error, etc.
-    expect([200, 400, 500, 503]).toContain(res.status())
+    // A dry-run API must never broadcast real custody transfers.
+    expect(res.status()).toBe(409)
+    expect((await res.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
 
     if (res.status() === 200) {
       const body = await res.json()
@@ -1002,8 +1005,10 @@ test.describe('WALLET MANAGEMENT', () => {
       data: { action: 'collect' },
       failOnStatusCode: false,
     })
-    // Wallets have no SOL → will complete with 0 collected or RPC error
-    expect([200, 500, 503]).toContain(res.status())
+    // The engine has a local synthetic custody ledger; the API does not.
+    // Refuse live-RPC collection in dry-run, then test the engine separately.
+    expect(res.status()).toBe(409)
+    expect((await res.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
 
     console.log(`  ✓ FC-22: collect → status=${res.status()}`)
     R.tests.FC22 = { status: 'PASS', httpStatus: res.status() }
@@ -1043,7 +1048,8 @@ test.describe('RECOVER — Sweep, close & resume', () => {
       data: { target: Keypair.generate().publicKey.toBase58() },
       failOnStatusCode: false,
     })
-    expect([200, 500, 503]).toContain(valid.status())
+    expect(valid.status()).toBe(409)
+    expect((await valid.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
 
     console.log(`  ✓ FC-23: sweep → auth enforced, bad target rejected, valid target accepted`)
     R.tests.FC23 = { status: 'PASS' }
@@ -1156,7 +1162,7 @@ test.describe('SETTINGS', () => {
 
     // Fee must remain 150 BPS
     const analytics = await (await request.get(`${BASE_URL}/api/analytics`, {
-      headers: withCookie(cookie),
+      headers: { ...withCookie(cookie), ...QA_OWNER_HEADER },
     })).json()
     expect(analytics.data.feeRateBps).toBe(150)
     expect(analytics.data.feeRatePct).toBe(1.5)
@@ -1183,7 +1189,7 @@ test.describe('ANALYTICS', () => {
     const cookie = uniqueCookie()
 
     const res = await request.get(`${BASE_URL}/api/analytics`, {
-      headers: withCookie(cookie),
+      headers: { ...withCookie(cookie), ...QA_OWNER_HEADER },
     })
     expect(res.status()).toBe(200)
     const body = await res.json()
@@ -1338,7 +1344,7 @@ test.describe('SECURITY', () => {
       { method: 'POST', path: '/api/launch',              expect: [400] },       // missing mode
       { method: 'POST', path: '/api/freeze/action',       expect: [400] },       // missing action
       { method: 'POST', path: '/api/burn',                expect: [400] },       // missing mint
-      { method: 'GET',  path: '/api/analytics',           expect: [200] },
+      { method: 'GET',  path: '/api/analytics',           expect: [401] }, // owner-only route
       { method: 'GET',  path: '/api/settings',            expect: [200] },
       { method: 'PUT',  path: '/api/settings',            expect: [200] },
     ]
