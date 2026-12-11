@@ -623,65 +623,96 @@ class RaydiumSwap {
    * The same signed transaction is used for the only send and for reconciliation.
    */
   private async _submitSignedPumpTransaction(tx: VersionedTransaction): Promise<string> {
-    // Compute the signature BEFORE broadcasting. A failed HTTP/RPC reply is
-    // not proof that the transaction was rejected: a validator may have received
-    // it and only the acknowledgement got lost. Never make a second trade with
-    // a different blockhash/signature while that original outcome is unknown.
+    // All direct venues (Raydium + Pump) share this submitter. Signed bytes
+    // are journaled BEFORE the sole client broadcast; an unknown outcome
+    // must never produce a second transaction or a new signature.
     if (!tx.signatures[0] || tx.signatures[0].every(byte => byte === 0)) {
-      throw new Error('PumpPortal produced an unsigned fee-payer transaction');
+      throw new Error('SWAP_SIGNED_FEE_PAYER_REQUIRED');
     }
+    if (!tx.message.staticAccountKeys[0]?.equals(this.keypair.publicKey)) {
+      throw new Error('SWAP_FEE_PAYER_MISMATCH');
+    }
+    // SDK-built transactions can carry an aged blockhash. Check it now,
+    // before journal creation or sending; do not re-sign or substitute hashes.
+    const context=await this.connection.getLatestBlockhashAndContext('confirmed');
+    const validity=await this.connection.isBlockhashValid(
+      tx.message.recentBlockhash,'confirmed'
+    );
+    if (!validity?.value) throw new Error('SWAP_STALE_BLOCKHASH_NO_BROADCAST');
     const txid = bs58.encode(Buffer.from(tx.signatures[0]));
-    // Persist signed trade identity BEFORE the RPC might broadcast it.
     prepareTradeJournal(tx,txid,'swap');
+    const scrub=(error:any)=>String(error?.message ?? error)
+      .replace(/https?:\\/\\/[^\\s"'<>]+/gi,'[RPC URL hidden]').slice(0,200);
     let submissionError = '';
+    let accepted=false;
+    let submitTimer:ReturnType<typeof setTimeout>|undefined;
+    console.log('SWAP_SEND_PREPARED '+JSON.stringify({
+      signature:txid,contextSlot:context.context.slot,
+      signedBlockhash:tx.message.recentBlockhash
+    }));
     try {
-      const rpcSignature = await this.connection.sendRawTransaction(tx.serialize(), {
-        skipPreflight: false,
-        preflightCommitment: 'confirmed',
-        maxRetries: 3,
-      });
-      if (rpcSignature !== txid) throw new Error('SWAP_RPC_SIGNED_SIGNATURE_MISMATCH: '+rpcSignature);
-      markTradeJournal(txid,'submitted');
-    } catch (error: any) {
-      submissionError = error instanceof Error ? error.message : String(error);
-      markTradeJournal(txid,'unknown',undefined,'Submission acknowledgement unavailable: '+submissionError);
-      // A server can reject after broadcasting. Continue polling ONLY the
-      // already signed signature, never create or submit a replacement swap.
+      const rpcSignature=await Promise.race([
+        this.connection.sendRawTransaction(tx.serialize(), {
+          skipPreflight:false,preflightCommitment:'confirmed',
+          minContextSlot:context.context.slot,
+          // RPC retransmission uses IDENTICAL bytes and signature; this
+          // does not create another trade or bypass exactly-once protection.
+          maxRetries:12,
+        }),
+        new Promise<never>((_,reject)=>{
+          submitTimer=setTimeout(
+            ()=>reject(new Error('SWAP_RPC_HTTP_TIMEOUT')),12000
+          );
+        }),
+      ]);
+      if (rpcSignature !== txid) {
+        throw new Error('SWAP_RPC_SIGNED_SIGNATURE_MISMATCH');
+      }
+      accepted=true;
+      markTradeJournal(txid,'submitted',undefined,'RPC accepted exact signed signature');
+    } catch (error:any) {
+      submissionError=scrub(error);
+      markTradeJournal(txid,'unknown',undefined,
+        'RPC submission/acknowledgement error: '+submissionError);
+    } finally {
+      if(submitTimer)clearTimeout(submitTimer);
     }
+    console.log('SWAP_SEND_RESPONSE '+JSON.stringify({
+      signature:txid,rpcAccepted:accepted,error:submissionError||undefined
+    }));
 
-    // Poll the transaction's original signature. Do not attach a newly fetched
-    // blockhash to PumpPortal's transaction; that would be a different block.
-    const POLL_INTERVAL_MS = 2_000;
-    const POLL_TIMEOUT_MS = 60_000;
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
-    let lastStatusError = '';
+    const POLL_INTERVAL_MS=2_000;
+    const POLL_TIMEOUT_MS=90000;
+    const deadline=Date.now()+POLL_TIMEOUT_MS;
+    let lastStatusError='';
     do {
       try {
-        const response = await this.connection.getSignatureStatus(txid, {
-          searchTransactionHistory: true,
+        const response=await this.connection.getSignatureStatus(txid,{
+          searchTransactionHistory:true,
         });
-        const status = response.value;
-        if (status?.err) {
+        const status=response.value;
+        if(status?.err){
           markTradeJournal(txid,'failed',undefined,JSON.stringify(status.err));
-          throw new Error(`SWAP_ONCHAIN_FAILED: PumpPortal signature ${txid}: ${JSON.stringify(status.err)}`);
+          throw new Error('SWAP_ONCHAIN_FAILED: signature '+txid+': '+JSON.stringify(status.err));
         }
-        if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
-          markTradeJournal(txid,'confirmed',undefined,'Verified direct Pump trade signature',status.slot);
+        if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized'){
+          markTradeJournal(txid,'confirmed',undefined,
+            'Verified signed direct swap',status.slot);
           return txid;
         }
-      } catch (error: any) {
-        if (String(error?.message).startsWith('SWAP_ONCHAIN_FAILED:')) throw error;
-        lastStatusError = error instanceof Error ? error.message : String(error);
+      } catch(error:any){
+        if(String(error?.message).startsWith('SWAP_ONCHAIN_FAILED:'))throw error;
+        lastStatusError=scrub(error);
       }
-      await new Promise<void>(r => setTimeout(r, POLL_INTERVAL_MS));
-    } while (Date.now() <= deadline);
-    markTradeJournal(txid,'unknown',undefined,'Signature receipt timed out');
-    throw new Error(
-      'SWAP_OUTCOME_UNKNOWN: PumpPortal signed signature ' + txid +
-      ' was not confirmed. Reconcile this exact signature before another swap. ' +
-      (submissionError ? 'Submission acknowledgement: ' + submissionError + '. ' : '') +
-      (lastStatusError ? 'Status lookup: ' + lastStatusError : '')
-    );
+      await new Promise<void>(resolve=>setTimeout(resolve,POLL_INTERVAL_MS));
+    }while(Date.now()<=deadline);
+    const detail='Signature receipt timed out; rpcAccepted='+accepted+
+      (submissionError?'; submitError='+submissionError:'')+
+      (lastStatusError?'; statusError='+lastStatusError:'');
+    markTradeJournal(txid,'unknown',undefined,detail);
+    throw new Error('SWAP_OUTCOME_UNKNOWN: signed direct swap '+txid+
+      ' was not verified; '+detail+
+      '; reconcile this exact signature and wallet before another swap');
   }
 
   // PumpSwap buildTx — same request to pumpportal but returns signed tx without
