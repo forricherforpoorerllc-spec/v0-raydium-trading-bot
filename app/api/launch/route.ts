@@ -27,6 +27,7 @@ import {
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
+import {buildSharedPumpCreateTx} from '@/src/launch/pumpfunSharedCreate'
 import {createSPLTokenWithMetadata,exactSplMintSupply} from '@/src/launch/splMintWithMetadata'
 import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
@@ -183,37 +184,14 @@ async function buildPumpfunCreateTx(
   tokenSymbol: string,
   slippage = 5,
   priorityFee = 0.0001,
-): Promise<VersionedTransaction> {
-  const body = {
-    publicKey: adminKeypair.publicKey.toBase58(),
-    action: 'create',
-    tokenMetadata: {
-      name: tokenName,
-      symbol: tokenSymbol,
-      uri: metadataUri,
-    },
-    mint: mintKeypair.publicKey.toBase58(),
-    denominatedInSol: 'true',
-    amount: String(devBuySol),
-    slippage,
-    priorityFee,
-    pool: 'pump',
-  }
-  const res = await fetch(PUMPPORTAL_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+):Promise<VersionedTransaction> {
+  // Same construction, signer checks and encoding used by the verified CLI.
+  return buildSharedPumpCreateTx(adminKeypair,mintKeypair,{
+    name:tokenName,symbol:tokenSymbol,uri:metadataUri,
+  },{
+    devBuySol,slippagePercent:slippage,priorityFeeSol:priorityFee,
+    portalUrl:PUMPPORTAL_URL,
   })
-  if (!res.ok) throw new Error(`PumpPortal create API ${res.status}: ${(await res.text()).slice(0, 300)}`)
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  const tx = VersionedTransaction.deserialize(bytes)
-  if (tx.message.header.numRequiredSignatures !== 2 ||
-      !tx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey) ||
-      !tx.message.staticAccountKeys[1]?.equals(mintKeypair.publicKey)) {
-    throw new Error('PUMP_CREATE_TX_UNSAFE: unexpected signer or mint authority')
-  }
-  tx.sign([adminKeypair, mintKeypair])
-  return tx
 }
 
 async function buildPumpfunSnipeTx(
