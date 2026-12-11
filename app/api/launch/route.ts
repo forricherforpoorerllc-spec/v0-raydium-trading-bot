@@ -800,13 +800,20 @@ export async function POST(req: NextRequest) {
 
       // Phase 2: Build CPMM pool creation tx via raydium-sdk-v2
       // @ts-ignore — types resolve after npm install (raydium-sdk-v2 + bn.js)
-      const { Raydium, TxVersion } = await import('@raydium-io/raydium-sdk-v2') as { Raydium: any; TxVersion: any }
+      const { Raydium, TxVersion, CREATE_CPMM_POOL_PROGRAM, CREATE_CPMM_POOL_FEE_ACC } =
+         await import('@raydium-io/raydium-sdk-v2') as {
+           Raydium: any; TxVersion: any;
+           CREATE_CPMM_POOL_PROGRAM: PublicKey; CREATE_CPMM_POOL_FEE_ACC: PublicKey
+         }
       // @ts-ignore
       const { default: BN } = await import('bn.js') as { default: new (...args: any[]) => any }
 
       const WSOL = new PublicKey('So11111111111111111111111111111111111111112')
-      const CPMM_PROGRAM  = new PublicKey('CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C')
-      const CPMM_FEE_RECV = new PublicKey('DNXgeM9EiQDMFv7TWGP3mo2NaBrq3fRRAJhRXW5qWbQ9')
+      // SDK v2 constants follow the actual mainnet CPMM deployment.
+      // The previous hardcoded fee receiver disagreed with this SDK's
+      // CREATE_CPMM_POOL_FEE_ACC and would reject real pool initialization.
+      const CPMM_PROGRAM = CREATE_CPMM_POOL_PROGRAM
+      const CPMM_FEE_RECV = CREATE_CPMM_POOL_FEE_ACC
 
       const raydium = await Raydium.load({
         owner: adminKeypair,
@@ -819,9 +826,11 @@ export async function POST(req: NextRequest) {
 
       const cpmmConfigs = await raydium.api.getCpmmConfigs()
       if (!cpmmConfigs.length) throw new Error('No CPMM configs returned from Raydium API')
-      const feeConfig = cpmmConfigs.reduce((best: any, c: any) =>
-        c.tradeFeeRate < best.tradeFeeRate ? c : best,
-      )
+      // Pick Raydium's standard index-0, 0.25%-trade-fee tier explicitly.
+      // "Lowest fee" is not the advertised default and varies by newly
+      // published AmmConfig entries.
+      const feeConfig = cpmmConfigs.find((c: any) => Number(c.index) === 0)
+      if (!feeConfig) throw new Error('Standard CPMM index-0 fee tier is unavailable')
 
       const tokenForPool = poolTokenSupply * (liquidityTokenPct / 100)
       const mintAAmount = new BN(Math.floor(tokenForPool * Math.pow(10, poolTokenDecimals)).toString())
