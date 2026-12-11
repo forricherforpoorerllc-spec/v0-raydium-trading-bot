@@ -642,7 +642,7 @@ class RaydiumSwap {
     const txid = bs58.encode(Buffer.from(tx.signatures[0]));
     prepareTradeJournal(tx,txid,'swap');
     const scrub=(error:any)=>String(error?.message ?? error)
-      .replace(/https?:\\/\\/[^\\s"'<>]+/gi,'[RPC URL hidden]').slice(0,200);
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[RPC URL hidden]').slice(0,200);
     let submissionError = '';
     let accepted=false;
     let submitTimer:ReturnType<typeof setTimeout>|undefined;
