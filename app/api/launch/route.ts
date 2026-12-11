@@ -30,6 +30,8 @@ import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
 import {createSPLTokenWithMetadata,exactSplMintSupply} from '@/src/launch/splMintWithMetadata'
 import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
+import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,LaunchAttemptConflict} from '@/lib/launch-attempts'
+import {listTradeJournal} from '@/src/tradeJournal'
 import { sendJitoBundle } from '@/src/jito'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
@@ -352,6 +354,8 @@ async function revokeAuthority(
 
 interface LaunchBody {
   mode: 'pumpfun' | 'raydium'
+  /** Stable browser-generated UUID, required for funded Pump.fun launch. */
+  requestId?: string
   adminPrivateKey?: string
   name: string
   symbol: string
@@ -466,11 +470,17 @@ export async function POST(req: NextRequest) {
 
   const launchUserId = getUserId(req)
   if (!launchUserId) return NextResponse.json({ok:false,error:'User identity required'},{status:401})
-  const launchRecoveryId = 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
-  try {
-    backupLaunchKeys(launchUserId,launchRecoveryId,body.existingMintAddress || 'pending-launch', [adminKeypair], 'admin')
-  } catch (error: any) {
-    return NextResponse.json({ok:false,error:'Launch wallet backup failed before any funding: ' + error.message},{status:503})
+  // One stable recovery reference is used by the API, trade journal, and UI.
+  const launchRecoveryId = mode==='pumpfun' && body.requestId
+    ? body.requestId : 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
+  let attemptReserved=false
+  let possibleOnChainActivity=false
+  if(mode!=='pumpfun') {
+    try {
+      backupLaunchKeys(launchUserId,launchRecoveryId,body.existingMintAddress || 'pending-launch', [adminKeypair], 'admin')
+    } catch(error:any) {
+      return NextResponse.json({ok:false,error:'Launch wallet backup failed before any funding: '+error.message},{status:503})
+    }
   }
 
   let connection: Connection | undefined
@@ -512,6 +522,26 @@ export async function POST(req: NextRequest) {
           }},{status:400})
       }
 
+      // Durable single-flight fence: a replay cannot generate a second mint.
+      // Reserve only after validation and funding, and before any upload or send.
+      if(!body.requestId){
+        return NextResponse.json({ok:false,error:'Launch request ID is required. Refresh the dashboard before sending real SOL.'},{status:400})
+      }
+      try{
+        reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58())
+        attemptReserved=true
+      }catch(error:any){
+        if(error instanceof LaunchAttemptConflict){
+          return NextResponse.json({ok:false,
+            error:'A launch attempt already exists. Inspect its recovery reference before any retry.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true,
+          },{status:409})
+        }
+        return NextResponse.json({ok:false,error:error?.message||'Unable to reserve launch request'},{status:400})
+      }
+      // Encrypted wallet recovery is saved after reservation and before trading.
+      backupLaunchKeys(launchUserId,launchRecoveryId,'pending-launch',[adminKeypair],'admin')
+
       // 1. Upload metadata
       const metadataUri = await uploadToIPFS({
         name, symbol,
@@ -525,6 +555,7 @@ export async function POST(req: NextRequest) {
       // 2. Generate mint keypair + build create tx
       const mintKeypair = Keypair.generate()
       const mintAddress = mintKeypair.publicKey.toBase58()
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'prepared',mintAddress})
 
       // Build the real create transaction before any platform charge.
       // PumpPortal errors must not collect a fee or fund snipe wallets.
@@ -561,6 +592,7 @@ export async function POST(req: NextRequest) {
         }
         if (fundTx.instructions.length > 0) {
           backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,snipeKeypairs,'trading')
+          possibleOnChainActivity=true
           await submitCustodyTransfer(connection, fundTx, adminKeypair, [], {sessionId:launchRecoveryId})
         }
 
@@ -576,9 +608,17 @@ export async function POST(req: NextRequest) {
 
       // 4. Build tip + send bundle (max 4 user txs + 1 tip = 5)
       // Shared signed-bundle transport verifies every trade and tip receipt.
+      // The first network submission may become ambiguous even on an HTTP
+      // timeout. Persist that possibility before Jito can receive any bytes.
+      possibleOnChainActivity=true
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'possible_submission',mintAddress})
       const launched = await sendJitoBundle([createTx,...snipeTxs],connection,adminKeypair,jitoTip,launchRecoveryId)
       const bundleId = launched.bundleId
       const bundleStatus = launched.status
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:bundleStatus==='landed'?'confirmed':'needs_review',mintAddress,bundleId,
+        note:bundleStatus==='landed'?'Verified same-slot Jito receipts':'Bundle not proven final; do not retry',
+      })
 
       // Only charge the platform launch fee AFTER the entire submitted bundle
       // is verified landed by Jito and on-chain signatures. Never charge an
@@ -672,6 +712,7 @@ export async function POST(req: NextRequest) {
           mintAddress,
           bundleId,
           bundleStatus,
+          recoveryId:launchRecoveryId,
           snipeCount,
           metadataUri,
           postLaunchTxs,
@@ -1092,6 +1133,16 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: false, error: 'Unknown mode' }, { status: 400 })
   } catch (err: any) {
+    // Never unlock after any potential funding or bundle submission.
+    // A transport error is not proof a transaction was never received.
+    if(attemptReserved){
+      try{
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:possibleOnChainActivity?'needs_review':'rejected_before_submission',
+          note:possibleOnChainActivity?'Possible chain activity; reconcile signature journals first':'Failed before any possible chain submission',
+        })
+      }catch{/* Preserve prior terminal result and original error. */}
+    }
     if (err instanceof SendTransactionError || typeof err?.getLogs === 'function') {
       let logs: string[] = Array.isArray(err?.logs) ? err.logs : []
       try {
@@ -1131,6 +1182,41 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    return NextResponse.json({ ok: false, error: err?.message || 'Unknown launch error' }, { status: 500 })
+    return NextResponse.json({
+      ok:false,error:err?.message || 'Unknown launch error',
+      recoveryId:attemptReserved?launchRecoveryId:undefined,
+      retryBlocked:attemptReserved&&possibleOnChainActivity,
+    },{status:500})
+  }
+}
+
+/**
+ * Read-only recovery. Never resubmits any signature or discloses wallet keys.
+ * Owner lookup is scoped to the same authenticated identity as launch.
+ */
+export async function GET(req: NextRequest) {
+  const authErr=(await import('@/lib/auth')).requireAuth(req)
+  if(authErr)return authErr
+  const userId=getUserId(req)
+  const requestId=req.nextUrl.searchParams.get('requestId') || ''
+  if(!userId || !requestId)return NextResponse.json({ok:false,error:'Recovery reference required'},{status:400})
+  try{
+    const attempt=findLaunchAttempt(userId,requestId)
+    if(!attempt)return NextResponse.json({ok:false,error:'Launch recovery reference not found'},{status:404})
+    const receipts=listTradeJournal(requestId).map(entry=>({
+      signature:entry.signature,state:entry.state,slot:entry.slot,
+      bundleKey:entry.bundleKey,
+    }))
+    return NextResponse.json({ok:true,data:{
+      recoveryId:attempt.requestId,
+      state:attempt.state,
+      mintAddress:attempt.mintAddress,
+      bundleId:attempt.bundleId,
+      note:attempt.note,
+      signatures:receipts,
+      retryBlocked:attempt.state!=='confirmed' && attempt.state!=='rejected_before_submission',
+    }})
+  }catch{
+    return NextResponse.json({ok:false,error:'Recovery reference invalid or unavailable'},{status:400})
   }
 }
