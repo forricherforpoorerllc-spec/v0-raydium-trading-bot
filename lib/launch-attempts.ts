@@ -20,6 +20,12 @@ export interface LaunchAttempt {
  mintAddress?:string
  poolId?:string
  bundleId?:string
+ lpBurnStatus?:string
+ lpBurnSignature?:string
+ postLaunchErrors?:string[]
+ postLaunchTxs?:string[]
+ snipeBundleStatus?:string
+ tradingSessionId?:string
  note?:string
 }
 
@@ -127,5 +133,23 @@ export function updateLaunchAttempt(
   fs.unlinkSync(lock)
   fsyncFolder(folder)
  }
+ return next
+}
+
+/** Durable informational post-launch outcome, recorded AFTER the pool/mint
+ * has already reached confirmed state. Does not change that terminal state or
+ * re-open the request; never stores wallet keys or signed transaction bytes.
+ */
+export function recordConfirmedLaunchOutcome(
+ userId:string,id:string,
+ updates:Pick<LaunchAttempt,'note'|'lpBurnStatus'|'lpBurnSignature'|'postLaunchErrors'|
+  'postLaunchTxs'|'snipeBundleStatus'|'tradingSessionId'>,
+):LaunchAttempt {
+ const folder=userFolder(userId),file=recordPath(folder,id)
+ const previous=read(file)
+ if(!previous || previous.state!=='confirmed')
+  throw new Error('LAUNCH_FOLLOWUP_REQUIRES_CONFIRMED_MINT_OR_POOL')
+ const next:LaunchAttempt={...previous,...updates,updatedAt:new Date().toISOString()}
+ durableWrite(file,next)
  return next
 }
