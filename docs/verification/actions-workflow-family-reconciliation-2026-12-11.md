@@ -1,10 +1,10 @@
 # GitHub Actions workflow-family reconciliation — December 11, 2026
 
-**Scope:** Every distinct workflow name in the fetched full run inventories for the original bot and the QA repository. This groups repeated historical runs; the three detailed inventories retain **every run ID and result**. Source-path mappings mean code is present, **not that every UI workflow has been funded and proved end-to-end**.
+**Scope:** Every workflow-family/repository combination across the original bot snapshot, current bot run inventory, and Stance QA run inventory. This groups repeated historical runs; the three detailed inventories retain **every run ID and result**. Source-path mappings mean code is present, **not that every UI workflow has been funded and proved end-to-end**.
 
 **UPDATED:** All 87 formerly provisional source-presence families now carry a concrete evidence disposition and a product entry-path mapping where applicable. The classifications distinguish standalone QA evidence from application code, and retain skipped paid stages explicitly. Do not infer a paid transaction from a green preflight or non-broadcast job.
 
-**Totals at initial grouping:** 153 distinct workflow names; current inventory adds the separate current Token-2022 signed no-send workflow, so **154 families** across the original and Stance QA run lists at this snapshot. Stance QA run inventory was refreshed from 208 to **220** runs (144 success, 72 failure, 3 cancelled, 1 skipped). Statuses are refined using actual job steps, not names alone. The original 87 `CODE_PRESENT` labels have been replaced with source/evidence-specific dispositions and the affected application paths; historic paid application parity is tracked separately.
+**Totals:** Original source-and-QA grouping: **154 families**. This update adds **6 current bot workflow families** (all zero successful conclusions) and **1 unrelated QA/HIM workflow**, for **161 repository/workflow-family rows**. The current bot inventory contains **650 runs** (647 failure, 2 cancelled, 1 startup failure); Stance QA contains **221 runs** (145 success, 72 failure, 3 cancelled, 1 skipped). Statuses are refined using actual job steps, not names alone. The original 87 `CODE_PRESENT` labels have been replaced with source/evidence-specific dispositions and the affected application paths; historic paid application parity is tracked separately.
 
 | Repository | Workflow family | Passed runs / all runs | Classification | Current bot source or outstanding gap | Evidence |
 |---|---|---:|---|---|---|
@@ -196,6 +196,18 @@
 
 - Stance QA run **48827821268** attempt 3 is a **rerun of the same workflow run ID**, not a new distinct run and not an extra workflow family. Bot SHA `160964b90684ce6ec2d0817542cac5c231f2b182` was verified in BOTH jobs. **669/669 unit**, **5/5 API**, **6/6 Chromium**, both typechecks successful, **no funded transactions**. New tests cover duplicate journal retry denial, false-positive Jupiter enabled status, and read-only pool startup.
 - Status remains **integration verification in progress**, not a live-production certification. PR #1 stays draft and `main` remains untouched.
+
+## Inventory refresh: current bot and unrelated Stance run
+
+The six current-bot workflow names below are classified separately from the already-reviewed original + QA run families. Their 650 recorded conclusions contain no successful workflow; failed runner startups and workflows with no executed steps cannot prove a compiled or transacted feature. The one new Stance HIM website run is unrelated.
+
+| Current bot | BuildFailed | 0/1 | INFRASTRUCTURE_OR_WORKFLOW_FAILURE | No successful executed bot capability in current-bot Actions; inspect paired Stance QA for positive functional evidence. Sampled newest failed jobs had zero executed steps. | [48230469373](https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot/actions/runs/48230469373) |
+| Current bot | Individual trade module typecheck | 0/425 | INFRASTRUCTURE_OR_WORKFLOW_FAILURE | No successful executed bot capability in current-bot Actions; inspect paired Stance QA for positive functional evidence. Sampled newest failed jobs had zero executed steps. | [48901460403](https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot/actions/runs/48901460403) |
+| Current bot | Pin and lock Raydium SDK 0.2.88 on draft branch | 0/2 | INFRASTRUCTURE_OR_WORKFLOW_FAILURE | No successful executed bot capability in current-bot Actions; inspect paired Stance QA for positive functional evidence. Sampled newest failed jobs had zero executed steps. | [48429500551](https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot/actions/runs/48429500551) |
+| Current bot | Actions runner smoke test (no trades) | 0/1 | INFRASTRUCTURE_OR_WORKFLOW_FAILURE | No successful executed bot capability in current-bot Actions; inspect paired Stance QA for positive functional evidence. Sampled newest failed jobs had zero executed steps. | [48459877780](https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot/actions/runs/48459877780) |
+| Current bot | .github/workflows/verified-bot-regressions.yml | 0/1 | INFRASTRUCTURE_OR_WORKFLOW_FAILURE | No successful executed bot capability in current-bot Actions; inspect paired Stance QA for positive functional evidence. Sampled newest failed jobs had zero executed steps. | [48819558550](https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot/actions/runs/48819558550) |
+| Current bot | Verified Solana bot regression gate — NO BROADCAST | 0/220 | INFRASTRUCTURE_OR_WORKFLOW_FAILURE | No successful executed bot capability in current-bot Actions; inspect paired Stance QA for positive functional evidence. Sampled newest failed jobs had zero executed steps. | [48901462849](https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot/actions/runs/48901462849) |
+| QA | HIM responsive detail and checkout screenshot review | 1/1 | UNRELATED | Website screenshot task, not a Solana bot capability or QA transaction. | [48847030761](https://github.com/stancemarketingllc-del/1/actions/runs/48847030761) |
 
 ## Source-path dispositions for all provisional families (December 11, 2026)
 
