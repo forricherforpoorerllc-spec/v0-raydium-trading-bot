@@ -164,7 +164,8 @@ export default function CreateTokenPage() {
     if (adminKeyMode === "generate") {
       if (!genPubkey) errs.push("Click 'Generate wallet' before continuing")
       else if (!genKeySaved) errs.push("Confirm you have saved your private key before continuing")
-      else if (genBalance !== null && genBalance < 0.002) errs.push("Wallet needs at least ~0.002 SOL for transaction fees — send SOL to the address shown above first")
+      else if (genBalance === null || genBalanceLoading) errs.push("Confirm the admin wallet balance before minting")
+      else if (genBalance < 0.05) errs.push("Admin wallet needs at least 0.05 SOL to cover the current minting fee, rent and reserve")
     }
     setErrors(errs)
     return errs.length === 0
@@ -406,11 +407,11 @@ export default function CreateTokenPage() {
                           <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
                         ) : genBalance !== null ? (
                           <>
-                            <span className={`text-xs font-mono font-bold ${genBalance > 0.002 ? "text-buy" : "text-foreground"}`}>
+                            <span className={`text-xs font-mono font-bold ${genBalance >= 0.05 ? "text-buy" : "text-foreground"}`}>
                               {genBalance.toFixed(4)} SOL
                             </span>
                             <span className="text-xs text-muted-foreground">on mainnet</span>
-                            {genBalance < 0.002 && (
+                            {genBalance < 0.05 && (
                               <span className="text-xs text-yellow-400/80 ml-1">— unfunded · send SOL before minting</span>
                             )}
                             <button type="button" onClick={() => {
