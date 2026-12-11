@@ -308,6 +308,7 @@ export default function PumpfunLaunchPage() {
         setResult({
           mintAddress:d.mintAddress,bundleStatus:'landed',snipeCount:0,
           bundleId:d.bundleId,note:d.note,
+          tradingSession:d.tradingSessionId?{sessionId:d.tradingSessionId}:undefined,
         })
         setStep(4)
         setLaunchError('')

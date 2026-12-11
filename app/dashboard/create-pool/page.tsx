@@ -239,6 +239,9 @@ function CreatePoolInner() {
         setResult({
           mintAddress:attempt.mintAddress,poolId:attempt.poolId,
           bundleStatus:"landed",recoveryId:deployRecoveryId,note:attempt.note,
+          lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
+          postLaunchErrors:attempt.postLaunchErrors,
+          snipeBundleStatus:attempt.snipeBundleStatus,
         })
         setStep(4)
         setDeployError("")

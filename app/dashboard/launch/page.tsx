@@ -171,6 +171,8 @@ export default function LaunchPage() {
           bundleStatus:'landed',
           snipeCount:0,
           recoveryId:launchRecoveryId,
+          lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
+          postLaunchErrors:attempt.postLaunchErrors,
           note:attempt.note || 'Original launch confirmed; no new transaction submitted.',
         })
         setLaunchError("")
