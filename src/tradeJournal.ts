@@ -15,7 +15,7 @@ export interface TradeJournalEntry {
   sessionId: string;
   signature: string;
   payer: string;
-  kind: 'swap' | 'jito-bundle';
+  kind: 'swap' | 'jito-bundle' | 'pool-create';
   bundleKey?: string;
   /** Expected number of signed transactions including the tip. */
   bundleSize?: number;
