@@ -32,11 +32,14 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
     payer=Keypair.generate();
     tx=makeTx();
     conn={
-      getLatestBlockhash:jest.fn(async()=>({
-        blockhash:Keypair.generate().publicKey.toBase58(),
-        lastValidBlockHeight:1_000_000,
+      getLatestBlockhashAndContext:jest.fn(async()=>({
+        context:{slot:1_234_567},
+        value:{
+          blockhash:Keypair.generate().publicKey.toBase58(),
+          lastValidBlockHeight:1_000_000,
+        },
       })),
-      getBlockHeight:jest.fn(async()=>999_999),
+      getBlockHeight:jest.fn(async()=>999_850),
       sendRawTransaction:jest.fn(async(raw:Buffer)=>{
         const signed=Transaction.from(Buffer.from(raw));
         return bs58.encode(signed.signature!);
@@ -141,6 +144,60 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
     expect(()=>prepareCustodyJournal(signed,other,1000,session))
       .toThrow('CUSTODY_JOURNAL_SIGNATURE_MISMATCH');
     expect(listCustodyJournal(session)).toHaveLength(0);
+  });
+
+  test('RPC retries the SAME signature with min-context slot, never a new transaction',async()=>{
+    const signature=await submitCustodyTransfer(conn,tx,payer,[],{
+      sessionId:session,pollIntervalMs:1,timeoutMs:50,
+    });
+    expect(signature).toBeTruthy();
+    expect(conn.getLatestBlockhashAndContext).toHaveBeenCalledWith('confirmed');
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
+    const opts=conn.sendRawTransaction.mock.calls[0][1];
+    expect(opts).toEqual({
+      skipPreflight:false,preflightCommitment:'confirmed',
+      minContextSlot:1_234_567,maxRetries:12,
+    });
+    expect(conn.getBlockHeight).toHaveBeenCalledTimes(1);
+  });
+
+  test('stale blockhash is rejected before any journal write or broadcast',async()=>{
+    conn.getBlockHeight.mockResolvedValue(999_999);
+    await expect(submitCustodyTransfer(conn,tx,payer,[],{
+      sessionId:session,
+    })).rejects.toThrow('CUSTODY_RPC_STALE_BLOCKHASH_NO_BROADCAST');
+    expect(conn.getLatestBlockhashAndContext).toHaveBeenCalledTimes(3);
+    expect(conn.sendRawTransaction).not.toHaveBeenCalled();
+    expect(listCustodyJournal(session)).toHaveLength(0);
+  });
+
+  test('expired receipt retains original RPC rejection while masking endpoint secrets',async()=>{
+    conn.sendRawTransaction.mockRejectedValueOnce(
+      Error('HTTP 502 from https://example.rpc.invalid/api-key-secret'));
+    conn.getSignatureStatuses.mockResolvedValue({value:[null]});
+    conn.getBlockHeight
+      .mockResolvedValueOnce(999_850) // Fresh at signing
+      .mockResolvedValue(1_000_001); // Later expired
+    await expect(submitCustodyTransfer(conn,tx,payer,[],{
+      sessionId:session,pollIntervalMs:1,timeoutMs:50,
+    })).rejects.toThrow('CUSTODY_OUTCOME_UNKNOWN');
+    const [entry]=listCustodyJournal(session);
+    expect(entry.state).toBe('unknown');
+    expect(entry.note).toContain('HTTP 502');
+    expect(entry.note).toContain('[RPC URL hidden]');
+    expect(entry.note).not.toContain('api-key-secret');
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('hung submission HTTP is bounded and a later verified receipt still wins',async()=>{
+    conn.sendRawTransaction.mockImplementationOnce(
+      ()=>new Promise<string>(()=>{}));
+    const sig=await submitCustodyTransfer(conn,tx,payer,[],{
+      sessionId:session,pollIntervalMs:1,timeoutMs:50,submissionTimeoutMs:2,
+    });
+    expect(sig).toBeTruthy();
+    expect(listCustodyJournal(session)[0].state).toBe('confirmed');
+    expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
   });
 
   test('100 signed mock wallet transfers each persist exactly one receipt before any RPC send',async()=>{
