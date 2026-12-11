@@ -680,6 +680,7 @@ async function main() {
       // ── Execute launch ──────────────────────────────────────────────────
       let mintAddress: string;
       let lpMintAddress: string | null = null;
+      let raydiumSnipeNeedsReview = false;
 
       if (mode === 'pumpfun') {
         const result = await launchPumpfun(adminWallet, snipeWallets, connection);
@@ -695,8 +696,11 @@ async function main() {
         lpMintAddress = result.lpMint !== 'unknown' ? result.lpMint : null;
 
         if (result.bundleResult.status !== 'landed') {
-          log(`Launch bundle ${result.bundleResult.status} — aborting. Check on-chain.`, 'red');
-          return;
+          // launchRaydium() already confirmed the CPMM pool. The returned
+          // bundleResult describes only the optional snipe bundle; never
+          // skip LP burn or authority revocations because a snipe failed.
+          raydiumSnipeNeedsReview = true;
+          log(`Raydium pool confirmed; optional snipe bundle ${result.bundleResult.status}. Post-launch operations will still run.`, 'yellow');
         }
       }
 
@@ -706,6 +710,14 @@ async function main() {
 
       // ── Post-launch operations (revoke, burn) ───────────────────────────
       await runPostLaunch(adminWallet, mintAddress, lpMintAddress, connection);
+
+      if (raydiumSnipeNeedsReview) {
+        // Pool creation was successful; optional snipe receipts still need
+        // reconciliation. LaunchRecovery was durably saved before any send.
+        // Do not start unrelated trades while an optional snipe is unresolved.
+        log('Raydium pool post-launch actions completed. Check the optional Jito snipe receipts and wallet recovery before starting a trading session.', 'yellow');
+        return;
+      }
 
       // ── Save session ────────────────────────────────────────────────────
       sessionTimestamp = new Date().toISOString();
