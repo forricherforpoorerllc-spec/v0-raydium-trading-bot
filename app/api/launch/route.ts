@@ -1135,7 +1135,7 @@ export async function POST(req: NextRequest) {
           }catch(error:any){
             platformFeeStatus='needs_review'
             platformFeeNote='Pool is confirmed; platform fee outcome requires custody receipt reconciliation. '
-              +String(error?.message||error).replace(/https?:\/\/[^\\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
+              +String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
           }
         }
       }
