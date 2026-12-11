@@ -116,8 +116,10 @@ export async function createToken2022WithOnMintMetadata(
  admin:Keypair,connection:Connection,totalSupply:number,decimals:number,
  fields:Token2022MetadataFields,launchRecoveryId:string,
  feeSelection?:Token2022TransferFeeSelection,
+ mint:Keypair=Keypair.generate(),
 ):Promise<{mintAddress:string;metadataAccount:string;mintSignature:string}> {
- const mint=Keypair.generate()
+ // Caller may register the mint's public address before its only possible send.
+ // Default preserves existing CLI, QA and independent builder behavior.
  const {transaction}=await buildToken2022MintWithMetadata(
   admin,mint,connection,totalSupply,decimals,fields,feeSelection,
  )
