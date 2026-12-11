@@ -612,6 +612,10 @@ export default function CreateTokenPage() {
                 className="flex-1 text-center rounded-lg bg-primary text-primary-foreground py-3 text-sm">
                 Manage Freeze Authority
               </Link>
+              <Link href={`/dashboard/token2022/metadata?mint=${encodeURIComponent(result.mintAddress)}`}
+                className="flex-1 text-center rounded-lg border border-border py-3 text-sm">
+                Update Metadata
+              </Link>
               <Link href="/dashboard" className="px-4 py-3 border border-border rounded-lg text-sm">Dashboard</Link>
             </div>
           ) : autoRedirectPaused && (
