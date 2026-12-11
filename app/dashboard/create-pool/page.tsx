@@ -134,6 +134,9 @@ function CreatePoolInner() {
     snipeCount?: number
     bundleStatus?: string
     recoveryId?: string
+    lpBurnStatus?: string
+    lpBurnSignature?: string
+    postLaunchErrors?: string[]
     snipeBundleStatus?: string
     tradingSession?: { sessionId: string }
     note?: string
@@ -296,6 +299,9 @@ function CreatePoolInner() {
         poolId: json.data?.poolId || "",
         recoveryId:json.data?.recoveryId || stablePoolRequestId,
         bundleStatus:json.data?.bundleStatus,
+        lpBurnStatus:json.data?.lpBurnStatus,
+        lpBurnSignature:json.data?.lpBurnSignature,
+        postLaunchErrors:json.data?.postLaunchErrors,
         snipeCount: json.data?.snipeCount,
         snipeBundleStatus: json.data?.snipeBundleStatus,
         tradingSession: json.data?.tradingSession,
@@ -711,12 +717,15 @@ function CreatePoolInner() {
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
             <p className="text-lg font-bold">
-              {result.tradingSession ? "Pool Live + Volume Running" : "Pool Deployed"}
+              {result.bundleStatus !== "landed" ? "Pool Deployment Needs Review" :
+                result.tradingSession ? "Pool Live + Session Started" : "Pool Deployed"}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              {result.tradingSession
-                ? `${tradingWalletCount} wallets are now pushing volume on your token.`
-                : "Your Raydium CPMM pool is live on Solana."}
+              {result.bundleStatus !== "landed"
+                ? "Pool creation has not been verified. Check the original recovery reference."
+                : result.tradingSession
+                  ? "The Raydium pool was confirmed and its trading session started."
+                  : "Your Raydium CPMM pool is live on Solana."}
             </p>
             {typeof result.snipeCount === "number" && result.snipeCount > 0 && (
               <p className="text-xs text-muted-foreground mt-1">
@@ -726,17 +735,29 @@ function CreatePoolInner() {
             )}
           </div>
 
+          {result.recoveryId && (
+            <p className="text-xs text-muted-foreground">Recovery reference: <code className="break-all">{result.recoveryId}</code></p>
+          )}
+          {result.lpBurnStatus && result.lpBurnStatus !== 'not-requested' && (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              LP burn result: <strong>{result.lpBurnStatus}</strong>
+              {result.lpBurnSignature && <a className="ml-2 text-primary underline"
+                target="_blank" rel="noopener noreferrer"
+                href={`https://solscan.io/tx/${result.lpBurnSignature}`}>View burn transaction</a>}
+            </div>
+          )}
           {result.note && (
             <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
               <div className="flex items-center gap-2 mb-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                <p className="text-sm font-semibold text-amber-400">Pool deployed with follow-up issue</p>
+                <p className="text-sm font-semibold text-amber-400">Launch operation needs attention</p>
               </div>
               <p className="text-xs text-muted-foreground">{result.note}</p>
             </div>
           )}
 
-          {/* DexScreener embed */}
+          {/* DexScreener preview only after confirmed pool creation. */}
+          {result.bundleStatus === "landed" && (
           <div className="rounded-lg border border-border overflow-hidden">
             <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2">
               <span className="text-xs font-semibold">DexScreener</span>
@@ -749,6 +770,7 @@ function CreatePoolInner() {
               src={`https://dexscreener.com/solana/${result.poolId || result.mintAddress}?embed=1&theme=dark&trades=1&info=0`}
               className="w-full border-0" style={{ height: 340 }} title="DexScreener" />
           </div>
+          )}
 
           {/* Live session card (pool+volume) */}
           {result.tradingSession && (
