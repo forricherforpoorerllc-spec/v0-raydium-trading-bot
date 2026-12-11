@@ -156,8 +156,11 @@ async function execute():Promise<void>{
       method:'POST',signal:controller.signal,
       headers:{'Content-Type':'application/json',Accept:'application/json',
         ...(process.env.JUPITER_API_KEY?{'x-api-key':process.env.JUPITER_API_KEY}:{})},
+      // Jupiter's official example sends only these two required fields.
+      // The optional lastValidBlockHeight is a STRING in the API schema;
+      // sending a numeric height can cause HTTP 400 validation failures.
       body:JSON.stringify({signedTransaction:signedTransactionBase64,
-        requestId:order.requestId,lastValidBlockHeight:order.lastValidBlockHeight}),
+        requestId:order.requestId}),
     });
     httpStatus=response.status;
     // Consume JSON even on non-2xx for a *numeric* provider error code.
