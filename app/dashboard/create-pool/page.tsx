@@ -222,6 +222,7 @@ function CreatePoolInner() {
   const estimatedRequiredSol =
     Number(initialLiquiditySol) +
     Math.max(0.01, Number(initialLiquiditySol) * 0.01) +
+    0.15 + 0.05 + // Raydium mainnet CPMM create fee and pool/vault rent
     0.03 +
     totalSnipeSol +
     snipeFeeBufferSol +
@@ -652,6 +653,14 @@ function CreatePoolInner() {
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Pool liquidity</span>
                 <span className="font-mono">{initialLiquiditySol} SOL</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Raydium CPMM creation fee</span>
+                <span className="font-mono">0.15 SOL</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Pool/vault rent reserve</span>
+                <span className="font-mono">~0.05 SOL</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Launch fee + buffer</span>
