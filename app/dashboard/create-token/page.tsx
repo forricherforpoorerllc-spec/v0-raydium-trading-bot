@@ -97,6 +97,7 @@ export default function CreateTokenPage() {
   const [symbol, setSymbol] = useState("")
   const [supply, setSupply] = useState("1000000000")
   const [decimals, setDecimals] = useState("9")
+  const [tokenStandard,setTokenStandard]=useState<'spl'|'token2022'>('spl')
   const [imageUri, setImageUri] = useState("")
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState("")
@@ -104,6 +105,7 @@ export default function CreateTokenPage() {
 
   const [revokeMint, setRevokeMint] = useState(false)
   const [revokeFreeze, setRevokeFreeze] = useState(false)
+  const [revokeMetadataUpdate,setRevokeMetadataUpdate]=useState(false)
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
@@ -121,7 +123,10 @@ export default function CreateTokenPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState("")
-  const [result, setResult] = useState<{ mintAddress: string; adminWallet?: string; generatedPrivateKey?: string } | null>(null)
+  const [result, setResult] = useState<{
+    mintAddress:string;adminWallet?:string;generatedPrivateKey?:string
+    note?:string;authorityErrors?:string[];tokenStandard?:'spl'|'token2022'
+  }|null>(null)
   const [countdown, setCountdown] = useState(5)
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
 
@@ -192,6 +197,7 @@ export default function CreateTokenPage() {
 
       const json = await api.launchToken({
         mode: "raydium",
+        tokenStandard,
         createPool: false,
         name: name.trim(),
         symbol: symbol.trim().toUpperCase(),
@@ -201,6 +207,7 @@ export default function CreateTokenPage() {
         decimals: Number(decimals),
         revokeMint,
         revokeFreeze,
+        revokeMetadataUpdate:tokenStandard==='token2022' && revokeMetadataUpdate,
         // Always pass the private key — in generate mode use the client-generated key so the
         // server signs with the already-funded wallet. In import mode use what the user pasted.
         adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : genPrivkey,
@@ -268,29 +275,46 @@ export default function CreateTokenPage() {
   // Auto-redirect to create-pool after mint success.
   // In generate mode the user saved their key in step 2 already — no extra gate needed here.
   useEffect(() => {
-    if (step !== 4 || !result?.mintAddress || autoRedirectPaused) return
+    if (step !== 4 || !result?.mintAddress || autoRedirectPaused || tokenStandard==='token2022') return
     if (countdown <= 0) {
       router.push(`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`)
       return
     }
     const timer = setTimeout(() => setCountdown((c) => c - 1), 1000)
     return () => clearTimeout(timer)
-  }, [step, result, countdown, autoRedirectPaused, router])
+  }, [step, result, countdown, autoRedirectPaused, router, tokenStandard])
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">
           <Coins className="w-4 h-4 text-primary" />
-          <h1 className="text-sm font-semibold">Create Solana SPL Token for Raydium</h1>
+          <h1 className="text-sm font-semibold">Create Solana Token</h1>
         </div>
-        <p className="text-xs text-muted-foreground">Mint a new SPL token, set authorities, then move into Raydium pool deployment.</p>
+        <p className="text-xs text-muted-foreground">Create a classic SPL token or a Token-2022 mint with on-chain metadata and verified authorities.</p>
       </div>
 
       <StepIndicator step={step} />
 
       {step === 1 && (
         <div className="flex flex-col gap-5">
+          <Field label="Token Program" required tip="Classic SPL supports the current Raydium CPMM creator. Token-2022 uses on-mint metadata; Raydium pool deployment for Token-2022 has not been verified.">
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={()=>setTokenStandard('spl')}
+                className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='spl'?'border-primary bg-primary/10':'border-border'}`}>
+                Classic SPL
+              </button>
+              <button type="button" onClick={()=>setTokenStandard('token2022')}
+                className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='token2022'?'border-primary bg-primary/10':'border-border'}`}>
+                Token-2022
+              </button>
+            </div>
+            {tokenStandard==='token2022' && (
+              <p className="text-xs text-amber-500 mt-2">
+                Token-2022 stores its metadata directly on the mint. Pool deployment is disabled for this format until verified.
+              </p>
+            )}
+          </Field>
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Token Name" required tip="Full token name, max 32 chars.">
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} className={INPUT_CLS} placeholder="My Token" />
@@ -353,6 +377,15 @@ export default function CreateTokenPage() {
             </label>
           </Field>
 
+          {tokenStandard==='token2022'&&(
+            <Field label="Metadata Update Authority" tip="Permanently removes permission to edit Token-2022 on-mint name, symbol and URI.">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={revokeMetadataUpdate}
+                  onChange={e=>setRevokeMetadataUpdate(e.target.checked)} className="accent-primary"/>
+                Permanently revoke metadata update authority
+              </label>
+            </Field>
+          )}
           <Field label="Freeze Authority" tip="If revoked, no one can freeze token accounts.">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={revokeFreeze} onChange={(e) => setRevokeFreeze(e.target.checked)} className="accent-primary" />
@@ -493,12 +526,14 @@ export default function CreateTokenPage() {
               {(previewUrl || imageUri) && <img src={previewUrl || imageUri} alt={symbol} className="w-14 h-14 rounded-xl object-cover border border-border" />}
               <div>
                 <p className="font-semibold">{name} <span className="text-primary font-mono text-sm">${symbol}</span></p>
+                <p className="text-xs text-muted-foreground">{tokenStandard==='token2022'?'Token-2022 · on-mint metadata':'Classic SPL · Metaplex metadata'}</p>
                 <p className="text-xs text-muted-foreground">Supply: {Number(supply).toLocaleString()} · Decimals: {decimals}</p>
               </div>
             </div>
             <div className="text-xs text-muted-foreground flex flex-col gap-1">
               <p>{revokeMint ? "Mint authority will be revoked." : "Mint authority will remain active."}</p>
               <p>{revokeFreeze ? "Freeze authority will be revoked." : "Freeze authority will remain active."}</p>
+              {tokenStandard==='token2022'&&<p>{revokeMetadataUpdate?'Metadata updates will be permanently disabled.':'Metadata updates remain enabled.'}</p>}
             </div>
           </div>
 
@@ -526,7 +561,7 @@ export default function CreateTokenPage() {
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
             <p className="text-lg font-bold">Token minted successfully</p>
-            <p className="text-xs text-muted-foreground mt-1">Your SPL token is live on Solana.</p>
+            <p className="text-xs text-muted-foreground mt-1">Your {tokenStandard==='token2022'?'Token-2022':'classic SPL'} mint is live on Solana.</p>
           </div>
 
           <div className="rounded-lg border border-border bg-card p-4">
@@ -542,8 +577,14 @@ export default function CreateTokenPage() {
             )}
           </div>
 
-          {/* Auto-progress to Pool + Volume */}
-          {!autoRedirectPaused && (
+          {result.note&&(
+            <div className="p-3 rounded-md border border-amber-500/30 bg-amber-500/10 text-xs">
+              {result.note}
+              {result.authorityErrors?.map((err,i)=><p key={i} className="mt-1">{err}</p>)}
+            </div>
+          )}
+          {/* Auto-progress is supported only for classic SPL tokens. */}
+          {tokenStandard==='spl'&&!autoRedirectPaused && (
             <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-center">
               <div className="flex items-center justify-center gap-2 mb-2">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
@@ -561,8 +602,16 @@ export default function CreateTokenPage() {
             </div>
           )}
 
-          {/* Manual CTAs when auto-redirect is paused */}
-          {autoRedirectPaused && (
+          {/* Never offer unverified Token-2022 Raydium pool deployment. */}
+          {tokenStandard==='token2022' ? (
+            <div className="flex gap-3">
+              <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`}
+                className="flex-1 text-center rounded-lg bg-primary text-primary-foreground py-3 text-sm">
+                Manage Freeze Authority
+              </Link>
+              <Link href="/dashboard" className="px-4 py-3 border border-border rounded-lg text-sm">Dashboard</Link>
+            </div>
+          ) : autoRedirectPaused && (
             <div className="grid sm:grid-cols-3 gap-3">
               <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
                 Pool + Volume <ChevronRight className="w-4 h-4" />
