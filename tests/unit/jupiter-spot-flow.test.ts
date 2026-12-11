@@ -105,6 +105,13 @@ describe('Phase 1 end-to-end mocked external wallet + signed transaction pipelin
       netSolDebitLamports:'1005000',networkFeeLamports:'5000'});
     expect(network).toHaveBeenCalledTimes(1);
     expect(network.mock.calls[0][1].body).toContain(f.prepared.requestId);
+    // Jupiter Swap V2's /execute OpenAPI expects signedTransaction and
+    // requestId. It defines optional lastValidBlockHeight as a string, not a
+    // number; omit it entirely in the managed-execution happy path.
+    const executeBody=JSON.parse(network.mock.calls[0][1].body);
+    expect(Object.keys(executeBody).sort()).toEqual(['requestId','signedTransaction']);
+    expect(executeBody.requestId).toBe(f.prepared.requestId);
+    expect(executeBody.signedTransaction).toBe(f.signedTransactionBase64);
     expect(chain.simulateTransaction).toHaveBeenCalledWith(expect.anything(),
       {commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
     expect(readStandaloneSpotJournal(f.signature)?.state).toBe('finalized-verified');
