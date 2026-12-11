@@ -356,14 +356,23 @@ export async function launchRaydium(
   console.log(chalk.cyan('\n  Phase 3/3: Building snipe txs + sending Jito bundle...'));
 
   let snipeTxs: import('@solana/web3.js').VersionedTransaction[] = [];
+  let optionalBuildUnresolved=false;
   if (snipeWallets.length > 0 && poolId !== 'unknown') {
-    // Brief pause to ensure pool account propagates to Raydium API nodes
-    await new Promise(r => setTimeout(r, 3000));
-    snipeTxs = await buildSnipeBuyTxs(snipeWallets, mintAddress, poolId, connection);
+    try {
+      // Optional transaction preparation is not part of the already-confirmed
+      // pool settlement. A builder/RPC failure must preserve the pool result.
+      await new Promise(r => setTimeout(r, 3000));
+      snipeTxs = await buildSnipeBuyTxs(snipeWallets, mintAddress, poolId, connection);
+    }catch {
+      optionalBuildUnresolved=true;
+      console.log(chalk.yellow('  Optional bundle could not be prepared; confirmed pool identity retained.'));
+    }
   }
 
   let bundleResult: BundleResult;
-  if (snipeTxs.length > 0) {
+  if(optionalBuildUnresolved) {
+    bundleResult={bundleId:'OPTIONAL_BUILD_UNAVAILABLE',status:'invalid'};
+  } else if (snipeTxs.length > 0) {
     try {
       if (snipeTxs.length > 4) {
         throw new Error('Optional bundle exceeds the 4-transaction limit');
