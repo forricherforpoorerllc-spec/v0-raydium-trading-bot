@@ -984,12 +984,9 @@ export async function POST(req: NextRequest) {
         }
 
         if(newMintOnly){
-          // The atomic mint has already confirmed. Revocation failures do
-          // NOT undo that mint: preserve its identity and receipts in the
-          // recoverable record, and report authority follow-ups separately.
-          // A confirmed mint releases the unrelated-launch lock; individual
-          // authority receipts still have their own custody journal entries.
-          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          // Mint was saved as confirmed before any fee collection. Subsequent
+          // receipts update that terminal record without creating a new mint.
+          recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
             state:'confirmed',
             mintAddress,
             mintSignature,
