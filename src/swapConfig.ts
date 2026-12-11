@@ -32,7 +32,7 @@ export const swapConfig = {
   // ── Swap ─────────────────────────────────────────────────────────────────
   // SLIPPAGE_PERCENT can be overridden by user settings (key: 'SLIPPAGE_PERCENT')
   SLIPPAGE_PERCENT: parseFloat(process.env.SLIPPAGE_PERCENT || '5'),
-  initialAmount: 0.00001,     // SOL — admin seed buy to trigger pool discovery
+  initialAmount: 0.00001,     // Legacy compatibility setting; startup pool lookup is READ ONLY (no seed buy)
   // TOKEN_TRANSFER_THRESHOLD can be overridden by user settings (key: 'TOKEN_TRANSFER_THRESHOLD')
   TOKEN_TRANSFER_THRESHOLD: parseInt(process.env.TOKEN_TRANSFER_THRESHOLD || '0', 10),
 

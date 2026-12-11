@@ -128,3 +128,10 @@ The newest Stance acceptance run **48827821268** checked bot commit `268e156fc8f
 - The `src/RaydiumSwap.ts` diff is localized to the signed submission/reconciliation wrapper (stale-blockhash guard, fee-payer check, pre-send journaling, timeout and receipt polling). The AMM/CLMM/CPMM and Pump transaction builders are not changed by that particular source diff. `src/startTrading.ts` and `src/pool-keys.ts` do not appear as changed files in this comparison.
 - These differences have automated coverage but must **not** be misrepresented as a second set of funded mainnet swap receipts on the newest SHA.
 - The standalone Jupiter dashboard deliberately uses its independent externally signed API; the direct DEX bot session adapter is **not** automatically an enabled standalone-browser trade option. Future unification would require explicit external-wallet signing, executable quote parity, and appropriate no-broadcast acceptance.
+
+### Integration correction — December 11: no paid admin seed during startup
+
+- Prior `src/startTrading.ts` executed `await performSwap(adminRaydiumSwap, 'buy', swapConfig.initialAmount, 0)` on **every start**, including Jito sessions. This placed a live standalone admin buy solely to discover a pool, before the selected execution path, and could spend SOL unintentionally.
+- Replaced it with `src/tradingPoolStartup.ts` read-only bounded lookup and fail-closed startup, with an offline synthetic pool under `DRY_RUN`. The existing direct DEX and Jito swap/bundle transaction builders remain unchanged.
+- Regression added at `tests/unit/trading-pool-startup.test.ts` covering dry-run no network, valid Raydium/PumpSwap discovery, transient failures, exhaustion, unsupported pool, and no admin seed in the session entrypoint.
+- **UNVERIFIED UNTIL RUN:** This is a new executable-code change beyond previously accepted commit `268e156f...`. Do not claim the last 642-check Stance acceptance covers this change. Run exactly one consolidated no-funded QA regression against the new immutable SHA before considering merge. No production deployment authorized.

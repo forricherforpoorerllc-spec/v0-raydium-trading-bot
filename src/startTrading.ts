@@ -8,6 +8,7 @@ import keypress from 'keypress';
 import { Keypair, VersionedTransaction, Connection } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState } from './pool-keys';
+import { resolveInitialTradingPool } from './tradingPoolStartup';
 import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
@@ -690,8 +691,18 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
 
   console.log(chalk.cyan(`Token: ${tokenName} (${tokenSymbol})`));
 
-  const adminRaydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, adminWalletKey);
-  await performSwap(adminRaydiumSwap, 'buy', swapConfig.initialAmount, 0); // Seed swap triggers pool discovery
+  // Read-only venue readiness: never spend admin SOL merely to discover a pool.
+  // Both Jito and direct trading use the same verified pool state; real trades
+  // only begin in their explicitly selected execution path after this check.
+  poolInfoCache = await resolveInitialTradingPool({
+    tokenMint: tokenAddress,
+    dryRun: swapConfig.DRY_RUN,
+    maxRetries: swapConfig.poolSearchMaxRetries,
+    retryIntervalMs: swapConfig.poolSearchRetryInterval,
+    lookup: getPoolInfoForToken,
+  });
+  poolInfoReady = true;
+  console.log(chalk.green(`Read-only venue ready: ${poolInfoCache.poolType} (${poolInfoCache.poolId})`));
 
   if (swapConfig.JITO_ENABLED) {
     // Jito mode: verified buys are bundled in groups of up to four; sells stay direct.
