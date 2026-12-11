@@ -43,6 +43,23 @@ export async function POST(
   try { body = await req.json() } catch {
     return NextResponse.json({ok:false,error:'Invalid JSON body'},{status:400})
   }
+  // Validate user input before opening a custody lock or contacting RPC.
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ok:false,error:'Invalid request body'},{status:400})
+  }
+  if (body.target !== undefined) {
+    if (typeof body.target !== 'string' || body.target.length > 64) {
+      return NextResponse.json({ok:false,error:'Invalid sweep target'},{status:400})
+    }
+    try { new PublicKey(body.target) } catch {
+      return NextResponse.json({ok:false,error:'Invalid sweep target'},{status:400})
+    }
+  }
+  // The API does not share the CLI's in-memory dry-run custody ledger.
+  // Refuse, rather than accidentally sending REAL SOL during a dry-run session.
+  if (process.env.DRY_RUN === 'true') {
+    return NextResponse.json({ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED'},{status:409})
+  }
   try {
     return await mgr.withCustodyLock(id,async () => {
       if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(id)) throw new Error('Invalid session ID')
