@@ -41,7 +41,7 @@ const NAV_SECTIONS = [
     label: "Token-2022",
     items: [
       { href: "/dashboard/token2022/metadata", icon: Coins, label: "Metadata Authority", sub: "Update or revoke on-mint metadata" },
-      { href: "/dashboard/token2022/fees", icon: Wallet, label: "Recover Transfer Fees", sub: "Withdraw authorized withheld fees" },
+      { href: "/dashboard/token2022/fees", icon: Wallet, label: "Token-2022 Fees", sub: "Transfer and withdraw fees" },
     ],
   },
   {
@@ -78,7 +78,7 @@ const SUBTITLES: Record<string, string> = {
   "/dashboard/freeze":       "Freeze, thaw & monitor token holders",
   "/dashboard/burn":         "Permanently burn SPL tokens from supply",
   "/dashboard/token2022/metadata": "Manage Token-2022 on-mint metadata and authority",
-  "/dashboard/token2022/fees": "Recover Token-2022 withheld transfer fees",
+  "/dashboard/token2022/fees": "Manage Token-2022 fee-aware transfers and withheld fees",
   "/dashboard/settings":     "RPC, Jito, alerts & advanced config",
   "/dashboard/sessions":     "Browse, control & restart sessions",
   "/dashboard/wallets":      "Wallet balances & fund management",
