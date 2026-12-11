@@ -27,6 +27,8 @@ import {
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
+import {createSPLTokenWithMetadata,exactSplMintSupply} from '@/src/launch/splMintWithMetadata'
+import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import { sendJitoBundle } from '@/src/jito'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
@@ -322,35 +324,7 @@ async function buildRaydiumCpmmSnipeTxWithRetry(
   throw lastErr
 }
 
-// ── Raydium SPL token creation (Phase 1 only — CPMM pool needs SDK) ───────────
-
-async function createSPLToken(
-  adminKeypair: Keypair,
-  connection: Connection,
-  totalSupply: number,
-  decimals: number,
-): Promise<{ mintAddress: string; mintKeypair: Keypair }> {
-  const mintKeypair = Keypair.generate()
-  const lamports = await getMinimumBalanceForRentExemptMint(connection)
-  const adminAta = getAssociatedTokenAddressSync(mintKeypair.publicKey, adminKeypair.publicKey)
-  const supplyRaw = BigInt(Math.floor(totalSupply * Math.pow(10, decimals)))
-
-  const tx = new Transaction().add(
-    SystemProgram.createAccount({
-      fromPubkey: adminKeypair.publicKey,
-      newAccountPubkey: mintKeypair.publicKey,
-      space: MINT_SIZE,
-      lamports,
-      programId: TOKEN_PROGRAM_ID,
-    }),
-    createInitializeMintInstruction(mintKeypair.publicKey, decimals, adminKeypair.publicKey, adminKeypair.publicKey),
-    createAssociatedTokenAccountInstruction(adminKeypair.publicKey, adminAta, adminKeypair.publicKey, mintKeypair.publicKey),
-    createMintToInstruction(mintKeypair.publicKey, adminAta, adminKeypair.publicKey, supplyRaw),
-  )
-
-  await sendAndConfirmTransaction(connection, tx, [adminKeypair, mintKeypair])
-  return { mintAddress: mintKeypair.publicKey.toBase58(), mintKeypair }
-}
+// SPL mint + metadata are constructed by src/launch/splMintWithMetadata.
 
 async function revokeAuthority(
   adminKeypair: Keypair,
@@ -424,6 +398,20 @@ export async function POST(req: NextRequest) {
 
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
+  }
+
+  if(!dryRun && mode==='raydium' && !body.existingMintAddress){
+    if(!body.imageUri?.trim())
+      return NextResponse.json({ok:false,error:'Token image is required for Metaplex metadata'},{status:400})
+    if(!process.env.PINATA_JWT)
+      return NextResponse.json({ok:false,error:'Metadata image/JSON upload unavailable: configure PINATA_JWT'},{status:503})
+    try{
+      // Validate token name/symbol and supply before any IPFS upload or SOL spend.
+      validateFungibleMetadata({name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:'https://ipfs.io/ipfs/bafybeigdyrztauzbzl5yfrkxsbl3krlrjkewgiwdzctne6g2jwqthxdtii'})
+      exactSplMintSupply(body.totalSupply ?? 1_000_000_000,body.decimals ?? 9)
+    }catch(error:any){
+      return NextResponse.json({ok:false,error:error.message},{status:400})
+    }
   }
 
   // Validate trading wallet count up-front so users don't silently get fewer wallets than requested
@@ -676,6 +664,8 @@ export async function POST(req: NextRequest) {
         const liquidityForCheck = shouldCreatePool ? initialLiquiditySol : 0
         const launchFeeLamports = Math.floor(Math.max(0.01, liquidityForCheck * 0.01) * LAMPORTS_PER_SOL)
         const mintRentLamports = body.existingMintAddress ? 0 : await getMinimumBalanceForRentExemptMint(connection)
+        // Extra conservative PDA rent, before charging any platform fee.
+        const metadataRentReserveLamports=body.existingMintAddress ? 0 : await connection.getMinimumBalanceForRentExemption(1000)
         const safetyBufferLamports = Math.floor(0.03 * LAMPORTS_PER_SOL)
         const jitoTipLamports = shouldCreatePool ? (body.jitoTipLamports ?? 100_000) : 0
         const snipeFundingLamports = shouldCreatePool && snipeCount > 0
@@ -700,6 +690,7 @@ export async function POST(req: NextRequest) {
           snipeFundingLamports +
           snipeFeeBufferLamports +
           mintRentLamports +
+          metadataRentReserveLamports +
           safetyBufferLamports
 
         if (adminBalanceLamports < requiredLamports) {
@@ -719,6 +710,7 @@ export async function POST(req: NextRequest) {
                 snipeFundingSol: snipeFundingLamports / LAMPORTS_PER_SOL,
                 snipeFeeBufferSol: snipeFeeBufferLamports / LAMPORTS_PER_SOL,
                 mintRentSol: mintRentLamports / LAMPORTS_PER_SOL,
+                metadataRentReserveSol: metadataRentReserveLamports / LAMPORTS_PER_SOL,
                 cpmmCreationFeeSol: cpmmCreateFeeLamports / LAMPORTS_PER_SOL,
                 cpmmPoolRentReserveSol: cpmmRentReserveLamports / LAMPORTS_PER_SOL,
                 bufferSol: safetyBufferLamports / LAMPORTS_PER_SOL,
@@ -729,11 +721,27 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Phase 1: Mint token when needed.
-      let mintAddress = body.existingMintAddress?.trim() || ''
-      if (!mintAddress) {
-        const created = await createSPLToken(adminKeypair, connection, totalSupply, decimals)
-        mintAddress = created.mintAddress
+      // First upload image and JSON. Only after a valid public URI is available
+      // do we build one atomic SPL mint + ATA + supply + Metaplex PDA transaction.
+      let mintAddress=body.existingMintAddress?.trim() || ''
+      let metadataUri: string | undefined
+      let metadataAccount: string | undefined
+      let mintSignature: string | undefined
+      if(!mintAddress){
+        metadataUri=await uploadToIPFS({
+          name:name.trim(),symbol:symbol.trim().toUpperCase(),
+          description:body.description || name.trim()+' SPL token',
+          imageUri:body.imageUri!,
+          twitter:body.twitter,telegram:body.telegram,website:body.website,
+        })
+        const metadata={name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:metadataUri}
+        validateFungibleMetadata(metadata)
+        const created=await createSPLTokenWithMetadata(
+          adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId
+        )
+        mintAddress=created.mintAddress
+        metadataAccount=created.metadataAccount
+        mintSignature=created.mintSignature
       }
 
       // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL
@@ -772,6 +780,9 @@ export async function POST(req: NextRequest) {
             generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
             mintAddress,
             mintOnly: true,
+            metadataUri,
+            metadataAccount,
+            mintSignature,
             postLaunchTxs,
           },
         })
