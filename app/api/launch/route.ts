@@ -872,7 +872,24 @@ export async function POST(req: NextRequest) {
         'unknown'
 
       const poolTx = (poolCreateResult as any).transaction as VersionedTransaction
-      if (!poolTx) throw new Error('Raydium SDK did not return a transaction from createPool — ensure raydium-sdk-v2 >= 0.2.39-alpha')
+      if (!(poolTx instanceof VersionedTransaction)) {
+        throw new Error('Raydium SDK did not return a V0 transaction from CPMM createPool')
+      }
+      if (!poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey)) {
+        throw new Error('CPMM_CREATE_UNEXPECTED_FEE_PAYER')
+      }
+      // createPool() builds a transaction; unlike execute(), it is NOT a
+      // guarantee the fee payer has signed. Explicitly sign all SDK-supplied
+      // account signers and check the complete signing envelope BEFORE Jito.
+      const sdkSigners: Keypair[] = Array.isArray((poolCreateResult as any).signers)
+        ? (poolCreateResult as any).signers
+        : []
+      poolTx.sign([adminKeypair, ...sdkSigners.filter(kp =>
+        !kp.publicKey.equals(adminKeypair.publicKey))])
+      if (poolTx.signatures.length !== poolTx.message.header.numRequiredSignatures ||
+          poolTx.signatures.some(sig => sig.every(byte => byte === 0))) {
+        throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE')
+      }
 
       // Phase 3: Jito bundle [poolCreateTx, tipTx]
       const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
