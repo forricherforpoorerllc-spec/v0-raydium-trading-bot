@@ -306,20 +306,32 @@ class SessionManager {
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
       const live = this.sessions.get(fileName)
 
-      const wallets: WalletInfo[] = (raw.wallets || []).map((w: any) => ({
-        number: w.number,
-        address: w.address,
-        role: 'trading' as const,
-        generationTimestamp: w.generationTimestamp,
-      }))
-
-      if (raw.admin) {
-        wallets.unshift({
-          number: 0,
-          address: raw.admin.address,
-          role: 'admin',
-        })
+      // The funded custody checks cover every wallet generation, not only
+      // the latest trading-wallet array. Expose the complete recoverable
+      // inventory to balance and recovery screens, without any private keys.
+      // A holder can also appear in archivedWallets; show it once with
+      // its more useful holder role, while preserving active-wallet priority.
+      const known=new Set<string>()
+      const wallets:WalletInfo[]=[]
+      const add=(records:unknown,role:WalletInfo['role'])=>{
+        if(!Array.isArray(records))return
+        for(const item of records){
+          if(!item||typeof item.address!=='string'||!item.address)
+            throw Error('Malformed saved wallet inventory: missing address')
+          const key=new PublicKey(item.address).toBase58()
+          if(known.has(key))continue
+          known.add(key)
+          wallets.push({
+            number:Number.isInteger(item.number)?item.number:0,
+            address:key,role,
+            generationTimestamp:item.generationTimestamp||item.retiredAt||item.archivedAt,
+          })
+        }
       }
+      if(raw.admin)add([raw.admin],'admin')
+      add(raw.wallets,'trading')
+      add(raw.holderWallets,'holder')
+      add(raw.archivedWallets,'archived')
 
       return {
         id: sessionId,

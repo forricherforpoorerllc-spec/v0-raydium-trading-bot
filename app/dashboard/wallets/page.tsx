@@ -24,7 +24,9 @@ function WalletRow({ w, onCopy, copied }: { w: Wallet; onCopy: (a: string) => vo
             ? <div className="w-5 h-5 rounded bg-primary/20 flex items-center justify-center"><ShieldCheck className="w-3 h-3 text-primary" /></div>
             : <div className="w-5 h-5 rounded bg-secondary flex items-center justify-center"><Zap className="w-3 h-3 text-muted-foreground" /></div>}
           <span className={`text-sm font-mono font-semibold ${w.role === "admin" ? "text-primary" : "text-muted-foreground"}`}>
-            {w.role === "admin" ? "ADM" : `W${w.number}`}
+            {w.role === "admin" ? "ADM" :
+              w.role === "holder" ? "HOLDER" :
+              w.role === "archived" ? "ARCH" : `W${w.number}`}
           </span>
         </div>
       </td>

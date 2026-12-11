@@ -29,7 +29,7 @@ export interface WalletInfo {
   number: number
   address: string
   privateKey?: string // only included in server-side, never sent to client
-  role: 'admin' | 'trading'
+  role: 'admin' | 'trading' | 'archived' | 'holder'
   generationTimestamp?: string
 }
 
