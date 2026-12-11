@@ -35,14 +35,17 @@ async function apiFetch<T>(
       return apiFetch<T>(path, opts, _attempt + 1)
     }
     if (!json.ok) {
+      const recoveryHint = typeof json.recoveryId === 'string'
+        ? ' Recovery reference: ' + json.recoveryId + '. Do not submit a new token launch until it is reconciled.'
+        : ''
       const details = json.details
       if (details && typeof details === 'object') {
         const msg = details.requiredSol && details.balanceSol
           ? `${json.error || 'API error'} (balance: ${Number(details.balanceSol).toFixed(4)} SOL, required: ${Number(details.requiredSol).toFixed(4)} SOL)`
           : (json.error || 'API error')
-        throw new Error(msg)
+        throw new Error(msg + recoveryHint)
       }
-      throw new Error(json.error || 'API error')
+      throw new Error((json.error || 'API error') + recoveryHint)
     }
     return json
   } catch (e: any) {
@@ -149,6 +152,10 @@ export async function launchToken(body: Record<string, unknown>) {
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+export async function getLaunchStatus(requestId: string) {
+  return apiFetch<any>('/api/launch?requestId=' + encodeURIComponent(requestId))
 }
 
 export async function uploadImage(file: File) {
