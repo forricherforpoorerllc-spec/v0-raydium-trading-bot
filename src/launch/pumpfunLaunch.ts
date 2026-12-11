@@ -87,7 +87,7 @@ async function uploadMetadataToIPFS(): Promise<string> {
 
 // ── Build the create transaction ──────────────────────────────────────────────
 // Generates a fresh mint keypair and builds the pump.fun create tx via pumpportal API.
-async function buildCreateTx(
+export async function buildCreateTx(
   adminKeypair: Keypair,
   mintKeypair: Keypair,
   metadataUri: string,
