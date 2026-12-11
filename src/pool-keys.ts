@@ -33,11 +33,8 @@ export interface PoolState {
   pumpStage?: 'bonding-curve' | 'graduated';
 }
 
-const RAYDIUM_POOL_TYPE_MAP: Record<string, PoolType> = {
-  Standard:     'AMM',
-  Concentrated: 'CLMM',
-  StandardCpmm: 'CPMM',
-};
+// Raydium API calls both AMM v4 and CPMM \"Standard\".
+// The program ID, not the category label, identifies the executable venue.
 
 // DexScreener dexId values that indicate a pump.fun / PumpSwap pool.
 // Normalized (dots/underscores → dashes, lower-cased) before comparison.
@@ -100,14 +97,25 @@ export function selectSolQuotedRaydiumPool(pools: any[], tokenAddress: string): 
     CPMM: swapConfig.RAYDIUM_CPMM,
   };
   for (const pool of pools) {
-    const type = RAYDIUM_POOL_TYPE_MAP[pool?.type];
-    if (!type || type === 'PumpSwap') continue;
+    // The live Raydium API reports \"Standard\" for AMM v4 AND CPMM.
+    // Match the actual on-chain program ID before selecting the SDK adapter.
+    const programId = pool?.programId;
+    const type: 'AMM' | 'CLMM' | 'CPMM' | null =
+      programId === programs.AMM ? 'AMM' :
+      programId === programs.CLMM ? 'CLMM' :
+      programId === programs.CPMM ? 'CPMM' : null;
+    if (!type) continue;
+    // The category must still agree with its executable program family.
+    if (type === 'CLMM' ? pool?.type !== 'Concentrated' :
+        !['Standard', ...(type === 'CPMM' ? ['StandardCpmm'] : [])].includes(pool?.type)) {
+      continue;
+    }
     const mintA = pool?.mintA?.address;
     const mintB = pool?.mintB?.address;
     const exactSOLPair =
       (mintA === tokenAddress && mintB === WSOL) ||
       (mintA === WSOL && mintB === tokenAddress);
-    if (!exactSOLPair || pool?.programId !== programs[type]) continue;
+    if (!exactSOLPair) continue;
     try {
       if (new PublicKey(pool.id).toBase58() !== pool.id) continue;
     } catch {
