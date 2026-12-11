@@ -4,8 +4,15 @@ import bs58 from 'bs58'
 
 const QA_IMAGE = 'https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg'
 
+async function completeRecoveryOnboarding(page: import('@playwright/test').Page) {
+  const save = page.getByRole('button', {name: /I.ve saved it/})
+  await save.waitFor({state:'visible',timeout:12_000}).catch(() => {})
+  if (await save.isVisible()) await save.click()
+}
+
 async function enterTokenDetails(page: import('@playwright/test').Page) {
   await page.goto('/dashboard/pumpfun')
+  await completeRecoveryOnboarding(page)
   await page.getByRole('button', {name: /Launch Token Only/}).click()
   await page.getByPlaceholder('My Token').fill('Dashboard Safe Preview')
   await page.getByPlaceholder('MYTKN').fill('DBSAFE')
