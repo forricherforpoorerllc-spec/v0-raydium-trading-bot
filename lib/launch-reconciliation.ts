@@ -12,7 +12,7 @@ import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token'
 import {reconcileTradeJournal,listTradeJournal,TradeJournalEntry} from '@/src/tradeJournal'
 import {reconcileCustodyJournal,listCustodyJournal} from '@/src/custodyJournal'
 import {swapConfig} from '@/src/swapConfig'
-import {LaunchAttempt,updateLaunchAttempt} from '@/lib/launch-attempts'
+import {LaunchAttempt,updateLaunchAttempt,recordConfirmedLaunchOutcome} from '@/lib/launch-attempts'
 
 type ChainCheck={
   refreshed:boolean
@@ -50,8 +50,43 @@ export async function reconcileSavedLaunchAttempt(
     refreshed:false,tradeConfirmed:0,tradeUnknown:0,
     custodyConfirmed:0,custodyUnknown:0,creationProven:false,reason,
   })
-  // Terminal requests still return their saved receipts, but never resubmit.
-  if(attempt.state==='confirmed')return fallback('Launch already confirmed')
+  // Confirmed launch is terminal for the mint/pool. Its separately paid
+  // platform fee may nevertheless be unresolved after a response timeout.
+  // Look up the ONE original signature whose intent was journaled before send.
+  // Never create a new fee transaction or infer fee settlement from other
+  // custody transfers in the same launch session.
+  if(attempt.state==='confirmed'){
+    if(attempt.platformFeeStatus!=='needs_review')
+      return fallback('Confirmed launch and recorded fee status already final')
+    try{
+      await reconcileCustodyJournal(connection,id)
+      const records=listCustodyJournal(id)
+      const fees=records.filter(e=>e.purpose==='launch-fee')
+      if(fees.length!==1)
+        return fallback(fees.length?
+          'Multiple launch-fee receipts require individual review without replay':
+          'No identified launch-fee receipt; inspect original operation before payment')
+      const fee=fees[0]
+      const confirmed=fee.state==='confirmed'
+      recordConfirmedLaunchOutcome(userId,id,{
+        platformFeeStatus:confirmed?'confirmed':'needs_review',
+        platformFeeSignature:fee.signature,
+        note:confirmed?
+          'Original platform-fee transaction confirmed on chain':
+          'Original platform-fee receipt '+fee.state+'; do not resend before review',
+      })
+      return {
+        refreshed:true,tradeConfirmed:0,tradeUnknown:0,
+        custodyConfirmed:records.filter(e=>e.state==='confirmed').length,
+        custodyUnknown:records.filter(e=>e.state!=='confirmed'&&e.state!=='failed').length,
+        creationProven:true,
+        reason:confirmed?'Original platform fee reconciled':
+          'Original fee signature saved; receipt still requires review',
+      }
+    }catch{
+      return fallback('Fee reconciliation unavailable; original signed receipt retained')
+    }
+  }
   if(attempt.state==='rejected_before_submission')return fallback('Rejected before submission')
   try{
     await reconcileTradeJournal(connection,id)

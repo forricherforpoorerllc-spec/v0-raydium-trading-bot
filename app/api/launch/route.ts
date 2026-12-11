@@ -639,6 +639,8 @@ export async function POST(req: NextRequest) {
       const bundleStatus = launched.status
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
         state:bundleStatus==='landed'?'confirmed':'needs_review',mintAddress,bundleId,
+        platformFeeStatus:bundleStatus==='landed'&&launchBudget.platformFeeLamports>0?
+          'needs_review':'not-charged',
         note:bundleStatus==='landed'?'Verified same-slot Jito receipts':'Bundle not proven final; do not retry',
       })
 
@@ -658,7 +660,7 @@ export async function POST(req: NextRequest) {
             lamports:launchBudget.platformFeeLamports,
           }))
           pumpPlatformFeeSignature=await submitCustodyTransfer(
-            connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId},
+            connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
           )
           pumpPlatformFeeStatus='confirmed'
         }catch(error:any){
@@ -951,7 +953,7 @@ export async function POST(req: NextRequest) {
               lamports:mintOnlyFeeLamports,
             }))
             mintPlatformFeeSignature=await submitCustodyTransfer(
-              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId},
+              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
             )
             mintPlatformFeeStatus='confirmed'
           }catch(error:any){
@@ -1138,6 +1140,7 @@ export async function POST(req: NextRequest) {
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
         state:bundleStatus==='landed'?'confirmed':'needs_review',
         mintAddress,poolId:poolId==='unknown'?undefined:poolId,bundleId,
+        platformFeeStatus:bundleStatus==='landed'?'needs_review':'not-charged',
         note:bundleStatus==='landed'
           ? 'Raydium pool confirmed by on-chain bundle receipts'
           : 'Pool outcome not confirmed; original transaction must be reconciled',
@@ -1159,7 +1162,7 @@ export async function POST(req: NextRequest) {
           }))
           try{
             platformFeeSignature=await submitCustodyTransfer(
-              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId},
+              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
             )
             platformFeeStatus='confirmed'
           }catch(error:any){
