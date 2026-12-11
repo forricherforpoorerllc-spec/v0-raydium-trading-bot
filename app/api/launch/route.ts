@@ -1154,34 +1154,59 @@ export async function POST(req: NextRequest) {
         snipeBundleStatus = 'not-requested'
       }
 
-      // Phase 4: Post-launch (burn LP, revoke authorities)
+      // Phase 4: execute requested on-chain post-launch operations. Return the
+      // actual receipts or failures instead of silently swallowing LP burn errors.
       const postLaunchTxs: string[] = []
+      const postLaunchErrors: string[] = []
+      let lpBurnStatus:'not-requested'|'burned'|'no-lp-balance'|'failed'|'skipped' =
+        body.burnLp ? 'skipped' : 'not-requested'
+      let lpBurnSignature:string|undefined
       if (bundleStatus === 'landed') {
-        if (body.burnLp && lpMint !== 'unknown') {
-          try {
-            const lpMintPubkey = new PublicKey(lpMint)
-            const adminLpAta = getAssociatedTokenAddressSync(lpMintPubkey, adminKeypair.publicKey)
-            const lpBal = await connection.getTokenAccountBalance(adminLpAta)
-            const lpAmount = BigInt(lpBal.value.amount)
-            if (lpAmount > BigInt(0)) {
-              const burnTx = new Transaction().add(
-                createBurnCheckedInstruction(adminLpAta, lpMintPubkey, adminKeypair.publicKey, lpAmount, 9),
-              )
-              const { blockhash } = await connection.getLatestBlockhash('confirmed')
-              burnTx.recentBlockhash = blockhash
-              burnTx.feePayer = adminKeypair.publicKey
-              const sig = await sendAndConfirmTransaction(connection, burnTx, [adminKeypair])
-              postLaunchTxs.push(sig)
+        if (body.burnLp) {
+          if (lpMint === 'unknown') {
+            lpBurnStatus='failed'
+            postLaunchErrors.push('LP burn requested but Raydium did not return the LP mint')
+          } else {
+            try {
+              const lpMintPubkey=new PublicKey(lpMint)
+              const lpMintInfo=await getMint(connection,lpMintPubkey)
+              const adminLpAta=getAssociatedTokenAddressSync(lpMintPubkey,adminKeypair.publicKey)
+              const lpBal=await connection.getTokenAccountBalance(adminLpAta)
+              const lpAmount=BigInt(lpBal.value.amount)
+              if (lpAmount>0n) {
+                const tx=new Transaction().add(
+                  createBurnCheckedInstruction(
+                    adminLpAta,lpMintPubkey,adminKeypair.publicKey,lpAmount,lpMintInfo.decimals,
+                  ),
+                )
+                lpBurnSignature=await sendAndConfirmTransaction(connection,tx,[adminKeypair])
+                postLaunchTxs.push(lpBurnSignature)
+                lpBurnStatus='burned'
+              } else {
+                lpBurnStatus='no-lp-balance'
+                postLaunchErrors.push('LP burn requested but admin wallet holds no LP tokens')
+              }
+            } catch(error:any) {
+              lpBurnStatus='failed'
+              postLaunchErrors.push('LP burn incomplete: '+String(error?.message||error).slice(0,180))
             }
-          } catch { /* best-effort */ }
+          }
         }
-        if (body.revokeMint) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.MintTokens, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        if(body.revokeMint){
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Mint authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
-        if (body.revokeFreeze) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.FreezeAccount, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        if(body.revokeFreeze){
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Freeze authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
       }
 
@@ -1231,6 +1256,8 @@ export async function POST(req: NextRequest) {
         const refundNote = `${failedSnipeWallets.length} Raydium snipe wallet(s) were not automatically refunded after an unconfirmed bundle. Recovery keys have been durably saved.`
         note = note ? `${note} ${refundNote}` : refundNote
       }
+      if(postLaunchErrors.length>0)
+        note=[note,...postLaunchErrors].filter(Boolean).join(' ')
 
       return NextResponse.json({
         ok: true,
@@ -1248,6 +1275,9 @@ export async function POST(req: NextRequest) {
           snipeBundleId,
           snipeBundleStatus,
           postLaunchTxs,
+          lpBurnStatus,
+          lpBurnSignature,
+          postLaunchErrors,
           tradingSession,
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
