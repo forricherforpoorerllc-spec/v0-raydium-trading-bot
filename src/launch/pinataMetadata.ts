@@ -53,7 +53,15 @@ export async function uploadPumpMetadata(
     if (!cid || !/^[a-zA-Z0-9]{20,}$/.test(cid)) {
       throw new Error('PUMP_METADATA_UPLOAD_FAILED: IPFS provider returned an invalid CID')
     }
-    return 'https://ipfs.io/ipfs/'+cid
+    // The shared ipfs.io gateway returned HTTP 429 in real integration tests.
+    // Pinata's public gateway successfully served the uploaded JSON and image.
+    // Allow a dedicated HTTPS gateway to be configured as usage grows.
+    const gateway = (process.env.PINATA_PUBLIC_GATEWAY_BASE || 'https://gateway.pinata.cloud/ipfs/').replace(/\\/+$/, '')
+    const parsed = new URL(gateway)
+    if (parsed.protocol !== 'https:' || !parsed.pathname.endsWith('/ipfs') || parsed.search || parsed.hash) {
+      throw new Error('PINATA_GATEWAY_INVALID: expected an HTTPS /ipfs gateway base')
+    }
+    return gateway+'/'+cid
   }
 
   const extension = payload.imageMime === 'image/jpeg' ? 'jpg' : payload.imageMime.split('/')[1]
