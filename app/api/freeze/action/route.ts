@@ -4,7 +4,6 @@ import {
   Keypair,
   PublicKey,
   Transaction,
-  sendAndConfirmTransaction,
 } from '@solana/web3.js'
 import {
   createFreezeAccountInstruction,
@@ -16,6 +15,7 @@ import {
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { requireAuth } from '@/lib/auth'
+import {submitCustodyTransfer} from '@/src/custodySettlement'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import {
   readFreezeMintState,requireFreezeAuthority,readFreezeHolderAccounts,
@@ -85,6 +85,7 @@ export async function POST(req: NextRequest) {
     // No RPC / mint parsing failure may authorize freeze or thaw.
     const mintState=await readFreezeMintState(connection,mintPubkey)
     requireFreezeAuthority(mintState,adminKeypair.publicKey)
+    const journalSession='freeze_'+mintPubkey.toBase58()
     if(action==='freeze_whales'&&(!thresholdBalance||!/^[1-9][0-9]*$/.test(thresholdBalance)))
       return NextResponse.json({ok:false,error:'Positive raw-unit threshold is required'},{status:400})
 
@@ -99,7 +100,7 @@ export async function POST(req: NextRequest) {
           address,mintPubkey,adminKeypair.publicKey,[],mintState.programId,
         ),
       )
-      const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair])
+      const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:journalSession})
       return NextResponse.json({ ok: true, data: { sig, frozen: [tokenAccount] } })
     }
 
@@ -114,7 +115,7 @@ export async function POST(req: NextRequest) {
           address,mintPubkey,adminKeypair.publicKey,[],mintState.programId,
         ),
       )
-      const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair])
+      const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:journalSession})
       return NextResponse.json({ ok: true, data: { sig, thawed: [tokenAccount] } })
     }
 
@@ -126,6 +127,7 @@ export async function POST(req: NextRequest) {
     const thawed: string[] = []
     const skipped: string[] = []
     const failed: string[] = []
+    const receipts:Array<{tokenAccount:string;signature:string;action:string}>=[]
 
     for (const record of accounts) {
       const pubkey=record.address
@@ -167,7 +169,8 @@ export async function POST(req: NextRequest) {
             : createFreezeAccountInstruction(pubkey,mintPubkey,adminKeypair.publicKey,[],mintState.programId)
 
         const tx = new Transaction().add(instruction)
-        await sendAndConfirmTransaction(connection, tx, [adminKeypair])
+        const signature=await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:journalSession})
+        receipts.push({tokenAccount:pubkey.toBase58(),signature,action})
 
         if (action === 'thaw_all') {
           thawed.push(pubkey.toBase58())
@@ -179,7 +182,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true, data: { frozen, thawed, skipped, failed } })
+    return NextResponse.json({ ok: true, data: { frozen, thawed, skipped, failed,receipts,
+      partial:failed.length>0,receiptSession:journalSession } })
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
   }

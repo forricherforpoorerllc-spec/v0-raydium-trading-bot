@@ -277,7 +277,7 @@ function FreezePageInner() {
         setActionResult(`TX: ${d.sig.slice(0, 16)}…`)
         setHolders((prev) => prev.map((h) => h.tokenAccount === extra.tokenAccount ? { ...h, frozen: action === "freeze" } : h))
       } else {
-        setActionResult(`Done — frozen: ${d.frozen?.length ?? 0}, thawed: ${d.thawed?.length ?? 0}, failed: ${d.failed?.length ?? 0}`)
+        setActionResult(`${d.partial?'Partially complete':'Complete'} — frozen: ${d.frozen?.length ?? 0}, thawed: ${d.thawed?.length ?? 0}, failed: ${d.failed?.length ?? 0}, confirmed receipts: ${d.receipts?.length ?? 0}`)
         await loadHolders(true)
       }
     } catch (e: any) {
@@ -421,7 +421,7 @@ function FreezePageInner() {
         )}
         <p className="text-xs text-muted-foreground flex items-center gap-1.5">
           <Lock className="w-3 h-3 shrink-0" />
-          Your key is never stored or transmitted. Used only to sign transactions in your browser.
+          This action sends your key to the launch server over the authenticated connection for server-side transaction signing. Use a dedicated admin wallet.
         </p>
 
         {/* Where to find the key */}
