@@ -708,8 +708,17 @@ export async function POST(req: NextRequest) {
         const snipeFeeBufferLamports = shouldCreatePool && snipeCount > 0
           ? Math.floor(0.005 * LAMPORTS_PER_SOL) * snipeCount
           : 0
+        // Raydium mainnet CPMM charges 0.15 SOL to create a pool,
+        // IN ADDITION TO liquidity, account rents, launch fees and gas.
+        // Previous preflight omitted the 0.15 SOL and ~0.04 SOL pool rent,
+        // so an underfunded wallet could pay our platform fee before failing.
+        // Conservative pool rent reserve is reconciled by the real SDK build.
+        const cpmmCreateFeeLamports = shouldCreatePool ? 150_000_000 : 0
+        const cpmmRentReserveLamports = shouldCreatePool ? 50_000_000 : 0
         const requiredLamports =
           Math.floor(liquidityForCheck * LAMPORTS_PER_SOL) +
+          cpmmCreateFeeLamports +
+          cpmmRentReserveLamports +
           launchFeeLamports +
           jitoTipLamports +
           snipeFundingLamports +
@@ -734,6 +743,8 @@ export async function POST(req: NextRequest) {
                 snipeFundingSol: snipeFundingLamports / LAMPORTS_PER_SOL,
                 snipeFeeBufferSol: snipeFeeBufferLamports / LAMPORTS_PER_SOL,
                 mintRentSol: mintRentLamports / LAMPORTS_PER_SOL,
+                cpmmCreationFeeSol: cpmmCreateFeeLamports / LAMPORTS_PER_SOL,
+                cpmmPoolRentReserveSol: cpmmRentReserveLamports / LAMPORTS_PER_SOL,
                 bufferSol: safetyBufferLamports / LAMPORTS_PER_SOL,
               },
             },
