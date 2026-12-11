@@ -145,7 +145,7 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; postLaunchErrors?: string[]
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
@@ -308,6 +308,9 @@ export default function LaunchPage() {
         bundleId: d.bundleId,
         note: d.note,
         recoveryId:d.recoveryId || stableRequestId,
+        lpBurnStatus:d.lpBurnStatus,
+        lpBurnSignature:d.lpBurnSignature,
+        postLaunchErrors:d.postLaunchErrors,
       })
       if (!dryRun && d.bundleStatus === 'landed') {
         try { sessionStorage.removeItem("general-launch-current-id") } catch {}
@@ -754,6 +757,15 @@ export default function LaunchPage() {
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Recovery Reference</p>
                 <p className="font-mono text-foreground break-all">{result.recoveryId}</p>
+              </div>
+            )}
+            {result.lpBurnStatus && result.lpBurnStatus !== 'not-requested' && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Raydium LP burn</p>
+                <p className="font-mono text-foreground">{result.lpBurnStatus}</p>
+                {result.lpBurnSignature && <a className="underline text-primary break-all"
+                  href={`https://solscan.io/tx/${result.lpBurnSignature}`}
+                  target="_blank" rel="noopener noreferrer">View burn receipt</a>}
               </div>
             )}
             {result.bundleId && (
