@@ -327,7 +327,10 @@ export default function CreateTokenPage() {
           sessionStorage.removeItem('token-mint-current-standard')
         }catch{}
         setMintRecoveryId('')
-      }else setMintRecoveryState('needs_review')
+      }else {
+        setMintRecoveryState('needs_review')
+        setAutoRedirectPaused(true)
+      }
     } catch (e: any) {
       setMintError((e.message || "Mint outcome unknown")+
         ' Original mint recovery ID: '+stableMintId+
@@ -763,7 +766,7 @@ export default function CreateTokenPage() {
               )}
               <Link href="/dashboard" className="px-4 py-3 border border-border rounded-lg text-sm">Dashboard</Link>
             </div>
-          ) : autoRedirectPaused && (
+          ) : autoRedirectPaused && !result.authorityErrors?.length && (
             <div className="grid sm:grid-cols-3 gap-3">
               <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
                 Pool + Volume <ChevronRight className="w-4 h-4" />
