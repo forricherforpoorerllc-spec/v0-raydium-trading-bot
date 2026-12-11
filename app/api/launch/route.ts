@@ -1314,6 +1314,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ok:true,data:{
       recoveryId:attempt.requestId,
       state:attempt.state,
+      adminWallet:attempt.ownerWallet,
       mintAddress:attempt.mintAddress,
       bundleId:attempt.bundleId,
       note:attempt.note,
