@@ -36,10 +36,10 @@ jobs:
       RPC_URL: 'https://api.mainnet-beta.solana.com'
       PINATA_JWT: ''
       NEXT_TELEMETRY_DISABLED: '1'
-      SESSION_DIR: ${{ runner.temp }}/bot-sessions
-      RECOVERY_DIR: ${{ runner.temp }}/bot-recovery
-      TRADE_JOURNAL_DIR: ${{ runner.temp }}/bot-trades
-      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/bot-custody
+      SESSION_DIR: /tmp/bot-sessions
+      RECOVERY_DIR: /tmp/bot-recovery
+      TRADE_JOURNAL_DIR: /tmp/bot-trades
+      CUSTODY_JOURNAL_DIR: /tmp/bot-custody
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
     steps:
       - uses: actions/checkout@v4
@@ -78,10 +78,10 @@ jobs:
       PINATA_JWT: ''
       RPC_URL: 'https://api.mainnet-beta.solana.com'
       NEXT_TELEMETRY_DISABLED: '1'
-      SESSION_DIR: ${{ runner.temp }}/api-sessions
-      RECOVERY_DIR: ${{ runner.temp }}/api-recovery
-      TRADE_JOURNAL_DIR: ${{ runner.temp }}/api-trades
-      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/api-custody
+      SESSION_DIR: /tmp/api-sessions
+      RECOVERY_DIR: /tmp/api-recovery
+      TRADE_JOURNAL_DIR: /tmp/api-trades
+      CUSTODY_JOURNAL_DIR: /tmp/api-custody
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
     steps:
       - uses: actions/checkout@v4
@@ -117,10 +117,10 @@ jobs:
       PINATA_JWT: ''
       RPC_URL: 'https://api.mainnet-beta.solana.com'
       NEXT_TELEMETRY_DISABLED: '1'
-      SESSION_DIR: ${{ runner.temp }}/browser-sessions
-      RECOVERY_DIR: ${{ runner.temp }}/browser-recovery
-      TRADE_JOURNAL_DIR: ${{ runner.temp }}/browser-trades
-      CUSTODY_JOURNAL_DIR: ${{ runner.temp }}/browser-custody
+      SESSION_DIR: /tmp/browser-sessions
+      RECOVERY_DIR: /tmp/browser-recovery
+      TRADE_JOURNAL_DIR: /tmp/browser-trades
+      CUSTODY_JOURNAL_DIR: /tmp/browser-custody
       SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001'
     steps:
       - uses: actions/checkout@v4
