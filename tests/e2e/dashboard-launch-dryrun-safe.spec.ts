@@ -23,6 +23,36 @@ async function enterTokenDetails(page: import('@playwright/test').Page) {
 }
 
 test.describe('Pump.fun dashboard real browser no-broadcast acceptance', () => {
+  test('persisted recovery ID restores a verified launch without submitting another POST', async ({page}) => {
+    const id='c92ad597-a058-4812-96f0-bfa2ccf25f7a'
+    const mint='EidfYgAViMWNd1tCXsJ1cqKFEfSPecoiANdPFqAW2kts'
+    await page.addInitScript((recoveryId) => {
+      window.sessionStorage.setItem('pumpfun-current-launch-id',recoveryId)
+    },id)
+    let posted=0
+    await page.route('**/api/launch?requestId=*',async route=>{
+      const url=new URL(route.request().url())
+      expect(url.searchParams.get('requestId')).toBe(id)
+      await route.fulfill({status:200,contentType:'application/json',
+        body:JSON.stringify({ok:true,data:{
+          recoveryId:id,state:'confirmed',mintAddress:mint,bundleId:'qa-receipt',
+          signatures:[],retryBlocked:false,
+        }})})
+    })
+    await page.route('**/api/launch',async route=>{
+      if(route.request().method()==='POST')posted++
+      await route.abort('blockedbyclient')
+    })
+    await page.goto('/dashboard/pumpfun')
+    await completeRecoveryOnboarding(page)
+    await expect(page.getByText(id)).toBeVisible()
+    await page.getByRole('button',{name:'Check original launch status'}).click()
+    await expect(page.getByText('Token launched!')).toBeVisible()
+    await expect(page.getByText(mint)).toBeVisible()
+    expect(posted).toBe(0)
+  })
+
+
   test('full form preview reaches simulation success without creating token or active session', async ({page}) => {
     await enterTokenDetails(page)
     await page.locator('label').filter({hasText: 'Dry Run'}).locator('button').click()
