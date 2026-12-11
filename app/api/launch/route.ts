@@ -37,7 +37,7 @@ import {getTokenMetadata} from '@solana/spl-token'
 import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
 import {validateToken2022TransferFee} from '@/src/launch/token2022TransferFee'
-import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,LaunchAttemptConflict} from '@/lib/launch-attempts'
+import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,recordConfirmedLaunchOutcome,LaunchAttemptConflict} from '@/lib/launch-attempts'
 import {listTradeJournal} from '@/src/tradeJournal'
 import {listCustodyJournal} from '@/src/custodyJournal'
 import { sendJitoBundle } from '@/src/jito'
@@ -669,16 +669,26 @@ export async function POST(req: NextRequest) {
         })))
       }
 
-      // 5. Post-launch authority revocations (best-effort, after bundle lands)
+      // 5. Post-launch authority revocations. Report real outcomes to
+      // callers and preserve them for launch-status recovery.
       const postLaunchTxs: string[] = []
+      const postLaunchErrors: string[] = []
       if (bundleStatus === 'landed') {
         if (body.revokeMint) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.MintTokens, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Mint authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
         if (body.revokeFreeze) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.FreezeAccount, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Freeze authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
       }
 
@@ -721,6 +731,18 @@ export async function POST(req: NextRequest) {
         const refundNote = `${failedSnipeWallets.length} pre-funded snipe wallet(s) were not automatically refunded because the bundle outcome is ambiguous. Their encrypted recovery keys are retained; save the keys below and sweep them manually.`
         note = note ? `${note} ${refundNote}` : refundNote
       }
+      if(postLaunchErrors.length)
+        note=[note,...postLaunchErrors].filter(Boolean).join(' ')
+      if(bundleStatus==='landed'){
+        try {
+          recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+            note,postLaunchTxs,postLaunchErrors,
+            tradingSessionId:tradingSession?.sessionId,
+          })
+        }catch(error:any){
+          note=[note,'Could not save launch follow-up status: '+String(error?.message||error).slice(0,160)].filter(Boolean).join(' ')
+        }
+      }
 
       return NextResponse.json({
         ok: true,
@@ -734,6 +756,7 @@ export async function POST(req: NextRequest) {
           snipeCount,
           metadataUri,
           postLaunchTxs,
+          postLaunchErrors,
           tradingSession,
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
@@ -1258,6 +1281,17 @@ export async function POST(req: NextRequest) {
       }
       if(postLaunchErrors.length>0)
         note=[note,...postLaunchErrors].filter(Boolean).join(' ')
+      if(bundleStatus==='landed'){
+        try{
+          recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+            note:note || 'Raydium CPMM pool confirmed',
+            lpBurnStatus,lpBurnSignature,postLaunchTxs,postLaunchErrors,
+            snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
+          })
+        }catch(error:any){
+          note=[note,'Could not save pool follow-up status: '+String(error?.message||error).slice(0,160)].filter(Boolean).join(' ')
+        }
+      }
 
       return NextResponse.json({
         ok: true,
@@ -1374,6 +1408,12 @@ export async function GET(req: NextRequest) {
       mintAddress:attempt.mintAddress,
       poolId:attempt.poolId,
       bundleId:attempt.bundleId,
+      lpBurnStatus:attempt.lpBurnStatus,
+      lpBurnSignature:attempt.lpBurnSignature,
+      postLaunchTxs:attempt.postLaunchTxs,
+      postLaunchErrors:attempt.postLaunchErrors,
+      snipeBundleStatus:attempt.snipeBundleStatus,
+      tradingSessionId:attempt.tradingSessionId,
       note:attempt.note,
       signatures:[...receipts,...custody],
       retryBlocked:attempt.state!=='confirmed' && attempt.state!=='rejected_before_submission',
