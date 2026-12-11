@@ -662,6 +662,12 @@ export default function CreateTokenPage() {
                 className="flex-1 text-center rounded-lg border border-border py-3 text-sm">
                 Update Metadata
               </Link>
+              {enableTransferFee && (
+                <Link href={`/dashboard/token2022/fees?mint=${encodeURIComponent(result.mintAddress)}`}
+                  className="flex-1 text-center rounded-lg border border-border py-3 text-sm">
+                  Manage Transfer Fees
+                </Link>
+              )}
               <Link href="/dashboard" className="px-4 py-3 border border-border rounded-lg text-sm">Dashboard</Link>
             </div>
           ) : autoRedirectPaused && (
