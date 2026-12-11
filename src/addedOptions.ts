@@ -6,7 +6,7 @@
  * of SOL until every token account is empty and closed. Failed/UNKNOWN sends
  * are never retried: an operator must reconcile the original signatures.
  */
-import { Connection, Keypair, PublicKey, Transaction } from '@solana/web3.js';
+import { Connection, Keypair, PublicKey, Transaction, SystemProgram } from '@solana/web3.js';
 import { createCloseAccountInstruction, createTransferCheckedInstruction } from '@solana/spl-token';
 import bs58 from 'bs58';
 import chalk from 'chalk';
@@ -17,9 +17,22 @@ import { readTokenCustodySnapshot } from './walletTokenCustody';
 import { getOrCreateAssociatedTokenAccount, sendSol } from './utility';
 import { submitCustodyTransfer } from './custodySettlement';
 
-// Covers an ordinary one-signer SOL transfer's base fee, with some margin.
-// Residual SOL below this amount is explicitly reported, not called recovered.
-export const LEGACY_CLOSE_SOL_FEE_RESERVE_LAMPORTS = 50_000;
+// The old 50,000-lamport reserve was UNSAFE: after the 5,000-lamport
+// transfer fee it left 45,000 lamports, a forbidden rent-paying balance.
+// A final SOL close must leave EXACTLY zero (balance minus full network fee)
+// or keep at least the current rent-exempt minimum. Never leave dust.
+export const MAX_CLOSE_SOL_NETWORK_FEE_LAMPORTS = 200_000;
+
+/** Pure lamport accounting for an empty system wallet's final close. */
+export function calculateExactClosingSolLamports(balance: number, fee: number): number {
+  if (!Number.isSafeInteger(balance) || balance < 0) {
+    throw new Error('CUSTODY_CLOSE_INVALID_SOL_BALANCE');
+  }
+  if (!Number.isSafeInteger(fee) || fee <= 0 || fee > MAX_CLOSE_SOL_NETWORK_FEE_LAMPORTS) {
+    throw new Error('CUSTODY_CLOSE_INVALID_NETWORK_FEE');
+  }
+  return balance > fee ? balance - fee : 0;
+}
 
 export async function closeTokenAccountsAndSendBalance(
   adminWallet: WalletWithNumber,
@@ -129,20 +142,52 @@ export async function closeTokenAccountsAndSendBalance(
       if (!Number.isSafeInteger(balance) || balance < 0) {
         throw new Error('CUSTODY_CLOSE_INVALID_SOL_BALANCE');
       }
-      const sendLamports = balance - LEGACY_CLOSE_SOL_FEE_RESERVE_LAMPORTS;
-      if (sendLamports > 0) {
-        await sendSol(
-          wallet, admin.publicKey, sendLamports / 1e9, connection, sendLamports,
+      if (balance > 0) {
+        // Estimate the FULL fee from the exact one-signer System Program
+        // transfer message. Wallet close must end at precisely zero lamports:
+        // leaving 45,000 lamports below the rent floor fails preflight.
+        const recent = await connection.getLatestBlockhash('confirmed');
+        const feeProbe = new Transaction({
+          feePayer: owner,
+          recentBlockhash: recent.blockhash,
+        }).add(SystemProgram.transfer({
+          fromPubkey: owner,
+          toPubkey: admin.publicKey,
+          lamports: 1,
+        }));
+        const feeResponse = await connection.getFeeForMessage(
+          feeProbe.compileMessage(), 'confirmed',
         );
-        const remaining = await connection.getBalance(owner, 'confirmed');
-        if (!Number.isSafeInteger(remaining) || remaining < 0 ||
-            remaining > LEGACY_CLOSE_SOL_FEE_RESERVE_LAMPORTS) {
-          throw new Error('CUSTODY_CLOSE_SOL_BALANCE_UNVERIFIED: ' + wallet.publicKey);
+        const feeLamports = feeResponse.value;
+        if (feeLamports === null || feeLamports === undefined) {
+          throw new Error('CUSTODY_CLOSE_FEE_UNAVAILABLE: no SOL sweep submitted');
+        }
+        const sendLamports = calculateExactClosingSolLamports(balance, feeLamports);
+        if (sendLamports > 0) {
+          // sendSol uses the signed, journaled submitCustodyTransfer path.
+          // It carries one SystemProgram transfer and no extra priority fee.
+          console.log('CUSTODY_CLOSE_EXACT_DRAIN '+JSON.stringify({
+            wallet: wallet.publicKey, balanceLamports: balance,
+            estimatedFeeLamports: feeLamports, sendLamports,
+            expectedPostBalanceLamports: 0,
+          }));
+          await sendSol(
+            wallet, admin.publicKey, sendLamports / 1e9, connection, sendLamports,
+          );
+          const remaining = await connection.getBalance(owner, 'confirmed');
+          if (remaining !== 0) {
+            throw new Error('CUSTODY_CLOSE_SOL_NOT_EXACTLY_ZERO: ' +
+              wallet.publicKey + ' remainder=' + remaining);
+          }
+        } else {
+          console.log('CUSTODY_CLOSE_UNSPENDABLE_NETWORK_FEE_DUST '+JSON.stringify({
+            wallet: wallet.publicKey, balanceLamports: balance, feeLamports,
+          }));
         }
       }
       recovered++;
       console.log(chalk.green('Recovered wallet ' + wallet.publicKey +
-        ' (network-fee reserve/dust may remain).'));
+        ' (zero SOL unless balance was at or below transfer network fee).'));
     } catch (error: any) {
       const reason = error instanceof Error ? error.message : String(error);
       failures.push(wallet.publicKey + ': ' + reason);
