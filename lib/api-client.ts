@@ -203,7 +203,7 @@ export async function getToken2022OwnedTransferAccounts(input:{
  const params=new URLSearchParams({mint:input.mint,authority:input.authority})
  if(input.amount)params.set('amount',input.amount)
  return apiFetch<{decimals:number;accounts:Array<{address:string;amountBaseUnits:string;isFrozen:boolean}>;
-  quote?:{amountBaseUnits:string;feeBaseUnits:string;netBaseUnits:string}}>('/api/token2022/transfer?'+params)
+  quote?:{amountBaseUnits:string;feeBaseUnits:string;netBaseUnits:string}}>('/api/token2022/transfer?'+params.toString())
 }
 export async function transferToken2022OwnedFee(body:{
  mint:string;adminPrivateKey:string;sourceTokenAccount:string
