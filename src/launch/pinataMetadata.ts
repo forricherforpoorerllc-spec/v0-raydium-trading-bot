@@ -56,7 +56,28 @@ export async function uploadPumpMetadata(
     // The shared ipfs.io gateway returned HTTP 429 in real integration tests.
     // Pinata's public gateway successfully served the uploaded JSON and image.
     // Allow a dedicated HTTPS gateway to be configured as usage grows.
-    const gateway = (process.env.PINATA_PUBLIC_GATEWAY_BASE || 'https://gateway.pinata.cloud/ipfs/').replace(/\\/+$/, '')
+    const gateway = (process.env.PINATA_PUBLIC_GATEWAY_BASE || 'https://gateway.pinata.cloud/ipfs/').replace(new RegExp('/+
+    const parsed = new URL(gateway)
+    if (parsed.protocol !== 'https:' || !parsed.pathname.endsWith('/ipfs') || parsed.search || parsed.hash) {
+      throw new Error('PINATA_GATEWAY_INVALID: expected an HTTPS /ipfs gateway base')
+    }
+    return gateway+'/'+cid
+  }
+
+  const extension = payload.imageMime === 'image/jpeg' ? 'jpg' : payload.imageMime.split('/')[1]
+  const imageUrl = await send(payload.image,'token.'+extension,payload.imageMime)
+  const metadata = Buffer.from(JSON.stringify({
+    name:payload.name.trim(),
+    symbol:payload.symbol.trim(),
+    description:payload.description || payload.name+' on Solana',
+    image:imageUrl,
+    twitter:payload.twitter || '',
+    telegram:payload.telegram || '',
+    website:payload.website || '',
+  }))
+  return send(metadata,'metadata.json','application/json')
+}
+), '')
     const parsed = new URL(gateway)
     if (parsed.protocol !== 'https:' || !parsed.pathname.endsWith('/ipfs') || parsed.search || parsed.hash) {
       throw new Error('PINATA_GATEWAY_INVALID: expected an HTTPS /ipfs gateway base')
