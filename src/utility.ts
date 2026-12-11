@@ -567,9 +567,17 @@ export async function distributeSol(
   }, { concurrency, minStartSpacingMs });
   const confirmed = transfers.filter(result => result.status === 'fulfilled').length;
   if (confirmed !== keys.length) {
-    const rejected = transfers.filter(result => result.status === 'rejected').length;
+    const rejected = transfers.filter(result => result.status === 'rejected');
     const skipped = transfers.filter(result => result.status === 'skipped').length;
-    throw Error(`SOL_DISTRIBUTION_INCOMPLETE: ${confirmed}/${keys.length} funded; ${rejected} rejected, ${skipped} intentionally not submitted; reconcile signed custody receipts and balances`);
+    // Never swallow the first underlying RPC error: it differentiates a
+    // rejected preflight from an accepted-but-unconfirmed transfer.
+    // Error messages may contain API-key-bearing URLs; redact them.
+    const first = rejected[0];
+    const reason = first?.status === 'rejected'
+      ? String((first.error as any)?.message ?? first.error)
+        .replace(/https?:\\/\\/[^\\s"'<>]+/gi, '[RPC URL hidden]').slice(0,320)
+      : 'none';
+    throw Error(`SOL_DISTRIBUTION_INCOMPLETE: ${confirmed}/${keys.length} funded; ${rejected.length} rejected, ${skipped} intentionally not submitted; first_reason=${reason}; reconcile signed custody receipts and balances`);
   }
 
   // Verify actual destination balances after all confirmed receipts. Check
