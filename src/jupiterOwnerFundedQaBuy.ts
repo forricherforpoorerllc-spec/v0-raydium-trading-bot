@@ -2,8 +2,10 @@
  * One-off, explicitly owner-authorized funded QA trade from the EXISTING wallet.
  * This is not a multiwallet, volume, or scheduled trading strategy.
  *
- * Execute only on the wallet owner's own machine. The backup stays LOCAL:
- * it must never be put into GitHub, CI logs, an HTTP request or any provider.
+ * The private key remains in the operator's secure execution environment:
+ * it must never be committed to git, printed to logs, posted to an API,
+ * or stored as a workflow artifact. GitHub Actions may read it via an
+ * owner-configured protected ENV secret during an owner-triggered run.
  *
  * For a live trade:
  *   QA_WALLET_BACKUP_PATH=/absolute/path/to/solana_test_wallet_PRIVATE_BACKUP.json \
@@ -27,6 +29,7 @@ import {reconcileFinalizedStandaloneJupiterOrder} from './jupiterReceipt';
 import {prepareStandaloneSpotJournal,markStandaloneSpotJournal} from './jupiterSpotJournal';
 
 const WALLET='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
+const BASELINE_LAST_WALLET_SIGNATURE='4DrUY7sjPAmFnxu1xpyrp5pzU4rmUFFs19Wq43BLVNVZGP32sTMtDAHZhG7WStz5yXRtBhVc83NxQ6iQDxJnKTVB';
 const TOKEN='J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU';
 const SOL='So11111111111111111111111111111111111111112';
 const SPEND=5000000n; // EXACTLY 0.005 SOL, never a configurable larger amount.
@@ -69,6 +72,15 @@ async function execute():Promise<void>{
   }));
   if(BigInt(funded)<MAX_NET_DEBIT+10000000n)
     throw Error('QA_WALLET_BALANCE_TOO_LOW_FOR_SAFE_BUY');
+  // GitHub hosted runners have new disks on each run, so a local journal
+  // alone cannot prevent a second click from producing a second funded buy.
+  // Fail closed if ANY wallet transaction followed the verified baseline.
+  // This includes confirmed swaps, fees, funding transfers and unrelated
+  // wallet activity. Rebaseline only after reviewing prior chain receipts.
+  const history=await conn.getSignaturesForAddress(key.publicKey,{limit:1},'finalized');
+  if(history.length!==1||history[0].signature!==BASELINE_LAST_WALLET_SIGNATURE)
+    throw Error('QA_WALLET_ACTIVITY_SINCE_BASELINE_RECONCILIATION_REQUIRED');
+
   // New /order is always fetched shortly before signing. A stale transaction
   // from an older GitHub Actions simulation is NEVER reused.
   const request={
