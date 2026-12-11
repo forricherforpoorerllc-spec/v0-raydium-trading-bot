@@ -125,6 +125,12 @@ export async function POST(
     return NextResponse.json({ ok: false, error: 'Invalid action' }, { status: 400 })
   }
 
+  // This API executes RPC-signed transfers and has no shared synthetic ledger.
+  // Fail closed in dry-run instead of silently sending real funds.
+  if (process.env.DRY_RUN === 'true') {
+    return NextResponse.json({ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED'},{status:409})
+  }
+
   const status = mgr2.getStatus(id)
   if (status === 'running' || status === 'paused' || status === 'stopping') {
     return NextResponse.json(
