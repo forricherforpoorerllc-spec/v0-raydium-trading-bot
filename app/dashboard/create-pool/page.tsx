@@ -122,10 +122,18 @@ function CreatePoolInner() {
   // Deploy
   const [deploying, setDeploying] = useState(false)
   const [deployError, setDeployError] = useState("")
+  const [deployRecoveryId, setDeployRecoveryId] = useState("")
+  const [checkingDeployRecovery, setCheckingDeployRecovery] = useState(false)
+  useEffect(() => {
+    try { setDeployRecoveryId(sessionStorage.getItem("raydium-pool-current-id") || "") }
+    catch { /* optional browser storage */ }
+  }, [])
   const [result, setResult] = useState<{
     mintAddress: string
     poolId: string
     snipeCount?: number
+    bundleStatus?: string
+    recoveryId?: string
     snipeBundleStatus?: string
     tradingSession?: { sessionId: string }
     note?: string
@@ -216,8 +224,32 @@ function CreatePoolInner() {
     snipeFeeBufferSol +
     (startTrading ? totalVolumeSol + (totalVolumeSol * 0.015) + 0.02 : 0)
 
+  const checkExistingPool = async () => {
+    if (!deployRecoveryId) return
+    setCheckingDeployRecovery(true)
+    try {
+      const response=await api.getLaunchStatus(deployRecoveryId)
+      const attempt=response.data
+      if (attempt.state==='confirmed' && attempt.poolId && attempt.mintAddress) {
+        setMode("pool")
+        setResult({
+          mintAddress:attempt.mintAddress,poolId:attempt.poolId,
+          bundleStatus:"landed",recoveryId:deployRecoveryId,note:attempt.note,
+        })
+        setStep(4)
+        setDeployError("")
+        try { sessionStorage.removeItem("raydium-pool-current-id") } catch {}
+      } else {
+        setDeployError("Existing pool attempt: " + attempt.state +
+          ". Reconcile its original transaction before another deployment.")
+      }
+    } catch (error:any) { setDeployError(error?.message || "Could not inspect original pool creation") }
+    finally { setCheckingDeployRecovery(false) }
+  }
+
   const handleDeploy = async () => {
     setDeploying(true); setDeployError("")
+    let stablePoolRequestId=""
     try {
       const liq = Number(initialLiquiditySol)
       const pct = Number(liquidityTokenPct)
@@ -235,8 +267,15 @@ function CreatePoolInner() {
         return
       }
 
+      try {
+        stablePoolRequestId=sessionStorage.getItem("raydium-pool-current-id") || crypto.randomUUID()
+        sessionStorage.setItem("raydium-pool-current-id",stablePoolRequestId)
+        setDeployRecoveryId(stablePoolRequestId)
+      } catch { throw Error("Cannot retain the pool recovery reference. Enable session storage before deployment.") }
+
       const json = await api.launchToken({
         mode: "raydium",
+        requestId:stablePoolRequestId,
         createPool: true,
         existingMintAddress: tokenAddress.trim(),
         adminPrivateKey: adminPrivateKey.trim(),
@@ -255,14 +294,21 @@ function CreatePoolInner() {
       setResult({
         mintAddress: json.data?.mintAddress || tokenAddress.trim(),
         poolId: json.data?.poolId || "",
+        recoveryId:json.data?.recoveryId || stablePoolRequestId,
+        bundleStatus:json.data?.bundleStatus,
         snipeCount: json.data?.snipeCount,
         snipeBundleStatus: json.data?.snipeBundleStatus,
         tradingSession: json.data?.tradingSession,
         note: json.data?.note,
       })
+      if(json.data?.bundleStatus==='landed') {
+        try { sessionStorage.removeItem("raydium-pool-current-id") } catch {}
+      }
       setStep(successStep)
     } catch (e: any) {
-      setDeployError(e.message || "Pool deployment failed")
+      setDeployError((e.message || "Pool deployment response unavailable") +
+        (stablePoolRequestId ? " Original recovery reference: "+stablePoolRequestId+
+          ". Check its status before another pool creation." : ""))
     } finally { setDeploying(false) }
   }
   const tokenPreview = tokenCard?.token || null
@@ -270,6 +316,15 @@ function CreatePoolInner() {
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
+      {deployRecoveryId && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+          <span>Pool recovery reference: <code className="break-all">{deployRecoveryId}</code></span>
+          <button type="button" disabled={checkingDeployRecovery} onClick={checkExistingPool}
+            className="rounded border border-border px-3 py-1 hover:bg-secondary">
+            {checkingDeployRecovery ? "Checking..." : "Check pool status"}
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">

@@ -145,10 +145,43 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
+  const [launchRecoveryId, setLaunchRecoveryId] = useState("")
+  const [checkingRecovery, setCheckingRecovery] = useState(false)
+  useEffect(() => {
+    try { setLaunchRecoveryId(sessionStorage.getItem("general-launch-current-id") || "") }
+    catch { /* Browser storage may be unavailable. */ }
+  }, [])
+
+  const checkOriginalLaunch = async () => {
+    if (!launchRecoveryId) return
+    setCheckingRecovery(true)
+    try {
+      const response = await api.getLaunchStatus(launchRecoveryId)
+      const attempt = response.data
+      if (attempt.state === 'confirmed' && attempt.mintAddress) {
+        setResult({
+          mintAddress:attempt.mintAddress,
+          poolId:attempt.poolId,
+          bundleId:attempt.bundleId,
+          bundleStatus:'landed',
+          snipeCount:0,
+          recoveryId:launchRecoveryId,
+          note:attempt.note || 'Original launch confirmed; no new transaction submitted.',
+        })
+        setLaunchError("")
+        try { sessionStorage.removeItem("general-launch-current-id") } catch {}
+      } else {
+        setLaunchError("Original launch status: " + (attempt.state || "unknown") +
+          ". Keep this recovery reference; the original transaction must be reconciled.")
+      }
+    } catch (e: any) {
+      setLaunchError(e?.message || "Could not retrieve the original launch status.")
+    } finally { setCheckingRecovery(false) }
+  }
 
   const estimatedRequiredSol = (() => {
     const jitoTipSol = (parseInt(jitoTip) || 100_000) / 1e9
@@ -201,7 +234,7 @@ export default function LaunchPage() {
     if (!description.trim()) errs.push("Token description is required")
     if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
-    if (mode === "pumpfun" && !dryRun && !imageUri.trim()) errs.push("Image URL is required for pump.fun launch")
+    if (!dryRun && !imageUri.trim()) errs.push("Token image URL is required for both pump.fun and Raydium minting")
     if (mode === "raydium") {
       const liq = parseFloat(initialLiquiditySol)
       if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
@@ -214,6 +247,18 @@ export default function LaunchPage() {
     if (!validate()) return
     setLaunching(true)
     setLaunchError("")
+    let stableRequestId: string | undefined
+    if (!dryRun) {
+      try {
+        stableRequestId = sessionStorage.getItem("general-launch-current-id") || crypto.randomUUID()
+        sessionStorage.setItem("general-launch-current-id", stableRequestId)
+        setLaunchRecoveryId(stableRequestId)
+      } catch {
+        setLaunchError("Cannot retain the launch recovery ID in this browser. Enable session storage before submitting.")
+        setLaunching(false)
+        return
+      }
+    }
     try {
       // Preflight balance check — block early with a useful message instead of a raw API error
       if (!dryRun && adminPrivateKey.trim()) {
@@ -234,6 +279,7 @@ export default function LaunchPage() {
       }
       const res = await api.launchToken({
         mode,
+        requestId:stableRequestId,
         adminPrivateKey: adminPrivateKey.trim(),
         name: name.trim(),
         symbol: symbol.trim(),
@@ -261,18 +307,15 @@ export default function LaunchPage() {
         snipeCount: d.snipeCount ?? snipeCount,
         bundleId: d.bundleId,
         note: d.note,
+        recoveryId:d.recoveryId || stableRequestId,
       })
-    } catch (e: any) {
-      const raw: string = e.message || "Unknown error"
-      if (/pumpportal|pump\.fun|400/i.test(raw)) {
-        setLaunchError(
-          "pump.fun rejected the request. Common causes: insufficient SOL in admin wallet, " +
-          "invalid or unreachable image URL, or pump.fun API is temporarily down. " +
-          "Verify your admin wallet has enough SOL (dev buy amount + ~0.1 SOL for fees)."
-        )
-      } else {
-        setLaunchError(raw)
+      if (!dryRun && d.bundleStatus === 'landed') {
+        try { sessionStorage.removeItem("general-launch-current-id") } catch {}
       }
+    } catch (e: any) {
+      setLaunchError((e?.message || "Launch response unavailable") +
+        (stableRequestId ? " Original recovery reference: " + stableRequestId +
+          ". Check its status before another launch." : ""))
     } finally {
       setLaunching(false)
     }
@@ -287,6 +330,16 @@ export default function LaunchPage() {
           Deploy a new token on pump.fun or Raydium CPMM with optional sniper wallets, authority revocation, and Jito bundle submission.
         </p>
       </div>
+
+      {launchRecoveryId && !dryRun && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+          <span>Original launch reference: <code className="break-all">{launchRecoveryId}</code></span>
+          <button type="button" onClick={checkOriginalLaunch} disabled={checkingRecovery}
+            className="rounded border border-border px-3 py-1 hover:bg-secondary">
+            {checkingRecovery ? "Checking..." : "Check original launch status"}
+          </button>
+        </div>
+      )}
 
       {/* Mode selector */}
       <div className="grid grid-cols-2 gap-3">
@@ -676,7 +729,7 @@ export default function LaunchPage() {
         <div className="rounded-lg border border-buy/30 bg-buy/5 p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-buy">
             <CheckCircle className="w-4 h-4" />
-            {dryRun ? "Dry Run Complete" : "Launch Submitted"}
+            {dryRun ? "Dry Run Complete" : result.bundleStatus === "landed" ? "Launch Confirmed" : "Launch Requires Review"}
           </div>
           <div className="grid sm:grid-cols-2 gap-3 text-sm">
             <div className="p-3 rounded-md bg-background border border-border">
@@ -695,8 +748,14 @@ export default function LaunchPage() {
             </div>
             <div className="p-3 rounded-md bg-background border border-border">
               <p className="text-muted-foreground mb-1">Snipe Wallets</p>
-              <p className="font-mono text-foreground">{result.snipeCount} wallets filled</p>
+              <p className="font-mono text-foreground">{result.snipeCount} wallets requested</p>
             </div>
+            {result.recoveryId && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Recovery Reference</p>
+                <p className="font-mono text-foreground break-all">{result.recoveryId}</p>
+              </div>
+            )}
             {result.bundleId && (
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Bundle ID</p>
@@ -712,7 +771,7 @@ export default function LaunchPage() {
           </div>
           <div className="flex items-start gap-2 p-3 rounded-md bg-yellow-400/5 border border-yellow-400/20 text-sm text-yellow-400">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            Save your mint keypair — it is required for post-launch operations and cannot be recovered.
+            Keep your admin-wallet private key backed up. Your mint address and launch status are available through the recovery reference.
           </div>
           <div className="grid sm:grid-cols-2 gap-3 pt-1">
             <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`}

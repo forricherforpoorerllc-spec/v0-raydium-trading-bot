@@ -490,8 +490,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ok:false,
       error:'A stable UUID request ID is required for mint-only creation; refresh the token wizard.'},
       {status:400})
-  const launchRecoveryId = (mode==='pumpfun'||newMintOnly) && body.requestId
-    ? body.requestId : 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
+  const launchRecoveryId = body.requestId || 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
   let attemptReserved=false
   let possibleOnChainActivity=false
   if(mode!=='pumpfun') {
@@ -815,24 +814,25 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Mint-only is a paid, irreversible operation. A repeated POST MUST NOT
-      // generate a second mint after a failed or uncertain HTTP response.
-      // Reserve a durable unique user/request identity after SOL preflight,
-      // before Pinata uploads, token minting and all platform fee transfers.
-      if(newMintOnly){
-        try {
-          reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58())
-          attemptReserved=true
-        } catch(error:any) {
-          if(error instanceof LaunchAttemptConflict)
-            return NextResponse.json({ok:false,
-              error:'Existing mint attempt must be recovered; creating another token is blocked.',
-              recoveryId:error.existingRequestId,state:error.state,retryBlocked:true,
-            },{status:409})
+      // Both minting and pool creation are irreversible paid operations.
+      // The UI supplies one UUID for this exact request, and retrying that
+      // UUID must never launch a second token or pool.
+      if(!body.requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+        return NextResponse.json({ok:false,
+          error:'Stable UUID launch ID is required for Raydium mint/pool creation.',
+        },{status:400})
+      try {
+        reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58())
+        attemptReserved=true
+      } catch(error:any) {
+        if(error instanceof LaunchAttemptConflict)
           return NextResponse.json({ok:false,
-            error:String(error?.message||'Mint request registry unavailable'),
-          },{status:503})
-        }
+            error:'Existing Raydium attempt must be recovered; a duplicate mint or pool is blocked.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true,
+          },{status:409})
+        return NextResponse.json({ok:false,
+          error:String(error?.message||'Raydium request registry unavailable'),
+        },{status:503})
       }
       // First upload image and JSON. Only after a valid public URI is available
       // do we build one atomic SPL/Token-2022 mint + metadata transaction.
@@ -850,8 +850,8 @@ export async function POST(req: NextRequest) {
         const metadata={name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:metadataUri}
         validateFungibleMetadata(metadata)
         // Pre-record the exact new mint before the first possible send.
-        const preparedMint=newMintOnly?Keypair.generate():undefined
-        if(newMintOnly&&preparedMint){
+        const preparedMint=Keypair.generate()
+        if(preparedMint){
           updateLaunchAttempt(launchUserId,launchRecoveryId,{
             state:'prepared',mintAddress:preparedMint.publicKey.toBase58(),
           })
@@ -875,6 +875,18 @@ export async function POST(req: NextRequest) {
         metadataAccount=created.metadataAccount
         mintSignature=created.mintSignature
       }
+
+      // Existing-mint pool creation must be recoverable too: persist
+      // the selected mint before the first fee or pool transaction.
+      if(body.existingMintAddress) {
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:'prepared',mintAddress,
+        })
+      }
+      possibleOnChainActivity=true
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress,
+      })
 
       // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL
       {
@@ -1051,10 +1063,23 @@ export async function POST(req: NextRequest) {
         throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE')
       }
 
-      // Phase 3: Jito bundle [poolCreateTx, tipTx]
+      // Phase 3: Jito bundle [poolCreateTx, tipTx]. Persist pool identity
+      // before submission so an interrupted browser response can be recovered.
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress,
+        poolId:poolId==='unknown'?undefined:poolId,
+        note:'Raydium pool transaction signed; awaiting bundle receipts',
+      })
       const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
       const bundleId = launched.bundleId
       const bundleStatus = launched.status
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:bundleStatus==='landed'?'confirmed':'needs_review',
+        mintAddress,poolId:poolId==='unknown'?undefined:poolId,bundleId,
+        note:bundleStatus==='landed'
+          ? 'Raydium pool confirmed by on-chain bundle receipts'
+          : 'Pool outcome not confirmed; original transaction must be reconciled',
+      })
 
       // Optional Raydium launch snipe: run immediately after pool bundle lands.
       // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
@@ -1216,6 +1241,7 @@ export async function POST(req: NextRequest) {
           poolId,
           lpMint,
           usedExistingMint: Boolean(body.existingMintAddress),
+          recoveryId:launchRecoveryId,
           bundleId,
           bundleStatus,
           snipeCount,
@@ -1316,6 +1342,7 @@ export async function GET(req: NextRequest) {
       state:attempt.state,
       adminWallet:attempt.ownerWallet,
       mintAddress:attempt.mintAddress,
+      poolId:attempt.poolId,
       bundleId:attempt.bundleId,
       note:attempt.note,
       signatures:[...receipts,...custody],

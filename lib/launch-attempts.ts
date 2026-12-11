@@ -18,6 +18,7 @@ export interface LaunchAttempt {
  createdAt:string
  updatedAt:string
  mintAddress?:string
+ poolId?:string
  bundleId?:string
  note?:string
 }
@@ -109,7 +110,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string)
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'bundleId'|'note'>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'poolId'|'bundleId'|'note'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)
