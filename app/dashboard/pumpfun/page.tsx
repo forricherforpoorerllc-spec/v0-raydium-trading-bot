@@ -870,17 +870,17 @@ export default function PumpfunLaunchPage() {
               { label: "Jito tip ≥ 10,000 lamports", ok: parseInt(jitoTip) >= 10_000 },
               { label: "Admin wallet configured", ok: adminKeyMode === "generate" || !!adminPrivKey },
               {
-                label: adminKeyMode === "import"
-                  ? (preflightLoading
-                    ? "Checking imported admin wallet SOL balance..."
-                    : preflightResult
-                      ? `Admin SOL ${preflightResult.balanceSol.toFixed(4)} / required ${preflightResult.requiredSol.toFixed(4)}`
+                label: preflightLoading
+                  ? "Checking admin wallet SOL balance..."
+                  : preflightResult
+                    ? `Admin SOL ${preflightResult.balanceSol.toFixed(4)} / required ${preflightResult.requiredSol.toFixed(4)}`
+                    : dryRun
+                      ? "Preview does not require wallet funding"
                       : preflightError
                         ? `Preflight failed: ${preflightError}`
-                        : "Unable to verify wallet balance")
-                  : "Generated admin wallet cannot be preflight-checked before funding",
-                ok: adminKeyMode === "import" ? !!preflightResult?.sufficient : true,
-                warn: adminKeyMode !== "import",
+                        : "Unable to verify admin wallet balance",
+                ok: dryRun || !!preflightResult?.sufficient,
+                warn: dryRun,
               },
               { label: dryRun ? "Dry run — no real transactions will be submitted" : "Live mode — transactions will go on-chain", ok: true, warn: dryRun },
             ].map((c, i) => (
@@ -909,7 +909,7 @@ export default function PumpfunLaunchPage() {
             </button>
             <button
               onClick={handleLaunch}
-              disabled={launching || preflightLoading || (adminKeyMode === "import" && !dryRun && !preflightResult?.sufficient)}
+              disabled={launching || preflightLoading || (!dryRun && !preflightResult?.sufficient)}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {launching
