@@ -15,9 +15,13 @@ async function apiFetch<T>(
   const MAX_ATTEMPTS = 3
   const method = (opts?.method || 'GET').toUpperCase()
   const isReadOnly = method === 'GET' || method === 'HEAD'
-  // IPFS upload + Jito submission/finalization can legitimately exceed 20 seconds.
-  // A timed-out POST may already have reached the server. Do NOT retry it.
-  const timeoutMs = path === '/api/launch' ? 180_000 : 20_000
+  // IPFS/Jito launch and wallet custody fan-out may legitimately take minutes.
+  // In particular, funding 100 wallets cannot complete under a 20s deadline.
+  // Never transparently retry POST when the server might already have sent SOL.
+  const isCustodyTransfer = method === 'POST' &&
+    /^\/api\/sessions\/[^/]+\/wallets$/.test(path)
+  const timeoutMs = path === '/api/launch' ? 180_000 :
+    isCustodyTransfer ? 305_000 : 20_000
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {

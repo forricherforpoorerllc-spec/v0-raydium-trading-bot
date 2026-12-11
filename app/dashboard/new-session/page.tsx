@@ -281,6 +281,7 @@ export default function NewSessionPage() {
   // Confirm step — pre-submit error
   const [submitError, setSubmitError] = useState("")
   const [createPhase, setCreatePhase] = useState("")
+  const [createdDistributionIssue, setCreatedDistributionIssue] = useState<string | null>(null)
 
   // Session creation result — holds the real admin key returned by the API
   const [createdAdminKey, setCreatedAdminKey] = useState<string | null>(null)
@@ -929,6 +930,7 @@ export default function NewSessionPage() {
                 setSubmitError("")
                 setCreatePhase("Checking admin wallet balance")
                 setCreatedSessionId(null)
+                setCreatedDistributionIssue(null)
                 setCreatedAdminWallet(null)
                 setCreatedWallets(null)
                 setCreatedWalletBalances(null)
@@ -963,20 +965,28 @@ export default function NewSessionPage() {
                     },
                   })
                   if (res.data?.sessionId) {
-                    setCreatePhase("Distributing SOL to trading wallets")
-                    try {
-                      await api.distributeCollect(res.data.sessionId, 'distribute', {distributeTokens})
-                    } catch (distErr: any) {
-                      throw new Error(`Session created but SOL distribution failed: ${distErr.message || distErr}. Fund wallets manually from the Sessions page before starting.`)
-                    }
-                    setCreatePhase("Loading created wallets and balances")
-                    setCreatedSessionId(res.data.sessionId)
+                    const sessionId=res.data.sessionId
+                    // Session creation succeeded; never lose its wallet IDs
+                    // if subsequent SOL/token distribution is interrupted.
+                    setCreatedSessionId(sessionId)
                     setCreatedAdminKey(adminKey)
                     setCreatedAdminWallet(res.data.adminWallet || adminPubkey || null)
                     setCreatedWallets(res.data.wallets || [])
-                    setLaunching(false)
+                    setCreatePhase("Distributing SOL"+(distributeTokens?" and tokens":"")+" to trading wallets")
+                    try {
+                      const dist=await api.distributeCollect(sessionId,'distribute',{distributeTokens})
+                      if(!dist.data || dist.data.failedWallets>0)
+                        throw new Error('Distribution returned incomplete wallet receipts')
+                    }catch(distErr:any){
+                      const issue='Session '+sessionId+' was created but wallet distribution is not fully confirmed: '+
+                        (distErr?.message || String(distErr))+
+                        '. View the original session and custody receipts before starting trades or repeating funding.'
+                      setCreatedDistributionIssue(issue)
+                    }
                     setCreatePhase("")
-                    // navigation happens from inside the modal — user must confirm they saved the key
+                    setLaunching(false)
+                    // Always display the original-wallet modal, including
+                    // when distribution needs reconciliation.
                   }
                 } catch (err: any) {
                   toast(err.message || "Session creation failed", "error")
@@ -999,6 +1009,13 @@ export default function NewSessionPage() {
               <CheckCircle className="w-5 h-5 text-buy" />
               <h3 className="text-sm font-bold">Session Created</h3>
             </div>
+
+            {createdDistributionIssue && (
+              <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                <p className="font-semibold mb-1">Session created; distribution needs reconciliation</p>
+                <p>{createdDistributionIssue}</p>
+              </div>
+            )}
 
             <div className="grid sm:grid-cols-3 gap-3 text-xs">
               <div className="p-3 rounded-md bg-background border border-border">
