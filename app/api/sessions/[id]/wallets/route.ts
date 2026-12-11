@@ -153,7 +153,40 @@ export async function POST(
       return NextResponse.json({ok:false,error:'Unresolved prior custody transactions; reconcile signatures before moving funds',unresolved:journal.unresolved},{status:409})
     }
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
-    const wallets: any[] = session.wallets || []
+    if(adminKeypair.publicKey.toBase58()!==session.admin.address)
+      throw Error('Stored admin wallet identity does not match its signing key')
+
+    // The collection action is an explicit recovery request: retrieve all
+    // generations, not just the active set shown by the trading process.
+    // A retired holder or archived wallet may still contain recoverable
+    // tokens or SOL. Funding must NEVER send to those retired wallets.
+    const activeWallets: any[] = Array.isArray(session.wallets) ? session.wallets : []
+    const wallets: any[] = action === 'collect' ?
+      [...activeWallets,
+       ...(Array.isArray(session.holderWallets) ? session.holderWallets : []),
+       ...(Array.isArray(session.archivedWallets) ? session.archivedWallets : [])] :
+      activeWallets
+
+    // Verify and deduplicate every recovery key before the first transfer.
+    // Encryption can use different IVs for the same key; compare derived
+    // wallet identities rather than encrypted ciphertext.
+    const verified = new Map<string,any>()
+    for(const wallet of wallets){
+      if(!wallet?.privateKey || typeof wallet.address !== 'string')
+        throw Error('Session contains an unrecoverable wallet record')
+      const derived=Keypair.fromSecretKey(
+        bs58.decode(decryptKey(wallet.privateKey)),
+      ).publicKey.toBase58()
+      if(derived!==wallet.address || derived===session.admin.address)
+        throw Error('Session recovery key/address mismatch or admin overlap')
+      if(!verified.has(derived))verified.set(derived,wallet)
+    }
+    wallets.splice(0,wallets.length,...verified.values())
+
+    if(session.rotation?.stage && session.rotation.stage!=='complete')
+      return NextResponse.json({
+        ok:false,error:'Wallet rotation has unresolved custody receipts. Reconcile that generation before moving any funds.',
+      },{status:409})
 
     if (wallets.length === 0) {
       return NextResponse.json({ ok: false, error: 'No trading wallets in session' }, { status: 400 })
