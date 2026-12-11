@@ -3,6 +3,8 @@
 import {useState} from 'react'
 import {useSearchParams} from 'next/navigation'
 import * as api from '@/lib/api-client'
+import {Keypair} from '@solana/web3.js'
+import bs58 from 'bs58'
 
 /** Owner-authorized fee management; all transactions require explicit user action. */
 export default function Token2022FeeRecovery() {
@@ -14,6 +16,30 @@ export default function Token2022FeeRecovery() {
  const [confirmation,setConfirmation]=useState(false)
  const [result,setResult]=useState('')
  const [error,setError]=useState('')
+ const [lookingUp,setLookingUp]=useState(false)
+ const [availableSources,setAvailableSources]=useState<Array<{address:string;withheldBaseUnits:string}>>([])
+ const [lookupNote,setLookupNote]=useState('')
+ const [destinationAtaExists,setDestinationAtaExists]=useState<boolean|null>(null)
+ async function findOwnedWithheldFees(){
+  setLookingUp(true);setError('');setLookupNote('');setAvailableSources([])
+  try{
+   const signer=Keypair.fromSecretKey(bs58.decode(secret.trim()))
+   const response=await api.getToken2022OwnedFeeSources({
+    mint:mint.trim(),authority:signer.publicKey.toBase58(),
+   })
+   const data=response.data
+   const accounts=Array.isArray(data?.accounts)?data.accounts:[]
+   setAvailableSources(accounts)
+   setDestinationAtaExists(data?.destinationExists===true)
+   if(accounts.length){
+    // Selecting the first eligible owned account avoids manual address entry.
+    setSource(accounts[0].address)
+    setLookupNote(accounts.length+' owned account(s) with withdrawable fees found.')
+   }else setLookupNote('No withheld fee balance found in owned token accounts for this mint.')
+  }catch(e:any){
+   setError(e?.message||'Could not discover withheld fees')
+  }finally{setLookingUp(false)}
+ }
  async function withdraw() {
   if(busy)return
   if(!confirmation){setError('Confirm you control the withdrawal authority for this mint.');return}
@@ -22,7 +48,9 @@ export default function Token2022FeeRecovery() {
    const data=await api.withdrawToken2022WithheldFees({
     mint:mint.trim(),sourceTokenAccount:sourceTokenAccount.trim(),adminPrivateKey:secret.trim(),
    })
-   setResult('Verified fee withdrawal: '+(data.data?.signature||'see receipt'))
+   setResult(data.data?.dryRun
+    ? 'Dry-run only: no transaction submitted. Withheld units: '+(data.data?.withheldBaseUnits||'0')
+    : 'Verified fee withdrawal: '+(data.data?.signature||'receipt unavailable'))
    setSecret('')
   }catch(e:any){
    setError((e?.message||'Fee withdrawal status could not be verified')+
@@ -50,6 +78,27 @@ export default function Token2022FeeRecovery() {
    <input className={cls} type="password" autoComplete="off" value={secret}
     onChange={e=>setSecret(e.target.value)} placeholder="Base58 private key"/>
   </label>
+  <button type="button" onClick={findOwnedWithheldFees}
+    disabled={lookingUp||busy||!mint.trim()||!secret.trim()}
+    className="w-full rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm disabled:opacity-50">
+    {lookingUp?'Finding accounts…':'Find My Withheld Fee Accounts'}
+  </button>
+  {lookupNote&&<p role="status" className="text-sm text-muted-foreground">{lookupNote}</p>}
+  {availableSources.length>0&&(
+    <div className="rounded-md border border-border p-3 text-sm space-y-2">
+      <p className="font-semibold">Owned accounts with fees</p>
+      {availableSources.map(account=>(
+        <button key={account.address} type="button" onClick={()=>setSource(account.address)}
+          className={`block w-full rounded border p-2 text-left break-all ${sourceTokenAccount===account.address?
+            'border-primary bg-primary/10':'border-border bg-background'}`}>
+          <span className="block font-mono text-xs">{account.address}</span>
+          <span className="text-xs text-muted-foreground">{account.withheldBaseUnits} withheld base units</span>
+        </button>
+      ))}
+      {destinationAtaExists===false&&
+        <p className="text-xs text-amber-600">Your destination associated token account is not created yet. Withdrawal needs an existing destination account.</p>}
+    </div>
+  )}
   <label className="flex gap-2 items-start text-sm p-3 rounded-md border border-amber-500/30">
    <input type="checkbox" checked={confirmation} onChange={e=>setConfirmation(e.target.checked)}/>
    I am authorized to withdraw the fees, and I understand this is a real
