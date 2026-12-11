@@ -24,8 +24,9 @@ import { Connection } from '@solana/web3.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { swapConfig } from './swapConfig';
-import { dynamicTrade } from './dynamicTrade';
-import { appendWalletsToSession, formatTimestampToEST, saveSession } from './utility';
+import { dynamicTrade, setLapEventCallback } from './dynamicTrade';
+import { requestShutdown } from './shutdown';
+import { formatTimestampToEST, saveSession } from './utility';
 import WalletWithNumber from './wallet';
 import { setSimSolBalance } from './RaydiumSwap';
 import bs58 from 'bs58';
@@ -139,11 +140,30 @@ async function runStrategy(
   if (!await saveSession(adminWallet, tradingWallets, SESSION_DIR, `E2E_${label}`, sessionTimestamp, TEST_TOKEN_ADDRESS, null, sessionFileName)) {
     throw new Error('E2E_SESSION_SAVE_FAILED: refusing to test with an unverified wallet backup');
   }
-  if (!await appendWalletsToSession(tradingWallets, sessionFilePath)) {
-    throw new Error('E2E_SESSION_APPEND_FAILED: refusing to test with an unverified rotation backup');
-  }
+  // saveSession already persisted the initial wallet generation. Appending
+  // those same wallets here falsely starts a new "prepared" rotation before
+  // any collection and guarantees ROTATION_PREVIOUS_GENERATION_UNRESOLVED.
+  const saved = JSON.parse(fs.readFileSync(sessionFilePath, 'utf8'));
+  if (saved.wallets.length !== tradingWallets.length ||
+      saved.wallets.some((w: any, i: number) => w.address !== tradingWallets[i].publicKey))
+    throw new Error('E2E_INITIAL_WALLET_BACKUP_MISMATCH');
 
   console.log(chalk.green(`\n  Session file created: ${sessionFileName}`));
+
+  // Keep QA bounded. The production loop intentionally runs indefinitely.
+  // In offline QA, request a graceful stop only after the configured completed
+  // collection lap, so the first lap can exercise rotation and the next verifies
+  // collection after a full rotation. Never use this setting in funded runs.
+  const qaMaxLaps = Number(process.env.QA_MAX_LAPS || 0);
+  if (!Number.isInteger(qaMaxLaps) || qaMaxLaps < 0 || qaMaxLaps > 10)
+    throw new Error('QA_MAX_LAPS_INVALID');
+  let observedLaps = 0;
+  if (qaMaxLaps) {
+    setLapEventCallback(({ lap }) => {
+      observedLaps = lap;
+      if (lap >= qaMaxLaps) requestShutdown();
+    });
+  }
 
   // Run dynamicTrade
   const globalTradingFlag = { value: false };
@@ -164,6 +184,20 @@ async function runStrategy(
     );
   }
 
+  if (qaMaxLaps && observedLaps !== qaMaxLaps)
+    throw new Error('E2E_EXPECTED_LAP_EVENTS_MISSING: ' + observedLaps + '/' + qaMaxLaps);
+  if (qaMaxLaps > 1) {
+    const finalSession = JSON.parse(fs.readFileSync(sessionFilePath, 'utf8'));
+    if (finalSession.rotation?.stage !== 'complete' ||
+        !Array.isArray(finalSession.archivedWallets) ||
+        finalSession.archivedWallets.length < tradingWallets.length)
+      throw new Error('E2E_WALLET_ROTATION_NOT_VERIFIED');
+    console.log('E2E_VERIFIED_ROTATION_AND_COLLECTION '+JSON.stringify({
+      laps:observedLaps,rotation:finalSession.rotation.stage,
+      previousWallets:finalSession.archivedWallets.length,
+      activeWallets:finalSession.wallets.length
+    }));
+  }
   console.log(chalk.green(`\n  Strategy ${label} completed without throwing.`));
   return sessionFilePath;
 }
@@ -185,20 +219,27 @@ async function main() {
   // Connection — public mainnet, used only for non-fatal graduation detection
   const connection = new Connection('https://api.mainnet-beta.solana.com', 'confirmed');
 
-  // ── STRATEGY 1: INCREASE_HOLDERS ────────────────────────────────────────────
-  const holdersSession = await runStrategy('INCREASE_HOLDERS', 'HOLDERS', connection);
+  const selected = process.env.E2E_STRATEGY || 'both';
+  if (!['both','INCREASE_HOLDERS','INCREASE_MAKERS_VOLUME'].includes(selected))
+    throw new Error('E2E_STRATEGY_INVALID');
+  // QA_MAX_LAPS invokes process-global graceful shutdown. When bounded,
+  // invoke each strategy in a separate process instead of sharing that flag.
+  if (selected === 'both' && Number(process.env.QA_MAX_LAPS || 0) > 0)
+    throw new Error('E2E_BOUNDED_QA_REQUIRES_ONE_STRATEGY_PER_PROCESS');
+  const holdersSession = selected === 'INCREASE_MAKERS_VOLUME' ? null
+    : await runStrategy('INCREASE_HOLDERS', 'HOLDERS', connection);
+  const makersSession = selected === 'INCREASE_HOLDERS' ? null
+    : await runStrategy('INCREASE_MAKERS_VOLUME', 'MAKERS', connection);
 
-  // ── STRATEGY 2: INCREASE_MAKERS_VOLUME ─────────────────────────────────────
-  const makersSession = await runStrategy('INCREASE_MAKERS_VOLUME', 'MAKERS', connection);
-
-  // ── SESSION FILE DUMPS ───────────────────────────────────────────────────────
   divider('SESSION FILE RESULTS');
-
-  console.log(chalk.bold.yellow('\n  ── INCREASE_HOLDERS session ──'));
-  await printSessionFile(holdersSession);
-
-  console.log(chalk.bold.yellow('\n  ── INCREASE_MAKERS_VOLUME session ──'));
-  await printSessionFile(makersSession);
+  if (holdersSession) {
+    console.log(chalk.bold.yellow('\n  ── INCREASE_HOLDERS session ──'));
+    await printSessionFile(holdersSession);
+  }
+  if (makersSession) {
+    console.log(chalk.bold.yellow('\n  ── INCREASE_MAKERS_VOLUME session ──'));
+    await printSessionFile(makersSession);
+  }
 
   // ── List all session files created ──────────────────────────────────────────
   divider('ALL SESSION FILES IN ./sessions/');
