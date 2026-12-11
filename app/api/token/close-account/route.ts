@@ -9,6 +9,7 @@ import bs58 from 'bs58'
 import {requireAuth} from '@/lib/auth'
 import {getConnectionWithFallback} from '@/lib/rpc'
 import {submitCustodyTransfer} from '@/src/custodySettlement'
+import {prepareVerifiedEmptyAtaClose} from '@/src/tokenAccountCloseSafety'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -38,29 +39,26 @@ export async function POST(req:NextRequest){
   const info=await getAccount(connection,ata,'confirmed',program).catch(()=>null)
   if(!info)
    return NextResponse.json({ok:false,error:'Owner associated token account not found'},{status:404})
-  if(!info.mint.equals(mint)||!info.owner.equals(admin.publicKey))
-   return NextResponse.json({ok:false,error:'Associated token account owner or mint mismatch'},{status:403})
-  if(info.closeAuthority&&!info.closeAuthority.equals(admin.publicKey))
-   return NextResponse.json({ok:false,error:'Different close authority controls the account'},{status:403})
-  if(info.isFrozen)
-   return NextResponse.json({ok:false,error:'Thaw the account before closing it'},{status:409})
-  if(info.amount!==0n)
-   return NextResponse.json({ok:false,error:'Burn or transfer remaining tokens before closing; no tokens were destroyed',
-      details:{balanceBaseUnits:info.amount.toString()}},{status:409})
-  if(program.equals(TOKEN_2022_PROGRAM_ID)){
-   const withheld=getTransferFeeAmount(info)
-   if(withheld && withheld.withheldAmount>0n)
-    return NextResponse.json({ok:false,error:'Token-2022 withheld transfer fees must be withdrawn before closing',
-      details:{withheldBaseUnits:withheld.withheldAmount.toString()}},{status:409})
+  const withheld=program.equals(TOKEN_2022_PROGRAM_ID)
+    ?(getTransferFeeAmount(info)?.withheldAmount||0n):0n
+  let transaction:Transaction
+  try{
+    transaction=prepareVerifiedEmptyAtaClose({
+      mint,mintOwnerProgram:program,ata,signer:admin.publicKey,
+      accountOwner:info.owner,accountMint:info.mint,balance:info.amount,
+      closeAuthority:info.closeAuthority,isFrozen:info.isFrozen,
+      withheldFeeAmount:withheld,
+    }).transaction
+  }catch(error:any){
+    return NextResponse.json({ok:false,error:String(error?.message||error)},{
+      status:409,
+    })
   }
   if(process.env.DRY_RUN==='true')
    return NextResponse.json({ok:true,data:{
     dryRun:true,mint:mint.toBase58(),ata:ata.toBase58(),programId:program.toBase58(),
     noTransactionSubmitted:true,
    }})
-  const transaction=new Transaction().add(createCloseAccountInstruction(
-   ata,admin.publicKey,admin.publicKey,[],program,
-  ))
   // Existing custody sender journals the signature BEFORE a single RPC send.
   const signature=await submitCustodyTransfer(
    connection,transaction,admin,[],{
