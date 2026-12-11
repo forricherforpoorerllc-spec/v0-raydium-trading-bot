@@ -636,7 +636,7 @@ class RaydiumSwap {
     // before journal creation or sending; do not re-sign or substitute hashes.
     const context=await this.connection.getLatestBlockhashAndContext('confirmed');
     const validity=await this.connection.isBlockhashValid(
-      tx.message.recentBlockhash,'confirmed'
+      tx.message.recentBlockhash,{commitment:'confirmed'}
     );
     if (!validity?.value) throw new Error('SWAP_STALE_BLOCKHASH_NO_BROADCAST');
     const txid = bs58.encode(Buffer.from(tx.signatures[0]));
