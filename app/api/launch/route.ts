@@ -680,7 +680,7 @@ export async function POST(req: NextRequest) {
       if (bundleStatus === 'landed') {
         if (body.revokeMint) {
           try {
-            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection)
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection,launchRecoveryId)
             if(sig)postLaunchTxs.push(sig)
           }catch(error:any){
             postLaunchErrors.push('Mint authority revocation incomplete: '+String(error?.message||error).slice(0,180))
@@ -688,7 +688,7 @@ export async function POST(req: NextRequest) {
         }
         if (body.revokeFreeze) {
           try {
-            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection)
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection,launchRecoveryId)
             if(sig)postLaunchTxs.push(sig)
           }catch(error:any){
             postLaunchErrors.push('Freeze authority revocation incomplete: '+String(error?.message||error).slice(0,180))
@@ -1216,7 +1216,7 @@ export async function POST(req: NextRequest) {
                     adminLpAta,lpMintPubkey,adminKeypair.publicKey,lpAmount,lpMintInfo.decimals,
                   ),
                 )
-                lpBurnSignature=await sendAndConfirmTransaction(connection,tx,[adminKeypair])
+                lpBurnSignature=await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:launchRecoveryId})
                 postLaunchTxs.push(lpBurnSignature)
                 lpBurnStatus='burned'
               } else {
@@ -1231,7 +1231,7 @@ export async function POST(req: NextRequest) {
         }
         if(body.revokeMint){
           try {
-            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection)
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection,launchRecoveryId)
             if(sig)postLaunchTxs.push(sig)
           }catch(error:any){
             postLaunchErrors.push('Mint authority revocation incomplete: '+String(error?.message||error).slice(0,180))
@@ -1239,7 +1239,7 @@ export async function POST(req: NextRequest) {
         }
         if(body.revokeFreeze){
           try {
-            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection)
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection,launchRecoveryId)
             if(sig)postLaunchTxs.push(sig)
           }catch(error:any){
             postLaunchErrors.push('Freeze authority revocation incomplete: '+String(error?.message||error).slice(0,180))
