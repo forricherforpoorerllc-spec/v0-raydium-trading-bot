@@ -83,6 +83,18 @@ describe('rent-safe last wallet SOL transfer (never broadcasts)',()=>{
     expect(getBalance()).toBe(0);
     expect(inventory).toHaveBeenCalledTimes(3); // initial, emptied, final
   });
+  test('lagging RPC balance view is polled read-only until zero without resubmitting',async()=>{
+    const {conn}=setup(950000,5000);
+    let childBalanceReads=0;
+    conn.getBalance.mockImplementation(async(_pub:PublicKey)=>{
+      childBalanceReads++;
+      return childBalanceReads<=3?950000:0;
+    });
+    await closeTokenAccountsAndSendBalance(admin,[child],mint,conn);
+    expect(mockedSend).toHaveBeenCalledTimes(1);
+    expect(mockedSend.mock.calls[0][4]).toBe(945000);
+    expect(childBalanceReads).toBe(4);
+  });
   test('another positive fee drains exactly to zero, no hardcoded 50000 buffer',async()=>{
     const {conn,getBalance}=setup(1_100_000,10000);
     await closeTokenAccountsAndSendBalance(admin,[child],mint,conn);
