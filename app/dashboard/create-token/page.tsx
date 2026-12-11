@@ -126,6 +126,17 @@ export default function CreateTokenPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState("")
+  const [mintRecoveryId,setMintRecoveryId]=useState("")
+  const [mintRecoveryState,setMintRecoveryState]=useState("")
+  const [mintRecoveryChecking,setMintRecoveryChecking]=useState(false)
+  useEffect(()=>{
+    try{
+      setMintRecoveryId(sessionStorage.getItem('token-mint-current-request')||'')
+      const previousStandard=sessionStorage.getItem('token-mint-current-standard')
+      if(previousStandard==='spl'||previousStandard==='token2022')
+        setTokenStandard(previousStandard)
+    }catch{}
+  },[])
   const [result, setResult] = useState<{
     mintAddress:string;adminWallet?:string;generatedPrivateKey?:string
     note?:string;authorityErrors?:string[];tokenStandard?:'spl'|'token2022'
@@ -194,9 +205,54 @@ export default function CreateTokenPage() {
     setImageUri("")
   }
 
+  const checkExistingMint = async()=>{
+    if(!mintRecoveryId)return
+    setMintRecoveryChecking(true)
+    try{
+      const response=await api.getLaunchStatus(mintRecoveryId)
+      const attempt=response.data
+      setMintRecoveryState(attempt.state||'unknown')
+      if(attempt.state==='confirmed'&&attempt.mintAddress){
+        setResult({
+          mintAddress:attempt.mintAddress,adminWallet:attempt.adminWallet,
+          tokenStandard,note:'Recovered a previously confirmed token mint. No new transaction submitted.',
+        })
+        setAutoRedirectPaused(true)
+        setStep(4)
+        try{
+          sessionStorage.removeItem('token-mint-current-request')
+          sessionStorage.removeItem('token-mint-current-standard')
+        }catch{}
+        setMintRecoveryId('')
+        setMintError('')
+      }else{
+        setMintError('Existing mint status: '+attempt.state+
+          '. Do not create a second mint. Reconcile original receipt signatures.')
+      }
+    }catch(error:any){
+      if(String(error?.message||'').includes('not found')){
+        setMintRecoveryState('not-recorded')
+        setMintError('The server has no record of this mint ID yet. If you retry, the SAME request ID will be reused; never create a new ID during an uncertain attempt.')
+      }else{
+        setMintError(error?.message||'Unable to read original mint status')
+      }
+    }finally{setMintRecoveryChecking(false)}
+  }
+
   const handleMint = async () => {
     setMinting(true)
     setMintError("")
+    let stableMintId=''
+    try{
+      stableMintId=sessionStorage.getItem('token-mint-current-request')||crypto.randomUUID()
+      sessionStorage.setItem('token-mint-current-request',stableMintId)
+      sessionStorage.setItem('token-mint-current-standard',tokenStandard)
+      setMintRecoveryId(stableMintId)
+    }catch{
+      setMintError('Cannot preserve your mint recovery ID. Enable session storage before spending SOL.')
+      setMinting(false)
+      return
+    }
     try {
       let finalImageUri = imageUri
       if (imageFile) {
@@ -207,6 +263,7 @@ export default function CreateTokenPage() {
 
       const json = await api.launchToken({
         mode: "raydium",
+        requestId: stableMintId,
         tokenStandard,
         token2022TransferFee:tokenStandard==='token2022'&&enableTransferFee
           ?{basisPoints:Number(transferFeeBps),maximumFeeBaseUnits:maximumTransferFee}
@@ -262,8 +319,19 @@ export default function CreateTokenPage() {
       }
 
       setStep(4)
+      // Only a successful, unambiguous response releases this browser
+      // reference. Server-side durable identity remains in the journal.
+      if(!json.data?.authorityErrors?.length){
+        try{
+          sessionStorage.removeItem('token-mint-current-request')
+          sessionStorage.removeItem('token-mint-current-standard')
+        }catch{}
+        setMintRecoveryId('')
+      }else setMintRecoveryState('needs_review')
     } catch (e: any) {
-      setMintError(e.message || "Mint failed")
+      setMintError((e.message || "Mint outcome unknown")+
+        ' Original mint recovery ID: '+stableMintId+
+        '. Check the original attempt before creating another token.')
     } finally {
       setMinting(false)
     }
@@ -586,6 +654,31 @@ export default function CreateTokenPage() {
             </div>
           </div>
 
+          {mintRecoveryId && (
+            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-xs">
+              <p className="font-semibold">Existing token mint recovery reference</p>
+              <p className="font-mono break-all">{mintRecoveryId}</p>
+              {mintRecoveryState&&<p>Status: {mintRecoveryState}</p>}
+              <button type="button" onClick={checkExistingMint} disabled={mintRecoveryChecking}
+                className="border border-border rounded px-3 py-2 disabled:opacity-50">
+                {mintRecoveryChecking?'Checking original mint…':'Check original mint status'}
+              </button>
+              <p className="text-muted-foreground">
+                Network errors do not prove a mint failed. An existing request must be reconciled before any new mint.
+              </p>
+              {mintRecoveryState==='rejected_before_submission'&&(
+                <button type="button" className="underline" onClick={()=>{
+                  try{
+                    sessionStorage.removeItem('token-mint-current-request')
+                    sessionStorage.removeItem('token-mint-current-standard')
+                  }catch{}
+                  setMintRecoveryId('')
+                  setMintRecoveryState('')
+                  setMintError('')
+                }}>Start a new request after confirmed pre-submission rejection</button>
+              )}
+            </div>
+          )}
           {mintError && (
             <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20 text-xs text-destructive">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />{mintError}
@@ -596,7 +689,7 @@ export default function CreateTokenPage() {
             <button onClick={() => setStep(2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
             <button
               onClick={handleMint}
-              disabled={minting}
+              disabled={minting || ['reserved','prepared','possible_submission','needs_review','confirmed'].includes(mintRecoveryState)}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {minting ? <><Loader2 className="w-4 h-4 animate-spin" /> Minting...</> : <><Coins className="w-4 h-4" /> Mint Token</>}
