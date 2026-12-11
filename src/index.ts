@@ -628,9 +628,18 @@ async function main() {
 
       // Estimate required SOL
       const snipeTotal = launchConfig.SNIPE_WALLET_COUNT * launchConfig.SNIPE_SOL_PER_WALLET;
+      // Cover actual Raydium CPMM mainnet creation fee (0.15 SOL), vault
+      // rent and metadata overhead BEFORE funding snipe wallets. The old
+      // 0.05 SOL estimate underfunded working launch routes.
+      const snipeGas=launchConfig.SNIPE_WALLET_COUNT*0.005;
+      const launchTips=(launchConfig.LAUNCH_TIP_LAMPORTS/1e9)*
+        (mode==='raydium'?(launchConfig.SNIPE_WALLET_COUNT>0?1:0):1);
       const launchCosts = mode === 'raydium'
-        ? launchConfig.INITIAL_LIQUIDITY_SOL + snipeTotal + 0.05 // pool creation fee ~0.05
-        : launchConfig.PUMPFUN_DEV_BUY_SOL + snipeTotal + 0.02;
+        ? launchConfig.INITIAL_LIQUIDITY_SOL+snipeTotal+snipeGas+
+          0.15+0.05+ // paid pool creation and pool/vault rent
+          Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)+0.05+launchTips
+        : launchConfig.PUMPFUN_DEV_BUY_SOL+snipeTotal+snipeGas+
+          Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)+0.02+launchTips;
       if (adminSolBal < launchCosts) {
         log(`Warning: admin has ${adminSolBal.toFixed(4)} SOL but launch needs ~${launchCosts.toFixed(4)} SOL`, 'red');
         if (!swapConfig.DRY_RUN) {
