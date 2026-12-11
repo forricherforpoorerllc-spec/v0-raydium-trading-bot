@@ -119,6 +119,7 @@ interface TokenCard {
   address: string
   logoUrl?: string | null
   poolType: string
+  poolId: string
   priceUsd: string
   volume24h: number
   liquidity: number
@@ -259,13 +260,17 @@ function VolumeBotPageInner() {
     try {
       const res = await api.lookupToken(addr)
       const d = res.data as any
-      const isPumpFun = d.pool?.dex === "pump_fun" || d.pool?.poolType === "bonding-curve"
+      if(!d.pool?.poolEligible || !d.pool?.poolId){
+        throw Error("No supported SOL-quoted trading pool was discovered. Create a pool or use a token with a compatible market.")
+      }
+      const isPumpFun = d.pool?.poolType === "PumpSwap"
       setTokenCard({
         name: d.token?.name || "",
         symbol: d.token?.symbol || "",
         address: d.token?.address || addr,
         logoUrl: d.token?.logoUrl,
-        poolType: isPumpFun ? "bonding-curve" : (d.pool?.poolType || "AMM"),
+        poolType: d.pool?.poolType,
+        poolId: d.pool?.poolId,
         priceUsd: d.pool?.priceUsd || "0",
         volume24h: d.pool?.volume24h || 0,
         liquidity: d.pool?.liquidity || 0,
@@ -394,7 +399,7 @@ function VolumeBotPageInner() {
         adminPrivateKey: effectiveKey,
         solToDistribute: parseFloat(solAmount) || 1,
         poolInfo: {
-          poolId: tokenCard.pairUrl.split("/").pop() || "",
+          poolId: tokenCard.poolId,
           poolType: tokenCard.poolType === "bonding-curve" ? "PumpSwap" : tokenCard.poolType,
           baseMint: tokenCard.address,
           quoteMint: "So11111111111111111111111111111111111111112",
@@ -563,7 +568,8 @@ function VolumeBotPageInner() {
                 symbol: d.token?.symbol || activeSession.symbol,
                 address: d.token?.address || activeSession.tokenAddress,
                 logoUrl: d.token?.logoUrl,
-                poolType: d.pool?.poolType || "bonding-curve",
+                poolType: d.pool?.poolType || "UNAVAILABLE",
+                poolId: d.pool?.poolId || "",
                 priceUsd: d.pool?.priceUsd || "0",
                 volume24h: d.pool?.volume24h || 0,
                 liquidity: d.pool?.liquidity || 0,

@@ -240,7 +240,8 @@ export default function NewSessionPage() {
           setPoolFound(true)
           setPoolData({
             poolId: p.poolId,
-            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : (p.poolType || "AMM"),
+            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : p.poolType,
+            pumpStage: p.pumpStage,
             baseMint: p.baseMint || tokenAddress,
             quoteMint: p.quoteMint || "So11111111111111111111111111111111111111112",
             dex: p.dex,
@@ -250,7 +251,7 @@ export default function NewSessionPage() {
             fdv: p.fdv,
           })
         } else {
-          setTokenError("No Raydium pool found for this token.")
+          setTokenError("Mint found, but no supported SOL-quoted trading pool is available yet.")
         }
       }
     } catch (err: any) {

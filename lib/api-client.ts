@@ -21,7 +21,8 @@ async function apiFetch<T>(
   const isCustodyTransfer = method === 'POST' &&
     /^\/api\/sessions\/[^/]+\/(wallets|sweep|close)$/.test(path)
   const timeoutMs = path === '/api/launch' ? 180_000 :
-    isCustodyTransfer ? 305_000 : 20_000
+    isCustodyTransfer ? 305_000 :
+    path.startsWith('/api/token/lookup?') ? 45_000 : 20_000
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
