@@ -29,6 +29,7 @@ import bs58 from 'bs58'
 import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
 import {createSPLTokenWithMetadata,exactSplMintSupply} from '@/src/launch/splMintWithMetadata'
 import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
+import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
 import { sendJitoBundle } from '@/src/jito'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
@@ -484,6 +485,33 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'imageUri is required for pump.fun launch' }, { status: 400 })
       }
 
+      let launchBudget: ReturnType<typeof calculatePumpLaunchBudget>
+      try {
+        launchBudget=calculatePumpLaunchBudget({
+          devBuySol:body.devBuySol,
+          snipeCount:body.snipeCount,
+          snipeSolPerWallet:body.snipeSolPerWallet,
+          jitoTipLamports:body.jitoTipLamports,
+        })
+      } catch(e:any) {
+        return NextResponse.json({ok:false,error:e?.message || 'Invalid Pump.fun launch configuration'},{status:400})
+      }
+      // Important: cost gate precedes IPFS upload, platform fee, funding and
+      // ANY signed mainnet submission. Never charge an underfunded launch.
+      const ownerBalanceLamports=await connection.getBalance(adminKeypair.publicKey,'confirmed')
+      if(ownerBalanceLamports<launchBudget.requiredLamports){
+        return NextResponse.json({ok:false,error:'Insufficient SOL for Pump.fun launch; no funds sent.',
+          details:{
+            balanceSol:ownerBalanceLamports/LAMPORTS_PER_SOL,
+            requiredSol:launchBudget.requiredLamports/LAMPORTS_PER_SOL,
+            platformFeeSol:launchBudget.platformFeeLamports/LAMPORTS_PER_SOL,
+            devBuySol:launchBudget.devBuyLamports/LAMPORTS_PER_SOL,
+            snipeFundingSol:launchBudget.snipeFundingLamports/LAMPORTS_PER_SOL,
+            jitoTipSol:launchBudget.jitoTipLamports/LAMPORTS_PER_SOL,
+            rentAndGasReserveSol:launchBudget.estimatedRentAndGasReserveLamports/LAMPORTS_PER_SOL,
+          }},{status:400})
+      }
+
       // 1. Upload metadata
       const metadataUri = await uploadToIPFS({
         name, symbol,
@@ -498,23 +526,8 @@ export async function POST(req: NextRequest) {
       const mintKeypair = Keypair.generate()
       const mintAddress = mintKeypair.publicKey.toBase58()
 
-      // Launch fee — 1% of devBuySol, minimum 0.01 SOL
-      {
-        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-        const devBuySol = body.devBuySol ?? 0
-        const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, devBuySol * 0.01) * LAMPORTS_PER_SOL)
-        if (LAUNCH_FEE_LAMPORTS > 0) {
-          const feeTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: adminKeypair.publicKey,
-              toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-              lamports: LAUNCH_FEE_LAMPORTS,
-            }),
-          )
-          await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:launchRecoveryId})
-        }
-      }
-
+      // Build the real create transaction before any platform charge.
+      // PumpPortal errors must not collect a fee or fund snipe wallets.
       const createTx = await buildPumpfunCreateTx(
         adminKeypair, mintKeypair, metadataUri,
         body.devBuySol ?? 0,
@@ -567,6 +580,27 @@ export async function POST(req: NextRequest) {
       const bundleId = launched.bundleId
       const bundleStatus = launched.status
 
+      // Only charge the platform launch fee AFTER the entire submitted bundle
+      // is verified landed by Jito and on-chain signatures. Never charge an
+      // unconfirmed/failed token launch. A fee failure must never provoke a
+      // duplicate token creation.
+      let feeNote: string | undefined
+      if(bundleStatus==='landed' && launchBudget.platformFeeLamports>0){
+        try{
+          const recipient=process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+          const feeTx=new Transaction().add(SystemProgram.transfer({
+            fromPubkey:adminKeypair.publicKey,
+            toPubkey:new PublicKey(recipient),
+            lamports:launchBudget.platformFeeLamports,
+          }))
+          await submitCustodyTransfer(connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId})
+        }catch(error:any){
+          // The token is still launched. The fee journal must be reconciled
+          // before attempting payment; do not repeat the launch.
+          feeNote='Token launch confirmed, but platform fee status requires journal reconciliation; do not retry token creation.'
+        }
+      }
+
       // A Jito timeout is UNKNOWN, not proof no signed transaction executed.
       // Never race a potential late landing with a refund. Keys are encrypted.
       const failedSnipeWallets: Array<{ publicKey: string; privateKey: string }> = []
@@ -592,7 +626,7 @@ export async function POST(req: NextRequest) {
 
       // ── Auto-trade after pumpfun launch ─────────────────────────────────
       let tradingSession: { sessionId: string } | undefined
-      let note: string | undefined
+      let note: string | undefined = feeNote
       if (body.startTrading && bundleStatus === 'landed') {
         try {
           const userId = (await import('@/lib/user')).getUserId(req)!
@@ -619,10 +653,10 @@ export async function POST(req: NextRequest) {
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
         } catch (err: any) {
-          note = `Token launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
+          note = [note,`Token launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`].filter(Boolean).join(' ')
         }
       } else if (body.startTrading) {
-        note = `Token launched, but auto-trading was skipped because bundle status was ${bundleStatus}.`
+        note = [note,`Token launch not verified; auto-trading was skipped because bundle status was ${bundleStatus}.`].filter(Boolean).join(' ')
       }
 
       if (failedSnipeWallets.length > 0) {
