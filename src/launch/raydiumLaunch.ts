@@ -41,6 +41,8 @@ import {
 import {
   Raydium,
   TxVersion,
+  CREATE_CPMM_POOL_PROGRAM,
+  CREATE_CPMM_POOL_FEE_ACC,
 } from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
 import bs58 from 'bs58';
@@ -62,9 +64,11 @@ export interface RaydiumLaunchResult {
 }
 
 // CPMM program deployed on mainnet
-const RAYDIUM_CPMM_PROGRAM = new PublicKey(swapConfig.RAYDIUM_CPMM);
-// Fee destination — Raydium's official fee collection account for CPMM pool creation
-const CPMM_FEE_RECEIVER = new PublicKey('DNXgeM9EiQDMFv7TWGP3mo2NaBrq3fRRAJhRXW5qWbQ9');
+// Use published program and fee account constants from the PINNED SDK.
+// Previously the hardcoded fee receiver was WRONG for mainnet and would
+// make pool initialization fail when the fee transfer checks its accounts.
+const RAYDIUM_CPMM_PROGRAM = CREATE_CPMM_POOL_PROGRAM;
+const CPMM_FEE_RECEIVER = CREATE_CPMM_POOL_FEE_ACC;
 
 // ── Phase 1: Create the SPL token ─────────────────────────────────────────────
 async function createSPLToken(
