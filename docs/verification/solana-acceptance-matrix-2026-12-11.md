@@ -65,6 +65,13 @@ All available run-level records in the three known repositories were fetched and
 - **48825061471** — signed mainnet simulation of integrated Token-2022 on-mint metadata **with opt-in transfer fee extension**. Seven instructions, 33,027 compute units, fee 150 bps capped at 10,000 base units, no broadcast. Not a funded transfer-fee test.
 - The full 153-workflow-family reconciliation is at `docs/verification/actions-workflow-family-reconciliation-2026-12-11.md`; this is a work-in-progress **source and job-step audit**, not proof every case is deployed.
 
+### Current branch acceptance after fee-management integration
+
+- **48825565917** — full no-send bot regression **619/619 unit tests (59 suites), 5/5 API tests, 4/4 Chromium tests and both TypeScript compiles PASS**. Validates code as present at workflow checkout; no funded trades or IPFS uploads performed.
+- **48825061471** — current Token-2022 metadata + transfer-fee mint accepted by signed mainnet simulation, seven instructions, 33,027 CUs, 150-bps fee capped at 10,000 raw units, no broadcast.
+- Fee-withdrawal endpoint is **configured as owner-authorized** and covered by mock API rejection tests but has **not** completed a funded real Token-2022 withdrawal test.
+- Counts of passing tests are regression evidence, not a one-to-one guarantee that all 153 historical workflow families are integrated. The 153-family source mapping includes provisional `CODE_PRESENT` statuses that require source/entrypoint parity review.
+
 ## Rules for promoting changes
 
 1. Require typecheck, full unit suite, API and Chromium acceptance against the
