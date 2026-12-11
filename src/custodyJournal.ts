@@ -26,6 +26,8 @@ export interface CustodyJournalEntry {
   createdAt: string;
   updatedAt: string;
   note?: string;
+  /** Operation identity persisted before any network send. */
+  purpose?: string;
 }
 
 function journalDir(): string {
@@ -85,16 +87,20 @@ export function prepareCustodyJournal(
   signature: string,
   lastValidBlockHeight: number,
   sessionId = process.env.BOT_SESSION_ID || 'standalone',
+  purpose?: string,
 ): CustodyJournalEntry {
   if (!Number.isSafeInteger(lastValidBlockHeight) || lastValidBlockHeight < 1) {
     throw new Error('Cannot journal transaction with invalid expiry height');
   }
+  if(purpose!==undefined && !/^[A-Za-z0-9_.-]{1,64}$/.test(purpose))
+    throw Error('CUSTODY_INVALID_PURPOSE')
   const file = pathFor(signature, sessionId);
   const now = new Date().toISOString();
   const entry: CustodyJournalEntry = {
     version: 1, signature, sessionId, state: 'prepared',
     payer: transaction.feePayer?.toBase58() || '',
     lastValidBlockHeight,
+    ...(purpose?{purpose}:{}),
     transactionSha256: createHash('sha256').update(transaction.serialize()).digest('hex'),
     createdAt: now, updatedAt: now,
   };

@@ -15,6 +15,7 @@ export interface CustodyTransferOptions {
   timeoutMs?: number;
   submissionTimeoutMs?: number;
   sessionId?: string;
+  purpose?: string;
 }
 
 /** Suppress any secret-bearing RPC endpoint URLs in persisted diagnostics. */
@@ -54,7 +55,8 @@ export async function submitCustodyTransfer(
   // Persist the signed transaction identity BEFORE any network submission.
   // If the process dies after broadcast, restart can reconcile this signature.
   const sessionId = options.sessionId || process.env.BOT_SESSION_ID || 'standalone';
-  prepareCustodyJournal(transaction, signature, latest.value.lastValidBlockHeight, sessionId);
+  prepareCustodyJournal(transaction, signature, latest.value.lastValidBlockHeight,
+    sessionId, options.purpose);
   const intervalMs = Math.max(1, options.pollIntervalMs ?? 1500);
   const timeoutMs = Math.max(1, options.timeoutMs ?? 45000);
   const submissionTimeoutMs = options.submissionTimeoutMs ?? 12000;

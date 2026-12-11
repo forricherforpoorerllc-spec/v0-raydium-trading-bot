@@ -29,7 +29,7 @@ export async function settleConfirmedCliLaunchFee(
   }));
   try{
     const signature=await submitCustodyTransfer(
-      connection,tx,adminKeypair,[],{sessionId},
+      connection,tx,adminKeypair,[],{sessionId,purpose:'launch-fee'},
     );
     return {status:'confirmed',signature};
   }catch(error:any){
