@@ -57,8 +57,13 @@ describe('legacy CLI wallet close never burns or blindly retries', () => {
     sweep.mockResolvedValue('SYNTHETIC_SOL_RECEIPT');
     connection = {
       getBalance: jest.fn().mockResolvedValueOnce(2_000_000)
-        .mockResolvedValueOnce(45_000),
+        .mockResolvedValue(0), // zero-dust final close, not invalid 45k residue
       getAccountInfo: jest.fn().mockResolvedValue(null),
+      getLatestBlockhash: jest.fn().mockResolvedValue({
+        blockhash: Keypair.generate().publicKey.toBase58(),
+        lastValidBlockHeight: 100000,
+      }),
+      getFeeForMessage: jest.fn().mockResolvedValue({value:5000}),
     };
   });
   afterEach(() => { swapConfig.DRY_RUN = oldDry; });
@@ -83,7 +88,7 @@ describe('legacy CLI wallet close never burns or blindly retries', () => {
     expect(createATA).toHaveBeenCalledTimes(1);
     expect(sweep).toHaveBeenCalledTimes(1);
     expect(sweep.mock.calls[0][3]).toBe(connection);
-    expect(sweep.mock.calls[0][4]).toBe(1_950_000);
+    expect(sweep.mock.calls[0][4]).toBe(1_995_000); // exactly balance minus fee
   });
 
   test('missing/unsupported token snapshot leaves SOL untouched', async () => {
