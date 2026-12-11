@@ -141,6 +141,7 @@ export default function CreateTokenPage() {
     mintAddress:string;adminWallet?:string;generatedPrivateKey?:string
     note?:string;authorityErrors?:string[];tokenStandard?:'spl'|'token2022'
     mintSignature?:string;metadataUri?:string
+    platformFeeStatus?:string;platformFeeSignature?:string
   }|null>(null)
   const [countdown, setCountdown] = useState(5)
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
@@ -223,15 +224,19 @@ export default function CreateTokenPage() {
           mintSignature:attempt.mintSignature,
           metadataUri:attempt.metadataUri,
           authorityErrors:attempt.authorityErrors,
+          platformFeeStatus:attempt.platformFeeStatus,
+          platformFeeSignature:attempt.platformFeeSignature,
           note:attempt.note||'Recovered the originally confirmed mint without submitting a new transaction.',
         })
         setAutoRedirectPaused(true)
         setStep(4)
-        try{
-          sessionStorage.removeItem('token-mint-current-request')
-          sessionStorage.removeItem('token-mint-current-standard')
-        }catch{}
-        setMintRecoveryId('')
+        if(attempt.platformFeeStatus!=='needs_review'){
+          try{
+            sessionStorage.removeItem('token-mint-current-request')
+            sessionStorage.removeItem('token-mint-current-standard')
+          }catch{}
+          setMintRecoveryId('')
+        }
         setMintError('')
       }else{
         setMintError('Existing mint status: '+attempt.state+
@@ -315,6 +320,8 @@ export default function CreateTokenPage() {
         authorityErrors:json.data?.authorityErrors,
         mintSignature:json.data?.mintSignature,
         metadataUri:json.data?.metadataUri,
+        platformFeeStatus:json.data?.platformFeeStatus,
+        platformFeeSignature:json.data?.platformFeeSignature,
       })
 
       // Store pipeline context so create-pool can auto-fill admin key.
@@ -333,7 +340,7 @@ export default function CreateTokenPage() {
       setStep(4)
       // Only a successful, unambiguous response releases this browser
       // reference. Server-side durable identity remains in the journal.
-      if(!json.data?.authorityErrors?.length){
+      if(!json.data?.authorityErrors?.length && json.data?.platformFeeStatus!=='needs_review'){
         try{
           sessionStorage.removeItem('token-mint-current-request')
           sessionStorage.removeItem('token-mint-current-standard')
@@ -374,7 +381,7 @@ export default function CreateTokenPage() {
   // Auto-redirect to create-pool after mint success.
   // In generate mode the user saved their key in step 2 already — no extra gate needed here.
   useEffect(() => {
-    if (step !== 4 || !result?.mintAddress || result.authorityErrors?.length || autoRedirectPaused || tokenStandard==='token2022') return
+    if (step !== 4 || !result?.mintAddress || result.authorityErrors?.length || result.platformFeeStatus==='needs_review' || autoRedirectPaused || tokenStandard==='token2022') return
     if (countdown <= 0) {
       router.push(`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`)
       return
@@ -718,7 +725,8 @@ export default function CreateTokenPage() {
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
             <p className="text-lg font-bold">{result.authorityErrors?.length?
-              'Token minted — authority follow-up needed':'Token minted successfully'}</p>
+              'Token minted — authority follow-up needed':result.platformFeeStatus==='needs_review'?
+              'Token minted — platform fee needs reconciliation':'Token minted successfully'}</p>
             <p className="text-xs text-muted-foreground mt-1">Your {tokenStandard==='token2022'?'Token-2022':'classic SPL'} mint is live on Solana.</p>
           </div>
 
@@ -732,6 +740,16 @@ export default function CreateTokenPage() {
             </div>
             {result.adminWallet && (
               <p className="text-xs text-muted-foreground mt-2">Admin wallet: <span className="font-mono">{result.adminWallet}</span></p>
+            )}
+            {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
+              <div className="mt-3 text-xs text-muted-foreground">
+                <span>Platform fee: <strong>{result.platformFeeStatus}</strong></span>
+                {result.platformFeeSignature && (
+                  <a className="ml-2 underline text-primary"
+                    target="_blank" rel="noopener noreferrer"
+                    href={`https://solscan.io/tx/${result.platformFeeSignature}`}>View fee receipt</a>
+                )}
+              </div>
             )}
             {result.mintSignature && (
               <a className="mt-2 block text-xs text-primary underline break-all" target="_blank"

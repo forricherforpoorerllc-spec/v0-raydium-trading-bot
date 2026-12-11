@@ -918,17 +918,37 @@ export async function POST(req: NextRequest) {
       // Mint-only: preserve the confirmed mint result even if an independent,
       // irreversible post-mint authority instruction later fails.
       if (!shouldCreatePool) {
-        // The mint was confirmed above. Keep the existing mint-only fee
-        // here; pool-creation fees must wait for the actual pool receipt.
+        // The independent mint has already settled. Save its identity before
+        // collecting a fee or changing authorities; neither step can undo it.
+        if(newMintOnly){
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:'confirmed',mintAddress,mintSignature,metadataUri,
+            tokenStandard:body.tokenStandard==='token2022'?'token2022':'spl',
+            platformFeeStatus:'needs_review',
+            note:'Mint confirmed; independent fee and authority steps pending',
+          })
+        }
+        let mintPlatformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
+        let mintPlatformFeeSignature:string|undefined
+        let mintPlatformFeeNote:string|undefined
         const mintOnlyFeeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
         if(mintOnlyFeeLamports>0){
-          const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
-            '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
-          const feeTx=new Transaction().add(SystemProgram.transfer({
-            fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,
-            lamports:mintOnlyFeeLamports,
-          }))
-          await submitCustodyTransfer(connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId})
+          try{
+            const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
+              '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+            const feeTx=new Transaction().add(SystemProgram.transfer({
+              fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,
+              lamports:mintOnlyFeeLamports,
+            }))
+            mintPlatformFeeSignature=await submitCustodyTransfer(
+              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId},
+            )
+            mintPlatformFeeStatus='confirmed'
+          }catch(error:any){
+            mintPlatformFeeStatus='needs_review'
+            mintPlatformFeeNote='Mint confirmed; fee receipt needs reconciliation. '+
+              String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
+          }
         }
         const postLaunchTxs: string[] = []
         const authorityErrors:string[]=[]
@@ -977,9 +997,11 @@ export async function POST(req: NextRequest) {
             tokenStandard:body.tokenStandard==='token2022'?'token2022':'spl',
             postLaunchTxs,
             authorityErrors,
-            note:authorityErrors.length?
-              'Mint confirmed; requested authority changes need follow-up':
-              'Mint and requested post-mint operations confirmed',
+            platformFeeStatus:mintPlatformFeeStatus,
+            platformFeeSignature:mintPlatformFeeSignature,
+            note:[mintPlatformFeeNote,authorityErrors.length?
+              'Requested authority changes need follow-up':
+              'Mint and requested post-mint operations confirmed'].filter(Boolean).join(' '),
           })
         }
         return NextResponse.json({
@@ -997,10 +1019,12 @@ export async function POST(req: NextRequest) {
             mintSignature,
             postLaunchTxs,
             authorityErrors,
+            platformFeeStatus:mintPlatformFeeStatus,
+            platformFeeSignature:mintPlatformFeeSignature,
             authorityRevocationComplete:authorityErrors.length===0,
-            note:authorityErrors.length?
+            note:[mintPlatformFeeNote,authorityErrors.length?
               'Token minted, but one or more authority operations require receipt reconciliation. Do not create a second token.':
-              undefined,
+              undefined].filter(Boolean).join(' ') || undefined,
           },
         })
       }
