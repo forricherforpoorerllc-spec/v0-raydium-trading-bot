@@ -234,7 +234,7 @@ export default function CreateTokenPage() {
         setMintRecoveryId('')
         setMintError('')
       }else{
-        setMintError('Original mint status: '+attempt.state+
+        setMintError('Existing mint status: '+attempt.state+
           (attempt.mintAddress?'. Mint: '+attempt.mintAddress:'')+
           (attempt.chainCheck?.reason?'. '+attempt.chainCheck.reason:'')+
           '. The original receipt remains available; do not submit a duplicate.')
