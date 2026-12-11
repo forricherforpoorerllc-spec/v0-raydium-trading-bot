@@ -452,36 +452,12 @@ export async function POST(req: NextRequest) {
     const fakeMint = Keypair.generate().publicKey.toBase58()
     const shouldCreatePool = mode === 'raydium' ? body.createPool !== false : false
 
-    // Simulate auto-trade session creation in dry run
-    let tradingSession: { sessionId: string } | undefined
-    let note: string | undefined
-    if (body.startTrading) {
-      try {
-        const userId = (await import('@/lib/user')).getUserId(req)!
-        const mgr = (await import('@/lib/session-manager')).getSessionManager()
-        const result = await mgr.createSession({
-          tokenAddress: fakeMint,
-          tokenName: name,
-          tokenSymbol: symbol,
-          strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
-          walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
-          adminKeyMode: 'import',
-          adminPrivateKey: adminPrivateKey || bs58.encode(adminKeypair.secretKey),
-          solToDistribute: body.tradingSolToDistribute ?? 1,
-          userId,
-          poolInfo: {
-            poolId: shouldCreatePool ? `POOL_${fakeMint.slice(0, 8)}` : '',
-            poolType: mode === 'pumpfun' ? 'PumpSwap' : 'CPMM',
-            baseMint: fakeMint,
-            quoteMint: 'So11111111111111111111111111111111111111112',
-          },
-        })
-        await mgr.startSession(result.sessionId)
-        tradingSession = { sessionId: result.sessionId }
-      } catch (err: any) {
-        note = `Dry run launch succeeded, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
-      }
-    }
+    // A preview must be side-effect free: no on-disk session, wallet funding,
+    // sessionRunner, Jito submission, network trade, or auto-start.
+    const tradingSession: undefined = undefined
+    const note = body.startTrading
+      ? 'Preview only: no trading session or wallet distribution was created or started.'
+      : undefined
 
     return NextResponse.json({
       ok: true,
