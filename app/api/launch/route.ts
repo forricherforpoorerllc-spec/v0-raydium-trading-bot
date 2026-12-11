@@ -18,6 +18,7 @@ import {
   AuthorityType,
   createSetAuthorityInstruction,
   TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
@@ -29,6 +30,10 @@ import bs58 from 'bs58'
 import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
 import {buildSharedPumpCreateTx} from '@/src/launch/pumpfunSharedCreate'
 import {createSPLTokenWithMetadata,exactSplMintSupply} from '@/src/launch/splMintWithMetadata'
+import {
+  createToken2022WithOnMintMetadata,token2022RevokeMetadataAuthorityTx,
+} from '@/src/launch/token2022Metadata'
+import {getTokenMetadata} from '@solana/spl-token'
 import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
 import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,LaunchAttemptConflict} from '@/lib/launch-attempts'
@@ -346,6 +351,9 @@ interface LaunchBody {
   devBuySol?: number
   snipeCount?: number
   snipeSolPerWallet?: number
+  // SPL mint program: classic by default; Token-2022 has its own on-mint metadata.
+  tokenStandard?: 'spl'|'token2022'
+  revokeMetadataUpdate?: boolean
   // Raydium
   initialLiquiditySol?: number
   liquidityTokenPct?: number
@@ -382,6 +390,13 @@ export async function POST(req: NextRequest) {
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
   }
+  if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
+    return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
+  if(mode==='raydium'&&body.tokenStandard==='token2022'&&
+      (body.createPool!==false||Boolean(body.existingMintAddress)))
+    return NextResponse.json({ok:false,
+      error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
+      {status:400})
 
   if(!dryRun && mode==='raydium' && !body.existingMintAddress){
     if(!body.imageUri?.trim())
@@ -789,9 +804,13 @@ export async function POST(req: NextRequest) {
         })
         const metadata={name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:metadataUri}
         validateFungibleMetadata(metadata)
-        const created=await createSPLTokenWithMetadata(
-          adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId
-        )
+        const created=body.tokenStandard==='token2022'
+          ? await createToken2022WithOnMintMetadata(
+              adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
+            )
+          : await createSPLTokenWithMetadata(
+              adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
+            )
         mintAddress=created.mintAddress
         metadataAccount=created.metadataAccount
         mintSignature=created.mintSignature
@@ -814,16 +833,40 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Mint-only flow used by Phase 5 token creation wizard.
+      // Mint-only: preserve the confirmed mint result even if an independent,
+      // irreversible post-mint authority instruction later fails.
       if (!shouldCreatePool) {
         const postLaunchTxs: string[] = []
-        if (body.revokeMint) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.MintTokens, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        const authorityErrors:string[]=[]
+        for(const [enabled,kind] of [
+          [body.revokeMint,AuthorityType.MintTokens],
+          [body.revokeFreeze,AuthorityType.FreezeAccount],
+        ] as Array<[boolean|undefined,AuthorityType]>){
+          if(!enabled)continue
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,kind,connection)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            authorityErrors.push(String(error?.message||'Authority change unresolved').slice(0,250))
+          }
         }
-        if (body.revokeFreeze) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.FreezeAccount, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        if(body.tokenStandard==='token2022'&&body.revokeMetadataUpdate){
+          try{
+            const mint=new PublicKey(mintAddress)
+            const tx=token2022RevokeMetadataAuthorityTx(mint,adminKeypair.publicKey)
+            const sig=await submitCustodyTransfer(
+              connection,tx,adminKeypair,[],{sessionId:launchRecoveryId},
+            )
+            const meta=await getTokenMetadata(
+              connection,mint,'confirmed',TOKEN_2022_PROGRAM_ID,
+            )
+            if(meta?.updateAuthority&&
+               !meta.updateAuthority.equals(SystemProgram.programId))
+              throw Error('TOKEN2022_METADATA_REVOKE_RECEIPT_UNCERTAIN')
+            postLaunchTxs.push(sig)
+          }catch(error:any){
+            authorityErrors.push(String(error?.message||'Metadata authority revoke unresolved').slice(0,250))
+          }
         }
 
         return NextResponse.json({
@@ -833,10 +876,16 @@ export async function POST(req: NextRequest) {
             generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
             mintAddress,
             mintOnly: true,
+            tokenStandard:body.tokenStandard||'spl',
             metadataUri,
             metadataAccount,
             mintSignature,
             postLaunchTxs,
+            authorityErrors,
+            authorityRevocationComplete:authorityErrors.length===0,
+            note:authorityErrors.length?
+              'Token minted, but one or more authority operations require receipt reconciliation. Do not create a second token.':
+              undefined,
           },
         })
       }
