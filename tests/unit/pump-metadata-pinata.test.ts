@@ -2,6 +2,8 @@ import { uploadPumpMetadata } from '../../src/launch/pinataMetadata'
 
 describe('Supported Pump.fun token metadata uploads (no real API requests)',()=>{
  const orig = process.env.PINATA_JWT
+ const originalGateway = process.env.PINATA_PUBLIC_GATEWAY_BASE
+ beforeEach(() => { delete process.env.PINATA_PUBLIC_GATEWAY_BASE })
  const image=Buffer.from([137,80,78,71,13,10,26,10])
  const payload={name:'Test Coin',symbol:'TST',description:'test',image,imageMime:'image/png' as const}
  const cids=[
@@ -9,6 +11,8 @@ describe('Supported Pump.fun token metadata uploads (no real API requests)',()=>
   'bafybeihz4aagwpcigab7d34pw3holcfcq3wctvvweqlpa6hh5xmq7d5nmu',
  ]
  afterEach(()=>{
+   if(originalGateway===undefined)delete process.env.PINATA_PUBLIC_GATEWAY_BASE
+   else process.env.PINATA_PUBLIC_GATEWAY_BASE=originalGateway
    if(orig===undefined)delete process.env.PINATA_JWT
    else process.env.PINATA_JWT=orig
  })
@@ -26,7 +30,7 @@ describe('Supported Pump.fun token metadata uploads (no real API requests)',()=>
      return {ok:true,json:async()=>({data:{cid:cids[calls.length-1]}})}
    })
    const result=await uploadPumpMetadata({...payload,website:'https://example.com'},mock as any)
-   expect(result).toEqual('https://ipfs.io/ipfs/'+cids[1])
+   expect(result).toEqual('https://gateway.pinata.cloud/ipfs/'+cids[1])
    expect(calls).toHaveLength(2)
    expect(calls.map(x=>x.url)).toEqual(['https://uploads.pinata.cloud/v3/files','https://uploads.pinata.cloud/v3/files'])
    expect(calls.every(x=>x.authorization==='Bearer test-only-never-send')).toBe(true)
@@ -35,8 +39,19 @@ describe('Supported Pump.fun token metadata uploads (no real API requests)',()=>
    const parsed=JSON.parse(metadata)
    expect(parsed.name).toBe('Test Coin')
    expect(parsed.symbol).toBe('TST')
-   expect(parsed.image).toEqual('https://ipfs.io/ipfs/'+cids[0])
+   expect(parsed.image).toEqual('https://gateway.pinata.cloud/ipfs/'+cids[0])
    expect(parsed.website).toBe('https://example.com')
+ })
+ test('supports a dedicated Pinata HTTPS gateway without changing file CIDs',async()=>{
+   process.env.PINATA_JWT='test-only'
+   process.env.PINATA_PUBLIC_GATEWAY_BASE='https://my-gateway.mypinata.cloud/ipfs/'
+   const mock=jest.fn()
+     .mockResolvedValueOnce({ok:true,json:async()=>({data:{cid:cids[0]}})})
+     .mockResolvedValueOnce({ok:true,json:async()=>({data:{cid:cids[1]}})})
+   const uri=await uploadPumpMetadata(payload,mock)
+   expect(uri).toBe('https://my-gateway.mypinata.cloud/ipfs/'+cids[1])
+   const metadata=JSON.parse(await (mock.mock.calls[1][1].body.get('file') as Blob).text())
+   expect(metadata.image).toBe('https://my-gateway.mypinata.cloud/ipfs/'+cids[0])
  })
  test('invalid images rejected before any upload',async()=>{
    process.env.PINATA_JWT='test-only'
