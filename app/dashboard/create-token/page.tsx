@@ -106,6 +106,9 @@ export default function CreateTokenPage() {
   const [revokeMint, setRevokeMint] = useState(false)
   const [revokeFreeze, setRevokeFreeze] = useState(false)
   const [revokeMetadataUpdate,setRevokeMetadataUpdate]=useState(false)
+  const [enableTransferFee,setEnableTransferFee]=useState(false)
+  const [transferFeeBps,setTransferFeeBps]=useState('150')
+  const [maximumTransferFee,setMaximumTransferFee]=useState('10000')
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
@@ -159,6 +162,13 @@ export default function CreateTokenPage() {
     if (!Number.isFinite(parsedSupply) || parsedSupply <= 0) errs.push("Supply must be greater than zero")
     if (!Number.isInteger(parsedDecimals) || parsedDecimals < 0 || parsedDecimals > 9) errs.push("Decimals must be 0-9")
     if (!imageUri.trim() && !imageFile) errs.push("Token image is required")
+    if(tokenStandard==='token2022'&&enableTransferFee){
+      if(!/^\d+$/.test(transferFeeBps)||Number(transferFeeBps)>10000)
+        errs.push('Transfer fee must be 0–10000 basis points (100 bps = 1%)')
+      if(!/^\d+$/.test(maximumTransferFee)||
+         BigInt(maximumTransferFee)>18446744073709551615n)
+        errs.push('Maximum transfer fee must be a valid raw token integer under u64 limit')
+    }
     setErrors(errs)
     return errs.length === 0
   }
@@ -198,6 +208,9 @@ export default function CreateTokenPage() {
       const json = await api.launchToken({
         mode: "raydium",
         tokenStandard,
+        token2022TransferFee:tokenStandard==='token2022'&&enableTransferFee
+          ?{basisPoints:Number(transferFeeBps),maximumFeeBaseUnits:maximumTransferFee}
+          :undefined,
         createPool: false,
         name: name.trim(),
         symbol: symbol.trim().toUpperCase(),
@@ -389,6 +402,35 @@ export default function CreateTokenPage() {
               </label>
             </Field>
           )}
+          {tokenStandard==='token2022'&&(
+            <Field label="Transfer Fee Extension" tip="Optional Token-2022 transfer fees. Only enable when you intend to collect an explicit fee on token transfers.">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={enableTransferFee}
+                  onChange={e=>setEnableTransferFee(e.target.checked)} className="accent-primary"/>
+                Enable Token-2022 transfer fees (advanced)
+              </label>
+              {enableTransferFee&&(
+                <div className="mt-2 space-y-2 border border-amber-500/30 p-3 rounded-md">
+                  <p className="text-xs text-amber-500">
+                    Transfer fees change how this token behaves. Some exchanges and wallets
+                    may not support fee-bearing tokens. Fees are never enabled by default.
+                  </p>
+                  <label className="block text-xs">
+                    Fee (basis points; 100 = 1%)
+                    <input type="number" min={0} max={10000} step={1} value={transferFeeBps}
+                      onChange={e=>setTransferFeeBps(e.target.value)}
+                      className={INPUT_CLS}/>
+                  </label>
+                  <label className="block text-xs">
+                    Maximum fee per transfer (raw token base units)
+                    <input type="text" inputMode="numeric" value={maximumTransferFee}
+                      onChange={e=>setMaximumTransferFee(e.target.value)}
+                      className={INPUT_CLS}/>
+                  </label>
+                </div>
+              )}
+            </Field>
+          )}
           <Field label="Freeze Authority" tip="If revoked, no one can freeze token accounts.">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={revokeFreeze} onChange={(e) => setRevokeFreeze(e.target.checked)} className="accent-primary" />
@@ -537,6 +579,10 @@ export default function CreateTokenPage() {
               <p>{revokeMint ? "Mint authority will be revoked." : "Mint authority will remain active."}</p>
               <p>{revokeFreeze ? "Freeze authority will be revoked." : "Freeze authority will remain active."}</p>
               {tokenStandard==='token2022'&&<p>{revokeMetadataUpdate?'Metadata updates will be permanently disabled.':'Metadata updates remain enabled.'}</p>}
+              {tokenStandard==='token2022'&&enableTransferFee&&(
+                <p>Token transfer fee enabled: {transferFeeBps} basis points,
+                   capped at {maximumTransferFee} raw units per transfer.</p>
+              )}
             </div>
           </div>
 
