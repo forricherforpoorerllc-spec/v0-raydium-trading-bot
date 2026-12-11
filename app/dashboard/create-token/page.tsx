@@ -230,12 +230,15 @@ export default function CreateTokenPage() {
         adminWallet: wallet,
         // Never show the generated key on the success screen — user already saved it in step 2.
         generatedPrivateKey: undefined,
+        tokenStandard,
+        note:json.data?.note,
+        authorityErrors:json.data?.authorityErrors,
       })
 
       // Store pipeline context so create-pool can auto-fill admin key.
       // Written here AND re-written on every step-4 render (see useEffect below)
       // so that a page refresh never loses the handoff.
-      if (effectiveKey && mintAddr) {
+      if (tokenStandard==='spl' && effectiveKey && mintAddr) {
         try {
           sessionStorage.setItem("pipeline", JSON.stringify({
             adminPrivateKey: effectiveKey,
