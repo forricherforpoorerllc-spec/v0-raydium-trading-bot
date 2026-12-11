@@ -4,7 +4,7 @@ import type { ApiResponse } from '@/lib/types'
 
 const BASE = ''
 
-// HTTP status codes that are safe to retry (transient server-side errors)
+// Transient response codes are retried for GET only. Never replay state-changing launch requests.
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504])
 
 async function apiFetch<T>(
@@ -13,8 +13,13 @@ async function apiFetch<T>(
   _attempt = 1,
 ): Promise<ApiResponse<T>> {
   const MAX_ATTEMPTS = 3
+  const method = (opts?.method || 'GET').toUpperCase()
+  const isReadOnly = method === 'GET' || method === 'HEAD'
+  // IPFS upload + Jito submission/finalization can legitimately exceed 20 seconds.
+  // A timed-out POST may already have reached the server. Do NOT retry it.
+  const timeoutMs = path === '/api/launch' ? 180_000 : 20_000
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 20_000)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetch(`${BASE}${path}`, {
       credentials: 'include',
@@ -25,7 +30,6 @@ async function apiFetch<T>(
     clearTimeout(timer)
     const json = await res.json()
     // Retry transient HTTP errors on read-only requests only (POSTs modify state)
-    const isReadOnly = !opts?.method || opts.method === 'GET'
     if (!json.ok && RETRY_STATUS.has(res.status) && isReadOnly && _attempt < MAX_ATTEMPTS) {
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
       return apiFetch<T>(path, opts, _attempt + 1)
@@ -43,11 +47,15 @@ async function apiFetch<T>(
     return json
   } catch (e: any) {
     clearTimeout(timer)
-    // Retry on network errors / timeouts — safe for all methods since request never reached the server
-    const isNetworkErr = e instanceof TypeError || e.name === 'AbortError'
-    if (isNetworkErr && _attempt < MAX_ATTEMPTS) {
+    // Network errors and aborted requests do not prove that a POST was not received.
+    // Never automatically replay a launch, fee payment, or custody operation.
+    const isNetworkErr = e instanceof TypeError || e?.name === 'AbortError'
+    if (isNetworkErr && isReadOnly && _attempt < MAX_ATTEMPTS) {
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
       return apiFetch<T>(path, opts, _attempt + 1)
+    }
+    if (isNetworkErr && !isReadOnly) {
+      throw new Error('Connection lost or request timed out. This operation may have reached Solana. Check your wallet and the transaction status before attempting it again.')
     }
     throw e
   }
