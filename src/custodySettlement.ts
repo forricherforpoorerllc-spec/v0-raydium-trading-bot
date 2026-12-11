@@ -77,7 +77,10 @@ export async function submitCustodyTransfer(
       connection.sendRawTransaction(transaction.serialize(), {
         skipPreflight: false,
         preflightCommitment: 'confirmed',
-        minContextSlot: latest.context.slot,
+        // Do not force the blockhash fetch backend's context slot on an
+        // RPC load balancer's different submission backend. The same RPC
+        // previously rejected a live swap with "Minimum context slot has
+        // not been reached". Blockhash freshness is checked before signing.
         maxRetries: 12,
       }),
       new Promise<never>((_,reject)=>{
