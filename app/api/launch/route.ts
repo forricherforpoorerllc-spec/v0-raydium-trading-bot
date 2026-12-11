@@ -39,6 +39,7 @@ import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
 import {validateToken2022TransferFee} from '@/src/launch/token2022TransferFee'
 import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,LaunchAttemptConflict} from '@/lib/launch-attempts'
 import {listTradeJournal} from '@/src/tradeJournal'
+import {listCustodyJournal} from '@/src/custodyJournal'
 import { sendJitoBundle } from '@/src/jito'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
@@ -483,7 +484,13 @@ export async function POST(req: NextRequest) {
   const launchUserId = getUserId(req)
   if (!launchUserId) return NextResponse.json({ok:false,error:'User identity required'},{status:401})
   // One stable recovery reference is used by the API, trade journal, and UI.
-  const launchRecoveryId = mode==='pumpfun' && body.requestId
+  const newMintOnly=mode==='raydium' && body.createPool===false && !body.existingMintAddress
+  if(!dryRun && newMintOnly && (!body.requestId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId)))
+    return NextResponse.json({ok:false,
+      error:'A stable UUID request ID is required for mint-only creation; refresh the token wizard.'},
+      {status:400})
+  const launchRecoveryId = (mode==='pumpfun'||newMintOnly) && body.requestId
     ? body.requestId : 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
   let attemptReserved=false
   let possibleOnChainActivity=false
@@ -808,8 +815,27 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // Mint-only is a paid, irreversible operation. A repeated POST MUST NOT
+      // generate a second mint after a failed or uncertain HTTP response.
+      // Reserve a durable unique user/request identity after SOL preflight,
+      // before Pinata uploads, token minting and all platform fee transfers.
+      if(newMintOnly){
+        try {
+          reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58())
+          attemptReserved=true
+        } catch(error:any) {
+          if(error instanceof LaunchAttemptConflict)
+            return NextResponse.json({ok:false,
+              error:'Existing mint attempt must be recovered; creating another token is blocked.',
+              recoveryId:error.existingRequestId,state:error.state,retryBlocked:true,
+            },{status:409})
+          return NextResponse.json({ok:false,
+            error:String(error?.message||'Mint request registry unavailable'),
+          },{status:503})
+        }
+      }
       // First upload image and JSON. Only after a valid public URI is available
-      // do we build one atomic SPL mint + ATA + supply + Metaplex PDA transaction.
+      // do we build one atomic SPL/Token-2022 mint + metadata transaction.
       let mintAddress=body.existingMintAddress?.trim() || ''
       let metadataUri: string | undefined
       let metadataAccount: string | undefined
@@ -823,13 +849,27 @@ export async function POST(req: NextRequest) {
         })
         const metadata={name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:metadataUri}
         validateFungibleMetadata(metadata)
+        // Pre-record the exact new mint before the first possible send.
+        const preparedMint=newMintOnly?Keypair.generate():undefined
+        if(newMintOnly&&preparedMint){
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:'prepared',mintAddress:preparedMint.publicKey.toBase58(),
+          })
+          // The constructor includes a one-shot broadcast. Mark possible
+          // submission BEFORE calling; exceptions are not proof of no send.
+          possibleOnChainActivity=true
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:'possible_submission',mintAddress:preparedMint.publicKey.toBase58(),
+          })
+        }
         const created=body.tokenStandard==='token2022'
           ? await createToken2022WithOnMintMetadata(
               adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
-              body.token2022TransferFee,
+              body.token2022TransferFee,preparedMint,
             )
           : await createSPLTokenWithMetadata(
               adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
+              preparedMint,
             )
         mintAddress=created.mintAddress
         metadataAccount=created.metadataAccount
@@ -889,12 +929,22 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        if(newMintOnly){
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:authorityErrors.length?'needs_review':'confirmed',
+            mintAddress,
+            note:authorityErrors.length?
+              'Mint confirmed but authority receipts require manual review':
+              'Mint and required post-mint receipts confirmed',
+          })
+        }
         return NextResponse.json({
           ok: true,
           data: {
             adminWallet: adminKeypair.publicKey.toBase58(),
             generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
             mintAddress,
+            recoveryId:newMintOnly?launchRecoveryId:undefined,
             mintOnly: true,
             tokenStandard:body.tokenStandard||'spl',
             token2022TransferFee:body.token2022TransferFee,
@@ -1253,7 +1303,13 @@ export async function GET(req: NextRequest) {
     if(!attempt)return NextResponse.json({ok:false,error:'Launch recovery reference not found'},{status:404})
     const receipts=listTradeJournal(requestId).map(entry=>({
       signature:entry.signature,state:entry.state,slot:entry.slot,
-      bundleKey:entry.bundleKey,
+      bundleKey:entry.bundleKey,source:'trade',
+    }))
+    // Mint-only transfers, platform fees and authority operations use the
+    // separate durable custody journal. Read it WITHOUT resubmitting anything.
+    const custody=listCustodyJournal(requestId).map(entry=>({
+      signature:entry.signature,state:entry.state,
+      source:'custody',
     }))
     return NextResponse.json({ok:true,data:{
       recoveryId:attempt.requestId,
@@ -1261,7 +1317,7 @@ export async function GET(req: NextRequest) {
       mintAddress:attempt.mintAddress,
       bundleId:attempt.bundleId,
       note:attempt.note,
-      signatures:receipts,
+      signatures:[...receipts,...custody],
       retryBlocked:attempt.state!=='confirmed' && attempt.state!=='rejected_before_submission',
     }})
   }catch{
