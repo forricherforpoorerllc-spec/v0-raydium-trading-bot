@@ -25,6 +25,7 @@ import {
   PublicKey,
   SystemProgram,
   Transaction,
+  VersionedTransaction,
   sendAndConfirmTransaction,
   LAMPORTS_PER_SOL,
 } from '@solana/web3.js';
@@ -50,6 +51,7 @@ import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
 import RaydiumSwap from '../RaydiumSwap';
 
@@ -325,21 +327,66 @@ export async function launchRaydium(
     adminKeypair, mintKeypair, connection,
   );
 
-  // Extract the signed pool creation tx and submit it directly
+  // Raydium builds the V0 transaction but does not guarantee all required
+  // signatures have been attached. Sign the fee payer and SDK signers.
+  // Do not associate a signed tx with a newly fetched confirmation blockhash:
+  // that blockhash may belong to an entirely different transaction.
   const poolTx = (poolCreateResult as any).transaction as import('@solana/web3.js').VersionedTransaction;
-  if (!poolTx) {
-    throw new Error(
-      'Raydium SDK did not return a transaction from createPool. ' +
-      'Ensure raydium-sdk-v2 >= 0.2.39-alpha.'
-    );
+  if (!(poolTx instanceof VersionedTransaction)) {
+    throw new Error('Raydium SDK did not return V0 CPMM creation transaction');
   }
-
-  const poolTxSig = await connection.sendTransaction(poolTx, { maxRetries: 3 });
-  console.log(chalk.gray(`  Waiting for pool creation confirmation: ${poolTxSig}`));
-  await connection.confirmTransaction(
-    { signature: poolTxSig, ...(await connection.getLatestBlockhash()) },
-    'confirmed',
-  );
+  if (!poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey)) {
+    throw new Error('CPMM_CREATE_UNEXPECTED_FEE_PAYER');
+  }
+  const extra: Keypair[] = Array.isArray((poolCreateResult as any).signers)
+    ? (poolCreateResult as any).signers
+    : [];
+  poolTx.sign([adminKeypair, ...extra.filter(kp => !kp.publicKey.equals(adminKeypair.publicKey))]);
+  if (poolTx.signatures.length !== poolTx.message.header.numRequiredSignatures ||
+      poolTx.signatures.some(sig=>sig.every(byte=>byte===0))) {
+    throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE');
+  }
+  const poolTxSig = bs58.encode(Buffer.from(poolTx.signatures[0]));
+  // Persist signed transaction identity BEFORE its only RPC broadcast.
+  prepareTradeJournal(poolTx,poolTxSig,'pool-create');
+  let ack: string|undefined;
+  try {
+    ack = await connection.sendTransaction(poolTx,{
+      skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,
+    });
+    if(ack!==poolTxSig)throw Error('CPMM_CREATE_RPC_SIGNATURE_MISMATCH');
+    markTradeJournal(poolTxSig,'submitted',undefined,'Pool creation submitted');
+  }catch(error:any){
+    markTradeJournal(poolTxSig,'unknown',undefined,
+      'RPC submission unknown; reconcile signed pool receipt');
+    throw Error('CPMM_CREATE_SUBMISSION_OUTCOME_UNKNOWN '+poolTxSig+
+      '; reconcile original signature and pool ID, do not retry');
+  }
+  console.log(chalk.gray(`  Waiting for signed pool creation receipt: ${poolTxSig}`));
+  let landed=false;
+  for(let attempt=0;attempt<40;attempt++){
+    const status=await connection.getSignatureStatus(poolTxSig,{
+      searchTransactionHistory:true,
+    });
+    if(status.value?.err){
+      markTradeJournal(poolTxSig,'failed',undefined,JSON.stringify(status.value.err));
+      throw Error('CPMM_CREATE_ONCHAIN_FAILED '+poolTxSig);
+    }
+    if(status.value?.confirmationStatus==='confirmed' ||
+       status.value?.confirmationStatus==='finalized'){
+      markTradeJournal(poolTxSig,'confirmed',undefined,
+        'Signed pool creation receipt verified',status.value.slot);
+      landed=true;break;
+    }
+    if(attempt<39)await new Promise(r=>setTimeout(r,1300));
+  }
+  if(!landed){
+    markTradeJournal(poolTxSig,'unknown',undefined,'Receipt unavailable, no resend');
+    throw Error('CPMM_CREATE_OUTCOME_UNKNOWN '+poolTxSig+'; reconcile before any new launch');
+  }
+  const createdPool=await connection.getAccountInfo(new PublicKey(poolId),'confirmed');
+  if(!createdPool?.owner.equals(RAYDIUM_CPMM_PROGRAM))
+    throw Error('CPMM_CREATE_POOL_ACCOUNT_UNVERIFIED '+poolId);
   console.log(chalk.green(`  ✓ Pool confirmed: ${poolId}`));
 
   // ── Phase 3: Build snipe buys and send as a separate Jito bundle ────────
