@@ -313,7 +313,9 @@ export default function PumpfunLaunchPage() {
         setStep(4)
         setLaunchError('')
       }else{
-        setLaunchError('Existing launch: '+d.state+'. Recovery ID: '+recoveryId+'. Do not submit a new launch.')
+        setLaunchError('Original launch: '+d.state+
+          (d.chainCheck?.reason?'. '+d.chainCheck.reason:'')+
+          '. Recovery ID: '+recoveryId+'. Do not submit another launch.')
       }
     }catch(err:any){setLaunchError(err.message||'Recovery status could not be read')}
     finally{setCheckingRecovery(false)}

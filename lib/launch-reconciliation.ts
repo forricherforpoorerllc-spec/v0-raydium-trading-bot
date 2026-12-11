@@ -114,6 +114,6 @@ export async function reconcileSavedLaunchAttempt(
     // Preserve known receipt state and the active recovery reference on RPC
     // failures, lock conflicts, or incomplete/partial Jito bundle landings.
     return fallback('Reconciliation requires further review: '+
-      String(error?.message||error).slice(0,180))
+      String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,180))
   }
 }

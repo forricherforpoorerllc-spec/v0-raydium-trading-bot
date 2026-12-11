@@ -234,9 +234,10 @@ export default function CreateTokenPage() {
         setMintRecoveryId('')
         setMintError('')
       }else{
-        setMintError('Existing mint status: '+attempt.state+
-          (attempt.mintAddress?'. Recorded mint address: '+attempt.mintAddress:'')+
-          '. Check its original receipt before requesting another mint.')
+        setMintError('Original mint status: '+attempt.state+
+          (attempt.mintAddress?'. Mint: '+attempt.mintAddress:'')+
+          (attempt.chainCheck?.reason?'. '+attempt.chainCheck.reason:'')+
+          '. The original receipt remains available; do not submit a duplicate.')
       }
     }catch(error:any){
       if(String(error?.message||'').includes('not found')){

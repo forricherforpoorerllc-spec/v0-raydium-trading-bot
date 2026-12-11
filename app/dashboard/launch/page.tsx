@@ -179,7 +179,8 @@ export default function LaunchPage() {
         try { sessionStorage.removeItem("general-launch-current-id") } catch {}
       } else {
         setLaunchError("Original launch status: " + (attempt.state || "unknown") +
-          ". Keep this recovery reference; the original transaction must be reconciled.")
+          (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
+          ". Keep the original recovery reference for the next receipt check.")
       }
     } catch (e: any) {
       setLaunchError(e?.message || "Could not retrieve the original launch status.")

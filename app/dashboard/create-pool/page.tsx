@@ -247,8 +247,9 @@ function CreatePoolInner() {
         setDeployError("")
         try { sessionStorage.removeItem("raydium-pool-current-id") } catch {}
       } else {
-        setDeployError("Existing pool attempt: " + attempt.state +
-          ". Reconcile its original transaction before another deployment.")
+        setDeployError("Original pool attempt: "+attempt.state+
+          (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
+          ". Preserve this recovery reference before any further deployment.")
       }
     } catch (error:any) { setDeployError(error?.message || "Could not inspect original pool creation") }
     finally { setCheckingDeployRecovery(false) }
