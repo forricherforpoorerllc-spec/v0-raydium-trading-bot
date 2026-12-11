@@ -470,8 +470,8 @@ function VolumeBotPageInner() {
     setActionLoading("stop")
     try {
       await api.stopSession(activeSession.id)
-      setActiveSession((s) => s ? { ...s, status: "completed" } : s)
-      toast("Session stopped", "success")
+      setActiveSession((s) => s ? { ...s, status: "stopping" } : s)
+      toast("Stop requested — waiting for the session to finish and settle wallets", "success")
     } catch (e: any) { toast(e.message || "Failed to stop session", "error") }
     setActionLoading(null)
   }
@@ -480,8 +480,8 @@ function VolumeBotPageInner() {
     setSellAllLoading(true)
     try {
       await api.sellAllSession(activeSession.id)
-      setActiveSession((s) => s ? { ...s, status: "completed" } : s)
-      toast("Sell all executed — collecting remaining SOL", "success")
+      setActiveSession((s) => s ? { ...s, status: "stopping" } : s)
+      toast("Sell All requested — awaiting transaction receipts and final balances", "success")
     } catch (e: any) { toast(e.message || "Sell all failed", "error") }
     setSellAllLoading(false)
     setSellAllConfirm(false)
@@ -1339,11 +1339,11 @@ function VolumeBotPageInner() {
                   {actionLoading === "resume" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />} Resume
                 </button>
               ) : null}
-              <button onClick={handleStop} disabled={actionLoading !== null} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
+              <button onClick={handleStop} disabled={actionLoading !== null || (!isRunning && !isPaused)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
                 {actionLoading === "stop" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />} Stop
               </button>
               {!sellAllConfirm ? (
-                <button onClick={() => setSellAllConfirm(true)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-sell/30 bg-sell/10 text-sell hover:bg-sell/20 transition-colors font-medium">
+                <button onClick={() => setSellAllConfirm(true)} disabled={!isRunning && !isPaused} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-sell/30 bg-sell/10 text-sell hover:bg-sell/20 transition-colors font-medium">
                   <AlertTriangle className="w-3.5 h-3.5" /> Sell All
                 </button>
               ) : (

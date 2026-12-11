@@ -21,8 +21,11 @@ export async function POST(
     if (!ok) {
       return NextResponse.json({ ok: false, error: 'Cannot execute sell-all' }, { status: 400 })
     }
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ ok: true, data: { command: 'sell-all', status: 'stopping' } })
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e.message || 'Sell-all failed' }, { status: 500 })
+    const error=e?.message || 'Sell-all failed'
+    return NextResponse.json({ ok: false, error }, {
+      status: /SELL_ALL_REQUIRES_ACTIVE|SELL_ALL_ALREADY_REQUESTED/.test(error)?409:500,
+    })
   }
 }

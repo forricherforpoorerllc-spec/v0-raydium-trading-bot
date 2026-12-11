@@ -734,50 +734,48 @@ class SessionManager {
     })
   }
 
-  // Emergency liquidation flow — stops trading and sells all token holdings.
+  // Sell All is an explicit asynchronous command to a live child. A request
+  // acknowledgement must not be reported as an on-chain sale confirmation.
   async sellAllSession(sessionId: string): Promise<boolean> {
-    const live = this.ensureLive(sessionId)
-    if (!live) return false
+    const live=this.ensureLive(sessionId)
+    if(!live)return false
+    return this.withSessionLock(live.fileName,async()=>{
+      const proc=this.processes.get(live.fileName)
+      if(!proc?.pid || (live.status!=='running' && live.status!=='paused'))
+        throw new Error('SELL_ALL_REQUIRES_ACTIVE_TRADING_PROCESS: no live child to execute this command')
 
-    return this.withSessionLock(live.fileName, async () => {
-      // Write the sell-all flag file so the subprocess knows to sell before stopping
-      const sellAllFlag = path.join(getSessionDir(), `${live.id}_sellall.flag`)
-      try { fs.writeFileSync(sellAllFlag, '') } catch { /* non-fatal */ }
-
-      live.tradingFlag.value = false
-      live.pauseFlag.value = false
-
-      const proc = this.processes.get(live.fileName)
-      if (live.status === 'completed' && !proc?.pid) {
-        try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
-        return true
+      // The child reads this marker only AFTER safely stopping its trade
+      // tasks and collecting funds. Fsync it before delivering SIGTERM.
+      const dir=getSessionDir()
+      const flag=path.join(dir,`${live.id}_sellall.flag`)
+      let fd:number
+      try {fd=fs.openSync(flag,'wx',0o600)}
+      catch(error:any){
+        if(error?.code==='EEXIST')
+          throw new Error('SELL_ALL_ALREADY_REQUESTED: original child is still settling')
+        throw error
       }
+      try {fs.writeSync(fd,'SELL_ALL\\n');fs.fsyncSync(fd)}
+      finally {fs.closeSync(fd)}
+      const dirFd=fs.openSync(dir,'r')
+      try{fs.fsyncSync(dirFd)}finally{fs.closeSync(dirFd)}
 
-      if (proc?.pid) {
-        // The subprocess must complete custody collection before liquidation.
-        live.status = 'stopping'
-        this.events.emit(sessionId, { kind: 'status', data: { status: 'stopping', sessionId }, ts: Date.now() })
-        try { process.kill(proc.pid, 'SIGTERM') } catch {
-          live.status = 'error'
-          this.events.emit(sessionId, { kind: 'error', data: { message: 'Unable to request Sell All; inspect wallet balances', sessionId }, ts: Date.now() })
-          this.events.emit(sessionId, { kind: 'status', data: { status: 'error', sessionId }, ts: Date.now() })
-        }
-      } else {
-        // No subprocess running — clean up flag and emit completed
-        try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
-        live.status = 'error'
-        this.events.emit(sessionId, {
-          kind: 'error',
-          data: { message: 'Sell All: no active trading process found.', sessionId },
-          ts: Date.now(),
+      live.tradingFlag.value=false
+      live.pauseFlag.value=false
+      try{process.kill(proc.pid,'SIGTERM')}
+      catch(error:any){
+        this.markInterrupted(live.id)
+        live.status='error'
+        this.events.emit(sessionId,{
+          kind:'error',data:{message:'Sell All signal failed; original receipts and wallet balances need reconciliation',sessionId},ts:Date.now(),
         })
-        this.events.emit(sessionId, {
-          kind: 'status',
-          data: { status: 'error', sessionId },
-          ts: Date.now(),
-        })
+        throw new Error('SELL_ALL_SIGNAL_FAILED: '+String(error?.message||error))
       }
-      return true
+      live.status='stopping'
+      this.events.emit(sessionId,{
+        kind:'status',data:{status:'stopping',sessionId},ts:Date.now(),
+      })
+      return true // Request accepted; success is emitted only by the child.
     })
   }
 
