@@ -179,6 +179,8 @@ export async function POST(
       ).publicKey.toBase58()
       if(derived!==wallet.address || derived===session.admin.address)
         throw Error('Session recovery key/address mismatch or admin overlap')
+      if(verified.has(derived) && action==='distribute')
+        throw Error('Duplicate active wallet: refusing ambiguous SOL allocation')
       if(!verified.has(derived))verified.set(derived,wallet)
     }
     wallets.splice(0,wallets.length,...verified.values())

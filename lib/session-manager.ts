@@ -905,6 +905,11 @@ class SessionManager {
 
   /** Check if a session belongs to a given userId. Reads from live state or disk. */
   checkOwnership(sessionId: string, userId: string | null | undefined): boolean {
+    // All session API routes pass through this check before joining an
+    // on-disk path. A request parameter must never contain a path separator,
+    // traversal sequence, or non-canonical filename.
+    if(typeof sessionId!=='string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId) ||
+       sessionId==='.' || sessionId==='..')return false
     if (!userId || typeof userId !== 'string' || userId.trim().length === 0) return false
     const live = this.findLive(sessionId)
     if (live) return live.userId === userId

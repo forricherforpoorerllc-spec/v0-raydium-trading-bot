@@ -60,10 +60,13 @@ export async function POST(
         return NextResponse.json({ok:false,error:'Session ownership changed'},{status:403})
       }
       if (process.env.DRY_RUN === 'true') {
-        // Tests have no real balances. Preserve original synthetic close behavior.
-        fs.unlinkSync(filePath)
-        mgr.retireClosedSession(id)
-        return NextResponse.json({ok:true,data:{tokensBurned:0,accountsClosed:0,solRecovered:0,txCount:0,txs:[]}})
+        // A dry run must never destroy encrypted custody records. Do not
+        // archive, unlink or retire a session without verified on-chain
+        // balances and an explicit confirmed close.
+        return NextResponse.json({ok:true,data:{
+          dryRun:true,noTransactionSubmitted:true,sessionPreserved:true,
+          tokensBurned:0,accountsClosed:0,solRecovered:0,txCount:0,txs:[],
+        }})
       }
 
       const conn = await getConnectionWithFallback()
