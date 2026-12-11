@@ -205,9 +205,18 @@ export async function launchPumpfun(
   console.log(chalk.cyan(`  Step 4/4: Sending Jito bundle [${bundleTxs.length} txs + tip]...`));
 
   // Per-call launch tip: never mutate the shared live trading configuration.
-  const bundleResult: BundleResult = await sendJitoBundle(
-    bundleTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
-  );
+  let bundleResult: BundleResult;
+  try {
+    bundleResult = await sendJitoBundle(
+      bundleTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
+    );
+  } catch(error:any) {
+    // Unknown transport status must not hide the original mint signer or
+    // encourage a second token creation. The signed bundle journal retains
+    // the original signature(s) for separate on-chain reconciliation.
+    bundleResult = {bundleId:'RECONCILE_ORIGINAL_SIGNED_BUNDLE',status:'timeout'};
+    console.log(chalk.yellow('  Launch bundle outcome unresolved; reconcile original signatures before considering another creation.'));
+  }
 
   // A launch fee is charged only AFTER all create-bundle signatures have
   // confirmed in the same slot. Unknown/failed bundles never trigger a fee.

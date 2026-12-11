@@ -58,6 +58,7 @@ export interface RaydiumLaunchResult {
   mintKeypair: Keypair;
   poolId: string;
   lpMint: string;
+  poolSignature: string;
   bundleResult: BundleResult;
   snipeWallets: WalletWithNumber[];
   launchFee?: ConfirmedCliLaunchFeeResult;
@@ -363,17 +364,21 @@ export async function launchRaydium(
 
   let bundleResult: BundleResult;
   if (snipeTxs.length > 0) {
-    if (snipeTxs.length > 4) {
-      throw new Error(
-        `Snipe bundle has ${snipeTxs.length} txs but max is 4 (tip = slot 5). ` +
-        `Reduce LAUNCH_SNIPE_WALLET_COUNT to ≤4.`
+    try {
+      if (snipeTxs.length > 4) {
+        throw new Error('Optional bundle exceeds the 4-transaction limit');
+      }
+      console.log(chalk.cyan('  Submitting optional signed Jito bundle...'));
+      bundleResult = await sendJitoBundle(
+        snipeTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
       );
+    } catch(error:any) {
+      // Pool creation was ALREADY verified on chain. Keep its mint, pool,
+      // LP mint and original pool signature available for recovery; do not
+      // mark the optional Jito bundle landed or retry its signed components.
+      bundleResult = {bundleId:'RECONCILE_ORIGINAL_SIGNED_BUNDLE',status:'timeout'};
+      console.log(chalk.yellow('  Optional bundle outcome unresolved; retain and reconcile the original Jito trade journal.'));
     }
-    console.log(chalk.cyan(`  Sending Jito snipe bundle [${snipeTxs.length} txs + tip]...`));
-    // Launch tip is isolated from concurrent trading bundles.
-    bundleResult = await sendJitoBundle(
-      snipeTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
-    );
   } else {
     bundleResult = { bundleId: `NO_SNIPE_${Date.now().toString(36)}`, status: 'landed' };
   }
@@ -406,6 +411,7 @@ export async function launchRaydium(
     mintKeypair,
     poolId,
     lpMint,
+    poolSignature:poolTxSig,
     bundleResult,
     snipeWallets,
     launchFee,
