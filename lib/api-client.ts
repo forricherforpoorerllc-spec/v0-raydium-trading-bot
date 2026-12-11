@@ -19,7 +19,7 @@ async function apiFetch<T>(
   // In particular, funding 100 wallets cannot complete under a 20s deadline.
   // Never transparently retry POST when the server might already have sent SOL.
   const isCustodyTransfer = method === 'POST' &&
-    /^\/api\/sessions\/[^/]+\/wallets$/.test(path)
+    /^\/api\/sessions\/[^/]+\/(wallets|sweep|close)$/.test(path)
   const timeoutMs = path === '/api/launch' ? 180_000 :
     isCustodyTransfer ? 305_000 : 20_000
   const controller = new AbortController()
