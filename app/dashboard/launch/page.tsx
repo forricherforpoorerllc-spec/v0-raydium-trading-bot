@@ -86,6 +86,7 @@ export default function LaunchPage() {
   const [symbol, setSymbol] = useState("")
   const [description, setDescription] = useState("")
   const [imageUri, setImageUri] = useState("")
+  const [imageFile, setImageFile] = useState<File | null>(null)
   const [twitter, setTwitter] = useState("")
   const [telegram, setTelegram] = useState("")
   const [website, setWebsite] = useState("")
@@ -239,7 +240,7 @@ export default function LaunchPage() {
     if (!description.trim()) errs.push("Token description is required")
     if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
-    if (!dryRun && !imageUri.trim()) errs.push("Token image URL is required for both pump.fun and Raydium minting")
+    if (!dryRun && !imageUri.trim() && !imageFile) errs.push("A token image file or URL is required for both pump.fun and Raydium minting")
     if (mode === "raydium") {
       const liq = parseFloat(initialLiquiditySol)
       if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
@@ -282,6 +283,13 @@ export default function LaunchPage() {
           // non-fatal — preflight failure shouldn't block the attempt
         }
       }
+      // Reuse the existing verified upload endpoint. It supplies the image
+      // data URI consumed by the shared Pinata metadata pipeline.
+      let finalImageUri = imageUri.trim()
+      if (imageFile) {
+        const uploaded = await api.uploadImage(imageFile)
+        finalImageUri = uploaded.uri
+      }
       const res = await api.launchToken({
         mode,
         requestId:stableRequestId,
@@ -289,7 +297,7 @@ export default function LaunchPage() {
         name: name.trim(),
         symbol: symbol.trim(),
         description: description.trim(),
-        imageUri: imageUri.trim() || undefined,
+        imageUri: finalImageUri || undefined,
         twitter: twitter.trim() || undefined,
         telegram: telegram.trim() || undefined,
         website: website.trim() || undefined,
@@ -395,7 +403,7 @@ export default function LaunchPage() {
             placeholder="A brief description of what makes this token special..." />
           <span className="text-sm text-muted-foreground text-right">{description.length}/500</span>
         </Field>
-        <Field label="Image URL" tooltip="Direct URL to token image (PNG/JPG/GIF, 500×500 recommended). For pump.fun this is uploaded to their IPFS.">
+        <Field label="Token Image" tooltip="Upload PNG/JPG/GIF/WebP (up to 5MB), or provide a direct image URL. Metadata is uploaded through the configured Pinata service.">
           <div className="flex gap-2">
             <input value={imageUri} onChange={(e) => setImageUri(e.target.value)}
               className="flex-1 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
@@ -407,6 +415,10 @@ export default function LaunchPage() {
               <Upload className="w-4 h-4" />
             </button>
           </div>
+          <input type="file" accept="image/png,image/jpeg,image/gif,image/webp"
+            onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+            className="text-sm text-muted-foreground file:mr-3 file:rounded file:border file:border-border file:bg-secondary file:px-3 file:py-1 file:text-foreground" />
+          {imageFile && <p className="text-xs text-muted-foreground">Selected image: {imageFile.name}</p>}
         </Field>
       </Section>
 
