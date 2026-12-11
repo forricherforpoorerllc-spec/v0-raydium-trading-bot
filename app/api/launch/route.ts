@@ -313,24 +313,32 @@ async function buildRaydiumCpmmSnipeTxWithRetry(
 // SPL mint + metadata are constructed by src/launch/splMintWithMetadata.
 
 async function revokeAuthority(
-  adminKeypair: Keypair,
-  mintAddress: string,
-  authorityType: AuthorityType,
-  connection: Connection,
-): Promise<string | null> {
-  const mint = new PublicKey(mintAddress)
-  const mintInfo = await connection.getParsedAccountInfo(mint)
-  const info = (mintInfo.value?.data as any)?.parsed?.info
-  const field = authorityType === AuthorityType.MintTokens ? 'mintAuthority' : 'freezeAuthority'
-  if (!info?.[field]) return null
-
-  const tx = new Transaction().add(
-    createSetAuthorityInstruction(mint, adminKeypair.publicKey, authorityType, null, [], TOKEN_PROGRAM_ID),
+  adminKeypair:Keypair,mintAddress:string,
+  authorityType:AuthorityType,connection:Connection,sessionId='mint_authority',
+):Promise<string|null> {
+  const mint=new PublicKey(mintAddress)
+  const account=await connection.getAccountInfo(mint,'confirmed')
+  if(!account || (!account.owner.equals(TOKEN_PROGRAM_ID)&&
+                  !account.owner.equals(TOKEN_2022_PROGRAM_ID)))
+    throw Error('UNSUPPORTED_MINT_PROGRAM_FOR_AUTHORITY_REVOCATION')
+  const programId=account.owner
+  const existing=await getMint(connection,mint,'confirmed',programId)
+  const authority=authorityType===AuthorityType.MintTokens
+    ? existing.mintAuthority : existing.freezeAuthority
+  if(!authority)return null
+  if(!authority.equals(adminKeypair.publicKey))
+    throw Error('MINT_AUTHORITY_SIGNER_MISMATCH')
+  const tx=new Transaction().add(createSetAuthorityInstruction(
+    mint,adminKeypair.publicKey,authorityType,null,[],programId,
+  ))
+  const sig=await submitCustodyTransfer(
+    connection,tx,adminKeypair,[],{sessionId},
   )
-  const { blockhash } = await connection.getLatestBlockhash('confirmed')
-  tx.recentBlockhash = blockhash
-  tx.feePayer = adminKeypair.publicKey
-  return sendAndConfirmTransaction(connection, tx, [adminKeypair])
+  const verified=await getMint(connection,mint,'confirmed',programId)
+  const remaining=authorityType===AuthorityType.MintTokens
+    ? verified.mintAuthority : verified.freezeAuthority
+  if(remaining)throw Error('AUTHORITY_REVOCATION_RECEIPT_UNCERTAIN_'+sig)
+  return sig
 }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
@@ -844,7 +852,7 @@ export async function POST(req: NextRequest) {
         ] as Array<[boolean|undefined,AuthorityType]>){
           if(!enabled)continue
           try {
-            const sig=await revokeAuthority(adminKeypair,mintAddress,kind,connection)
+            const sig=await revokeAuthority(adminKeypair,mintAddress,kind,connection,launchRecoveryId)
             if(sig)postLaunchTxs.push(sig)
           }catch(error:any){
             authorityErrors.push(String(error?.message||'Authority change unresolved').slice(0,250))
