@@ -310,10 +310,11 @@ export async function executeAuthorizedStandaloneJupiterSpot(
     const r=await (deps.fetchImpl??fetch)(ENDPOINT,{
       method:'POST',signal:abort.signal,
       headers:{Accept:'application/json','Content-Type':'application/json',
-        'x-api-key':process.env.JUPITER_API_KEY!},
+        ...(process.env.JUPITER_API_KEY?{'x-api-key':process.env.JUPITER_API_KEY}:{})},
+      // Match Jupiter's documented /execute happy path: only the two
+      // required fields. No numeric optional block height.
       body:JSON.stringify({signedTransaction:signedTransactionBase64,
-        requestId:order.requestId,
-        ...(order.lastValidBlockHeight?{lastValidBlockHeight:order.lastValidBlockHeight}:{})}),
+        requestId:order.requestId}),
     });
     statusCode=r.status;
     if(r.ok){try{body=await r.json();}catch{body=null;}}
