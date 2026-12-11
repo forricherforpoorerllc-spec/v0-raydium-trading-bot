@@ -64,8 +64,10 @@ export async function buildAtomicSplMintWithMetadata(
 export async function createSPLTokenWithMetadata(
  admin: Keypair,connection: Connection,totalSupply:number,decimals:number,
  metadata: FungibleMetadataFields,launchRecoveryId:string,
+ mint:Keypair=Keypair.generate(),
 ):Promise<{mintAddress:string;metadataAccount:string;mintSignature:string}> {
- const mint=Keypair.generate()
+ // Caller may supply a pre-registered mint address for crash-safe recovery.
+ // The classic CLI retains the previous generated-keypair default.
  const tx=await buildAtomicSplMintWithMetadata(admin,mint,connection,totalSupply,decimals,metadata)
  // journal-before-send and one canonical mint signature per launch attempt;
  // never submit another replacement mint automatically on ambiguous outcomes.
