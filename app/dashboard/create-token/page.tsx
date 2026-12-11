@@ -140,6 +140,7 @@ export default function CreateTokenPage() {
   const [result, setResult] = useState<{
     mintAddress:string;adminWallet?:string;generatedPrivateKey?:string
     note?:string;authorityErrors?:string[];tokenStandard?:'spl'|'token2022'
+    mintSignature?:string;metadataUri?:string
   }|null>(null)
   const [countdown, setCountdown] = useState(5)
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
@@ -213,9 +214,16 @@ export default function CreateTokenPage() {
       const attempt=response.data
       setMintRecoveryState(attempt.state||'unknown')
       if(attempt.state==='confirmed'&&attempt.mintAddress){
+        const recoveredStandard=attempt.tokenStandard==='token2022'?'token2022':
+          attempt.tokenStandard==='spl'?'spl':tokenStandard
+        setTokenStandard(recoveredStandard)
         setResult({
           mintAddress:attempt.mintAddress,adminWallet:attempt.adminWallet,
-          tokenStandard,note:'Recovered a previously confirmed token mint. No new transaction submitted.',
+          tokenStandard:recoveredStandard,
+          mintSignature:attempt.mintSignature,
+          metadataUri:attempt.metadataUri,
+          authorityErrors:attempt.authorityErrors,
+          note:attempt.note||'Recovered the originally confirmed mint without submitting a new transaction.',
         })
         setAutoRedirectPaused(true)
         setStep(4)
@@ -227,7 +235,8 @@ export default function CreateTokenPage() {
         setMintError('')
       }else{
         setMintError('Existing mint status: '+attempt.state+
-          '. Do not create a second mint. Reconcile original receipt signatures.')
+          (attempt.mintAddress?'. Recorded mint address: '+attempt.mintAddress:'')+
+          '. Check its original receipt before requesting another mint.')
       }
     }catch(error:any){
       if(String(error?.message||'').includes('not found')){
@@ -303,6 +312,8 @@ export default function CreateTokenPage() {
         tokenStandard,
         note:json.data?.note,
         authorityErrors:json.data?.authorityErrors,
+        mintSignature:json.data?.mintSignature,
+        metadataUri:json.data?.metadataUri,
       })
 
       // Store pipeline context so create-pool can auto-fill admin key.
@@ -362,7 +373,7 @@ export default function CreateTokenPage() {
   // Auto-redirect to create-pool after mint success.
   // In generate mode the user saved their key in step 2 already — no extra gate needed here.
   useEffect(() => {
-    if (step !== 4 || !result?.mintAddress || autoRedirectPaused || tokenStandard==='token2022') return
+    if (step !== 4 || !result?.mintAddress || result.authorityErrors?.length || autoRedirectPaused || tokenStandard==='token2022') return
     if (countdown <= 0) {
       router.push(`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`)
       return
@@ -705,7 +716,8 @@ export default function CreateTokenPage() {
         <div className="flex flex-col gap-5">
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
-            <p className="text-lg font-bold">Token minted successfully</p>
+            <p className="text-lg font-bold">{result.authorityErrors?.length?
+              'Token minted — authority follow-up needed':'Token minted successfully'}</p>
             <p className="text-xs text-muted-foreground mt-1">Your {tokenStandard==='token2022'?'Token-2022':'classic SPL'} mint is live on Solana.</p>
           </div>
 
@@ -719,6 +731,16 @@ export default function CreateTokenPage() {
             </div>
             {result.adminWallet && (
               <p className="text-xs text-muted-foreground mt-2">Admin wallet: <span className="font-mono">{result.adminWallet}</span></p>
+            )}
+            {result.mintSignature && (
+              <a className="mt-2 block text-xs text-primary underline break-all" target="_blank"
+                 rel="noopener noreferrer"
+                 href={`https://solscan.io/tx/${result.mintSignature}`}>View confirmed mint transaction</a>
+            )}
+            {result.metadataUri && (
+              <p className="text-xs text-muted-foreground mt-2 break-all">
+                Metadata URI: {result.metadataUri}
+              </p>
             )}
           </div>
 

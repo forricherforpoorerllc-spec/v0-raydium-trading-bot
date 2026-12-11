@@ -18,6 +18,10 @@ export interface LaunchAttempt {
  createdAt:string
  updatedAt:string
  mintAddress?:string
+ mintSignature?:string
+ tokenStandard?:'spl'|'token2022'
+ metadataUri?:string
+ authorityErrors?:string[]
  poolId?:string
  bundleId?:string
  lpBurnStatus?:string
@@ -116,7 +120,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string)
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'poolId'|'bundleId'|'note'>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'note'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)

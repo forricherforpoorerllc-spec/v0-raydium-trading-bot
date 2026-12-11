@@ -965,12 +965,22 @@ export async function POST(req: NextRequest) {
         }
 
         if(newMintOnly){
+          // The atomic mint has already confirmed. Revocation failures do
+          // NOT undo that mint: preserve its identity and receipts in the
+          // recoverable record, and report authority follow-ups separately.
+          // A confirmed mint releases the unrelated-launch lock; individual
+          // authority receipts still have their own custody journal entries.
           updateLaunchAttempt(launchUserId,launchRecoveryId,{
-            state:authorityErrors.length?'needs_review':'confirmed',
+            state:'confirmed',
             mintAddress,
+            mintSignature,
+            metadataUri,
+            tokenStandard:body.tokenStandard==='token2022'?'token2022':'spl',
+            postLaunchTxs,
+            authorityErrors,
             note:authorityErrors.length?
-              'Mint confirmed but authority receipts require manual review':
-              'Mint and required post-mint receipts confirmed',
+              'Mint confirmed; requested authority changes need follow-up':
+              'Mint and requested post-mint operations confirmed',
           })
         }
         return NextResponse.json({
@@ -1406,6 +1416,10 @@ export async function GET(req: NextRequest) {
       state:attempt.state,
       adminWallet:attempt.ownerWallet,
       mintAddress:attempt.mintAddress,
+      mintSignature:attempt.mintSignature,
+      tokenStandard:attempt.tokenStandard,
+      metadataUri:attempt.metadataUri,
+      authorityErrors:attempt.authorityErrors,
       poolId:attempt.poolId,
       bundleId:attempt.bundleId,
       lpBurnStatus:attempt.lpBurnStatus,
