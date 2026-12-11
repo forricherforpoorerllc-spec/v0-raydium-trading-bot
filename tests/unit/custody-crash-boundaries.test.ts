@@ -156,8 +156,9 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
     const opts=conn.sendRawTransaction.mock.calls[0][1];
     expect(opts).toEqual({
       skipPreflight:false,preflightCommitment:'confirmed',
-      minContextSlot:1_234_567,maxRetries:12,
+      maxRetries:12,
     });
+    expect(conn.sendRawTransaction.mock.calls[0][1]).not.toHaveProperty('minContextSlot');
     expect(conn.getBlockHeight).toHaveBeenCalledTimes(1);
   });
 
