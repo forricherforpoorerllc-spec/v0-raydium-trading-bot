@@ -49,7 +49,7 @@ export interface PumpfunLaunchResult {
 // ── IPFS metadata upload ──────────────────────────────────────────────────────
 // Pump.fun discontinued its direct /api/ipfs upload endpoint. Use the current
 // supported public-IPFS provider (Pinata); requires PINATA_JWT.
-async function uploadMetadataToIPFS(): Promise<string> {
+export async function uploadMetadataToIPFS(): Promise<string> {
   let image: Buffer;
   let imageMime = 'image/png';
   if (launchConfig.TOKEN_IMAGE_PATH && fs.existsSync(launchConfig.TOKEN_IMAGE_PATH)) {
