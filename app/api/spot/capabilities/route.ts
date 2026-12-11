@@ -1,12 +1,9 @@
 import {NextResponse} from 'next/server';
+import {isStandaloneSpotConfigured} from '@/src/spotExecutionAvailability';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 export async function GET(){
-  const enabled=process.env.JUPITER_SPOT_EXECUTION_ENABLED==='true' &&
-    !!process.env.JUPITER_API_KEY &&
-    (process.env.JUPITER_SPOT_PERMIT_SECRET?.length??0)>=32 &&
-    !!process.env.RPC_URL?.startsWith('https://') &&
-    !!process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR?.startsWith('/');
+  const enabled=isStandaloneSpotConfigured();
   return NextResponse.json({
     ok:true,enabled,network:'mainnet-beta',
     pilotMode:process.env.JUPITER_SPOT_LIVE_PILOT_MODE!=='false',

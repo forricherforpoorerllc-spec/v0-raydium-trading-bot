@@ -9,6 +9,7 @@ import { Keypair, VersionedTransaction, Connection } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState } from './pool-keys';
 import { resolveInitialTradingPool } from './tradingPoolStartup';
+import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
@@ -206,7 +207,7 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
       // Do not auto-retry after a possibly broadcast transaction. A timeout,
       // lost status lookup, or on-chain failure needs reconciliation before
       // the bot is allowed to perform a distinct second swap.
-      if (/SWAP_OUTCOME_UNKNOWN|CUSTODY_OUTCOME_UNKNOWN|SWAP_ONCHAIN_FAILED|PUMPPORTAL_TX_UNSAFE|PUMP_MARKET_MINT_MISMATCH|PUMP_MARKET_UNVERIFIED|PUMP_UNSUPPORTED_QUOTE_MINT|PUMP_CURVE_COMPLETE|PumpPortal API 400|submitted but|Outcome UNKNOWN|PumpSwap tx failed on-chain/i.test(reason)) {
+      if (isUnsafeToRetrySwapError(err)) {
         throw new Error('Swap stopped pending manual receipt/balance reconciliation: ' + reason);
       }
       const isLast = attempt === MAX_SWAP_ATTEMPTS;
