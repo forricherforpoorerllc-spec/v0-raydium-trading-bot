@@ -3,6 +3,7 @@
 import {useState} from 'react'
 import {useSearchParams} from 'next/navigation'
 import * as api from '@/lib/api-client'
+import OwnedFeeTransfer from './OwnedFeeTransfer'
 import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
 
@@ -110,5 +111,6 @@ export default function Token2022FeeRecovery() {
    className="px-4 py-3 bg-primary text-primary-foreground rounded-lg w-full disabled:opacity-50">
    {busy?'Submitting and verifying…':'Withdraw Withheld Transfer Fees'}
   </button>
+  <OwnedFeeTransfer mint={mint}/>
  </main>
 }

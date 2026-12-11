@@ -197,6 +197,21 @@ export async function mutateToken2022Metadata(body:{
  return apiFetch<any>('/api/token2022/metadata',{method:'POST',body:JSON.stringify(body)})
 }
 
+export async function getToken2022OwnedTransferAccounts(input:{
+ mint:string;authority:string;amount?:string
+}) {
+ const params=new URLSearchParams({mint:input.mint,authority:input.authority})
+ if(input.amount)params.set('amount',input.amount)
+ return apiFetch<{decimals:number;accounts:Array<{address:string;amountBaseUnits:string;isFrozen:boolean}>;
+  quote?:{amountBaseUnits:string;feeBaseUnits:string;netBaseUnits:string}}>('/api/token2022/transfer?'+params)
+}
+export async function transferToken2022OwnedFee(body:{
+ mint:string;adminPrivateKey:string;sourceTokenAccount:string
+ destinationTokenAccount:string;amount:string;expectedFeeBaseUnits:string
+}) {
+ return apiFetch<any>('/api/token2022/transfer',{method:'POST',body:JSON.stringify(body)})
+}
+
 // ─── Freeze ────────────────────────────────────────────────────────────────
 export async function getHolders(mint: string): Promise<{
   ok: boolean
