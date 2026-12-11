@@ -148,6 +148,7 @@ async function execute():Promise<void>{
   console.log('QA_SIGNED_TRANSACTION_RECOVERY_SIGNATURE '+signature);
   let httpStatus:number|null=null;
   let responseBody:unknown=null;
+  let executeTransport:'http-response'|'network-error'|'timeout'='http-response';
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),20000);
   try{
@@ -159,9 +160,12 @@ async function execute():Promise<void>{
         requestId:order.requestId,lastValidBlockHeight:order.lastValidBlockHeight}),
     });
     httpStatus=response.status;
-    if(response.ok){try{responseBody=await response.json();}catch{}}
+    // Consume JSON even on non-2xx for a *numeric* provider error code.
+    // Never print the body: it is untrusted and could contain credentials.
+    try{responseBody=await response.json();}catch{}
   }catch {
     // Unknown outcome: do not create another transaction or submit again.
+    executeTransport=controller.signal.aborted?'timeout':'network-error';
   }finally{clearTimeout(timeout);}
   const classified=classifyStandaloneJupiterExecuteResponse(validated,{
     httpStatus,body:responseBody,
@@ -169,8 +173,14 @@ async function execute():Promise<void>{
   markStandaloneSpotJournal(signature,
     classified.kind==='provider-reported-success-unfinalized'?'submitted':'unknown',
     classified.reason);
+  const rawCode=(responseBody && typeof responseBody==='object' &&
+    !Array.isArray(responseBody)) ? (responseBody as Record<string,unknown>).code : null;
+  const safeCode=typeof rawCode==='number' && Number.isSafeInteger(rawCode) &&
+    rawCode>=-100000 && rawCode<=100000 ? rawCode : null;
   console.log('QA_JUPITER_RESPONSE '+JSON.stringify({
-    signature,providerOutcome:classified.kind,noAutomaticRetry:true,
+    signature,providerOutcome:classified.kind,
+    reason:classified.reason,httpStatus,transport:executeTransport,
+    providerCode:safeCode,noAutomaticRetry:true,
   }));
   for(let i=0;i<24;i++){
     try{
