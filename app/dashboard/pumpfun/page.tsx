@@ -155,6 +155,7 @@ export default function PumpfunLaunchPage() {
 
   // Step 4 — Success
   const [result, setResult] = useState<LaunchResult | null>(null)
+  const bundleLanded = result?.bundleStatus === 'landed'
   const [bondingCurvePct, setBondingCurvePct] = useState<number | null>(null)
 
   const reviewStep = mode === "launch+volume" ? 4 : 3
@@ -262,7 +263,7 @@ export default function PumpfunLaunchPage() {
   }, [step, reviewStep, dryRun, adminKeyMode, adminPrivKey, genPrivkey, devBuySol, jitoTip, snipeCount, mode, tradingWalletCount, tradingSol])
 
   useEffect(() => {
-    if (step !== successStep || dryRun || !result?.mintAddress) {
+    if (step !== successStep || dryRun || !bundleLanded || !result?.mintAddress) {
       setBondingCurvePct(null)
       return
     }
@@ -286,7 +287,7 @@ export default function PumpfunLaunchPage() {
       cancelled = true
       clearInterval(timer)
     }
-  }, [step, dryRun, result?.mintAddress])
+  }, [step, dryRun, bundleLanded, result?.mintAddress])
 
   const handleLaunch = async () => {
     setLaunching(true)
@@ -319,7 +320,7 @@ export default function PumpfunLaunchPage() {
       const d = res.data
       setResult({
         mintAddress: d?.mintAddress || "",
-        bundleStatus: d?.bundleStatus || "confirmed",
+        bundleStatus: d?.bundleStatus || "unknown",
         snipeCount: d?.snipeCount ?? snipeCount,
         bundleId: d?.bundleId,
         adminWallet: d?.adminWallet,
@@ -923,17 +924,21 @@ export default function PumpfunLaunchPage() {
       {step === successStep && result && (
         <div className="flex flex-col gap-5">
           {/* Success header */}
-          <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
-            <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
+          <div className={`text-center p-6 rounded-lg border ${dryRun || bundleLanded ? "border-buy/20 bg-buy/5" : "border-amber-400/30 bg-amber-400/10"}`}>
+            {dryRun || bundleLanded
+              ? <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
+              : <AlertCircle className="w-10 h-10 text-amber-400 mx-auto mb-3" />}
             <p className="text-lg font-bold">
-              {dryRun ? "Simulation complete" : result.tradingSession ? "Launched + Volume Running" : "Token launched!"}
+              {dryRun ? "Simulation complete" : !bundleLanded ? "Launch outcome not verified" : result.tradingSession ? "Launched + Trading Session Started" : "Token launched!"}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               {dryRun
-                ? "Dry run completed — no real transactions submitted."
+                ? "Preview complete. No token, trading session, or wallet distribution was created."
+                : !bundleLanded
+                ? `Bundle status: ${result.bundleStatus}. The transaction may have landed; check chain receipts and wallet balances before any retry.`
                 : result.tradingSession
-                ? `${tradingWalletCount} wallets are now pushing volume on your token.`
-                : `Bundle ${result.bundleStatus}. ${result.snipeCount} snipe${result.snipeCount !== 1 ? "s" : ""} included.`}
+                ? `Session created for ${tradingWalletCount} wallets. Verify activity in Manage Session.`
+                : `Bundle landed. ${result.snipeCount} snipe${result.snipeCount !== 1 ? "s" : ""} requested.`}
             </p>
           </div>
 
@@ -1015,7 +1020,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           {/* DexScreener embed */}
-          {result.mintAddress && !dryRun && (
+          {result.mintAddress && !dryRun && bundleLanded && (
             <div className="rounded-lg border border-border overflow-hidden">
               <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2">
                 <BarChart3 className="w-3.5 h-3.5 text-primary" />
@@ -1039,7 +1044,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           {/* Bonding curve progress */}
-          {!dryRun && (
+          {!dryRun && bundleLanded && (
             <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
               <div className="flex items-center justify-between text-xs mb-2">
                 <span className="flex items-center gap-1.5 text-amber-400 font-medium">
@@ -1069,7 +1074,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           {/* Live session card */}
-          {result.tradingSession && (
+          {bundleLanded && result.tradingSession && (
             <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
               <div className="flex items-center gap-2 mb-2">
                 <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
@@ -1089,22 +1094,22 @@ export default function PumpfunLaunchPage() {
 
           {/* CTAs */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {result.tradingSession ? (
+            {bundleLanded && result.tradingSession ? (
               <a
                 href={`/dashboard/sessions`}
                 className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
               >
                 <BarChart3 className="w-4 h-4" /> Manage Session →
               </a>
-            ) : (
+            ) : bundleLanded ? (
               <a
                 href={`/dashboard/volume${result.mintAddress ? `?token=${result.mintAddress}` : ""}`}
                 className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
               >
-                <TrendingUp className="w-4 h-4" /> Push Volume →
+                <TrendingUp className="w-4 h-4" /> Open Trading →
               </a>
-            )}
-            {result.mintAddress && (
+            ) : null}
+            {bundleLanded && result.mintAddress && (
               <a
                 href={`/dashboard/freeze?token=${result.mintAddress}`}
                 className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border bg-card text-sm hover:bg-secondary transition-colors"
@@ -1112,7 +1117,7 @@ export default function PumpfunLaunchPage() {
                 <ShieldCheck className="w-4 h-4" /> Manage Freeze
               </a>
             )}
-            {!dryRun && result.mintAddress && (
+            {!dryRun && bundleLanded && result.mintAddress && (
               <a
                 href={`https://pump.fun/coin/${result.mintAddress}`}
                 target="_blank"
