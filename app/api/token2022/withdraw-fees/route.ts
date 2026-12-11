@@ -1,9 +1,9 @@
 import {NextRequest,NextResponse} from 'next/server'
-import {Keypair,PublicKey} from '@solana/web3.js'
+import {Keypair,PublicKey,Transaction} from '@solana/web3.js'
 import {
  TOKEN_2022_PROGRAM_ID,getMint,getAccount,
  getTransferFeeConfig,getTransferFeeAmount,getAssociatedTokenAddressSync,
- unpackAccount,
+ createAssociatedTokenAccountIdempotentInstruction,unpackAccount,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import {requireAuth} from '@/lib/auth'
@@ -85,24 +85,37 @@ export async function POST(req:NextRequest) {
   )
   if(source.equals(destination))
    return NextResponse.json({ok:false,error:'Source must differ from destination ATA'},{status:400})
-  const [src,dst]=await Promise.all([
-   getAccount(conn,source,'confirmed',TOKEN_2022_PROGRAM_ID),
-   getAccount(conn,destination,'confirmed',TOKEN_2022_PROGRAM_ID),
-  ])
-  // Restrict this customer-facing feature to the signer’s own token accounts.
-  // A mint-level withdrawal authority could otherwise reach third-party
-  // accounts, which this owner-custody UI has not tested or authorized.
-  if(!src.mint.equals(mint)||!dst.mint.equals(mint)||
-     !src.owner.equals(admin.publicKey)||!dst.owner.equals(admin.publicKey))
-   return NextResponse.json({ok:false,error:'Verified mint or token-account ownership mismatch'},{status:403})
+  // Verify the source before spending any SOL on a destination account.
+  const src=await getAccount(conn,source,'confirmed',TOKEN_2022_PROGRAM_ID)
+  if(!src.mint.equals(mint)||!src.owner.equals(admin.publicKey))
+   return NextResponse.json({ok:false,error:'Source token account is not owned by the authorized withdrawal wallet'},{status:403})
   const amount=getTransferFeeAmount(src)?.withheldAmount ?? 0n
   if(amount<=0n)return NextResponse.json({ok:false,error:'No withheld transfer fee on source account'},{status:409})
+  const exists=!!(await conn.getAccountInfo(destination,'confirmed'))
   if(process.env.DRY_RUN==='true')
    return NextResponse.json({ok:true,data:{
     dryRun:true,mint:mint.toBase58(),source:source.toBase58(),
-    destination:destination.toBase58(),withheldBaseUnits:amount.toString(),
-    noTransactionSubmitted:true,
+    destination:destination.toBase58(),destinationExists:exists,
+    withheldBaseUnits:amount.toString(),noTransactionSubmitted:true,
    }})
+  // An ATA is not guaranteed to exist for a first-time fee recipient.
+  // This is a separate confirmed custody transaction paid by the signer;
+  // both transactions are recorded in the same durable custody journal.
+  let destinationCreated=false
+  if(!exists){
+   const createAta=new Transaction().add(
+    createAssociatedTokenAccountIdempotentInstruction(
+     admin.publicKey,destination,admin.publicKey,mint,TOKEN_2022_PROGRAM_ID,
+    ),
+   )
+   await submitCustodyTransfer(conn,createAta,admin,[],{
+    sessionId:'token2022_withheld_'+mint.toBase58().slice(0,16),
+   })
+   destinationCreated=true
+  }
+  const dst=await getAccount(conn,destination,'confirmed',TOKEN_2022_PROGRAM_ID)
+  if(!dst.mint.equals(mint)||!dst.owner.equals(admin.publicKey))
+   return NextResponse.json({ok:false,error:'Destination associated token account failed mint/owner verification'},{status:403})
   const transaction=buildToken2022OwnedFeeWithdrawal({
     mint,sourceTokenAccount:source,destinationTokenAccount:destination,owner:admin.publicKey,
   })
@@ -115,7 +128,7 @@ export async function POST(req:NextRequest) {
   if(remaining!==0n)throw Error('WITHHELD_WITHDRAW_RECEIPT_UNCERTAIN_'+signature)
   return NextResponse.json({ok:true,data:{
    mint:mint.toBase58(),source:source.toBase58(),destination:destination.toBase58(),
-   recoveredBaseUnits:amount.toString(),signature,
+   recoveredBaseUnits:amount.toString(),signature,destinationCreated,
   }})
  }catch(error:any){
   return NextResponse.json({ok:false,

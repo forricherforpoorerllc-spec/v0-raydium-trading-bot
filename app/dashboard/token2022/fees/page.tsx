@@ -96,7 +96,7 @@ export default function Token2022FeeRecovery() {
         </button>
       ))}
       {destinationAtaExists===false&&
-        <p className="text-xs text-amber-600">Your destination associated token account is not created yet. Withdrawal needs an existing destination account.</p>}
+        <p className="text-xs text-amber-600">The receiving account does not exist yet; the withdrawal flow will create it automatically using your signer wallet's SOL for rent.</p>}
     </div>
   )}
   <label className="flex gap-2 items-start text-sm p-3 rounded-md border border-amber-500/30">
