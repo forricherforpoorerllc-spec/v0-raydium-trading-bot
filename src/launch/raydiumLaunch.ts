@@ -6,7 +6,7 @@
  *   Phase 1 (pre-bundle, confirmed separately):
  *     1a. Create SPL token mint
  *     1b. Mint full supply to admin wallet
- *     1c. (Optional) Create on-chain metadata via Metaplex — skipped if dep not installed
+ *     1c. Create on-chain Metaplex metadata atomically with the mint and supply
  *
  *   Phase 2 (atomic Jito bundle):
  *     2a. Create Raydium CPMM pool (token + SOL liquidity)
@@ -50,6 +50,10 @@ import bs58 from 'bs58';
 import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
+import {uploadMetadataToIPFS} from './pumpfunLaunch';
+import {buildAtomicSplMintWithMetadata} from './splMintWithMetadata';
+import {verifyFungibleMetadataAccount} from './metaplexMetadata';
+import {submitCustodyTransfer} from '../custodySettlement';
 import { sendJitoBundle, BundleResult } from '../jito';
 import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
@@ -76,74 +80,26 @@ const CPMM_FEE_RECEIVER = CREATE_CPMM_POOL_FEE_ACC;
 async function createSPLToken(
   adminKeypair: Keypair,
   connection: Connection,
+  metadataUri: string,
 ): Promise<{ mintKeypair: Keypair; mintAddress: string; adminAta: PublicKey }> {
-  const mintKeypair = Keypair.generate();
-  const mintAddress = mintKeypair.publicKey.toBase58();
-  const decimals = launchConfig.TOKEN_DECIMALS;
-  const totalSupplyRaw = new BN(
-    Math.floor(launchConfig.TOKEN_TOTAL_SUPPLY * Math.pow(10, decimals)).toString()
+  const mintKeypair=Keypair.generate();
+  const mintAddress=mintKeypair.publicKey.toBase58();
+  const fields={name:launchConfig.TOKEN_NAME,symbol:launchConfig.TOKEN_SYMBOL,uri:metadataUri};
+  const adminAta=getAssociatedTokenAddressSync(mintKeypair.publicKey,adminKeypair.publicKey);
+  const tx=await buildAtomicSplMintWithMetadata(
+    adminKeypair,mintKeypair,connection,
+    launchConfig.TOKEN_TOTAL_SUPPLY,launchConfig.TOKEN_DECIMALS,fields,
   );
-
-  console.log(chalk.cyan(`  Creating SPL token mint: ${mintAddress}`));
-  console.log(chalk.gray(`    Decimals: ${decimals} | Supply: ${launchConfig.TOKEN_TOTAL_SUPPLY.toLocaleString()}`));
-
-  // Admin ATA for the new token
-  const adminAta = getAssociatedTokenAddressSync(
-    mintKeypair.publicKey,
-    adminKeypair.publicKey,
-    false,
-    TOKEN_PROGRAM_ID,
-    ASSOCIATED_TOKEN_PROGRAM_ID,
+  // Stable journal reference contains the mint address for reconciliation.
+  const sessionId='cli_raydium_mint_'+mintAddress;
+  const signature=await submitCustodyTransfer(connection,tx,adminKeypair,[mintKeypair],{sessionId});
+  const metadataPda=await verifyFungibleMetadataAccount(
+    connection,mintKeypair.publicKey,adminKeypair.publicKey,fields
   );
-
-  const lamportsForMint = await getMinimumBalanceForRentExemptMint(connection);
-
-  // Build single tx: create mint account → initialize mint → create ATA → mint supply
-  const tx = new Transaction().add(
-    // Allocate account for mint
-    SystemProgram.createAccount({
-      fromPubkey: adminKeypair.publicKey,
-      newAccountPubkey: mintKeypair.publicKey,
-      space: MINT_SIZE,
-      lamports: lamportsForMint,
-      programId: TOKEN_PROGRAM_ID,
-    }),
-    // Initialize mint
-    createInitializeMintInstruction(
-      mintKeypair.publicKey,
-      decimals,
-      adminKeypair.publicKey,   // mint authority
-      adminKeypair.publicKey,   // freeze authority
-      TOKEN_PROGRAM_ID,
-    ),
-    // Create admin's ATA
-    createAssociatedTokenAccountInstruction(
-      adminKeypair.publicKey,   // payer
-      adminAta,                 // ATA address
-      adminKeypair.publicKey,   // owner
-      mintKeypair.publicKey,    // mint
-    ),
-    // Mint total supply to admin
-    createMintToInstruction(
-      mintKeypair.publicKey,    // mint
-      adminAta,                 // destination
-      adminKeypair.publicKey,   // authority
-      BigInt(totalSupplyRaw.toString()),
-      [],
-      TOKEN_PROGRAM_ID,
-    ),
-  );
-
-  const { blockhash } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.feePayer = adminKeypair.publicKey;
-
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair, mintKeypair]);
-  console.log(chalk.green(`  ✓ Token created — mint: ${mintAddress}`));
-  console.log(chalk.green(`  ✓ Supply minted to admin ATA: ${adminAta.toBase58()}`));
-  console.log(chalk.gray(`    tx: ${sig}`));
-
-  return { mintKeypair, mintAddress, adminAta };
+  console.log(chalk.green('  Token minted with verifiable Metaplex metadata: '+mintAddress));
+  console.log(chalk.gray('  Metadata PDA: '+metadataPda.toBase58()));
+  console.log(chalk.gray('  Mint transaction: '+signature));
+  return {mintKeypair,mintAddress,adminAta};
 }
 
 // ── Phase 2: Build CPMM pool creation tx (unsigned, for Jito bundle) ──────────
@@ -308,10 +264,11 @@ export async function launchRaydium(
      !Number.isFinite(tokenShare)||tokenShare<=0||tokenShare>100)
     throw Error('CPMM_LAUNCH_INVALID_LIQUIDITY_PARAMETERS');
   const mintRent=await getMinimumBalanceForRentExemptMint(connection);
+  const metadataRentReserve=await connection.getMinimumBalanceForRentExemption(1000);
   const platformFee=Math.ceil(Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)*LAMPORTS_PER_SOL);
   const requiredLamports=Math.floor(quoteSol*LAMPORTS_PER_SOL)+
     150_000_000+50_000_000+ // Raydium creation fee plus pool/vault rent reserve
-    mintRent+platformFee+
+    mintRent+metadataRentReserve+platformFee+
     (snipeWallets.length>0?launchConfig.LAUNCH_TIP_LAMPORTS:0)+
     30_000_000; // priority fees, token ATA, fee and gas headroom
   if(!Number.isSafeInteger(requiredLamports))
@@ -325,7 +282,8 @@ export async function launchRaydium(
 
   // ── Phase 1: Create SPL token (confirmed separately) ────────────────────
   console.log(chalk.cyan('\n  Phase 1/3: Creating SPL token...'));
-  const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection);
+  const metadataUri=await uploadMetadataToIPFS();
+  const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection, metadataUri);
 
   // ── Launch fee (required) ───────────────────────────────────────────────
   if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
