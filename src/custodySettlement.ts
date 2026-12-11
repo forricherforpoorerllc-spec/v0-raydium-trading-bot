@@ -13,7 +13,13 @@ import { prepareCustodyJournal, markCustodyJournal } from './custodyJournal';
 export interface CustodyTransferOptions {
   pollIntervalMs?: number;
   timeoutMs?: number;
+  submissionTimeoutMs?: number;
   sessionId?: string;
+}
+
+/** Suppress any secret-bearing RPC endpoint URLs in persisted diagnostics. */
+function safeRpcError(error: any): string {
+  return String(error?.message ?? error).replace(/https?:\/\/[^\s"'<>]+/gi, '[RPC URL hidden]').slice(0,200);
 }
 
 export async function submitCustodyTransfer(
@@ -23,9 +29,24 @@ export async function submitCustodyTransfer(
   signers: Keypair[] = [],
   options: CustodyTransferOptions = {},
 ): Promise<string> {
-  const latest = await connection.getLatestBlockhash('confirmed');
+  // An RPC load balancer may serve a stale blockhash. Ensure sufficient
+  // remaining lifetime BEFORE signing/sending. Only read-only RPC calls
+  // may be retried; never re-sign a transaction with uncertain status.
+  let latest: Awaited<ReturnType<Connection['getLatestBlockhashAndContext']>> | undefined;
+  let remainingBlocks = -1;
+  for (let attempt=0; attempt<3; attempt++) {
+    const candidate=await connection.getLatestBlockhashAndContext('confirmed');
+    const currentHeight=await connection.getBlockHeight('confirmed');
+    if (!Number.isSafeInteger(candidate.value.lastValidBlockHeight) ||
+        !Number.isSafeInteger(currentHeight)) throw Error('CUSTODY_RPC_INVALID_BLOCK_HEIGHT');
+    const remaining=candidate.value.lastValidBlockHeight-currentHeight;
+    if (remaining >= 100) { latest=candidate; remainingBlocks=remaining; break; }
+    if (attempt===2) throw Error('CUSTODY_RPC_STALE_BLOCKHASH_NO_BROADCAST: remaining_blocks='+remaining);
+    await new Promise<void>(r=>setTimeout(r,200));
+  }
+  if (!latest) throw Error('CUSTODY_RPC_FRESH_BLOCKHASH_UNAVAILABLE');
   transaction.feePayer = feePayer.publicKey;
-  transaction.recentBlockhash = latest.blockhash;
+  transaction.recentBlockhash = latest.value.blockhash;
   transaction.sign(feePayer, ...signers);
   if (!transaction.signature) throw new Error('Missing signed custody transaction signature');
 
@@ -33,31 +54,56 @@ export async function submitCustodyTransfer(
   // Persist the signed transaction identity BEFORE any network submission.
   // If the process dies after broadcast, restart can reconcile this signature.
   const sessionId = options.sessionId || process.env.BOT_SESSION_ID || 'standalone';
-  prepareCustodyJournal(transaction, signature, latest.lastValidBlockHeight, sessionId);
+  prepareCustodyJournal(transaction, signature, latest.value.lastValidBlockHeight, sessionId);
   const intervalMs = Math.max(1, options.pollIntervalMs ?? 1500);
   const timeoutMs = Math.max(1, options.timeoutMs ?? 45000);
+  const submissionTimeoutMs = options.submissionTimeoutMs ?? 12000;
+  if (!Number.isSafeInteger(submissionTimeoutMs) ||
+      submissionTimeoutMs < 1 || submissionTimeoutMs > 30000)
+    throw Error('CUSTODY_INVALID_SUBMISSION_TIMEOUT');
   let sendError: string | null = null;
+  let accepted = false;
 
+  // Sign ONCE and submit ONCE from this process. The RPC node may retransmit
+  // the IDENTICAL signed bytes/signature to leaders (no duplicate transfer).
+  // maxRetries:0 previously disabled this reliability mechanism entirely.
+  let sendTimer: ReturnType<typeof setTimeout> | undefined;
+  console.log('CUSTODY_SEND_PREPARED '+JSON.stringify({
+    signature, contextSlot:latest.context.slot, remainingBlocks,
+    lastValidBlockHeight:latest.value.lastValidBlockHeight,
+  }));
   try {
-    const submittedSignature = await connection.sendRawTransaction(transaction.serialize(), {
-      skipPreflight: false,
-      preflightCommitment: 'confirmed',
-      maxRetries: 0,
-    });
+    const submittedSignature = await Promise.race([
+      connection.sendRawTransaction(transaction.serialize(), {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed',
+        minContextSlot: latest.context.slot,
+        maxRetries: 12,
+      }),
+      new Promise<never>((_,reject)=>{
+        sendTimer=setTimeout(()=>reject(Error('RPC_SUBMISSION_HTTP_TIMEOUT')),submissionTimeoutMs);
+      }),
+    ]);
     if (submittedSignature !== signature) {
-      sendError = 'RPC returned a signature different from the signed transaction';
+      sendError = 'RPC_RETURNED_DIFFERENT_SIGNATURE';
       markCustodyJournal(signature, 'unknown', sendError, sessionId);
     } else {
-      markCustodyJournal(signature, 'submitted', '', sessionId);
+      accepted = true;
+      markCustodyJournal(signature, 'submitted', 'RPC accepted signed signature', sessionId);
     }
   } catch (error: any) {
-    // Network failure can occur after the RPC accepted the transaction.
-    // Poll the SAME signature; do not construct a replacement transfer.
-    sendError = error?.message || String(error);
-    // The RPC may have accepted the transfer before losing the response.
-    markCustodyJournal(signature, 'unknown', sendError, sessionId);
+    // HTTP failure/timeout is UNKNOWN, not proof of a dropped transaction.
+    // Poll the pre-journaled signature; NEVER construct a second signature.
+    sendError = safeRpcError(error);
+    markCustodyJournal(signature, 'unknown', 'RPC_SUBMISSION_ERROR: '+sendError, sessionId);
+  } finally {
+    if (sendTimer) clearTimeout(sendTimer);
   }
+  console.log('CUSTODY_SEND_RESPONSE '+JSON.stringify({
+    signature, accepted, error:sendError || undefined,
+  }));
 
+  // Do not wait through the blockhash lifetime on a stuck HTTP connection.
   const deadline = Date.now() + timeoutMs;
   let lastStatusError: string | null = null;
   while (Date.now() <= deadline) {
@@ -75,23 +121,25 @@ export async function submitCustodyTransfer(
         return signature;
       }
       const currentHeight = await connection.getBlockHeight('confirmed');
-      if (currentHeight > latest.lastValidBlockHeight) {
-        // Do not automatically resubmit even after expiry; a delayed RPC
-        // status can still conceal an already landed transfer.
-        markCustodyJournal(signature, 'unknown', 'Blockhash expired without verified receipt', sessionId);
-        throw new Error('CUSTODY_OUTCOME_UNKNOWN: blockhash expired without verified receipt: ' + signature);
+      if (currentHeight > latest.value.lastValidBlockHeight) {
+        // Keep initial submission diagnostics in the durable journal.
+        const cause='Blockhash expired; rpcAccepted='+accepted+
+          (sendError ? '; submitError='+sendError : '')+
+          (lastStatusError ? '; statusError='+lastStatusError : '');
+        markCustodyJournal(signature, 'unknown', cause, sessionId);
+        throw new Error('CUSTODY_OUTCOME_UNKNOWN: '+signature+'; '+cause+
+          '; reconcile original signature and balances before any new send');
       }
     } catch (error: any) {
       if (String(error?.message).startsWith('CUSTODY_')) throw error;
-      lastStatusError = error?.message || String(error);
+      lastStatusError = safeRpcError(error);
     }
     await new Promise<void>(resolve => setTimeout(resolve, intervalMs));
   }
-  markCustodyJournal(signature, 'unknown', 'Signature receipt timeout', sessionId);
-  throw new Error(
-    'CUSTODY_OUTCOME_UNKNOWN: transfer ' + signature + ' was not verified within ' +
-    timeoutMs + 'ms; reconcile signature and balances before any retry. ' +
-    (sendError ? 'Submit: ' + sendError + '. ' : '') +
-    (lastStatusError ? 'Status: ' + lastStatusError : ''),
-  );
+  const cause='Signature receipt timeout; rpcAccepted='+accepted+
+    (sendError ? '; submitError='+sendError : '')+
+    (lastStatusError ? '; statusError='+lastStatusError : '');
+  markCustodyJournal(signature, 'unknown', cause, sessionId);
+  throw new Error('CUSTODY_OUTCOME_UNKNOWN: '+signature+'; '+cause+
+    '; reconcile original signature and balances before any new send');
 }
