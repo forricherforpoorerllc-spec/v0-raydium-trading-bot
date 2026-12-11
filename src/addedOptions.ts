@@ -178,10 +178,10 @@ export async function closeTokenAccountsAndSendBalance(
           // slightly before its getBalance view catches up. Poll READS only.
           // Never resubmit the signed transfer while reconciling.
           let remaining = -1;
-          for (let attempt = 0; attempt < 8; attempt++) {
+          for (let attempt = 0; attempt < 6; attempt++) {
             remaining = await connection.getBalance(owner, 'confirmed');
             if (remaining === 0) break;
-            if (attempt < 7) await new Promise<void>(resolve=>setTimeout(resolve,750));
+            if (attempt < 5) await new Promise<void>(resolve=>setTimeout(resolve,400));
           }
           if (remaining !== 0) {
             throw new Error('CUSTODY_CLOSE_SOL_NOT_EXACTLY_ZERO: ' +
