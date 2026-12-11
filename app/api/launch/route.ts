@@ -36,6 +36,7 @@ import {
 import {getTokenMetadata} from '@solana/spl-token'
 import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
+import {validateToken2022TransferFee} from '@/src/launch/token2022TransferFee'
 import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,LaunchAttemptConflict} from '@/lib/launch-attempts'
 import {listTradeJournal} from '@/src/tradeJournal'
 import { sendJitoBundle } from '@/src/jito'
@@ -362,6 +363,7 @@ interface LaunchBody {
   // SPL mint program: classic by default; Token-2022 has its own on-mint metadata.
   tokenStandard?: 'spl'|'token2022'
   revokeMetadataUpdate?: boolean
+  token2022TransferFee?:{basisPoints:number;maximumFeeBaseUnits:string}
   // Raydium
   initialLiquiditySol?: number
   liquidityTokenPct?: number
@@ -400,6 +402,15 @@ export async function POST(req: NextRequest) {
   }
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
+  if(body.token2022TransferFee){
+    if(body.tokenStandard!=='token2022')return NextResponse.json({
+      ok:false,error:'Transfer fees require Token-2022 mint program',
+    },{status:400})
+    try{validateToken2022TransferFee(body.token2022TransferFee)}
+    catch(error:any){return NextResponse.json({
+      ok:false,error:String(error?.message||error),
+    },{status:400})}
+  }
   if(mode==='raydium'&&body.tokenStandard==='token2022'&&
       (body.createPool!==false||Boolean(body.existingMintAddress)))
     return NextResponse.json({ok:false,
@@ -815,6 +826,7 @@ export async function POST(req: NextRequest) {
         const created=body.tokenStandard==='token2022'
           ? await createToken2022WithOnMintMetadata(
               adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
+              body.token2022TransferFee,
             )
           : await createSPLTokenWithMetadata(
               adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
@@ -885,6 +897,7 @@ export async function POST(req: NextRequest) {
             mintAddress,
             mintOnly: true,
             tokenStandard:body.tokenStandard||'spl',
+            token2022TransferFee:body.token2022TransferFee,
             metadataUri,
             metadataAccount,
             mintSignature,
