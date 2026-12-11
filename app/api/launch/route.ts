@@ -915,26 +915,21 @@ export async function POST(req: NextRequest) {
         state:'possible_submission',mintAddress,
       })
 
-      // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL
-      {
-        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-        const liquiditySol = body.initialLiquiditySol ?? 0
-        const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, liquiditySol * 0.01) * LAMPORTS_PER_SOL)
-        if (LAUNCH_FEE_LAMPORTS > 0) {
-          const feeTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: adminKeypair.publicKey,
-              toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-              lamports: LAUNCH_FEE_LAMPORTS,
-            }),
-          )
-          await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:launchRecoveryId})
-        }
-      }
-
       // Mint-only: preserve the confirmed mint result even if an independent,
       // irreversible post-mint authority instruction later fails.
       if (!shouldCreatePool) {
+        // The mint was confirmed above. Keep the existing mint-only fee
+        // here; pool-creation fees must wait for the actual pool receipt.
+        const mintOnlyFeeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
+        if(mintOnlyFeeLamports>0){
+          const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
+            '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+          const feeTx=new Transaction().add(SystemProgram.transfer({
+            fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,
+            lamports:mintOnlyFeeLamports,
+          }))
+          await submitCustodyTransfer(connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId})
+        }
         const postLaunchTxs: string[] = []
         const authorityErrors:string[]=[]
         for(const [enabled,kind] of [
@@ -1118,6 +1113,33 @@ export async function POST(req: NextRequest) {
           : 'Pool outcome not confirmed; original transaction must be reconciled',
       })
 
+      // Pool-creation fee is due ONLY after the exact bundle has landed and
+      // its signed transactions have verified on chain. Preserve a confirmed
+      // pool even when the fee transfer's acknowledgement is uncertain.
+      let platformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
+      let platformFeeSignature:string|undefined
+      let platformFeeNote:string|undefined
+      if(bundleStatus==='landed'){
+        const feeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
+        if(feeLamports>0){
+          const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
+            '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+          const feeTx=new Transaction().add(SystemProgram.transfer({
+            fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,lamports:feeLamports,
+          }))
+          try{
+            platformFeeSignature=await submitCustodyTransfer(
+              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId},
+            )
+            platformFeeStatus='confirmed'
+          }catch(error:any){
+            platformFeeStatus='needs_review'
+            platformFeeNote='Pool is confirmed; platform fee outcome requires custody receipt reconciliation. '
+              +String(error?.message||error).replace(/https?:\/\/[^\\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
+          }
+        }
+      }
+
       // Optional Raydium launch snipe: run immediately after pool bundle lands.
       // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
       let snipeBundleId: string | undefined
@@ -1249,7 +1271,7 @@ export async function POST(req: NextRequest) {
 
       // ── Auto-trade after raydium launch ────────────────────────────────
       let tradingSession: { sessionId: string } | undefined
-      let note: string | undefined
+      let note: string | undefined = platformFeeNote
       if (body.startTrading && bundleStatus === 'landed') {
         try {
           const userId = (await import('@/lib/user')).getUserId(req)!
@@ -1319,6 +1341,8 @@ export async function POST(req: NextRequest) {
           recoveryId:launchRecoveryId,
           bundleId,
           bundleStatus,
+          platformFeeStatus,
+          platformFeeSignature,
           snipeCount,
           snipeBundleId,
           snipeBundleStatus,
