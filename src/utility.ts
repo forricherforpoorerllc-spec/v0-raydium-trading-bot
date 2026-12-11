@@ -575,7 +575,7 @@ export async function distributeSol(
     const first = rejected[0];
     const reason = first?.status === 'rejected'
       ? String((first.error as any)?.message ?? first.error)
-        .replace(/https?:\\/\\/[^\\s"'<>]+/gi, '[RPC URL hidden]').slice(0,320)
+        .replace(/https?:\/\/[^\s"'<>]+/gi, '[RPC URL hidden]').slice(0,320)
       : 'none';
     throw Error(`SOL_DISTRIBUTION_INCOMPLETE: ${confirmed}/${keys.length} funded; ${rejected.length} rejected, ${skipped} intentionally not submitted; first_reason=${reason}; reconcile signed custody receipts and balances`);
   }
