@@ -23,6 +23,10 @@ import {
 import {submitCustodyTransfer} from '../custodySettlement'
 import {validateFungibleMetadata,type FungibleMetadataFields} from './metaplexMetadata'
 import {exactSplMintSupply} from './splMintWithMetadata'
+import {
+  createToken2022FeeConfigIx,validateToken2022TransferFee,
+  type Token2022TransferFeeSelection,
+} from './token2022TransferFee'
 
 export type Token2022MetadataFields=FungibleMetadataFields
 
@@ -30,10 +34,14 @@ export async function buildToken2022MintWithMetadata(
  admin:Keypair,mint:Keypair,
  connection:Pick<Connection,'getMinimumBalanceForRentExemption'|'getLatestBlockhash'>,
  totalSupply:number,decimals:number,fields:Token2022MetadataFields,
+ feeSelection?:Token2022TransferFeeSelection,
 ):Promise<{transaction:Transaction;requiredMintRentLamports:number;ownerTokenAccount:PublicKey}>{
  validateFungibleMetadata(fields)
  const rawSupply=exactSplMintSupply(totalSupply,decimals)
- const mintSize=getMintLen([ExtensionType.MetadataPointer])
+ if(feeSelection)validateToken2022TransferFee(feeSelection)
+ const mintSize=getMintLen(feeSelection
+  ?[ExtensionType.MetadataPointer,ExtensionType.TransferFeeConfig]
+  :[ExtensionType.MetadataPointer])
  const metadataPrototype={
   updateAuthority:admin.publicKey,mint:mint.publicKey,
   name:fields.name,symbol:fields.symbol,uri:fields.uri,
@@ -54,6 +62,9 @@ export async function buildToken2022MintWithMetadata(
   createInitializeMetadataPointerInstruction(
    mint.publicKey,admin.publicKey,mint.publicKey,TOKEN_2022_PROGRAM_ID,
   ),
+  ...(feeSelection
+    ?[createToken2022FeeConfigIx(mint.publicKey,admin.publicKey,feeSelection)]
+    :[]),
   createInitializeMintInstruction(
    mint.publicKey,decimals,admin.publicKey,admin.publicKey,TOKEN_2022_PROGRAM_ID,
   ),
@@ -104,10 +115,11 @@ export async function verifyToken2022MintMetadata(
 export async function createToken2022WithOnMintMetadata(
  admin:Keypair,connection:Connection,totalSupply:number,decimals:number,
  fields:Token2022MetadataFields,launchRecoveryId:string,
+ feeSelection?:Token2022TransferFeeSelection,
 ):Promise<{mintAddress:string;metadataAccount:string;mintSignature:string}> {
  const mint=Keypair.generate()
  const {transaction}=await buildToken2022MintWithMetadata(
-  admin,mint,connection,totalSupply,decimals,fields,
+  admin,mint,connection,totalSupply,decimals,fields,feeSelection,
  )
  const sig=await submitCustodyTransfer(
   connection,transaction,admin,[mint],{sessionId:launchRecoveryId},
