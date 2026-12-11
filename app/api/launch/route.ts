@@ -38,6 +38,7 @@ import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
 import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
 import {validateToken2022TransferFee} from '@/src/launch/token2022TransferFee'
 import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,recordConfirmedLaunchOutcome,LaunchAttemptConflict} from '@/lib/launch-attempts'
+import {reconcileSavedLaunchAttempt} from '@/lib/launch-reconciliation'
 import {listTradeJournal} from '@/src/tradeJournal'
 import {listCustodyJournal} from '@/src/custodyJournal'
 import { sendJitoBundle } from '@/src/jito'
@@ -549,7 +550,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ok:false,error:'Launch request ID is required. Refresh the dashboard before sending real SOL.'},{status:400})
       }
       try{
-        reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58())
+        reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58(),'pumpfun')
         attemptReserved=true
       }catch(error:any){
         if(error instanceof LaunchAttemptConflict){
@@ -848,7 +849,7 @@ export async function POST(req: NextRequest) {
           error:'Stable UUID launch ID is required for Raydium mint/pool creation.',
         },{status:400})
       try {
-        reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58())
+        reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58(),newMintOnly?'mint-only':'raydium-pool')
         attemptReserved=true
       } catch(error:any) {
         if(error instanceof LaunchAttemptConflict)
@@ -1402,8 +1403,15 @@ export async function GET(req: NextRequest) {
   const requestId=req.nextUrl.searchParams.get('requestId') || ''
   if(!userId || !requestId)return NextResponse.json({ok:false,error:'Recovery reference required'},{status:400})
   try{
-    const attempt=findLaunchAttempt(userId,requestId)
+    let attempt=findLaunchAttempt(userId,requestId)
     if(!attempt)return NextResponse.json({ok:false,error:'Launch recovery reference not found'},{status:404})
+    // A status refresh checks the ORIGINAL recorded signatures, not a new
+    // send. This allows a landed launch to recover after an HTTP timeout.
+    let chainCheck:Awaited<ReturnType<typeof reconcileSavedLaunchAttempt>>|undefined
+    if(req.nextUrl.searchParams.get('refresh')==='1'){
+      chainCheck=await reconcileSavedLaunchAttempt(getConnection(),userId,attempt)
+      attempt=findLaunchAttempt(userId,requestId)||attempt
+    }
     const receipts=listTradeJournal(requestId).map(entry=>({
       signature:entry.signature,state:entry.state,slot:entry.slot,
       bundleKey:entry.bundleKey,source:'trade',
@@ -1432,6 +1440,7 @@ export async function GET(req: NextRequest) {
       snipeBundleStatus:attempt.snipeBundleStatus,
       tradingSessionId:attempt.tradingSessionId,
       note:attempt.note,
+      chainCheck,
       signatures:[...receipts,...custody],
       retryBlocked:attempt.state!=='confirmed' && attempt.state!=='rejected_before_submission',
     }})

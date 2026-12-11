@@ -7,6 +7,7 @@ import fs from 'fs'
 import path from 'path'
 import {createHash,randomBytes} from 'crypto'
 
+export type LaunchOperation = 'pumpfun' | 'mint-only' | 'raydium-pool'
 export type LaunchAttemptState = 'reserved' | 'prepared' | 'possible_submission' |
   'needs_review' | 'confirmed' | 'rejected_before_submission'
 
@@ -14,6 +15,7 @@ export interface LaunchAttempt {
  version:1
  requestId:string
  ownerWallet:string
+ operation?:LaunchOperation
  state:LaunchAttemptState
  createdAt:string
  updatedAt:string
@@ -89,7 +91,7 @@ export function findLaunchAttempt(userId:string,id:string):LaunchAttempt|null {
  * File-system exclusive lock enforces at most one pending launch per user on
  * the shared persistent volume. We never silently expire an unknown attempt.
  */
-export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string):LaunchAttempt {
+export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string,operation?:LaunchOperation):LaunchAttempt {
  const folder=userFolder(userId)
  const file=recordPath(folder,id)
  const prev=read(file)
@@ -111,7 +113,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string)
  fsyncFolder(folder)
  const now=new Date().toISOString()
  const value:LaunchAttempt={version:1,requestId:validateId(id),ownerWallet,
-  state:'reserved',createdAt:now,updatedAt:now}
+  state:'reserved',operation,createdAt:now,updatedAt:now}
  try{durableWrite(file,value,true)}
  catch(e){
   // Fail closed: preserve the active lock until an operator reconciles.

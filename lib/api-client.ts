@@ -161,7 +161,7 @@ export async function launchToken(body: Record<string, unknown>) {
 }
 
 export async function getLaunchStatus(requestId: string) {
-  return apiFetch<any>('/api/launch?requestId=' + encodeURIComponent(requestId))
+  return apiFetch<any>('/api/launch?requestId=' + encodeURIComponent(requestId) + '&refresh=1')
 }
 
 export async function uploadImage(file: File) {
