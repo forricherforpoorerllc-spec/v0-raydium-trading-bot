@@ -1,6 +1,6 @@
 /**
  * raydiumLaunch.ts — Create an SPL token, launch a Raydium CPMM pool,
- * and snipe-buy in the same Jito bundle.
+ * and optionally submit later snipe buys via a separate Jito bundle.
  *
  * Flow:
  *   Phase 1 (pre-bundle, confirmed separately):
@@ -8,25 +8,17 @@
  *     1b. Mint full supply to admin wallet
  *     1c. Create on-chain Metaplex metadata atomically with the mint and supply
  *
- *   Phase 2 (atomic Jito bundle):
- *     2a. Create Raydium CPMM pool (token + SOL liquidity)
- *     2b. Up to 3 snipe-buy transactions from separate wallets
- *     2c. Jito tip transaction
+ *   Phase 2 (signed, journaled RPC): create and confirm CPMM pool
+ *   Phase 3 (optional Jito bundle): submitted buy transactions plus tip
  *
- * Jito 5-slot constraint:
- *   Slot 1: create CPMM pool tx
- *   Slot 2-4: up to 3 snipe-buy txs
- *   Slot 5: tip tx
+ * Pool creation is not claimed atomic with the later bundle.
  */
 
 import {
   Connection,
   Keypair,
   PublicKey,
-  SystemProgram,
-  Transaction,
   VersionedTransaction,
-  sendAndConfirmTransaction,
   LAMPORTS_PER_SOL,
 } from '@solana/web3.js';
 import {
@@ -55,6 +47,7 @@ import {buildAtomicSplMintWithMetadata} from './splMintWithMetadata';
 import {verifyFungibleMetadataAccount} from './metaplexMetadata';
 import {submitCustodyTransfer} from '../custodySettlement';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
 import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
 import RaydiumSwap from '../RaydiumSwap';
@@ -67,6 +60,7 @@ export interface RaydiumLaunchResult {
   lpMint: string;
   bundleResult: BundleResult;
   snipeWallets: WalletWithNumber[];
+  launchFee?: ConfirmedCliLaunchFeeResult;
 }
 
 // CPMM program deployed on mainnet
@@ -285,23 +279,6 @@ export async function launchRaydium(
   const metadataUri=await uploadMetadataToIPFS();
   const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection, metadataUri);
 
-  // ── Launch fee (required) ───────────────────────────────────────────────
-  if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
-    const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
-    const feeTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: adminKeypair.publicKey,
-        toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
-        lamports: feeLamports,
-      }),
-    );
-    try {
-      await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
-    } catch (error) {
-      throw new Error(`Launch fee transfer failed: ${(error as Error).message}`);
-    }
-  }
-
   // ── Phase 2: Submit pool creation tx and wait for confirmation ──────────
   // The pool must exist on-chain before we can build snipe transactions.
   // Doing this separately (vs bundling with snipes) ensures the pool state
@@ -401,6 +378,15 @@ export async function launchRaydium(
     bundleResult = { bundleId: `NO_SNIPE_${Date.now().toString(36)}`, status: 'landed' };
   }
 
+  // Pool creation is independently confirmed on chain above. A launch fee
+  // must never precede that receipt. Journal it with the same CLI session;
+  // uncertain payments are never retried from this invocation.
+  const launchFee=await settleConfirmedCliLaunchFee(
+    connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_raydium_'+mintAddress,
+  );
+  if(launchFee.status==='requires-reconciliation')
+    console.log(chalk.yellow('  Platform fee unresolved: '+launchFee.note));
+
   // ── Report result ───────────────────────────────────────────────────────
   const poolLanded = true; // pool was confirmed above
   if (poolLanded) {
@@ -422,5 +408,6 @@ export async function launchRaydium(
     lpMint,
     bundleResult,
     snipeWallets,
+    launchFee,
   };
 }

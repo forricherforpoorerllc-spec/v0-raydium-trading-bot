@@ -22,11 +22,6 @@ import {
   Connection,
   Keypair,
   VersionedTransaction,
-  SystemProgram,
-  Transaction,
-  sendAndConfirmTransaction,
-  LAMPORTS_PER_SOL,
-  PublicKey,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
 import fetch from 'node-fetch';
@@ -37,6 +32,7 @@ import { buildSharedPumpCreateTx } from './pumpfunSharedCreate';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
 import WalletWithNumber from '../wallet';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -45,6 +41,7 @@ export interface PumpfunLaunchResult {
   mintKeypair: Keypair;
   bundleResult: BundleResult;
   snipeWallets: WalletWithNumber[];
+  launchFee?: ConfirmedCliLaunchFeeResult;
 }
 
 // ── IPFS metadata upload ──────────────────────────────────────────────────────
@@ -176,23 +173,6 @@ export async function launchPumpfun(
   console.log(chalk.cyan('  Step 1/4: Uploading metadata to IPFS...'));
   const metadataUri = await uploadMetadataToIPFS();
 
-  // ── Launch fee (required) ───────────────────────────────────────────────
-  if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
-    const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
-    const feeTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: adminKeypair.publicKey,
-        toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
-        lamports: feeLamports,
-      }),
-    );
-    try {
-      await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
-    } catch (error) {
-      throw new Error(`Launch fee transfer failed: ${(error as Error).message}`);
-    }
-  }
-
   // ── Step 2: Generate mint keypair ───────────────────────────────────────
   const mintKeypair = Keypair.generate();
   const mintAddress = mintKeypair.publicKey.toBase58();
@@ -229,6 +209,16 @@ export async function launchPumpfun(
     bundleTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
   );
 
+  // A launch fee is charged only AFTER all create-bundle signatures have
+  // confirmed in the same slot. Unknown/failed bundles never trigger a fee.
+  // Fee uncertainty must not cause a second token creation.
+  const launchFee=bundleResult.status==='landed'
+    ? await settleConfirmedCliLaunchFee(
+      connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_pumpfun_'+mintAddress,
+    )
+    : undefined;
+  if(launchFee?.status==='requires-reconciliation')
+    console.log(chalk.yellow('  Platform fee unresolved: '+launchFee.note));
   // ── Report result ───────────────────────────────────────────────────────
   if (bundleResult.status === 'landed') {
     console.log(chalk.bold.green('\n  ✓ LAUNCH BUNDLE LANDED'));
@@ -248,5 +238,6 @@ export async function launchPumpfun(
     mintKeypair,
     bundleResult,
     snipeWallets,
+    launchFee,
   };
 }
