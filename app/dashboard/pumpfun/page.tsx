@@ -21,6 +21,7 @@ interface LaunchResult {
   tradingSession?: { sessionId: string }
   generatedPrivateKey?: string
   failedSnipeWallets?: Array<{ publicKey: string; privateKey: string }>
+  recoveryId?: string
 }
 
 // ── Tooltip ────────────────────────────────────────────────────────────────────
@@ -144,6 +145,12 @@ export default function PumpfunLaunchPage() {
   // Step 3 — Review & Launch
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState("")
+  const [recoveryId,setRecoveryId]=useState("")
+  const [recoveryState,setRecoveryState]=useState("")
+  const [checkingRecovery,setCheckingRecovery]=useState(false)
+  useEffect(()=>{
+    try{setRecoveryId(window.sessionStorage.getItem('pumpfun-current-launch-id')||'')}catch{}
+  },[])
   const [preflightLoading, setPreflightLoading] = useState(false)
   const [preflightError, setPreflightError] = useState("")
   const [preflightResult, setPreflightResult] = useState<{
@@ -289,9 +296,43 @@ export default function PumpfunLaunchPage() {
     }
   }, [step, dryRun, bundleLanded, result?.mintAddress])
 
+  const checkExistingLaunch = async()=>{
+    if(!recoveryId)return
+    setCheckingRecovery(true)
+    try{
+      const response=await api.getLaunchStatus(recoveryId)
+      const d=response.data
+      setRecoveryState(d.state||'unknown')
+      if(d.state==='confirmed' && d.mintAddress){
+        setMode('launch')
+        setResult({
+          mintAddress:d.mintAddress,bundleStatus:'landed',snipeCount:0,
+          bundleId:d.bundleId,note:d.note,
+        })
+        setStep(4)
+        setLaunchError('')
+      }else{
+        setLaunchError('Existing launch: '+d.state+'. Recovery ID: '+recoveryId+'. Do not submit a new launch.')
+      }
+    }catch(err:any){setLaunchError(err.message||'Recovery status could not be read')}
+    finally{setCheckingRecovery(false)}
+  }
+
   const handleLaunch = async () => {
     setLaunching(true)
     setLaunchError("")
+    let stableRequestId: string|undefined
+    if(!dryRun){
+      try{
+        stableRequestId=window.sessionStorage.getItem('pumpfun-current-launch-id')||crypto.randomUUID()
+        window.sessionStorage.setItem('pumpfun-current-launch-id',stableRequestId)
+        setRecoveryId(stableRequestId)
+      }catch{
+        setLaunchError('Cannot safely preserve this launch identity. Enable session storage and try again.')
+        setLaunching(false)
+        return
+      }
+    }
     try {
       let finalImageUri = imageUri
       if (imageFile) {
@@ -302,6 +343,7 @@ export default function PumpfunLaunchPage() {
 
       const res = await api.launchToken({
         mode: "pumpfun",
+        requestId:stableRequestId,
         // Always pass the key — generate mode uses the client-side keypair so the wallet can be pre-funded
         adminPrivateKey: adminKeyMode === "import" ? adminPrivKey.trim() : (genPrivkey || undefined),
         name: name.trim(),
@@ -324,6 +366,7 @@ export default function PumpfunLaunchPage() {
         snipeCount: d?.snipeCount ?? snipeCount,
         bundleId: d?.bundleId,
         adminWallet: d?.adminWallet,
+        recoveryId: d?.recoveryId,
         note: d?.note,
         tradingSession: d?.tradingSession,
         generatedPrivateKey: d?.generatedPrivateKey,
@@ -331,7 +374,8 @@ export default function PumpfunLaunchPage() {
       })
       setStep(successStep)
     } catch (e: any) {
-      setLaunchError(e.message || "Unknown launch error")
+      setLaunchError((e.message || "Unknown launch error")+
+        (stableRequestId ? " Recovery reference: "+stableRequestId+". Check existing status before retrying." : ""))
     } finally {
       setLaunching(false)
     }
@@ -347,6 +391,11 @@ export default function PumpfunLaunchPage() {
     setName(""); setSymbol(""); setDescription("")
     setImageUri(""); setImageFile(null); setPreviewUrl("")
     setResult(null); setLaunchError("")
+    if(dryRun || bundleLanded){
+      try{window.sessionStorage.removeItem('pumpfun-current-launch-id')}catch{}
+      setRecoveryId('')
+      setRecoveryState('')
+    }
     setStep1Errors([]); setStep2Errors([])
     setTradingWalletCount(20); setTradingSol("1")
   }
@@ -372,6 +421,21 @@ export default function PumpfunLaunchPage() {
         </p>
       </div>
 
+      {/* Durable recovery survives reloads and uncertain network responses. */}
+      {recoveryId && !dryRun && (
+        <div className="mb-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs">
+          <p className="font-semibold">Existing launch recovery reference</p>
+          <p className="font-mono break-all mt-1">{recoveryId}</p>
+          {recoveryState && <p className="mt-1">Status: {recoveryState}</p>}
+          <button type="button" onClick={checkExistingLaunch} disabled={checkingRecovery}
+            className="mt-2 px-3 py-1.5 rounded border border-border disabled:opacity-50">
+            {checkingRecovery ? 'Checking original launch…' : 'Check original launch status'}
+          </button>
+          <p className="mt-2 text-muted-foreground">
+            A connection error does not mean the transaction failed. Do not start another launch until the original is reconciled.
+          </p>
+        </div>
+      )}
       {/* ── Step 0: Mode Picker ──────────────────────────────────────────── */}
       {step === 0 && (
         <div className="flex flex-col gap-4">
@@ -1129,9 +1193,11 @@ export default function PumpfunLaunchPage() {
             )}
           </div>
 
-          <button onClick={resetForm} className="text-xs text-muted-foreground hover:text-foreground transition-colors self-center">
-            ← Launch another token
-          </button>
+          {(dryRun || bundleLanded) && (
+            <button onClick={resetForm} className="text-xs text-muted-foreground hover:text-foreground transition-colors self-center">
+              ← Launch another token
+            </button>
+          )}
         </div>
       )}
     </div>
