@@ -191,21 +191,27 @@ test.describe('PUMP.FUN — Launch Token', () => {
     flush()
   })
 
-  test('FC-3: pumpfun launch + auto-trade → tradingSession created', async ({ request }) => {
+  test('FC-3: pumpfun dry run with auto-trade enabled is side-effect free', async ({ request }) => {
     const cookie = uniqueCookie()
     const adminKey = bs58.encode(Keypair.generate().secretKey)
-
+    const sessions = async () => {
+      const response = await request.get(`${BASE_URL}/api/sessions`, {headers: withCookie(cookie)})
+      expect(response.status()).toBe(200)
+      const body = await response.json()
+      const list = Array.isArray(body.data) ? body.data : body.data?.sessions ?? []
+      return list.map((s: any) => s.id).sort()
+    }
+    const before = await sessions()
     const res = await request.post(`${BASE_URL}/api/launch`, {
       headers: withCookie(cookie),
       data: {
         mode: 'pumpfun',
-        name: 'FC3AutoTrade',
+        name: 'FC3AutoTradePreview',
         symbol: 'FC3',
-        description: 'Pumpfun with auto-trade',
+        description: 'A harmless preview must not start any trading sessions.',
         adminPrivateKey: adminKey,
         devBuySol: 0.5,
         snipeCount: 1,
-        jitoTipLamports: 100_000,
         dryRun: true,
         startTrading: true,
         tradingStrategy: 'INCREASE_MAKERS_VOLUME',
@@ -216,32 +222,13 @@ test.describe('PUMP.FUN — Launch Token', () => {
     expect(res.status()).toBe(200)
     const body = await res.json()
     expect(body.ok).toBe(true)
-
-    const d = body.data
-    // Trading session must exist
-    expect(d.tradingSession).toBeTruthy()
-    expect(d.tradingSession.sessionId).toBeTruthy()
-    expect(typeof d.tradingSession.sessionId).toBe('string')
-
-    // Verify session exists via sessions API
-    const sessionsRes = await request.get(`${BASE_URL}/api/sessions`, {
-      headers: withCookie(cookie),
-    })
-    expect(sessionsRes.status()).toBe(200)
-    const sessions = await sessionsRes.json()
-    const list = Array.isArray(sessions.data) ? sessions.data : sessions.data?.sessions ?? []
-    const found = list.find((s: any) => s.id === d.tradingSession.sessionId)
-    expect(found).toBeTruthy()
-    expect(found.tokenAddress).toBeTruthy()
-
-    console.log(`  ✓ FC-3: pumpfun + auto-trade → session ${d.tradingSession.sessionId} created and found`)
-    R.tests.FC3 = { status: 'PASS', sessionId: d.tradingSession.sessionId }
+    expect(body.data.dryRun).toBe(true)
+    expect(body.data.tradingSession).toBeUndefined()
+    expect(body.data.note).toMatch(/no trading session/i)
+    const after = await sessions()
+    expect(after).toEqual(before)
+    R.tests.FC3 = { status: 'PASS', sideEffects: 0 }
     flush()
-
-    // Stop the subprocess so it doesn't write to the analytics file during later tests
-    await request.post(`${BASE_URL}/api/sessions/${encodeURIComponent(d.tradingSession.sessionId)}/stop`, {
-      headers: withCookie(cookie), failOnStatusCode: false,
-    })
   })
 })
 
