@@ -481,7 +481,13 @@ class RaydiumSwap {
     }
 
     const raydium = await this.getSDK();
-    await raydium.account.fetchWalletTokenAccounts();
+    // A buy may create a token account after the SDK's prior wallet snapshot.
+    // Bypass the Raydium SDK token-account cache before constructing a sell;
+    // otherwise a rapid buy -> sell can fail with "user do not have token account".
+    // Keep buy-side fetching unchanged to avoid unnecessary RPC work.
+    await raydium.account.fetchWalletTokenAccounts(
+      direction === 'sell' ? { forceUpdate: true } : undefined
+    );
 
     const inputMint = direction === 'buy' ? WSOL : tokenAddress;
     const decimals = direction === 'buy' ? 9 : await this.getTokenDecimals(tokenAddress);
