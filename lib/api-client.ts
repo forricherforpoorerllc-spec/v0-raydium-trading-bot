@@ -171,6 +171,13 @@ export async function uploadImage(file: File) {
   return json as { uri: string }
 }
 
+export async function mutateToken2022Metadata(body:{
+ mint:string;adminPrivateKey:string;action:'update'|'revoke';
+ field?:'name'|'symbol'|'uri';value?:string
+}) {
+ return apiFetch<any>('/api/token2022/metadata',{method:'POST',body:JSON.stringify(body)})
+}
+
 // ─── Freeze ────────────────────────────────────────────────────────────────
 export async function getHolders(mint: string): Promise<{
   ok: boolean
@@ -189,7 +196,7 @@ export async function freezeAction(body: Record<string, unknown>) {
 }
 
 // ─── Burn ──────────────────────────────────────────────────────────────────
-export async function burnTokens(body: { mint: string; adminPrivateKey: string; amount?: number; burnAll?: boolean }) {
+export async function burnTokens(body: { mint: string; adminPrivateKey: string; amount?: number | string; burnAll?: boolean }) {
   return apiFetch<any>('/api/burn', {
     method: 'POST',
     body: JSON.stringify(body),
