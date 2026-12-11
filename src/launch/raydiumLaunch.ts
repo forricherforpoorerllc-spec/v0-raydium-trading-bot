@@ -164,11 +164,13 @@ async function buildCreateCpmmPoolTx(
   // Fetch CPMM fee configs from Raydium API
   const cpmmConfigs = await raydium.api.getCpmmConfigs();
 
-  // Pick the config with the lowest trade fee rate (usually index 0)
+  // Raydium's standard tier is AmmConfig index 0 (0.25%). It is NOT
+  // the lowest-fee tier in mainnet's 26 active configs.
   if (!cpmmConfigs || cpmmConfigs.length === 0) {
     throw new Error('No CPMM configs returned from Raydium API');
   }
-  const feeConfig = cpmmConfigs.reduce((best, c) => c.tradeFeeRate < best.tradeFeeRate ? c : best);
+  const feeConfig = cpmmConfigs.find(c => Number(c.index) === 0);
+  if (!feeConfig) throw new Error('Standard CPMM fee tier index 0 is unavailable');
   console.log(chalk.gray(`    CPMM fee config: id=${feeConfig.id}, tradeFee=${feeConfig.tradeFeeRate}, createFee=${feeConfig.createPoolFee}`));
 
   const decimals = launchConfig.TOKEN_DECIMALS;
@@ -296,6 +298,30 @@ export async function launchRaydium(
       snipeWallets,
     };
   }
+
+  // Fail BEFORE minting any token or charging the launch-platform fee
+  // if this mainnet wallet cannot cover the real Raydium CPMM creation
+  // fee (0.15 SOL), account rents and the requested seed liquidity.
+  const quoteSol=launchConfig.INITIAL_LIQUIDITY_SOL;
+  const tokenShare=launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT;
+  if(!Number.isFinite(quoteSol)||quoteSol<=0||
+     !Number.isFinite(tokenShare)||tokenShare<=0||tokenShare>100)
+    throw Error('CPMM_LAUNCH_INVALID_LIQUIDITY_PARAMETERS');
+  const mintRent=await getMinimumBalanceForRentExemptMint(connection);
+  const platformFee=Math.ceil(Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)*LAMPORTS_PER_SOL);
+  const requiredLamports=Math.floor(quoteSol*LAMPORTS_PER_SOL)+
+    150_000_000+50_000_000+ // Raydium creation fee plus pool/vault rent reserve
+    mintRent+platformFee+
+    (snipeWallets.length>0?launchConfig.LAUNCH_TIP_LAMPORTS:0)+
+    30_000_000; // priority fees, token ATA, fee and gas headroom
+  if(!Number.isSafeInteger(requiredLamports))
+    throw Error('CPMM_LAUNCH_INVALID_BUDGET');
+  const adminBalance=await connection.getBalance(adminKeypair.publicKey,'confirmed');
+  if(adminBalance<requiredLamports)
+    throw Error('CPMM_LAUNCH_INSUFFICIENT_SOL_NO_BROADCAST: required='+
+      (requiredLamports/LAMPORTS_PER_SOL).toFixed(6)+' available='+
+      (adminBalance/LAMPORTS_PER_SOL).toFixed(6)+
+      '; includes 0.15 SOL nonrefundable Raydium creation fee and account rent');
 
   // ── Phase 1: Create SPL token (confirmed separately) ────────────────────
   console.log(chalk.cyan('\n  Phase 1/3: Creating SPL token...'));
