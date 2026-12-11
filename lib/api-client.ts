@@ -171,6 +171,12 @@ export async function uploadImage(file: File) {
   return json as { uri: string }
 }
 
+export async function withdrawToken2022WithheldFees(body:{
+ mint:string;adminPrivateKey:string;sourceTokenAccount:string
+}) {
+ return apiFetch<any>('/api/token2022/withdraw-fees',{method:'POST',body:JSON.stringify(body)})
+}
+
 export async function mutateToken2022Metadata(body:{
  mint:string;adminPrivateKey:string;action:'update'|'revoke';
  field?:'name'|'symbol'|'uri';value?:string
