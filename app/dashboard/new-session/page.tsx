@@ -30,7 +30,7 @@ interface TokenData {
 
 interface PoolData {
   poolId: string; poolType: string; baseMint: string; quoteMint: string
-  dex?: string; priceUsd?: string; volume24h?: number; liquidity?: number; fdv?: number
+  pumpStage?: 'bonding-curve' | 'graduated'; dex?: string; priceUsd?: string; volume24h?: number; liquidity?: number; fdv?: number
 }
 
 
@@ -82,7 +82,7 @@ function PoolDetectionStatus({ done }: { done: boolean }) {
     <div className="p-3 rounded-md bg-background border border-border">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-mono text-muted-foreground">
-          {done ? "Pool keys confirmed" : `Scanning Raydium V4... (${attempt}/${MAX})`}
+          {done ? "Pool identified" : `Scanning Solana trading venues... (${attempt}/${MAX})`}
         </span>
         {done
           ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
@@ -880,7 +880,7 @@ export default function NewSessionPage() {
             <div className="flex flex-col gap-1.5">
               {[
                 { ok: true,  text: "Token validated via Dexscreener" },
-                { ok: true,  text: `Raydium V4 pool keys confirmed` },
+                { ok: true,  text: `${poolData?.poolType || "Supported Solana"} market located` },
                 { ok: true,  text: `Admin wallet ${adminKeyMode === "generate" ? "generated" : "imported"}` },
                 { ok: false, text: `Deposit SOL → admin wallet (confirm on dashboard)` },
                 { ok: false, text: `distributeSol() → ${walletCount} wallets × ${perWalletSol} SOL` },
