@@ -53,10 +53,17 @@ All available run-level records in the three known repositories were fetched and
 | Legacy SPL token burn | `src/tokenBurnCompatibility.ts`, `app/api/burn/route.ts` | **Integrated** with matching program owner, exact bigint and journal. |
 | Token-2022 burn | Same burn API resolves verified Token-2022 mint owner | **Now integrated**, previously missing; new no-broadcast tests pass. |
 | Token-2022 on-mint metadata | `src/launch/token2022Metadata.ts`, wizard/API/metadata manager | **Now wired**; live QA originally tested a zero-supply metadata mint separately. Current supply-mint path needs signed realistic simulation. |
-| Token-2022 transfer fee and fee withdrawal | QA script only, `qa/real-token2022-transferfee-authority-live.cjs` in QA repository | **NOT integrated as a customer-facing workflow; NOT live verified**. Preflight only. Do not claim otherwise. |
+| Token-2022 transfer fee and fee withdrawal | `src/launch/token2022TransferFee.ts`, optional `token2022TransferFee` in `app/api/launch/route.ts`, `/dashboard/create-token` opt-in and `app/api/token2022/withdraw-fees/route.ts` with `/dashboard/token2022/fees` | **Implemented in the application**; signed mainnet fee-mint simulation **48825061471** passed (7 instructions, 33,027 CUs, no broadcast). Live nine-stage fee transfer/withdrawal was skipped; **not funded/live verified**. |
 | Wallet SOL and token collection / exact close | `src/dynamicTrade.ts`, `src/walletTokenCustody.ts`, `src/coldSweep.ts`, session sweep APIs | **Integrated** for tested classes of transfers; crash/recovery acceptance still must match deployed persistent storage. |
 | Jito signed bundles and verified same-slot receipts | `src/jito.ts`, `src/tradeJournal.ts`, launch API | **Integrated transport**; a full funded dashboard token launch through it remains unverified. |
 | Raydium CPMM pool create | `src/launch/raydiumLaunch.ts`, dashboard Raydium launch route | **Constructed/preflight accepted only; live paid pool creation deliberately not executed**. |
+
+## Latest test and integration evidence
+
+- **48824293086** — no-broadcast current-branch regression: **612 unit tests, 5 actual API checks, 4 Chromium browser tests, both TypeScript compilations PASS**. Includes owned ATA close safety.
+- **48823855969** — actual signed mainnet simulation of integrated Token-2022 mint, on-mint metadata, ATA and supply. Six instructions, 30,151 compute units, no broadcast.
+- **48825061471** — signed mainnet simulation of integrated Token-2022 on-mint metadata **with opt-in transfer fee extension**. Seven instructions, 33,027 compute units, fee 150 bps capped at 10,000 base units, no broadcast. Not a funded transfer-fee test.
+- The full 153-workflow-family reconciliation is at `docs/verification/actions-workflow-family-reconciliation-2026-12-11.md`; this is a work-in-progress **source and job-step audit**, not proof every case is deployed.
 
 ## Rules for promoting changes
 
