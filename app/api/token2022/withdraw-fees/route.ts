@@ -48,8 +48,12 @@ export async function POST(req:NextRequest) {
    getAccount(conn,source,'confirmed',TOKEN_2022_PROGRAM_ID),
    getAccount(conn,destination,'confirmed',TOKEN_2022_PROGRAM_ID),
   ])
-  if(!src.mint.equals(mint)||!dst.mint.equals(mint)||!dst.owner.equals(admin.publicKey))
-   return NextResponse.json({ok:false,error:'Verified mint or destination ownership mismatch'},{status:403})
+  // Restrict this customer-facing feature to the signer’s own token accounts.
+  // A mint-level withdrawal authority could otherwise reach third-party
+  // accounts, which this owner-custody UI has not tested or authorized.
+  if(!src.mint.equals(mint)||!dst.mint.equals(mint)||
+     !src.owner.equals(admin.publicKey)||!dst.owner.equals(admin.publicKey))
+   return NextResponse.json({ok:false,error:'Verified mint or token-account ownership mismatch'},{status:403})
   const amount=getTransferFeeAmount(src)?.withheldAmount ?? 0n
   if(amount<=0n)return NextResponse.json({ok:false,error:'No withheld transfer fee on source account'},{status:409})
   if(process.env.DRY_RUN==='true')
