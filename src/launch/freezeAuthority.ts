@@ -18,7 +18,6 @@ import {
   Keypair,
   PublicKey,
   Transaction,
-  sendAndConfirmTransaction,
 } from '@solana/web3.js';
 import {
   createFreezeAccountInstruction,
@@ -31,6 +30,8 @@ import bs58 from 'bs58';
 import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
 import WalletWithNumber from '../wallet';
+import {submitCustodyTransfer} from '../custodySettlement';
+import {readFreezeMintState,requireFreezeAuthority,inspectFreezeTokenAccount} from './freezeProgramSafety';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -117,16 +118,18 @@ export async function freezeAccount(
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
   const mint = new PublicKey(mintAddress);
   const tokenAccount = new PublicKey(tokenAccountAddress);
-
+  const state=await readFreezeMintState(connection,mint);
+  requireFreezeAuthority(state,adminKeypair.publicKey);
+  const current=await inspectFreezeTokenAccount(connection,tokenAccount,mint,state);
+  if(current.isFrozen)throw Error('Account is already frozen');
   const tx = new Transaction().add(
     createFreezeAccountInstruction(
-      tokenAccount,   // account to freeze
-      mint,           // mint
-      adminKeypair.publicKey,  // freeze authority
+      tokenAccount,mint,adminKeypair.publicKey,[],state.programId,
     ),
   );
-
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{
+    sessionId:'freeze_'+mintAddress,
+  });
   console.log(chalk.cyan(`  Froze account ${tokenAccountAddress} — tx: ${sig}`));
   return sig;
 }
@@ -147,16 +150,18 @@ export async function thawAccount(
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
   const mint = new PublicKey(mintAddress);
   const tokenAccount = new PublicKey(tokenAccountAddress);
-
+  const state=await readFreezeMintState(connection,mint);
+  requireFreezeAuthority(state,adminKeypair.publicKey);
+  const current=await inspectFreezeTokenAccount(connection,tokenAccount,mint,state);
+  if(!current.isFrozen)throw Error('Account is not frozen');
   const tx = new Transaction().add(
     createThawAccountInstruction(
-      tokenAccount,   // account to thaw
-      mint,           // mint
-      adminKeypair.publicKey,  // freeze authority
+      tokenAccount,mint,adminKeypair.publicKey,[],state.programId,
     ),
   );
-
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{
+    sessionId:'freeze_'+mintAddress,
+  });
   console.log(chalk.cyan(`  Thawed account ${tokenAccountAddress} — tx: ${sig}`));
   return sig;
 }
