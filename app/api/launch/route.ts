@@ -1322,6 +1322,7 @@ export async function POST(req: NextRequest) {
           recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
             note:note || 'Raydium CPMM pool confirmed',
             lpBurnStatus,lpBurnSignature,postLaunchTxs,postLaunchErrors,
+            platformFeeStatus,platformFeeSignature,
             snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
           })
         }catch(error:any){
@@ -1459,6 +1460,8 @@ export async function GET(req: NextRequest) {
       bundleId:attempt.bundleId,
       lpBurnStatus:attempt.lpBurnStatus,
       lpBurnSignature:attempt.lpBurnSignature,
+      platformFeeStatus:attempt.platformFeeStatus,
+      platformFeeSignature:attempt.platformFeeSignature,
       postLaunchTxs:attempt.postLaunchTxs,
       postLaunchErrors:attempt.postLaunchErrors,
       snipeBundleStatus:attempt.snipeBundleStatus,

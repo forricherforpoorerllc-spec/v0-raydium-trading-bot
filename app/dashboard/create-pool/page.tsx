@@ -136,6 +136,8 @@ function CreatePoolInner() {
     recoveryId?: string
     lpBurnStatus?: string
     lpBurnSignature?: string
+    platformFeeStatus?: string
+    platformFeeSignature?: string
     postLaunchErrors?: string[]
     snipeBundleStatus?: string
     tradingSession?: { sessionId: string }
@@ -240,6 +242,7 @@ function CreatePoolInner() {
           mintAddress:attempt.mintAddress,poolId:attempt.poolId,
           bundleStatus:"landed",recoveryId:deployRecoveryId,note:attempt.note,
           lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
+          platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
           postLaunchErrors:attempt.postLaunchErrors,
           snipeBundleStatus:attempt.snipeBundleStatus,
         })
@@ -306,6 +309,8 @@ function CreatePoolInner() {
         bundleStatus:json.data?.bundleStatus,
         lpBurnStatus:json.data?.lpBurnStatus,
         lpBurnSignature:json.data?.lpBurnSignature,
+        platformFeeStatus:json.data?.platformFeeStatus,
+        platformFeeSignature:json.data?.platformFeeSignature,
         postLaunchErrors:json.data?.postLaunchErrors,
         snipeCount: json.data?.snipeCount,
         snipeBundleStatus: json.data?.snipeBundleStatus,
@@ -750,6 +755,14 @@ function CreatePoolInner() {
 
           {result.recoveryId && (
             <p className="text-xs text-muted-foreground">Recovery reference: <code className="break-all">{result.recoveryId}</code></p>
+          )}
+          {result.platformFeeStatus && result.platformFeeStatus !== 'not-charged' && (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              Platform fee: <strong>{result.platformFeeStatus}</strong>
+              {result.platformFeeSignature && <a className="ml-2 text-primary underline"
+                target="_blank" rel="noopener noreferrer"
+                href={`https://solscan.io/tx/${result.platformFeeSignature}`}>View fee receipt</a>}
+            </div>
           )}
           {result.lpBurnStatus && result.lpBurnStatus !== 'not-requested' && (
             <div className="rounded-lg border border-border p-3 text-sm">

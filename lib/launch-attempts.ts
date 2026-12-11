@@ -28,6 +28,8 @@ export interface LaunchAttempt {
  bundleId?:string
  lpBurnStatus?:string
  lpBurnSignature?:string
+ platformFeeStatus?:'confirmed'|'needs_review'|'not-charged'
+ platformFeeSignature?:string
  postLaunchErrors?:string[]
  postLaunchTxs?:string[]
  snipeBundleStatus?:string
@@ -149,7 +151,7 @@ export function updateLaunchAttempt(
 export function recordConfirmedLaunchOutcome(
  userId:string,id:string,
  updates:Pick<LaunchAttempt,'note'|'lpBurnStatus'|'lpBurnSignature'|'postLaunchErrors'|
-  'postLaunchTxs'|'snipeBundleStatus'|'tradingSessionId'>,
+  'postLaunchTxs'|'snipeBundleStatus'|'tradingSessionId'|'platformFeeStatus'|'platformFeeSignature'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)

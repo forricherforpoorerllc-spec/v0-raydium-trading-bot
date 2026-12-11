@@ -146,7 +146,7 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; postLaunchErrors?: string[]
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
@@ -172,6 +172,7 @@ export default function LaunchPage() {
           snipeCount:0,
           recoveryId:launchRecoveryId,
           lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
+          platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
           postLaunchErrors:attempt.postLaunchErrors,
           note:attempt.note || 'Original launch confirmed; no new transaction submitted.',
         })
@@ -326,6 +327,8 @@ export default function LaunchPage() {
         recoveryId:d.recoveryId || stableRequestId,
         lpBurnStatus:d.lpBurnStatus,
         lpBurnSignature:d.lpBurnSignature,
+        platformFeeStatus:d.platformFeeStatus,
+        platformFeeSignature:d.platformFeeSignature,
         postLaunchErrors:d.postLaunchErrors,
       })
       if (!dryRun && d.bundleStatus === 'landed') {
@@ -777,6 +780,15 @@ export default function LaunchPage() {
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Recovery Reference</p>
                 <p className="font-mono text-foreground break-all">{result.recoveryId}</p>
+              </div>
+            )}
+            {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Launch platform fee</p>
+                <p className="font-mono text-foreground">{result.platformFeeStatus}</p>
+                {result.platformFeeSignature && <a className="underline text-primary break-all"
+                  href={`https://solscan.io/tx/${result.platformFeeSignature}`}
+                  target="_blank" rel="noopener noreferrer">View fee receipt</a>}
               </div>
             )}
             {result.lpBurnStatus && result.lpBurnStatus !== 'not-requested' && (
