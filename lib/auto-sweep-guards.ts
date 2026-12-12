@@ -19,7 +19,8 @@ export function getEligibleSweepDestination(
   if (record.role !== 'trading' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
   const file = path.join(sessionDir, record.sessionId + '_session.json')
   const pidFile = path.join(sessionDir, record.sessionId + '.pid')
-  if (fs.existsSync(pidFile) || !fs.existsSync(file)) return null
+  const interrupted = path.join(sessionDir, record.sessionId + '.interrupted')
+  if (fs.existsSync(pidFile) || fs.existsSync(interrupted) || !fs.existsSync(file)) return null
   let session: any
   try { session = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
   if (!session || session.userId !== record.userId) return null
