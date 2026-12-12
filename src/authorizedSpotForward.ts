@@ -203,6 +203,26 @@ function acquireWalletLock(owner:string):()=>void{
     const d=fs.openSync(root,'r');try{fs.fsyncSync(d);}finally{fs.closeSync(d);}
   };
 }
+/**
+ * One owner-approved direct-venue order through the SAME shared wallet
+ * lock as Jupiter/Raydium CPMM auto-routing. A failed or uncertain signed
+ * operation retains the lock; only a verified finalized receipt releases it.
+ */
+export async function executeUnderForwardWalletLock<T>(
+  owner:string,perform:()=>Promise<T>,
+):Promise<T>{
+  requireResolvedForwardWallets([owner],process.env.SESSION_DIR||'');
+  const unlock=acquireWalletLock(owner);
+  let finalized=false;
+  try{
+    const result=await perform();
+    finalized=true;
+    return result;
+  }finally{
+    if(finalized)unlock();
+  }
+}
+
 export async function executeForwardSpotPlan(
   plan:ForwardSpotPlan,signer:Keypair,conn:Connection,
   sessionJournalId?:string,
