@@ -12,7 +12,7 @@ import {Connection, Keypair, PublicKey, VersionedTransaction} from '@solana/web3
 import {Raydium} from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
 import bs58 from 'bs58';
-import {getPoolInfoForToken} from './pool-keys';
+import {findSolQuotedRaydiumCpmmPool} from './pool-keys';
 import RaydiumSwap,{quoteCpmmExactInput,toSwapBaseUnits} from './RaydiumSwap';
 import {prepareStandaloneJupiterOrder, JupiterPreparedSpotOrder} from './jupiterOrder';
 import {reviewStandaloneJupiterInstructions} from './jupiterInstructionPolicy';
@@ -90,7 +90,7 @@ function pair(req:AuthorizedSpotRequest):{inputMint:string;outputMint:string} {
 async function realDirectQuote(
   request:AuthorizedSpotRequest,conn:Connection
 ):Promise<{market:DirectCandidate;expectedOutputBaseUnits:string;feeLamports:string}> {
-  const identified=await getPoolInfoForToken(request.tokenMint);
+  const identified=await findSolQuotedRaydiumCpmmPool(request.tokenMint);
   // The existing SDK also supports AMM/CLMM, but those have different quote
   // equations. NEVER pretend an AMM/CLMM/Pump pool is an executable CPMM.
   if(!identified||identified.poolType!=='CPMM')
