@@ -85,13 +85,19 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
     expect(outcome).toEqual({checked:1,confirmed:0,failed:0,unresolved:1});
     expect(listTradeJournal(session)[0].state).toBe('unknown');
   });
-  test('later confirmed receipt recovers the EXACT prior signed signature',async()=>{
+  test('nonfinal receipt blocks restart; finalized original signature alone unlocks it',async()=>{
     const {tx,signature}=signedTrade();
     prepareTradeJournal(tx,signature,'swap',session);
     const rpc:any={getSignatureStatuses:jest.fn(async(sigs:string[])=>{
       expect(sigs).toEqual([signature]);
       return {value:[{slot:414001111,confirmationStatus:'confirmed',err:null}]};
     })};
+    const pending=await reconcileTradeJournal(rpc,session);
+    expect(pending).toEqual({checked:1,confirmed:0,failed:0,unresolved:1});
+    expect(listTradeJournal(session)[0].state).toBe('unknown');
+    rpc.getSignatureStatuses.mockResolvedValue({value:[{
+      slot:414001111,confirmationStatus:'finalized',err:null,
+    }]});
     const result=await reconcileTradeJournal(rpc,session);
     expect(result).toEqual({checked:1,confirmed:1,failed:0,unresolved:0});
     expect(listTradeJournal(session)[0].state).toBe('confirmed');
@@ -101,10 +107,20 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
     prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'synthetic-jito-bundle',2);
     prepareTradeJournal(b.tx,b.signature,'jito-bundle',session,'synthetic-jito-bundle',2);
     const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
-      {slot:100,confirmationStatus:'confirmed',err:null},
-      {slot:101,confirmationStatus:'confirmed',err:null},
+      {slot:100,confirmationStatus:'finalized',err:null},
+      {slot:101,confirmationStatus:'finalized',err:null},
     ]}))};
     await expect(reconcileTradeJournal(rpc,session)).rejects.toThrow('JITO_BUNDLE_CROSS_SLOT_REPLAY');
+  });
+  test('reversible confirmed error stays unresolved rather than terminally failed',async()=>{
+    const a=signedTrade();
+    prepareTradeJournal(a.tx,a.signature,'swap',session);
+    const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[{
+      slot:101,confirmationStatus:'confirmed',err:{InstructionError:[0,'Custom']},
+    }]}))};
+    const result=await reconcileTradeJournal(rpc,session);
+    expect(result).toEqual({checked:1,confirmed:0,failed:0,unresolved:1});
+    expect(listTradeJournal(session)[0].state).toBe('unknown');
   });
   test('RPC outage is never treated as zero or as a failed transaction',async()=>{
     const a=signedTrade();
@@ -117,7 +133,7 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
     const a=signedTrade();
     prepareTradeJournal(a.tx,a.signature,'swap',session);
     const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
-      {err:{InstructionError:[0,'Custom']},slot:500,confirmationStatus:'confirmed'},
+      {err:{InstructionError:[0,'Custom']},slot:500,confirmationStatus:'finalized'},
     ]}))};
     const result=await reconcileTradeJournal(rpc,session);
     expect(result.failed).toBe(1);
@@ -150,7 +166,7 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
       prepareTradeJournal(t.tx,t.signature,'jito-bundle',session,'bundle-partial',3);
     }
     const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
-      {slot:777,confirmationStatus:'confirmed',err:null},
+      {slot:777,confirmationStatus:'finalized',err:null},
       {slot:777,confirmationStatus:'finalized',err:null},
       null,
     ]}))};
@@ -163,8 +179,8 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
     prepareTradeJournal(a.tx,a.signature,'jito-bundle',session,'bundle-mixed',2);
     prepareTradeJournal(b.tx,b.signature,'jito-bundle',session,'bundle-mixed',2);
     const rpc:any={getSignatureStatuses:jest.fn(async()=>({value:[
-      {slot:991,confirmationStatus:'confirmed',err:null},
-      {slot:991,confirmationStatus:'confirmed',err:{InstructionError:[0,'Custom']}},
+      {slot:991,confirmationStatus:'finalized',err:null},
+      {slot:991,confirmationStatus:'finalized',err:{InstructionError:[0,'Custom']}},
     ]}))};
     await expect(reconcileTradeJournal(rpc,session)).rejects.toThrow('JITO_BUNDLE_PARTIAL_SETTLEMENT');
     expect(listTradeJournal(session).filter(x=>x.state==='failed')).toHaveLength(1);
