@@ -82,7 +82,7 @@ describe('main bot CLI independently authorized Jupiter/Raydium trading',()=>{
   });
   test('main bot actually offers and calls authorized one-shot trading',()=>{
     const source=fs.readFileSync(path.resolve(__dirname,'../../src/index.ts'),'utf8');
-    expect(source).toContain('[5] Buy / Sell — authorized spot trade (Jupiter / Raydium)');
+    expect(source).toContain('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap');
     expect(source).toMatch(/if\s*\(sessionOpt\s*===\s*5\)\s*\{[\s\S]*?await runSpotTradeMenu\(/);
     expect(source).toContain('requireResolvedForwardWallets([');
   });
