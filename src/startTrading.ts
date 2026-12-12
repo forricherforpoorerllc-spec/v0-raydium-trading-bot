@@ -7,7 +7,7 @@ import readline from 'readline';
 import keypress from 'keypress';
 import { Keypair, VersionedTransaction, Connection } from '@solana/web3.js';
 import bs58 from 'bs58';
-import { getPoolInfoForToken, PoolState } from './pool-keys';
+import { getPoolInfoForToken, PoolState, selectVerifiedDexTokenMetadata } from './pool-keys';
 import { resolveInitialTradingPool } from './tradingPoolStartup';
 import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import WalletWithNumber from './wallet';
@@ -137,10 +137,10 @@ const validateTokenAddress = async (tokenAddress: string): Promise<boolean> => {
     const response = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${tokenAddress}`);
     const data = await response.json();
 
-    if (data.pairs && data.pairs.length > 0) {
-      const { baseToken } = data.pairs[0];
-      tokenName = baseToken.name;
-      tokenSymbol = baseToken.symbol;
+    const identity = selectVerifiedDexTokenMetadata(data?.pairs, tokenAddress);
+    if (identity) {
+      tokenName = identity.name;
+      tokenSymbol = identity.symbol;
       return true;
     }
   } catch (err: any) {
