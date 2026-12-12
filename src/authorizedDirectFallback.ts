@@ -117,8 +117,12 @@ async function checkFinalizedDirectReceipt(
     balanceForMint(tx.meta.preTokenBalances,plan.owner,plan.tokenMint);
   const input=units(plan.inputAmountBaseUnits);
   if(plan.direction==='buy'){
+    // Pump venues can add slippage over their quote-in principal, while the
+    // independent owner approved an absolute SOL input budget. Their actual
+    // intended swap principal is reduced before build to remain in bounds.
+    const pump=plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm';
     if(tokenChange<=0n||solChange>=0n||
-       -solChange<input||
+       (!pump&&-solChange<input)||
        -solChange>input+NATIVE_FEE_AND_RENT_CEILING)
       throw Error('DIRECT_SPOT_FINALIZED_BUY_BALANCE_POLICY_'+signature);
   }else if(tokenChange>=0n||-tokenChange>input||solChange<=0n){
@@ -143,7 +147,16 @@ export async function executeAuthorizedDirectFallback(
   if(Date.now()-plan.checkedAt>APPROVAL_MAX_AGE_MS)
     throw Error('DIRECT_SPOT_APPROVAL_EXPIRED_REQUOTE');
   const decimals=plan.direction==='buy'?9:plan.tokenDecimals;
-  const amount=finiteExactDecimal(plan.inputAmountBaseUnits,decimals);
+  // The official Pump SDK and PumpPortal can increase the SOL max-cost
+  // above their quote-in principal by slippage and a bounded venue cushion.
+  // Reduce the executable quote-in principal so even that 6% ceiling stays
+  // below the owner's approved SOL amount. No hidden spend escalation.
+  const pumpBuy=plan.direction==='buy'&&
+    (plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm');
+  const effectiveUnits=pumpBuy?
+    ((units(plan.inputAmountBaseUnits)*10000n)/10600n).toString():
+    plan.inputAmountBaseUnits;
+  const amount=finiteExactDecimal(effectiveUnits,decimals);
   if(plan.slippageFraction!==DIRECT_SLIPPAGE_FRACTION)
     throw Error('DIRECT_SPOT_SLIPPAGE_POLICY_CHANGED');
   canonical(plan.tokenMint);
