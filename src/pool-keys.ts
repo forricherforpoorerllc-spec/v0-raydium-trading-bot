@@ -90,7 +90,9 @@ async function _checkPumpFunBondingCurve(tokenAddress: string): Promise<PoolStat
 
 // Validate Raydium's returned base/quote and on-chain program orientation.
 // Both mint orders are supported, but arbitrary token/token or USDC pairs are not.
-export function selectSolQuotedRaydiumPool(pools: any[], tokenAddress: string): PoolState | null {
+export function selectSolQuotedRaydiumPool(
+  pools: any[], tokenAddress: string, onlyPoolType?: 'AMM' | 'CLMM' | 'CPMM'
+): PoolState | null {
   const programs: Record<'AMM' | 'CLMM' | 'CPMM', string> = {
     AMM: swapConfig.RAYDIUM_AMM_V4,
     CLMM: swapConfig.RAYDIUM_CLMM,
@@ -104,7 +106,7 @@ export function selectSolQuotedRaydiumPool(pools: any[], tokenAddress: string): 
       programId === programs.AMM ? 'AMM' :
       programId === programs.CLMM ? 'CLMM' :
       programId === programs.CPMM ? 'CPMM' : null;
-    if (!type) continue;
+    if (!type || (onlyPoolType && type !== onlyPoolType)) continue;
     // The category must still agree with its executable program family.
     if (type === 'CLMM' ? pool?.type !== 'Concentrated' :
         !['Standard', ...(type === 'CPMM' ? ['StandardCpmm'] : [])].includes(pool?.type)) {
@@ -122,6 +124,31 @@ export function selectSolQuotedRaydiumPool(pools: any[], tokenAddress: string): 
       continue;
     }
     return { poolId: pool.id, poolType: type, poolInfo: pool };
+  }
+  return null;
+}
+
+/**
+ * Find a VERIFIED SOL-quoted CPMM market, even when the most liquid pool is
+ * an AMM or CLMM. A fresh on-chain CPMM state and fee quote is still required
+ * by the automatic spot router before execution can be considered.
+ */
+export async function findSolQuotedRaydiumCpmmPool(tokenAddress: string): Promise<PoolState | null> {
+  try{
+    if(new PublicKey(tokenAddress).toBase58()!==tokenAddress||tokenAddress===WSOL)return null;
+  }catch{return null;}
+  for(const [mint1,mint2] of [[tokenAddress,WSOL],[WSOL,tokenAddress]]){
+    try{
+      const url=`${RAYDIUM_API}/pools/info/mint?mint1=${mint1}&mint2=${mint2}&poolType=all&poolSortField=liquidity&sortType=desc&pageSize=100&page=1`;
+      const result=await axios.get(url,{timeout:10000});
+      if(result.data?.success!==true)continue;
+      const pools=result.data?.data?.data;
+      if(!Array.isArray(pools))continue;
+      const verified=selectSolQuotedRaydiumPool(pools,tokenAddress,'CPMM');
+      if(verified)return verified;
+    }catch{
+      // No proof of a direct pool: the authorized router may use Jupiter.
+    }
   }
   return null;
 }
