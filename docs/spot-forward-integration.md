@@ -1,80 +1,51 @@
-# Automatic spot routing — forward integration (QA branch)
+# Exchange adapter QA — NOT core bot integration
 
-## Implemented
+## Corrected status: 2026-12-12
 
-Independent, user-approved **one-shot spot trades** in the original bot's CLI
-option **5** now compare three execution adapters for each buy or sell:
+**The user did not request a one-off spot trading CLI feature.**
+That menu entry was an assistant error and has been removed from `src/index.ts`.
 
-1. **Direct Raydium CPMM** through the existing `RaydiumSwap` signed SDK path.
-2. **Jupiter Order** (`/swap/v2/order` + one signed `/execute`) when
-   the actual router is **Metis or DFlow**, with a single owner signer.
-3. **Jupiter Build** (`/swap/v2/build`, audited Metis instructions,
-   independent v0 assembly, an RPC-fresh blockhash, owner signing, and one
-   independent Solana RPC broadcast).
+The real production-intended bot pipeline is:
 
-The selected executable route is based on estimated net output in bigint base
-units after estimated priority/signature fees, not on a preferred exchange.
-The order may change on every new buy/sell request.
+- `src/index.ts` selects existing bot sessions and launch operations.
+- `src/dynamicTrade.ts` coordinates session laps and wallet custody.
+- `src/startTrading.ts` initiates actual token buy/sell activity and Jito phases.
+- `src/RaydiumSwap.ts` prepares/signs/submits direct Raydium and Pump trades.
+- `src/sessionRunner.ts` runs the existing headless dashboard sessions.
 
-## Funded evidence versus integration evidence
+**No forward-router integration was completed within those existing
+trading-session functions.** As of this record, their original calls to
+`RaydiumSwap.swap` and `RaydiumSwap.buildTx` are unchanged.
 
-- Direct Raydium funded buy/sell: Stance QA Actions 48937416077.
-- Metis Order, Metis Build, and DFlow Order: eight **separate** finalized
-  SOL/USDC transactions and exact wallet USDC reconciliation in Stance QA
-  Actions **48992749826**.
-- Integration: the bot's new modules have passed TypeScript compilation, 21
-  targeted automated regression cases, and a no-signer live mainnet
-  three-adapter quote/transaction-construction check.
-- The full post-integration bot has **not** yet submitted a funded transaction
-  through the new one-shot CLI. The above funded proofs belong to the QA
-  implementation, not an end-to-end funded bot release.
+## Useful verified components (NOT yet wired into core)
 
-## Safety boundaries
+- `src/spotForwardRoutes.ts`: pure three-way, net-fee route selector.
+- `src/spotForwardAdapters.ts`: one-wallet standalone Jupiter Order
+  Metis/DFlow and Build Metis executable adapters.
+- `src/authorizedSpotForward.ts`: separate one-shot orchestration module.
+  This must **not** be mistaken for the core bot's trading entrypoint.
+- The earlier Raydium direct trading code and its signer remain in
+  `src/RaydiumSwap.ts`.
 
-- **No automatic trading loop**: only CLI option 5. No change to
-  `startTrading.ts`, `dynamicTrade.ts`, or `sessionRunner.ts`.
-- **No production merge or deployment**. Changes are on the QA branch only.
-- JupiterZ RFQ and OKX are **not** admitted as executable candidates until
-  their wallet signing, program policy, and settlement flows are independently
-  funded-verified. They can be returned by unrestricted Order but are rejected
-  rather than secretly substituted.
-- Order vs Build have distinct send paths; the Build transaction is never
-  posted to Order's `/execute`.
-- Exactly one signed attempt per approved transaction. Uncertain execution
-  halts progress and requires reconciliation of its original signature.
-- Finalized on-chain message identity, wallet ownership, token delta, native
-  SOL delta and maximum fee are checked before reporting success.
-- The shared persistent journal and wallet locks block overlapping executions.
-  Historical unresolved Jupiter wallet transactions also block the new CLI.
-- Quote approvals expire. If a user takes too long, the CLI obtains a fresh
-  quote and asks the owner to approve it again.
-- The existing browser `/dashboard/spot` wallet-signing route is a distinct
-  Metis wallet-authorized interface and is **not** switched to local-key
-  signing. Local signing is never exposed to a browser route.
+Prior acceptance evidence from Stance GitHub QA:
+- Raydium funded buy/sell: run 48937416077.
+- Jupiter Order Metis/DFlow and Jupiter Build Metis: eight funded
+  transactions with independent finalized chain receipts: run 48992749826.
+- New standalone adapter TypeScript and regression/read-only mainnet
+  validation: run 48996029316.
 
-## Configuration and operation
+These are valuable proofs for transaction construction and receipt validation,
+but they do not prove correct end-to-end integration into the actual bot's
+session lifecycle, wallet rotations, Jito bundling, or asset recovery.
 
-For the existing bot CLI option 5, configure `RPC_URL` (HTTPS) and
-`JUPITER_API_KEY` in the normal bot environment. Provide the absolute path
-to an existing 64-byte JSON wallet backup on the bot host; the CLI does not
-send the key to Jupiter. The secure journal defaults to a persistent directory
-under the operator's home directory, not `/tmp`.
+## Next implementation scope
 
-Choose the mint, direction and amount, review the selected route and
-estimated output/fee, and type `YES` to authorize the one-time real trade.
+Inspect real transaction dispatch sites, identify whether each is a normal
+user-authorized purchase/sale or a session-specific strategy action, and
+integrate only into the appropriate existing execution path with explicit
+signer, slippage, accounting, and recovery compatibility tests. Preserve
+existing production behavior until that work is reviewed and proven.
+Do not introduce another menu option or call this integration finished
+on the strength of a standalone spot check.
 
-**Do not** start a funded test merely by running the CI workflow; integration
-CI is intentionally read-only, with no signer and zero broadcasts.
-
-## Known limitations
-
-- Direct Raydium comparison currently supports verified **CPMM** pools,
-  not every Raydium AMM or CLMM type.
-- Route fee estimates include expected network priority and signature fees,
-  but liquidity, slippage, account rent, route availability and exact final
-  net value are only authoritative after finalized on-chain settlement.
-- Existing wallet-browser Order flow and legacy multiwallet session runners
-  are separate execution/custody models; they were not silently migrated.
-- Build may reject complex transactions with unreviewed token programs,
-  unknown lookup tables, or non-owner ATA setup. Such cases correctly fail
-  before signing, instead of bypassing the instruction policy.
+No production merge/deployment or further funded trades were authorized.
