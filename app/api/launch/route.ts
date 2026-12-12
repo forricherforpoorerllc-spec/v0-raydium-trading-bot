@@ -405,6 +405,19 @@ export async function POST(req: NextRequest) {
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
   }
+  if(!['pumpfun','raydium'].includes(mode))
+    return NextResponse.json({ok:false,error:'Unknown launch mode'},{status:400})
+  // An existing mint is not a new mint-only operation. Do not create a
+  // durable launch reservation that can never be terminally confirmed.
+  if(mode==='raydium' && body.existingMintAddress && body.createPool===false)
+    return NextResponse.json({ok:false,
+      error:'An existing mint requires pool creation. For mint-only, omit existingMintAddress.',
+    },{status:400})
+  if(body.snipeCount!==undefined &&
+     (!Number.isSafeInteger(body.snipeCount)||body.snipeCount<0||body.snipeCount>3))
+    return NextResponse.json({ok:false,
+      error:'snipeCount must be an integer between 0 and 3',
+    },{status:400})
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
   if(body.token2022TransferFee){
@@ -438,7 +451,7 @@ export async function POST(req: NextRequest) {
 
   // Validate trading wallet count up-front so users don't silently get fewer wallets than requested
   if (body.tradingWalletCount !== undefined) {
-    if (!Number.isFinite(body.tradingWalletCount) || body.tradingWalletCount < 1 || body.tradingWalletCount > 100) {
+    if (!Number.isSafeInteger(body.tradingWalletCount) || body.tradingWalletCount < 1 || body.tradingWalletCount > 100) {
       return NextResponse.json(
         { ok: false, error: 'tradingWalletCount must be between 1 and 100' },
         { status: 400 }
