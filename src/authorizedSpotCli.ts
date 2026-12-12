@@ -8,7 +8,11 @@ import * as path from 'path';
 import * as os from 'os';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {decimalToUnits} from './standaloneSpotPreview';
-import {prepareForwardSpotPlan,executeForwardSpotPlan} from './authorizedSpotForward';
+import {
+  prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
+} from './authorizedSpotForward';
+import {prepareForwardBuild,executeForwardJupiter} from './spotForwardAdapters';
+import {swapConfig} from './swapConfig';
 import type {ForwardJupiterReceipt} from './spotForwardAdapters';
 import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
 import {
@@ -19,6 +23,7 @@ import type {ForwardSpotPlan} from './authorizedSpotForward';
 
 export interface AuthorizedSpotCliRequest {
   walletFile:string;tokenMint:string;direction:'buy'|'sell';amount:string;
+  delivery?:'standard'|'jito';
   approve:(quote:{
     selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build'|
       'raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
@@ -29,6 +34,7 @@ export interface AuthorizedSpotCliRequest {
     amount:string;direction:'buy'|'sell';
     estimatedOutputBaseUnits:string;estimatedRouteFeeLamports:string;
     maxSlippagePercent?:string;verifiedPoolId?:string;
+    jitoTipLamports?:string;submissionTransport?:'standard'|'jito';
     executableQuoteAvailable?:boolean;
   })=>Promise<boolean>|boolean;
 }
@@ -50,6 +56,8 @@ export async function runAuthorizedOneShotSpotTrade(
 ):Promise<AuthorizedSpotReceipt|ForwardJupiterReceipt|DirectFallbackReceipt|null>{
   if(request.direction!=='buy'&&request.direction!=='sell')
     throw Error('SPOT_INVALID_DIRECTION');
+  if(request.delivery!==undefined&&request.delivery!=='standard'&&
+     request.delivery!=='jito')throw Error('SPOT_INVALID_DELIVERY_MODE');
   const token=new PublicKey(request.tokenMint).toBase58();
   if(token!==request.tokenMint)throw Error('SPOT_MINT_NOT_CANONICAL');
   const url=process.env.RPC_URL;
@@ -91,6 +99,48 @@ export async function runAuthorizedOneShotSpotTrade(
     process.env.TRADE_JOURNAL_DIR||=
       path.join(os.homedir(),'.solbot-authorized-trade-journal');
   };
+  // Explicit single-owner Jupiter Build -> Jito transport. The same
+  // preflight, message inspection, signature, durable journal and finalized
+  // token/SOL receipt policies are used by normal Jupiter execution.
+  if(request.delivery==='jito'){
+    const jitoTip=swapConfig.JITO_TIP_LAMPORTS;
+    if(!Number.isSafeInteger(jitoTip)||jitoTip<1000||jitoTip>5000000)
+      throw Error('SPOT_JITO_TIP_OUT_OF_SAFE_RANGE');
+    const forwardIntent={
+      owner:intent.owner,direction:intent.direction,
+      inputMint:intent.direction==='buy'?
+        'So11111111111111111111111111111111111111112':intent.tokenMint,
+      outputMint:intent.direction==='buy'?
+        intent.tokenMint:'So11111111111111111111111111111111111111112',
+      inputAmountBaseUnits:intent.inputAmountBaseUnits,
+    };
+    let build=await prepareForwardBuild(forwardIntent,conn);
+    const approveBuild=async()=>{
+      if(build.venue!=='jupiter-build'||build.router!=='metis')
+        throw Error('SPOT_JITO_REQUIRES_METIS_BUILD');
+      return request.approve({
+        selectedVenue:'jupiter-build',selectedRouter:'metis',
+        comparedBoth:false,comparedVenues:1,
+        amount:request.amount,direction:request.direction,
+        estimatedOutputBaseUnits:build.quote.expectedOutputBaseUnits,
+        estimatedRouteFeeLamports:(
+          BigInt(build.quote.estimatedNativeFeeLamports)+BigInt(jitoTip)).toString(),
+        jitoTipLamports:jitoTip.toString(),
+        submissionTransport:'jito',executableQuoteAvailable:true,
+      });
+    };
+    if(!await approveBuild())return null;
+    if(Date.now()-build.checkedAt>9500){
+      build=await prepareForwardBuild(forwardIntent,conn);
+      if(!await approveBuild())return null;
+    }
+    if(process.env.DRY_RUN==='true')
+      throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
+    initializePersistentJournals();
+    const result=await executeUnderForwardWalletLock(intent.owner,async()=>
+      executeForwardJupiter(build,signer,conn,undefined,'jito'));
+    return result;
+  }
   let preview:ForwardSpotPlan|null=null;
   let fallback:DirectFallbackPlan|null=null;
   try{
