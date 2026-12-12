@@ -26,7 +26,7 @@ describe('main bot CLI independently authorized Jupiter/Raydium trading',()=>{
   const quote={selectedVenue:'jupiter-build' as const,selectedRouter:'metis' as const,
     comparedBoth:true,comparedVenues:3,amount:'0.005',direction:'buy' as const,
     estimatedOutputBaseUnits:'240000',estimatedRouteFeeLamports:'5000'};
-  test('selected menu 5 forwards original wallet, mint, direction, amount and exact owner approval',async()=>{
+  test('standalone spot adapter forwards wallet, mint, direction, amount and exact owner approval',async()=>{
     delete process.env.DRY_RUN;
     const ask=answers('/home/operator/wallet.json',mint,'1','0.005','APPROVE');
     const write=jest.fn();
@@ -48,7 +48,7 @@ describe('main bot CLI independently authorized Jupiter/Raydium trading',()=>{
     expect(write.mock.calls.flat().join(' ')).toContain('jupiter-build / metis');
     expect(write.mock.calls.flat().join(' ')).toContain('Finalized trade signature');
   });
-  test('Jupiter-to-Jito menu passes delivery mode, tip and explicit confirmation through real entrypoint',async()=>{
+  test('standalone Jupiter-to-Jito adapter passes delivery mode, tip and explicit confirmation',async()=>{
     delete process.env.DRY_RUN;
     const ask=answers('/home/operator/wallet.json',mint,'1','0.005','APPROVE');
     const write=jest.fn();
@@ -100,12 +100,15 @@ describe('main bot CLI independently authorized Jupiter/Raydium trading',()=>{
     expect(ask).not.toHaveBeenCalled();
     expect(noTrade).not.toHaveBeenCalled();
   });
-  test('main bot actually offers and calls authorized one-shot trading',()=>{
+  test('original four-option bot menu is restored with no standalone spot entrypoint',()=>{
     const source=fs.readFileSync(path.resolve(__dirname,'../../src/index.ts'),'utf8');
-    expect(source).toContain('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap');
-    expect(source).toMatch(/if\s*\(sessionOpt\s*===\s*5\s*\|\|\s*sessionOpt\s*===\s*6\)\s*\{[\s\S]*?await runSpotTradeMenu\(/);
-    expect(source).toContain('[6] Buy / Sell — Jupiter Build via Jito bundle');
-    expect(source).toContain("sessionOpt===6?'jito':'standard'");
+    expect(source).toContain('[1] Start a new session');
+    expect(source).toContain('[2] Restart session from a specific point');
+    expect(source).toContain('[3] Launch a new token');
+    expect(source).toContain('[4] Freeze / Thaw token accounts');
+    expect(source).not.toContain('[5] Buy / Sell');
+    expect(source).not.toContain('[6] Buy / Sell');
+    expect(source).not.toContain('runSpotTradeMenu');
     expect(source).toContain('requireResolvedForwardWallets([');
   });
 });
