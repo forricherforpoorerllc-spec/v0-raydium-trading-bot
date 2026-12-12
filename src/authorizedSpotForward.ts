@@ -121,6 +121,39 @@ export async function prepareForwardSpotPlan(
     quotes:eligible,unavailable,candidate};
 }
 /**
+ * The session runner must not resume ordinary trades using a wallet with
+ * an unresolved forwarded spot signature. The session journal alone can
+ * verify chain finality, but not the Jupiter-specific balance and instruction
+ * policy. These durable wallet locks remain authoritative until resolved.
+ */
+export function requireResolvedForwardWallets(
+  owners:readonly string[],persistentSessionDir:string,
+):void{
+  const configured=process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR;
+  const validDir=(value:string)=>path.isAbsolute(value) &&
+    !value.startsWith('/tmp') && !value.startsWith('/var/tmp') &&
+    !value.includes('..');
+  const root=configured || (
+    validDir(persistentSessionDir) ?
+      path.join(persistentSessionDir,'.authorized-spot-journal') : null
+  );
+  if(!root)return;
+  if(!validDir(root))throw Error('FORWARD_PERSISTENT_JOURNAL_REQUIRED');
+  if(!fs.existsSync(root))return;
+  const stat=fs.lstatSync(root);
+  if(!stat.isDirectory()||stat.isSymbolicLink())
+    throw Error('FORWARD_PERSISTENT_JOURNAL_UNSAFE');
+  for(const owner of new Set(owners)){
+    const address=key(owner);
+    for(const filename of ['forward-wallet-'+address+'.lock',
+      'wallet-'+address+'.lock']){
+      if(fs.existsSync(path.join(root,filename)))
+        throw Error('FORWARD_WALLET_SETTLEMENT_UNRESOLVED: '+address);
+    }
+  }
+}
+
+/**
  * Shared wallet-wide exclusive lock while either Jupiter route or Raydium
  * executes. Unknown settlement leaves the lock in place; no automatic unlock.
  * Use the existing persistent journal mount, never /tmp.
