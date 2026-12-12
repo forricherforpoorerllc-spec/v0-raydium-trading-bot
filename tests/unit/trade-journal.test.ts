@@ -44,6 +44,38 @@ describe('durable signature journal / restart fail-closed, no broadcast',()=>{
     expect(listTradeJournal(session)[0].slot).toBe(414001111);
     expect(()=>markTradeJournal(signature,'unknown',session)).toThrow('terminal');
   });
+  test('unknown signed trade cannot regress to prepared or submitted on restart',()=>{
+    const {tx,signature}=signedTrade();
+    prepareTradeJournal(tx,signature,'swap',session);
+    markTradeJournal(signature,'submitted',session,'broadcast attempted');
+    markTradeJournal(signature,'unknown',session,'acknowledgement missing');
+    expect(()=>markTradeJournal(signature,'prepared',session))
+      .toThrow('TRADE_JOURNAL_ILLEGAL_STATE_REGRESSION');
+    expect(()=>markTradeJournal(signature,'submitted',session))
+      .toThrow('TRADE_JOURNAL_ILLEGAL_STATE_REGRESSION');
+    expect(listTradeJournal(session)[0].state).toBe('unknown');
+    expect(()=>prepareTradeJournal(tx,signature,'swap',session))
+      .toThrow();
+  });
+  test('submitted signed trade cannot downgrade to prepared even before a receipt',()=>{
+    const {tx,signature}=signedTrade();
+    prepareTradeJournal(tx,signature,'swap',session);
+    markTradeJournal(signature,'submitted',session,'RPC accepted');
+    expect(()=>markTradeJournal(signature,'prepared',session))
+      .toThrow('TRADE_JOURNAL_ILLEGAL_STATE_REGRESSION');
+    expect(listTradeJournal(session)[0].state).toBe('submitted');
+  });
+  test('confirmed state requires a verifiable slot, immutable across future writes',()=>{
+    const {tx,signature}=signedTrade();
+    prepareTradeJournal(tx,signature,'swap',session);
+    expect(()=>markTradeJournal(signature,'confirmed',session,'no slot'))
+      .toThrow('TRADE_JOURNAL_CONFIRMED_SLOT_REQUIRED');
+    markTradeJournal(signature,'unknown',session,'lost response');
+    markTradeJournal(signature,'confirmed',session,'finalized original signature',100);
+    expect(()=>markTradeJournal(signature,'confirmed',session,'different slot',101))
+      .toThrow('TRADE_JOURNAL_SLOT_IMMUTABLE');
+    expect(listTradeJournal(session)[0]).toMatchObject({state:'confirmed',slot:100});
+  });
   test('acknowledgement lost, chain status absent: remains UNKNOWN across restart',async()=>{
     const {tx,signature}=signedTrade();
     prepareTradeJournal(tx,signature,'swap',session);
