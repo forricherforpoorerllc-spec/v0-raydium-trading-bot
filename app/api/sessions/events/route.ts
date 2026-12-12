@@ -45,6 +45,7 @@ export async function GET(req: NextRequest) {
 
       // Subscribe — specific session checks ownership first
       if (sessionId && !mgr.checkOwnership(sessionId, userId)) {
+        clearInterval(heartbeat)
         controller.close()
         return
       }
