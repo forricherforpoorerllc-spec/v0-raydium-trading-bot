@@ -139,15 +139,24 @@ export function requireResolvedForwardWallets(
   );
   if(!root)return;
   if(!validDir(root))throw Error('FORWARD_PERSISTENT_JOURNAL_REQUIRED');
-  if(!fs.existsSync(root))return;
-  const stat=fs.lstatSync(root);
+  // existsSync can silently report false on a permission/I/O failure.
+  // Treat ONLY ENOENT as absent; every other filesystem error stops trading.
+  const statOrMissing=(file:string):fs.Stats|null=>{
+    try{return fs.lstatSync(file);}
+    catch(error){
+      if((error as NodeJS.ErrnoException)?.code==='ENOENT')return null;
+      throw Error('FORWARD_JOURNAL_UNREADABLE: '+file);
+    }
+  };
+  const stat=statOrMissing(root);
+  if(!stat)return;
   if(!stat.isDirectory()||stat.isSymbolicLink())
     throw Error('FORWARD_PERSISTENT_JOURNAL_UNSAFE');
   for(const owner of new Set(owners)){
     const address=key(owner);
     for(const filename of ['forward-wallet-'+address+'.lock',
       'wallet-'+address+'.lock']){
-      if(fs.existsSync(path.join(root,filename)))
+      if(statOrMissing(path.join(root,filename)))
         throw Error('FORWARD_WALLET_SETTLEMENT_UNRESOLVED: '+address);
     }
   }
