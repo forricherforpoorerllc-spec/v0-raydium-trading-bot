@@ -13,7 +13,7 @@ import {Raydium} from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
 import bs58 from 'bs58';
 import {getPoolInfoForToken} from './pool-keys';
-import RaydiumSwap,{quoteCpmmExactInput} from './RaydiumSwap';
+import RaydiumSwap,{quoteCpmmExactInput,toSwapBaseUnits} from './RaydiumSwap';
 import {prepareStandaloneJupiterOrder, JupiterPreparedSpotOrder} from './jupiterOrder';
 import {reviewStandaloneJupiterInstructions} from './jupiterInstructionPolicy';
 import {validateWalletSignedStandaloneJupiterOrder} from './jupiterSignedOrder';
@@ -145,22 +145,30 @@ export async function prepareAuthorizedAutoSpot(
   const unavailable:string[]=[];
   let directMarket:DirectCandidate|null=null,jupiterOrder:JupiterPreparedSpotOrder|null=null;
   if(direct.status==='fulfilled'){
-    directMarket=direct.value.market;
-    assertSpotVenueDispatch('raydium-direct',{
-      ...p,inputAmountBaseUnits:request.inputAmountBaseUnits,owner:request.owner,
-    },directMarket);
-    quotes.push({venue:'raydium-direct',...p,inputAmountBaseUnits:request.inputAmountBaseUnits,
-      expectedOutputBaseUnits:direct.value.expectedOutputBaseUnits,
-      estimatedNativeFeeLamports:direct.value.feeLamports,observedAtMs:now});
+    try{
+      assertSpotVenueDispatch('raydium-direct',{
+        ...p,inputAmountBaseUnits:request.inputAmountBaseUnits,owner:request.owner,
+      },direct.value.market);
+      directMarket=direct.value.market;
+      quotes.push({venue:'raydium-direct',...p,inputAmountBaseUnits:request.inputAmountBaseUnits,
+        expectedOutputBaseUnits:direct.value.expectedOutputBaseUnits,
+        estimatedNativeFeeLamports:direct.value.feeLamports,observedAtMs:now});
+    }catch(error){
+      directMarket=null;unavailable.push('direct: '+safeError(error));
+    }
   }else unavailable.push('direct: '+safeError(direct.reason));
   if(jupiter.status==='fulfilled'){
-    jupiterOrder=jupiter.value.order;
-    assertSpotVenueDispatch('jupiter',{
-      ...p,inputAmountBaseUnits:request.inputAmountBaseUnits,owner:request.owner,
-    },{kind:'jupiter',order:jupiterOrder});
-    quotes.push({venue:'jupiter',...p,inputAmountBaseUnits:request.inputAmountBaseUnits,
-      expectedOutputBaseUnits:jupiter.value.expectedOutputBaseUnits,
-      estimatedNativeFeeLamports:jupiter.value.feeLamports,observedAtMs:now});
+    try{
+      assertSpotVenueDispatch('jupiter',{
+        ...p,inputAmountBaseUnits:request.inputAmountBaseUnits,owner:request.owner,
+      },{kind:'jupiter',order:jupiter.value.order});
+      jupiterOrder=jupiter.value.order;
+      quotes.push({venue:'jupiter',...p,inputAmountBaseUnits:request.inputAmountBaseUnits,
+        expectedOutputBaseUnits:jupiter.value.expectedOutputBaseUnits,
+        estimatedNativeFeeLamports:jupiter.value.feeLamports,observedAtMs:now});
+    }catch(error){
+      jupiterOrder=null;unavailable.push('jupiter: '+safeError(error));
+    }
   }else unavailable.push('jupiter: '+safeError(jupiter.reason));
   if(!quotes.length)throw Error('AUTO_SPOT_NO_EXECUTABLE_ROUTE: '+unavailable.join(' | '));
   const selection=chooseAuthorizedSpotRoute({
@@ -290,6 +298,7 @@ export async function executeAuthorizedAutoSpot(
   deps:PreparedAutoSpotDeps={},
 ):Promise<{plan:AuthorizedSpotPlan;receipt:AuthorizedSpotReceipt}>{
   const request=checkRequest(raw);
+  if(process.env.DRY_RUN==='true')throw Error('AUTO_SPOT_BROADCAST_UNAVAILABLE_IN_DRY_RUN');
   if(signer.publicKey.toBase58()!==request.owner)throw Error('AUTO_SPOT_SIGNER_OWNER_MISMATCH');
   const plan=await prepareAuthorizedAutoSpot(request,conn,deps);
   if(Date.now()-plan.checkedAt>20000)throw Error('AUTO_SPOT_ORDER_STALE_BEFORE_EXECUTION');
@@ -312,6 +321,8 @@ export async function executeAuthorizedAutoSpot(
       throw Error('AUTO_SPOT_DIRECT_FLOAT_AMOUNT_UNREPRESENTABLE');
     const decimal=Number(amount/scale)+Number(amount%scale)/Number(scale);
     if(!Number.isFinite(decimal)||decimal<=0)throw Error('AUTO_SPOT_BAD_DIRECT_DECIMAL');
+    if(toSwapBaseUnits(decimal,decimals).toString()!==amount.toString())
+      throw Error('AUTO_SPOT_DIRECT_DECIMAL_PRECISION_LOSS');
     const swap=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(signer.secretKey));
     signature=await swap.swap(request.direction,decimal,request.tokenMint,
       plan.candidate.pool,'CPMM',0.02);
