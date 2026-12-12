@@ -72,17 +72,26 @@ export async function runAuthorizedOneShotSpotTrade(
     },0n);
     if(holdings<BigInt(units))throw Error('SPOT_WALLET_TOKEN_BALANCE_INSUFFICIENT');
   }
-  const preview=await prepareForwardSpotPlan(intent,conn);
-  const selected=preview.selectedQuote;
-  const yes=await request.approve({
-    selectedVenue:preview.selection.venue,selectedRouter:preview.selection.router,
-    comparedBoth:preview.selection.comparedCount>=2,
-    comparedVenues:preview.selection.comparedCount,
-    amount:request.amount,direction:request.direction,
-    estimatedOutputBaseUnits:selected.expectedOutputBaseUnits,
-    estimatedRouteFeeLamports:selected.estimatedNativeFeeLamports,
-  });
-  if(!yes)return null;
+  let preview=await prepareForwardSpotPlan(intent,conn);
+  const approval=async()=>{
+    const selected=preview.selectedQuote;
+    return await request.approve({
+      selectedVenue:preview.selection.venue,selectedRouter:preview.selection.router,
+      comparedBoth:preview.selection.comparedCount>=2,
+      comparedVenues:preview.selection.comparedCount,
+      amount:request.amount,direction:request.direction,
+      estimatedOutputBaseUnits:selected.expectedOutputBaseUnits,
+      estimatedRouteFeeLamports:selected.estimatedNativeFeeLamports,
+    });
+  };
+  if(!await approval())return null;
+  // No silent re-routing after the wallet owner has reviewed a quote.
+  // A slow confirmation prompt is allowed, but the renewed plan must receive
+  // a SECOND explicit approval before any signing or broadcast.
+  if(Date.now()-preview.checkedAt>9500){
+    preview=await prepareForwardSpotPlan(intent,conn);
+    if(!await approval())return null;
+  }
   if(process.env.DRY_RUN==='true')throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
   // The private key is never printed or posted to a web route. Jupiter's
   // persistent local journal is outside the repository, and wallet-wide locks
