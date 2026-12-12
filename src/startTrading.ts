@@ -5,7 +5,7 @@ import chalk from 'chalk';
 import fetch from 'node-fetch';
 import readline from 'readline';
 import keypress from 'keypress';
-import { Keypair, VersionedTransaction, Connection } from '@solana/web3.js';
+import { Keypair, VersionedTransaction, Connection, PublicKey } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState, selectVerifiedDexTokenMetadata } from './pool-keys';
 import { resolveInitialTradingPool } from './tradingPoolStartup';
@@ -13,6 +13,8 @@ import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
+import * as path from 'path';
+import { prepareForwardSpotPlan, executeForwardSpotPlan } from './authorizedSpotForward';
 
 // ── Swap retry / backoff ───────────────────────────────────────────────────
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
@@ -551,14 +553,31 @@ const jitoTradingLoop = async (
 };
 // ──────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Execute the explicitly requested Sell All command through the funded-tested
+ * automatic Raydium CPMM/Jupiter Order/Jupiter Build selector when its durable
+ * journal is available. No trade is inferred from a quote. If all forward
+ * routes fail BEFORE signing, retain the existing validated direct DEX sell.
+ * Never fall back after any forward execution attempt: its signature may land.
+ */
 export const sellAllTokens = async () => {
   loadTradingConfig();
   clearPoolCache();
-  const pool = await getPoolInfoForToken(tokenAddress);
-  if (!pool) throw new Error('Sell All: no validated market for the token; funds remain in wallets');
+  let directPool:PoolState|null = null;
 
-  // The collection phase consolidates token accounts into the admin wallet.
-  // Excluding admin would silently leave the recovered tokens unsold.
+  // The forward adapter writes an independent wallet-wide replay lock and
+  // shares the session's signed-transaction journal for restart reconciliation.
+  // If the configured session directory is not persistent, use the existing
+  // signed direct adapter rather than create misleading /tmp replay locks.
+  const sessionDir = swapConfig.SESSION_DIR;
+  const persistentSession = path.isAbsolute(sessionDir) &&
+    !sessionDir.startsWith('/tmp') && !sessionDir.startsWith('/var/tmp') &&
+    !sessionDir.includes('..');
+  if (persistentSession && !process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR) {
+    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR =
+      path.join(sessionDir, '.authorized-spot-journal');
+  }
+
   const participants = [
     { key: adminWalletKey, number: 0 },
     ...walletKeys.map((key, index) => ({ key, number: index + 1 })),
@@ -569,29 +588,73 @@ export const sellAllTokens = async () => {
     const owner = swap.keypair.publicKey.toBase58();
     if (seen.has(owner)) continue;
     seen.add(owner);
-    let balance = await swap.getTokenBalance(tokenAddress); // RPC errors must propagate
+    let balance = await swap.getTokenBalance(tokenAddress);
     for (let attempts = 0; balance > 0.001 && attempts < 8; attempts++) {
-      // A single attempt per observed balance. Do not use performSwap's
-      // automatic retries: an unknown receipt may represent a landed sale.
-      const signature = await swap.swap(
-        'sell', balance, tokenAddress, pool.poolInfo, pool.poolType,
-        swapConfig.SLIPPAGE_PERCENT / 100,
-      );
-      if (!signature) throw new Error('Sell All: missing confirmed transaction signature');
-      let next = balance;
-      for (let check = 0; check < 5; check++) {
+      let signature:string|undefined;
+      let forwardPlan:Awaited<ReturnType<typeof prepareForwardSpotPlan>>|null=null;
+
+      if (persistentSession) {
+        // The exact token units come from finalized token accounts. Never
+        // convert the rounded display balance into a signed Jupiter amount.
+        const accounts=await swap.connection.getParsedTokenAccountsByOwner(
+          swap.keypair.publicKey,{mint:new PublicKey(tokenAddress)},'finalized');
+        let exactUnits=0n;
+        for (const row of accounts.value) {
+          const parsed=row.account.data;
+          if (!('parsed' in parsed) || parsed.parsed?.info?.mint!==tokenAddress ||
+              parsed.parsed?.info?.owner!==owner)
+            throw Error('SELL_ALL_TOKEN_ACCOUNT_IDENTITY_MISMATCH');
+          const raw=parsed.parsed.info.tokenAmount?.amount;
+          if (typeof raw!=='string' || !/^(0|[1-9][0-9]*)$/.test(raw))
+            throw Error('SELL_ALL_TOKEN_ACCOUNT_AMOUNT_INVALID');
+          exactUnits+=BigInt(raw);
+        }
+        if(exactUnits>0n) {
+          try {
+            forwardPlan=await prepareForwardSpotPlan({
+              owner,tokenMint:tokenAddress,direction:'sell',
+              inputAmountBaseUnits:exactUnits.toString(),
+            },swap.connection);
+          } catch(error) {
+            const message=error instanceof Error?error.message:String(error);
+            // No candidate, no signature, no transmission: direct DEX can
+            // still be used, but errors after selecting a route must not fall back.
+            if (!message.includes('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'))
+              throw error;
+          }
+        }
+      }
+      if(forwardPlan) {
+        const result=await executeForwardSpotPlan(
+          forwardPlan,swap.keypair,swap.connection,
+          process.env.BOT_SESSION_ID || 'standalone');
+        signature=result.receipt.signature;
+        console.log(chalk.green('Sell All: finalized '+result.plan.selection.venue+
+          ' '+result.plan.selection.router+' signature '+signature));
+      } else {
+        if(!directPool) {
+          directPool=await getPoolInfoForToken(tokenAddress);
+          if(!directPool)
+            throw Error('Sell All: no validated executable route; wallet funds remain available for recovery');
+        }
+        signature=await swap.swap(
+          'sell',balance,tokenAddress,directPool.poolInfo,directPool.poolType,
+          swapConfig.SLIPPAGE_PERCENT/100,
+        );
+      }
+      if(!signature)throw Error('Sell All: no verified finalized transaction signature');
+      let next=balance;
+      for(let check=0;check<5;check++){
         await sleepMs(1000);
-        next = await swap.getTokenBalance(tokenAddress);
-        if (next < balance) break;
+        next=await swap.getTokenBalance(tokenAddress);
+        if(next<balance)break;
       }
-      if (next >= balance) {
-        throw new Error('Sell All: confirmed sale did not reduce the token balance for ' + owner);
-      }
-      balance = next;
+      if(next>=balance)
+        throw Error('Sell All: finalized sale did not reduce token balance for '+owner);
+      balance=next;
     }
-    if (balance > 0.001) {
-      throw new Error('Sell All: unsold tokens remain in wallet ' + owner + ': ' + balance);
-    }
+    if(balance>0.001)
+      throw Error('Sell All: unsold tokens remain in wallet '+owner+': '+balance);
   }
   console.log(chalk.green('Sell All: verified remaining balances in admin and every persisted session wallet'));
 };
