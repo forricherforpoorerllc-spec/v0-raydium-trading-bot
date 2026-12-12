@@ -161,12 +161,14 @@ export async function reconcileTradeJournal(
     }
     for(let j=0;j<group.length;j++) {
       const entry=group[j],status=reply.value[j];
-      if(status?.err) {
+      // A confirmed (non-finalized) signature can still be rolled back. Resume
+      // requires finalized settlement of this exact signature, including errors.
+      if(status?.confirmationStatus==='finalized' && status.err) {
         markTradeJournal(entry.signature,'failed',sessionId,JSON.stringify(status.err));
-      } else if(status && (status.confirmationStatus==='confirmed'||status.confirmationStatus==='finalized')) {
-        markTradeJournal(entry.signature,'confirmed',sessionId,'Verified chain receipt',status.slot);
+      } else if(status?.confirmationStatus==='finalized' && !status.err) {
+        markTradeJournal(entry.signature,'confirmed',sessionId,'Finalized chain receipt',status.slot);
       } else {
-        markTradeJournal(entry.signature,'unknown',sessionId,'No verified receipt; never assume not broadcast');
+        markTradeJournal(entry.signature,'unknown',sessionId,'Not finalized; retain original signature and block new trades');
       }
     }
   }
