@@ -93,9 +93,20 @@ describe('funded-tested Jupiter Build through existing Jito one-swap bundle tran
   test('passes the single approved Jupiter swap and session identity into Jito bundle journal',async()=>{
     const owner=Keypair.generate(),build=candidate(owner),conn=connection();
     const receipt=await executeForwardJupiter(build,owner,conn as Connection,'approved-one-wallet','jito');
-    expect(jito).toHaveBeenCalledWith(
-      expect.arrayContaining([expect.any(VersionedTransaction)]),
-      conn,owner,undefined,'approved-one-wallet');
+    // src installs its own @solana/web3.js; root Jest can load a separate
+    // constructor. Verify the exact signed message, not an unrelated JS realm.
+    expect(jito).toHaveBeenCalledTimes(1);
+    const [sent,rpc,payer,tip,session]=jito.mock.calls[0] as [
+      VersionedTransaction[],Connection,Keypair,number|undefined,string
+    ];
+    expect(sent).toHaveLength(1);
+    expect(sent[0].message.staticAccountKeys[0].toBase58())
+      .toBe(owner.publicKey.toBase58());
+    expect(sent[0].signatures[0].some(byte=>byte!==0)).toBe(true);
+    expect(rpc).toBe(conn);
+    expect(payer).toBe(owner);
+    expect(tip).toBeUndefined();
+    expect(session).toBe('approved-one-wallet');
     expect(conn.sendRawTransaction).not.toHaveBeenCalled();
     expect(receipt.signature.length).toBeGreaterThan(70);
   });
