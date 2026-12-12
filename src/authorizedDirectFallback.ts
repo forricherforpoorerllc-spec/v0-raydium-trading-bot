@@ -149,12 +149,12 @@ export async function executeAuthorizedDirectFallback(
   const decimals=plan.direction==='buy'?9:plan.tokenDecimals;
   // The official Pump SDK and PumpPortal can increase the SOL max-cost
   // above their quote-in principal by slippage and a bounded venue cushion.
-  // Reduce the executable quote-in principal so even that 6% ceiling stays
-  // below the owner's approved SOL amount. No hidden spend escalation.
+  // Allow headroom for both a 6% swap-cost ceiling and bounded venue
+  // overhead; never silently raise the owner's approved SOL budget.
   const pumpBuy=plan.direction==='buy'&&
     (plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm');
   const effectiveUnits=pumpBuy?
-    ((units(plan.inputAmountBaseUnits)*10000n)/10600n).toString():
+    ((units(plan.inputAmountBaseUnits)*10000n)/10900n).toString():
     plan.inputAmountBaseUnits;
   const amount=finiteExactDecimal(effectiveUnits,decimals);
   if(plan.slippageFraction!==DIRECT_SLIPPAGE_FRACTION)
