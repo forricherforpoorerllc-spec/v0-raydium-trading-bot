@@ -1,6 +1,6 @@
 # Standalone Jupiter Spot — Phase 1 operational and proof record
 
-Status: **independent, unreleased, OFF by default.** Draft PR #1 is not a production deployment. This flow is explicitly separate from multiwallet volume, holder, or scheduled trading strategies.
+Status of the historical Phase 1 standalone spot implementation: **unreleased, OFF by default.** Draft PR #1 is not a production deployment.
 
 ## Exact capability
 
