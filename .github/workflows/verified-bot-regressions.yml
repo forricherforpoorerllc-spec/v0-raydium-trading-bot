@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/pump-trade-validation-2026-12-09
+      - qa/authorized-trade-fees-2026-12-12
     paths:
       - 'app/**'
       - 'lib/**'
