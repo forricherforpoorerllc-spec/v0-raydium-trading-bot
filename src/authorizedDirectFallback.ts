@@ -1,0 +1,155 @@
+/**
+ * Independent owner-approved spot execution when no fully executable Jupiter
+ * Order/Build or Raydium CPMM route was available BEFORE any signing.
+ *
+ * This reuses the bot's existing signed direct Raydium AMM/CLMM/CPMM,
+ * Pump.fun bonding-curve and PumpSwap transaction builders. It never
+ * submits a replacement trade after an uncertain signature.
+ */
+import {Connection,Keypair,PublicKey} from '@solana/web3.js';
+import bs58 from 'bs58';
+import RaydiumSwap,{toSwapBaseUnits} from './RaydiumSwap';
+import {getPoolInfoForToken,PoolState} from './pool-keys';
+import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
+import {executeUnderForwardWalletLock} from './authorizedSpotForward';
+import {swapConfig} from './swapConfig';
+
+const SOL='So11111111111111111111111111111111111111112';
+const MAX_U64=(1n<<64n)-1n;
+const APPROVAL_MAX_AGE_MS=12000;
+const DIRECT_SLIPPAGE_FRACTION=0.02;
+const NATIVE_FEE_AND_RENT_CEILING=16000000n;
+
+export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
+  'pump-bonding-curve'|'pumpswap-amm';
+export interface DirectFallbackPlan {
+  owner:string;tokenMint:string;direction:'buy'|'sell';
+  inputAmountBaseUnits:string;tokenDecimals:number;checkedAt:number;
+  pool:PoolState;venue:DirectSpotVenue;slippageFraction:number;
+}
+export interface DirectFallbackReceipt {
+  venue:DirectSpotVenue;direction:'buy'|'sell';signature:string;slot:number;
+  tokenDeltaBaseUnits:string;netSolDeltaLamports:string;feeLamports:number;
+  explorerUrl:string;
+}
+function canonical(raw:string){
+  const value=new PublicKey(raw).toBase58();
+  if(value!==raw)throw Error('DIRECT_SPOT_NONCANONICAL_ADDRESS');
+  return value;
+}
+function units(input:string):bigint{
+  if(typeof input!=='string'||!/^[1-9][0-9]*$/.test(input))
+    throw Error('DIRECT_SPOT_BAD_AMOUNT');
+  const value=BigInt(input);
+  if(value>MAX_U64)throw Error('DIRECT_SPOT_INPUT_OVERFLOW');
+  return value;
+}
+function finiteExactDecimal(input:string,decimals:number):number{
+  const value=units(input);
+  if(!Number.isSafeInteger(decimals)||decimals<0||decimals>18||
+     value>BigInt(Number.MAX_SAFE_INTEGER))
+    throw Error('DIRECT_SPOT_DECIMAL_NOT_EXACTLY_REPRESENTABLE');
+  const amount=Number(value)/10**decimals;
+  if(!Number.isFinite(amount)||amount<=0||
+     toSwapBaseUnits(amount,decimals).toString()!==input)
+    throw Error('DIRECT_SPOT_AMOUNT_PRECISION_LOSS');
+  return amount;
+}
+function balanceForMint(rows:readonly any[]|undefined,owner:string,mint:string):bigint{
+  let total=0n;
+  for(const entry of rows||[]){
+    if(entry.owner!==owner||entry.mint!==mint)continue;
+    const raw=entry.uiTokenAmount?.amount;
+    if(typeof raw!=='string'||!/^(0|[1-9][0-9]*)$/.test(raw))
+      throw Error('DIRECT_SPOT_RECEIPT_BAD_TOKEN_BALANCE');
+    total+=BigInt(raw);
+  }
+  return total;
+}
+export async function prepareAuthorizedDirectFallback(
+  request:{owner:string;tokenMint:string;direction:'buy'|'sell';
+    inputAmountBaseUnits:string;tokenDecimals:number},
+  conn:Connection,
+):Promise<DirectFallbackPlan>{
+  canonical(request.owner);canonical(request.tokenMint);
+  if(request.tokenMint===SOL||
+     (request.direction!=='buy'&&request.direction!=='sell'))
+    throw Error('DIRECT_SPOT_UNSUPPORTED_INTENT');
+  units(request.inputAmountBaseUnits);
+  const decimals=request.direction==='buy'?9:request.tokenDecimals;
+  finiteExactDecimal(request.inputAmountBaseUnits,decimals);
+  const pool=await getPoolInfoForToken(request.tokenMint);
+  if(!pool||!['AMM','CLMM','CPMM','PumpSwap'].includes(pool.poolType))
+    throw Error('DIRECT_SPOT_NO_VERIFIED_POOL');
+  let venue:DirectSpotVenue;
+  if(pool.poolType==='PumpSwap'){
+    const result=await verifySolQuotedPumpMarket(conn,request.tokenMint,pool.poolInfo);
+    venue=result==='bonding-curve'?'pump-bonding-curve':'pumpswap-amm';
+  }else{
+    const map={AMM:'raydium-amm',CLMM:'raydium-clmm',CPMM:'raydium-cpmm'} as const;
+    venue=map[pool.poolType as keyof typeof map];
+    if(!pool.poolInfo?.id||pool.poolInfo.id!==pool.poolId)
+      throw Error('DIRECT_SPOT_POOL_IDENTITY_MISMATCH');
+  }
+  return {owner:request.owner,tokenMint:request.tokenMint,
+    direction:request.direction,inputAmountBaseUnits:request.inputAmountBaseUnits,
+    tokenDecimals:request.tokenDecimals,checkedAt:Date.now(),pool,venue,
+    slippageFraction:DIRECT_SLIPPAGE_FRACTION};
+}
+async function checkFinalizedDirectReceipt(
+  conn:Connection,plan:DirectFallbackPlan,signature:string,
+):Promise<DirectFallbackReceipt>{
+  const tx=await conn.getTransaction(signature,{
+    commitment:'finalized',maxSupportedTransactionVersion:0});
+  if(!tx||!tx.meta||tx.meta.err||tx.transaction.signatures[0]!==signature||
+     tx.transaction.message.staticAccountKeys[0]?.toBase58()!==plan.owner)
+    throw Error('DIRECT_SPOT_FINALIZED_RECEIPT_UNRESOLVED_'+signature);
+  const ownerIndex=0;
+  if(tx.meta.preBalances.length<=ownerIndex||
+     tx.meta.postBalances.length<=ownerIndex)
+    throw Error('DIRECT_SPOT_FINALIZED_SOL_BALANCE_MISSING_'+signature);
+  const solChange=BigInt(tx.meta.postBalances[ownerIndex])-
+    BigInt(tx.meta.preBalances[ownerIndex]);
+  const tokenChange=balanceForMint(tx.meta.postTokenBalances,plan.owner,plan.tokenMint)-
+    balanceForMint(tx.meta.preTokenBalances,plan.owner,plan.tokenMint);
+  const input=units(plan.inputAmountBaseUnits);
+  if(plan.direction==='buy'){
+    if(tokenChange<=0n||solChange>=0n||
+       -solChange<input||
+       -solChange>input+NATIVE_FEE_AND_RENT_CEILING)
+      throw Error('DIRECT_SPOT_FINALIZED_BUY_BALANCE_POLICY_'+signature);
+  }else if(tokenChange>=0n||-tokenChange>input||solChange<=0n){
+    throw Error('DIRECT_SPOT_FINALIZED_SELL_BALANCE_POLICY_'+signature);
+  }
+  if(!Number.isSafeInteger(tx.meta.fee)||tx.meta.fee<0||
+     tx.meta.fee>500000)
+    throw Error('DIRECT_SPOT_FINALIZED_FEE_POLICY_'+signature);
+  return {venue:plan.venue,direction:plan.direction,signature,slot:tx.slot,
+    tokenDeltaBaseUnits:tokenChange.toString(),
+    netSolDeltaLamports:solChange.toString(),feeLamports:tx.meta.fee,
+    explorerUrl:'https://solscan.io/tx/'+signature};
+}
+/** This function is reached only after an independent owner confirmation. */
+export async function executeAuthorizedDirectFallback(
+  plan:DirectFallbackPlan,signer:Keypair,conn:Connection,
+):Promise<DirectFallbackReceipt>{
+  if(process.env.DRY_RUN==='true'||swapConfig.DRY_RUN)
+    throw Error('DIRECT_SPOT_LIVE_EXECUTION_DISABLED');
+  if(signer.publicKey.toBase58()!==plan.owner)
+    throw Error('DIRECT_SPOT_SIGNER_OWNER_MISMATCH');
+  if(Date.now()-plan.checkedAt>APPROVAL_MAX_AGE_MS)
+    throw Error('DIRECT_SPOT_APPROVAL_EXPIRED_REQUOTE');
+  const decimals=plan.direction==='buy'?9:plan.tokenDecimals;
+  const amount=finiteExactDecimal(plan.inputAmountBaseUnits,decimals);
+  if(plan.slippageFraction!==DIRECT_SLIPPAGE_FRACTION)
+    throw Error('DIRECT_SPOT_SLIPPAGE_POLICY_CHANGED');
+  return executeUnderForwardWalletLock(plan.owner,async()=>{
+    // RaydiumSwap is the funded-tested direct signer/submitter. AMM/CLMM/
+    // CPMM use SDK-built V0 transactions; Pump stages are revalidated
+    // against the official on-chain program before any external builder.
+    const swap=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(signer.secretKey));
+    const signature=await swap.swap(plan.direction,amount,plan.tokenMint,
+      plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
+    return checkFinalizedDirectReceipt(conn,plan,signature);
+  });
+}
