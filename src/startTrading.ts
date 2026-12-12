@@ -578,6 +578,25 @@ export const sellAllTokens = async () => {
       path.join(sessionDir, '.authorized-spot-journal');
   }
 
+  // Finality-checked raw SPL balances, not rounded JavaScript display
+  // amounts, decide whether a wallet is really fully liquidated.
+  const finalizedTokenUnits=async(swap:RaydiumSwap,owner:string):Promise<bigint>=>{
+    const accounts=await swap.connection.getParsedTokenAccountsByOwner(
+      swap.keypair.publicKey,{mint:new PublicKey(tokenAddress)},'finalized');
+    let total=0n;
+    for(const row of accounts.value){
+      const parsed=row.account.data;
+      if(!('parsed' in parsed)||parsed.parsed?.info?.mint!==tokenAddress||
+         parsed.parsed?.info?.owner!==owner)
+        throw Error('SELL_ALL_TOKEN_ACCOUNT_IDENTITY_MISMATCH');
+      const raw=parsed.parsed.info.tokenAmount?.amount;
+      if(typeof raw!=='string'||!/^(0|[1-9][0-9]*)$/.test(raw))
+        throw Error('SELL_ALL_TOKEN_ACCOUNT_AMOUNT_INVALID');
+      total+=BigInt(raw);
+    }
+    return total;
+  };
+
   const participants = [
     { key: adminWalletKey, number: 0 },
     ...walletKeys.map((key, index) => ({ key, number: index + 1 })),
@@ -596,19 +615,7 @@ export const sellAllTokens = async () => {
       if (persistentSession) {
         // The exact token units come from finalized token accounts. Never
         // convert the rounded display balance into a signed Jupiter amount.
-        const accounts=await swap.connection.getParsedTokenAccountsByOwner(
-          swap.keypair.publicKey,{mint:new PublicKey(tokenAddress)},'finalized');
-        let exactUnits=0n;
-        for (const row of accounts.value) {
-          const parsed=row.account.data;
-          if (!('parsed' in parsed) || parsed.parsed?.info?.mint!==tokenAddress ||
-              parsed.parsed?.info?.owner!==owner)
-            throw Error('SELL_ALL_TOKEN_ACCOUNT_IDENTITY_MISMATCH');
-          const raw=parsed.parsed.info.tokenAmount?.amount;
-          if (typeof raw!=='string' || !/^(0|[1-9][0-9]*)$/.test(raw))
-            throw Error('SELL_ALL_TOKEN_ACCOUNT_AMOUNT_INVALID');
-          exactUnits+=BigInt(raw);
-        }
+        const exactUnits=await finalizedTokenUnits(swap,owner);
         if(exactUnits>0n) {
           try {
             forwardPlan=await prepareForwardSpotPlan({
@@ -653,13 +660,18 @@ export const sellAllTokens = async () => {
         throw Error('Sell All: finalized sale did not reduce token balance for '+owner);
       balance=next;
     }
-    // "Sell All" must never report full liquidation while even dust remains.
-    // Do not spend further fees on a sub-threshold balance automatically:
-    // return an actionable incomplete result instead of falsely claiming 0.
-    if(balance>0)
-      throw Error('SELL_ALL_RESIDUAL_TOKEN_BALANCE_UNSOLD: '+owner+': '+balance);
+    // In live mode even ONE unsold SPL base unit prevents a claim of full
+    // liquidation. Dust is not automatically resubmitted at uneconomic sizes.
+    if(!swapConfig.DRY_RUN){
+      const residual=await finalizedTokenUnits(swap,owner);
+      if(residual>0n)
+        throw Error('SELL_ALL_RESIDUAL_TOKEN_BASE_UNITS_UNSOLD: '+owner+
+          ' has '+residual.toString()+' raw token units');
+    }else if(balance>0){
+      throw Error('SELL_ALL_SIMULATED_RESIDUAL_TOKEN_UNSOLD: '+owner+': '+balance);
+    }
   }
-  console.log(chalk.green('Sell All: verified zero remaining displayed token balances in admin and persisted session wallets'));
+  console.log(chalk.green('Sell All: finalized raw token balances verify zero for every enumerated wallet'));
 };
 
 const handleUserOptions = async (tradingFlag?: { value: boolean }) => {
