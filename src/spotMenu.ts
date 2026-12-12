@@ -13,6 +13,7 @@ export async function runSpotTradeMenu(
   ask:Prompt,
   write:(message:string)=>void,
   execute:TradeExecutor=runAuthorizedOneShotSpotTrade,
+  delivery:'standard'|'jito'='standard',
 ):Promise<string|null>{
   if(process.env.DRY_RUN==='true')
     throw Error('SPOT_MENU_LIVE_SIGNING_DISABLED_IN_DRY_RUN');
@@ -26,11 +27,15 @@ export async function runSpotTradeMenu(
      !/[1-9]/.test(amount)||amount.length>64)
     throw Error('SPOT_MENU_AMOUNT_INVALID');
   const request:AuthorizedSpotCliRequest={
-    walletFile,tokenMint,direction,amount,
+    walletFile,tokenMint,direction,amount,delivery,
     approve:async quote=>{
       write('Trading direction: '+quote.direction);
       write('Amount: '+quote.amount);
       write('Selected verified adapter: '+quote.selectedVenue+' / '+quote.selectedRouter);
+      if(quote.submissionTransport==='jito'){
+        write('Delivery: Jito signed bundle (Jupiter Build + Jito tip)');
+        write('Jito tip (lamports): '+quote.jitoTipLamports);
+      }
       write('Executable venues compared: '+quote.comparedVenues);
       if(quote.executableQuoteAvailable===false){
         write('Verified direct market: '+quote.verifiedPoolId);
