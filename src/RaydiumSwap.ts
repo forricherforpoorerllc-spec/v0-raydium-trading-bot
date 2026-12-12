@@ -263,6 +263,45 @@ class RaydiumSwap {
     return instance;
   }
 
+  /**
+   * Read-only adapter inspection on the EXISTING bot exchange class.
+   * Shares the vetted three-venue route policy, without a new CLI,
+   * wallet secret, signer, subscription or transaction submission.
+   *
+   * This is NOT a replacement for swap()/buildTx(), which retain their
+   * original custody and Jito bundle behavior.
+   */
+  static async inspectExecutionRoutes(
+    conn:Connection,
+    request:{
+      owner:string;tokenMint:string;direction:'buy'|'sell';
+      inputAmountBaseUnits:string;
+    },
+  ):Promise<{
+    selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build';
+    selectedRouter:'cpmm'|'metis'|'dflow';
+    eligibleCount:number;
+    eligible:ReadonlyArray<{
+      venue:string;router:string;estimatedOutputBaseUnits:string;
+      estimatedNetworkFeeLamports:string;
+    }>;
+    unavailable:readonly string[];
+  }>{
+    const {prepareForwardSpotPlan}=await import('./authorizedSpotForward');
+    const result=await prepareForwardSpotPlan(request,conn);
+    return {
+      selectedVenue:result.selection.venue,
+      selectedRouter:result.selection.router as 'cpmm'|'metis'|'dflow',
+      eligibleCount:result.selection.comparedCount,
+      eligible:result.quotes.map(q=>({
+        venue:q.venue,router:q.router,
+        estimatedOutputBaseUnits:q.expectedOutputBaseUnits,
+        estimatedNetworkFeeLamports:q.estimatedNativeFeeLamports,
+      })),
+      unavailable:[...result.unavailable],
+    };
+  }
+
   private async getSDK(): Promise<Raydium> {
     if (this.raydium) return this.raydium;
     this.raydium = await Raydium.load({
