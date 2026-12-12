@@ -10,7 +10,6 @@ import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
 import { journalSessionIds } from './sessionIdentity';
 import { requireResolvedForwardWallets } from './authorizedSpotForward';
-import { runSpotTradeMenu } from './spotMenu';
 import { acquireRecoveryPidFence } from './recoveryFence';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
@@ -204,21 +203,10 @@ async function main() {
       chalk.white('[1] Start a new session\n') +
       chalk.white('[2] Restart session from a specific point\n') +
       chalk.white('[3] Launch a new token\n') +
-      chalk.white('[4] Freeze / Thaw token accounts\n') +
-      chalk.white('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap\\n') +
-      chalk.white('[6] Buy / Sell — Jupiter Build via Jito bundle')));
+      chalk.white('[4] Freeze / Thaw token accounts')));
     let sessionOpt = parseInt(prompt('Choose Number: '), 10);
 
     let currentSessionFileName: string | undefined;
-
-    if (sessionOpt === 5 || sessionOpt === 6) {
-      // Single independently approved trade: either regular venue selection
-      // or the same verified Jupiter Build routed through Jito bundle delivery.
-      // Existing trading strategies and wallet recovery paths are unchanged.
-      await runSpotTradeMenu(prompt,(message)=>console.log(chalk.cyan(message)),
-        undefined,sessionOpt===6?'jito':'standard');
-      return;
-    }
 
     if (sessionOpt === 1) {
       console.log(chalk.blueBright('Enter token address:'));
