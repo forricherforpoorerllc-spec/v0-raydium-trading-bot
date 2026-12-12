@@ -23,6 +23,7 @@ import {reviewStandaloneJupiterInstructions} from './jupiterInstructionPolicy';
 import {waitForJupiterGeneralApiBudget} from './jupiterApiRateGate';
 import {prepareStandaloneSpotJournal,markStandaloneSpotJournal} from './jupiterSpotJournal';
 import {prepareTradeJournal,markTradeJournal} from './tradeJournal';
+import {sendJitoBundle} from './jito';
 import type {ForwardQuote,ForwardVenue} from './spotForwardRoutes';
 
 const SOL='So11111111111111111111111111111111111111112';
@@ -391,8 +392,15 @@ async function settleForwardJupiter(
 export async function executeForwardJupiter(
   candidate:ForwardJupiterCandidate,signer:Keypair,conn:Connection,
   sessionJournalId?:string,
+  transport:'standard'|'jito'='standard',
 ):Promise<ForwardJupiterReceipt>{
   const i=checkIntent(candidate.intent);
+  // Only Jupiter Build provides independently executable Metis transactions.
+  // Jupiter Order can require provider-side execution, including RFQ.
+  if(transport!=='standard'&&transport!=='jito')
+    throw Error('FORWARD_UNSUPPORTED_SUBMISSION_TRANSPORT');
+  if(transport==='jito'&&(candidate.venue!=='jupiter-build'||candidate.router!=='metis'))
+    throw Error('FORWARD_JITO_REQUIRES_INDEPENDENT_METIS_BUILD');
   if(process.env.DRY_RUN==='true')throw Error('FORWARD_REAL_EXECUTION_DISABLED');
   if(signer.publicKey.toBase58()!==i.owner||
     candidate.order.taker!==i.owner||
@@ -426,9 +434,27 @@ export async function executeForwardJupiter(
   // For trades entered through the bot session, record the identical signed
   // transaction in its own durable restart journal BEFORE any network send.
   // The standalone journal remains the wallet-wide replay lock.
-  if(sessionJournalId)prepareTradeJournal(tx,signature,'swap',sessionJournalId);
+  // The Jito bundle submitter journals both swap and tip with a shared
+  // bundle key; never create a conflicting standalone swap journal entry.
+  if(sessionJournalId&&transport!=='jito')
+    prepareTradeJournal(tx,signature,'swap',sessionJournalId);
   let reason='SUBMISSION_UNKNOWN';
-  if(candidate.venue==='jupiter-order'){
+  if(transport==='jito'){
+    try{
+      // One independently authorized signed Jupiter Build transaction plus
+      // one independently funded Jito tip. No coordinated wallet batches.
+      const result=await sendJitoBundle([tx],conn,signer,undefined,sessionJournalId);
+      if(result.status!=='landed'||result.signatures?.length!==1||
+         result.signatures[0]!==signature)
+        throw Error('FORWARD_JITO_BUNDLE_NOT_VERIFIED_'+result.status);
+      reason='JITO_BUNDLE_FINALIZED';
+    }catch(error){
+      // Never send this signed message through RPC or Jupiter after any Jito
+      // submission error. Persistent standalone and Jito locks remain.
+      markStandaloneSpotJournal(signature,'unknown',sanitize(error));
+      throw Error('FORWARD_JITO_OUTCOME_UNRESOLVED_'+signature+': '+sanitize(error));
+    }
+  }else if(candidate.venue==='jupiter-order'){
     const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),20000);
     try{
       const response=await fetch('https://api.jup.ag/swap/v2/execute',{
@@ -454,7 +480,8 @@ export async function executeForwardJupiter(
   }
   const submissionUnknown=reason.endsWith('UNKNOWN');
   markStandaloneSpotJournal(signature,submissionUnknown?'unknown':'submitted',reason);
-  if(sessionJournalId)markTradeJournal(signature,submissionUnknown?'unknown':'submitted',sessionJournalId,reason);
+  if(sessionJournalId&&transport!=='jito')
+    markTradeJournal(signature,submissionUnknown?'unknown':'submitted',sessionJournalId,reason);
   let receipt:ForwardJupiterReceipt;
   try{
     receipt=await settleForwardJupiter(conn,candidate,signature,signedMessage);
@@ -463,7 +490,7 @@ export async function executeForwardJupiter(
     // Never construct a second signed transaction on this branch.
     if(!String(error).includes('UNKNOWN_FINALITY'))
       markStandaloneSpotJournal(signature,'unknown',sanitize(error));
-    if(sessionJournalId)markTradeJournal(signature,'unknown',sessionJournalId,
+    if(sessionJournalId&&transport!=='jito')markTradeJournal(signature,'unknown',sessionJournalId,
       'Jupiter settlement unresolved: '+sanitize(error));
     throw error;
   }
@@ -471,7 +498,7 @@ export async function executeForwardJupiter(
   // bot session terminal record BEFORE unlocking the standalone spot wallet.
   // A disk error cannot accidentally turn a verified wallet into a retryable
   // one, and cannot downgrade a terminal record inside the catch block.
-  if(sessionJournalId)markTradeJournal(signature,'confirmed',sessionJournalId,
+  if(sessionJournalId&&transport!=='jito')markTradeJournal(signature,'confirmed',sessionJournalId,
     'Finalized Jupiter receipt; exact signed message and balances',receipt.slot);
   markStandaloneSpotJournal(signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
   return receipt;
