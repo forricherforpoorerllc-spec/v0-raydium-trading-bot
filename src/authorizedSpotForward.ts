@@ -134,6 +134,12 @@ function acquireWalletLock(owner:string):()=>void{
   const stat=fs.lstatSync(root);
   if(!stat.isDirectory()||stat.isSymbolicLink())
     throw Error('FORWARD_PERSISTENT_JOURNAL_UNSAFE');
+  // Respect unresolved transactions from the existing Jupiter wallet
+  // interface; it uses the same shared persistent directory and a distinct
+  // wallet lock that must NOT be bypassed by the forward spot CLI.
+  const existingJupiterLock=path.join(root,'wallet-'+key(owner)+'.lock');
+  if(fs.existsSync(existingJupiterLock))
+    throw Error('FORWARD_EXISTING_JUPITER_OUTCOME_UNRESOLVED');
   const lock=path.join(root,'forward-wallet-'+key(owner)+'.lock');
   const handle=fs.openSync(lock,'wx',0o600);
   try{
@@ -184,6 +190,13 @@ export async function executeForwardSpotPlan(
       if(exec.plan.selection.chosen!=='raydium-direct')
         throw Error('FORWARD_DIRECT_DISPATCH_WRONG_ADAPTER');
       receipt=exec.receipt;
+      // Direct SDK execution has its own on-chain slippage control. Also
+      // enforce the exact quote the owner approved at the unified router.
+      const minimum=BigInt(plan.selectedQuote.expectedOutputBaseUnits)*98n/100n;
+      if(i.direction==='buy'&&BigInt(receipt.tokenDeltaBaseUnits)<minimum||
+        i.direction==='sell'&&BigInt(receipt.netSolDeltaLamports)<
+          minimum-55000n)
+        throw Error('FORWARD_DIRECT_FINALIZED_BELOW_APPROVED_MINIMUM');
     }else receipt=await executeForwardJupiter(plan.candidate,signer,conn);
     verified=true;
     return {plan,receipt};
