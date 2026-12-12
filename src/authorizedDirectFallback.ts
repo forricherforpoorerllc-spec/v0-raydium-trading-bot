@@ -102,8 +102,17 @@ export async function prepareAuthorizedDirectFallback(
 async function checkFinalizedDirectReceipt(
   conn:Connection,plan:DirectFallbackPlan,signature:string,
 ):Promise<DirectFallbackReceipt>{
-  const tx=await conn.getTransaction(signature,{
-    commitment:'finalized',maxSupportedTransactionVersion:0});
+  // A signature may already be finalized before an RPC backend has indexed
+  // its full parsed transaction. Retry READS of that SAME signature only.
+  // Never build/sign/submit a second transaction to recover a missing read.
+  let tx:Awaited<ReturnType<Connection['getTransaction']>>|null=null;
+  for(let poll=0;poll<6;poll++){
+    try{tx=await conn.getTransaction(signature,{
+      commitment:'finalized',maxSupportedTransactionVersion:0});}
+    catch{tx=null;}
+    if(tx)break;
+    if(poll<5)await new Promise<void>(resolve=>setTimeout(resolve,400));
+  }
   if(!tx||!tx.meta||tx.meta.err||tx.transaction.signatures[0]!==signature||
      tx.transaction.message.staticAccountKeys[0]?.toBase58()!==plan.owner)
     throw Error('DIRECT_SPOT_FINALIZED_RECEIPT_UNRESOLVED_'+signature);
