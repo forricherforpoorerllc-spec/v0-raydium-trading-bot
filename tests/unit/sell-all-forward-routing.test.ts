@@ -4,7 +4,7 @@
  * no-second-transaction rule after ambiguous Jupiter settlement.
  */
 import bs58 from 'bs58';
-import {Connection,Keypair} from '@solana/web3.js';
+import {Keypair} from '@solana/web3.js';
 import RaydiumSwap from '../../src/RaydiumSwap';
 import {getPoolInfoForToken} from '../../src/pool-keys';
 import {prepareForwardSpotPlan,executeForwardSpotPlan} from '../../src/authorizedSpotForward';
@@ -51,7 +51,12 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
         self._mockBalanceReads=(self._mockBalanceReads||0)+1;
         return self._mockBalanceReads===1?0.5:0;
       });
-    jest.spyOn(Connection.prototype,'getParsedTokenAccountsByOwner').mockImplementation(
+    // RaydiumSwap resolves web3.js from src/node_modules; root Jest imports
+    // can resolve a separate web3.js installation. Mock the REAL adapter's
+    // connection prototype so no HTTP RPC escapes this zero-broadcast test.
+    const actualConnectionPrototype=Object.getPrototypeOf(
+      new RaydiumSwap('https://offline.invalid',bs58.encode(admin.secretKey)).connection);
+    jest.spyOn(actualConnectionPrototype,'getParsedTokenAccountsByOwner').mockImplementation(
       async(owner:any)=>({value:owner.toBase58()!==admin.publicKey.toBase58()?[]:[{
         account:{data:{parsed:{info:{
           owner:admin.publicKey.toBase58(),mint:token,tokenAmount:{amount:'500000'},
