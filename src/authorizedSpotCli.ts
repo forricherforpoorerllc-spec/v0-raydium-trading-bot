@@ -8,15 +8,17 @@ import * as path from 'path';
 import * as os from 'os';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {decimalToUnits} from './standaloneSpotPreview';
-import {
-  prepareAuthorizedAutoSpot,executeAuthorizedAutoSpot,AuthorizedSpotReceipt,
-} from './authorizedAutoSpot';
+import {prepareForwardSpotPlan,executeForwardSpotPlan} from './authorizedSpotForward';
+import type {ForwardJupiterReceipt} from './spotForwardAdapters';
+import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
 
 export interface AuthorizedSpotCliRequest {
   walletFile:string;tokenMint:string;direction:'buy'|'sell';amount:string;
   approve:(quote:{
-    selectedVenue:'raydium-direct'|'jupiter';
-    comparedBoth:boolean;amount:string;direction:'buy'|'sell';
+    selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build';
+    selectedRouter:'cpmm'|'metis'|'dflow';
+    comparedBoth:boolean;comparedVenues:number;
+    amount:string;direction:'buy'|'sell';
     estimatedOutputBaseUnits:string;estimatedRouteFeeLamports:string;
   })=>Promise<boolean>|boolean;
 }
@@ -35,7 +37,7 @@ function keyFromFile(file:string):Keypair {
 }
 export async function runAuthorizedOneShotSpotTrade(
   request:AuthorizedSpotCliRequest,
-):Promise<AuthorizedSpotReceipt|null>{
+):Promise<AuthorizedSpotReceipt|ForwardJupiterReceipt|null>{
   if(request.direction!=='buy'&&request.direction!=='sell')
     throw Error('SPOT_INVALID_DIRECTION');
   const token=new PublicKey(request.tokenMint).toBase58();
@@ -70,10 +72,12 @@ export async function runAuthorizedOneShotSpotTrade(
     },0n);
     if(holdings<BigInt(units))throw Error('SPOT_WALLET_TOKEN_BALANCE_INSUFFICIENT');
   }
-  const preview=await prepareAuthorizedAutoSpot(intent,conn);
-  const selected=preview.quotes.find(q=>q.venue===preview.selection.chosen)!;
+  const preview=await prepareForwardSpotPlan(intent,conn);
+  const selected=preview.selectedQuote;
   const yes=await request.approve({
-    selectedVenue:preview.selection.chosen,comparedBoth:preview.selection.compared,
+    selectedVenue:preview.selection.venue,selectedRouter:preview.selection.router,
+    comparedBoth:preview.selection.comparedCount>=2,
+    comparedVenues:preview.selection.comparedCount,
     amount:request.amount,direction:request.direction,
     estimatedOutputBaseUnits:selected.expectedOutputBaseUnits,
     estimatedRouteFeeLamports:selected.estimatedNativeFeeLamports,
@@ -85,6 +89,8 @@ export async function runAuthorizedOneShotSpotTrade(
   // prevent retrying an unresolved submitted transaction.
   process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||=
     path.join(os.homedir(),'.solbot-authorized-spot-journal');
-  const completed=await executeAuthorizedAutoSpot(intent,signer,conn);
+  // Execute exactly the same validated choice the owner approved.
+  // Expired plans require a NEW explicit approval; no silent route switch.
+  const completed=await executeForwardSpotPlan(preview,signer,conn);
   return completed.receipt;
 }
