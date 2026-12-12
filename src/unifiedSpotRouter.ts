@@ -1,0 +1,120 @@
+/**
+ * Single backend coordinator for independently authorized SOL/token spot buys
+ * and sells. Existing Jupiter Order/Build and direct DEX adapters stay in
+ * their own modules; this is the ONE preparation/dispatch boundary.
+ *
+ * A directly executable fallback is considered only when no executable
+ * Jupiter/CPMM quote exists BEFORE signing. Pool discovery is not a quote.
+ * Never reroute or rebroadcast after a signed/unknown transaction.
+ */
+import {Connection,Keypair} from '@solana/web3.js';
+import {
+  prepareForwardSpotPlan,executeForwardSpotPlan,
+  ForwardSpotPlan,ForwardSpotResult,
+} from './authorizedSpotForward';
+import {
+  prepareAuthorizedDirectFallback,executeAuthorizedDirectFallback,
+  DirectFallbackPlan,DirectFallbackReceipt,
+} from './authorizedDirectFallback';
+import type {AuthorizedSpotRequest} from './authorizedAutoSpot';
+
+export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
+export type UnifiedSpotPlan=
+  |{kind:'executable-quote';request:UnifiedSpotRequest;
+     forward:ForwardSpotPlan;selectedVenue:ForwardSpotPlan['selection']['venue'];
+     comparedVenues:number;estimatedOutputBaseUnits:string;
+     estimatedNetworkFeeLamports:string;checkedAt:number}
+  |{kind:'direct-fallback';request:UnifiedSpotRequest;
+     direct:DirectFallbackPlan;selectedVenue:DirectFallbackPlan['venue'];
+     comparedVenues:0;estimatedOutputBaseUnits:null;
+     estimatedNetworkFeeLamports:null;checkedAt:number};
+
+export type UnifiedSpotResult=ForwardSpotResult['receipt']|DirectFallbackReceipt;
+export interface UnifiedSpotRouterDeps{
+  prepareForward?:typeof prepareForwardSpotPlan;
+  executeForward?:typeof executeForwardSpotPlan;
+  prepareDirect?:typeof prepareAuthorizedDirectFallback;
+  executeDirect?:typeof executeAuthorizedDirectFallback;
+}
+
+const NO_EXECUTABLE_ROUTE='FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE';
+function noRoute(error:unknown):boolean{
+  return error instanceof Error &&
+    error.message.startsWith(NO_EXECUTABLE_ROUTE);
+}
+
+/** Read-only. Both buy and sell request exactly the caller's input units. */
+export async function prepareUnifiedSpotPlan(
+  raw:UnifiedSpotRequest,conn:Connection,deps:UnifiedSpotRouterDeps={},
+):Promise<UnifiedSpotPlan>{
+  if(!raw || (raw.direction!=='buy'&&raw.direction!=='sell') ||
+     !Number.isSafeInteger(raw.tokenDecimals) ||
+     raw.tokenDecimals<0 || raw.tokenDecimals>18)
+    throw Error('UNIFIED_SPOT_INVALID_INTENT');
+  const request={...raw};
+  try{
+    const forward=await (deps.prepareForward??prepareForwardSpotPlan)(
+      request,conn);
+    return {
+      kind:'executable-quote',request,forward,
+      selectedVenue:forward.selection.venue,
+      comparedVenues:forward.selection.comparedCount,
+      estimatedOutputBaseUnits:forward.selectedQuote.expectedOutputBaseUnits,
+      estimatedNetworkFeeLamports:forward.selectedQuote.estimatedNativeFeeLamports,
+      checkedAt:forward.checkedAt,
+    };
+  }catch(error){
+    // Signed/swapped/unsafe or provider/policy failures are NEVER fallback
+    // conditions; only a true absence of eligible executable routes qualifies.
+    if(!noRoute(error))throw error;
+  }
+  const direct=await (deps.prepareDirect??prepareAuthorizedDirectFallback)(
+    request,conn);
+  if(direct.owner!==request.owner||
+     direct.tokenMint!==request.tokenMint||
+     direct.direction!==request.direction||
+     direct.inputAmountBaseUnits!==request.inputAmountBaseUnits||
+     direct.tokenDecimals!==request.tokenDecimals)
+    throw Error('UNIFIED_SPOT_DIRECT_IDENTITY_MISMATCH');
+  return {
+    kind:'direct-fallback',request,direct,
+    selectedVenue:direct.venue,comparedVenues:0,
+    estimatedOutputBaseUnits:null,estimatedNetworkFeeLamports:null,
+    checkedAt:direct.checkedAt,
+  };
+}
+
+/**
+ * Dispatch exactly the approved candidate. The venue-specific executors own
+ * signature journaling, wallet locking, finality and receipt verification.
+ */
+export async function executeUnifiedSpotPlan(
+  plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
+  deps:UnifiedSpotRouterDeps={},sessionJournalId?:string,
+):Promise<UnifiedSpotResult>{
+  if(!plan||signer.publicKey.toBase58()!==plan.request.owner)
+    throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
+  if(plan.kind==='executable-quote'){
+    if(plan.selectedVenue!==plan.forward.selection.venue||
+       plan.request.direction!==plan.forward.request.direction||
+       plan.request.owner!==plan.forward.request.owner||
+       plan.request.tokenMint!==plan.forward.request.tokenMint||
+       plan.request.inputAmountBaseUnits!==plan.forward.request.inputAmountBaseUnits)
+      throw Error('UNIFIED_SPOT_FORWARD_IDENTITY_MISMATCH');
+    const result=await (deps.executeForward??executeForwardSpotPlan)(
+      plan.forward,signer,conn,sessionJournalId);
+    return result.receipt;
+  }
+  if(plan.kind==='direct-fallback'){
+    if(plan.selectedVenue!==plan.direct.venue||
+       plan.request.direction!==plan.direct.direction||
+       plan.request.owner!==plan.direct.owner||
+       plan.request.tokenMint!==plan.direct.tokenMint||
+       plan.request.inputAmountBaseUnits!==plan.direct.inputAmountBaseUnits||
+       plan.request.tokenDecimals!==plan.direct.tokenDecimals)
+      throw Error('UNIFIED_SPOT_DIRECT_IDENTITY_MISMATCH');
+    return (deps.executeDirect??executeAuthorizedDirectFallback)(
+      plan.direct,signer,conn);
+  }
+  throw Error('UNIFIED_SPOT_UNKNOWN_PLAN');
+}
