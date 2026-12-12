@@ -80,6 +80,36 @@ describe('Token-2022 withheld-fee authority API — reject unsafe sends, no broa
   expect(res.status).toBe(409)
   expect(submitCustodyTransfer).not.toHaveBeenCalled()
  })
+ test('confirmed mocked withdrawal uses custody journal and one Token-2022 instruction',async()=>{
+  process.env.DRY_RUN='false'
+  spl.getTransferFeeAmount
+   .mockReturnValueOnce({withheldAmount:100n})
+   .mockReturnValueOnce({withheldAmount:0n})
+  submitCustodyTransfer.mockResolvedValue('QA_NON_BROADCAST_WITHDRAWAL')
+  const res=await POST(request(body)),payload=await res.json()
+  expect(res.status).toBe(200)
+  expect(payload.data).toMatchObject({
+   recoveredBaseUnits:'100',signature:'QA_NON_BROADCAST_WITHDRAWAL',
+   destinationCreated:false,
+  })
+  expect(submitCustodyTransfer).toHaveBeenCalledTimes(1)
+  const [conn,tx,signer,signers,options]=submitCustodyTransfer.mock.calls[0]
+  expect(tx.instructions).toHaveLength(1)
+  expect(tx.instructions[0].programId.equals(TOKEN_2022_PROGRAM_ID)).toBe(true)
+  expect(signer.publicKey.toBase58()).toBe(owner.publicKey.toBase58())
+  expect(signers).toEqual([])
+  expect(options.sessionId).toContain('token2022_withheld_')
+ })
+ test('uncertain readback after one send returns a review warning and never replays',async()=>{
+  process.env.DRY_RUN='false'
+  spl.getTransferFeeAmount.mockReturnValue({withheldAmount:100n})
+  submitCustodyTransfer.mockResolvedValue('QA_UNCERTAIN_RECEIPT')
+  const res=await POST(request(body)),payload=await res.json()
+  expect(res.status).toBe(500)
+  expect(payload.requiresReceiptReview).toBe(true)
+  expect(payload.error).toContain('WITHHELD_WITHDRAW_RECEIPT_UNCERTAIN_QA_UNCERTAIN_RECEIPT')
+  expect(submitCustodyTransfer).toHaveBeenCalledTimes(1)
+ })
  test('owner destination cannot be source of the same withdrawal',async()=>{
   const res=await POST(request({...body,sourceTokenAccount:dest.toBase58()}))
   expect(res.status).toBe(400)
