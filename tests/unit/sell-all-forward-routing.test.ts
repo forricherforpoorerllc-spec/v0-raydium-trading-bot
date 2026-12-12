@@ -93,6 +93,14 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
     expect(pool).toHaveBeenCalledTimes(1);
     expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
   });
+  test('DRY_RUN never requests live Jupiter quotes or signs a forwarded spot order',async()=>{
+    swapConfig.DRY_RUN=true;
+    pool.mockResolvedValue({poolType:'AMM',poolId:'offline',poolInfo:{}});
+    await sellAllTokens();
+    expect(prep).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
+    expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
+  });
   test('ambiguous forwarded signature stops; NEVER switches to a second direct trade',async()=>{
     exec.mockRejectedValue(Error('FORWARD_UNKNOWN_FINALITY_NO_RESUBMISSION_original'));
     await expect(sellAllTokens()).rejects.toThrow('NO_RESUBMISSION');
