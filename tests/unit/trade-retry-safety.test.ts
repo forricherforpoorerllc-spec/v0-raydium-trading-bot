@@ -21,6 +21,18 @@ describe('direct swap retry refuses uncertain or duplicate transaction history',
     'Cannot overwrite terminal trade receipt',
     'Malformed trade journal: missing signature',
     'CUSTODY_OUTCOME_UNKNOWN: original transfer unsettled',
+    'FORWARD_UNKNOWN_FINALITY_NO_RESUBMISSION_5Qabc',
+    'FORWARD_FINALIZED_IDENTITY_OR_STATUS_INVALID_signature',
+    'FORWARD_FINALIZED_BUY_BALANCE_POLICY_signature',
+    'FORWARD_FINALIZED_SELL_BALANCE_POLICY_signature',
+    'FORWARD_FINALIZED_FEE_CAP_signature',
+    'FORWARD_EXISTING_JUPITER_OUTCOME_UNRESOLVED',
+    'FORWARD_DIRECT_FINALIZED_BELOW_APPROVED_MINIMUM',
+    'FORWARD_PERSISTENT_JOURNAL_REQUIRED',
+    'SPOT_JOURNAL_SIGNATURE_ALREADY_REGISTERED',
+    'SPOT_JOURNAL_TERMINAL_STATE_IMMUTABLE',
+    'SPOT_JOURNAL_PERSISTENT_STORAGE_REQUIRED',
+    'TRADE_JOURNAL_ILLEGAL_STATE_REGRESSION',
   ])('halts after %s',error=>{
     expect(isUnsafeToRetrySwapError(new Error(error))).toBe(true);
   });
@@ -29,6 +41,11 @@ describe('direct swap retry refuses uncertain or duplicate transaction history',
     'RPC quote service temporarily unavailable before signing',
     'Raydium API temporarily unavailable before a transaction was built',
     'PumpPortal API 429: rate-limited before transaction download',
+    'FORWARD_ORDER_STALE_BLOCKHASH_NO_SEND',
+    'FORWARD_SIGNED_SIMULATION_FAILED',
+    'FORWARD_BUILD_UNSIGNED_PREFLIGHT_FAILED',
+    'FORWARD_ORDER_UNTESTED_ROUTER_okx',
+    'FORWARD_CANDIDATE_EXPIRED_REQUOTE_AND_REAUTHORIZE',
   ])('allows read-only/rebuild retry for %s',error=>{
     expect(isUnsafeToRetrySwapError(error)).toBe(false);
   });
