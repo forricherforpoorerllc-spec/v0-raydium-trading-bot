@@ -1059,9 +1059,11 @@ export async function POST(req: NextRequest) {
         })
       }
 
+      let poolTokenDecimals = decimals
       let poolTokenSupplyUnits = exactSplMintSupply(totalSupply,decimals)
       if (body.existingMintAddress) {
         const mintInfo = await getMint(connection, new PublicKey(mintAddress))
+        poolTokenDecimals = mintInfo.decimals
         poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
       }
 
