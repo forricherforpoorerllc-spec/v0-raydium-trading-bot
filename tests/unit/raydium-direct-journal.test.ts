@@ -52,7 +52,7 @@ describe('all six direct Raydium execution routes use signed-and-journaled trans
     fs.rmSync(dir,{recursive:true,force:true});
   });
   test.each(poolTypes.flatMap(p=>['buy','sell'].map(d=>[p,d] as const)))(
-    '%s %s uses signed transaction, one send and a confirmed receipt',
+    '%s %s uses signed transaction, one send and a finalized receipt',
     async(poolType,direction)=>{
       const kp=Keypair.generate();
       const swap=new RaydiumSwap('https://offline.invalid',bs58.encode(kp.secretKey));
@@ -61,7 +61,7 @@ describe('all six direct Raydium execution routes use signed-and-journaled trans
       const build=jest.spyOn(swap,'buildTx').mockResolvedValue(tx as any);
       const sendRawTransaction=jest.fn(async(_raw:Uint8Array,_options:any)=>sig);
       const getSignatureStatus=jest.fn(async()=>({
-        value:{confirmationStatus:'confirmed',slot:404001123,err:null},
+        value:{confirmationStatus:'finalized',slot:404001123,err:null},
       }));
       (swap as any).connection={...rpcFresh(),sendRawTransaction,getSignatureStatus};
       const returned=await swap.swap(direction,0.001,mint,{id:'synthetic-pool'},poolType,0.05);
@@ -96,14 +96,14 @@ describe('all six direct Raydium execution routes use signed-and-journaled trans
     expect(listTradeJournal('synthetic_direct_raydium')).toHaveLength(0);
   });
 
-  test('lost RPC acknowledgement but confirmed signature is accepted without client retry',async()=>{
+  test('lost RPC acknowledgement but finalized signature is accepted without client retry',async()=>{
     const key=Keypair.generate(),swap=new RaydiumSwap('https://offline.invalid',bs58.encode(key.secretKey));
     const tx=signed(key),sig=bs58.encode(Buffer.from(tx.signatures[0]));
     jest.spyOn(swap,'buildTx').mockResolvedValue(tx as any);
     const conn={...rpcFresh(),
       sendRawTransaction:jest.fn().mockRejectedValue(Error('HTTP response lost')),
       getSignatureStatus:jest.fn(async()=>({
-        value:{confirmationStatus:'confirmed',slot:440099,err:null}
+        value:{confirmationStatus:'finalized',slot:440099,err:null}
       })),
     };
     (swap as any).connection=conn;
@@ -118,7 +118,7 @@ describe('all six direct Raydium execution routes use signed-and-journaled trans
     jest.spyOn(swap,'buildTx').mockResolvedValue(tx as any);
     const sendRawTransaction=jest.fn(async(_raw:Uint8Array,_options:any)=>sig);
     (swap as any).connection={...rpcFresh(),sendRawTransaction,getSignatureStatus:jest.fn(async()=>({
-      value:{confirmationStatus:'confirmed',slot:404001124,err:{InstructionError:[0,'Custom']}},
+      value:{confirmationStatus:'finalized',slot:404001124,err:{InstructionError:[0,'Custom']}},
     }))};
     await expect(swap.swap('sell',1,mint,{},'CPMM')).rejects.toThrow('SWAP_ONCHAIN_FAILED');
     expect(sendRawTransaction).toHaveBeenCalledTimes(1);
