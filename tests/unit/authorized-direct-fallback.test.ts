@@ -121,6 +121,24 @@ describe('independent direct-venue spot fallback, real bot adapter',()=>{
       },conn());
       expect(plan.venue).toBe('pump-bonding-curve');
     });
+  test('Pump buy uses reduced principal so slippage never silently raises approved SOL input',
+    async()=>{
+      const p=pool('PumpSwap');p.poolInfo.dexId='pumpfun';
+      getPool.mockResolvedValue(p);
+      verifyPump.mockResolvedValue('bonding-curve');
+      const rpc=conn(mockFinalized('buy','1000000'));
+      const plan=await prepareAuthorizedDirectFallback({
+        owner:owner.publicKey.toBase58(),tokenMint:mint,direction:'buy',
+        inputAmountBaseUnits:'1000000',tokenDecimals:9,
+      },rpc);
+      const receipt=await executeAuthorizedDirectFallback(plan,owner,rpc);
+      expect(receipt.venue).toBe('pump-bonding-curve');
+      expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
+      const executedSol=(RaydiumSwap.prototype.swap as jest.Mock).mock.calls[0][1] as number;
+      expect(executedSol).toBeGreaterThan(0);
+      expect(executedSol).toBeLessThan(0.001);
+      expect(executedSol*1.09).toBeLessThanOrEqual(0.001);
+    });
   test('more than 5 SOL and imprecise large SPL amounts fail before signing',
     async()=>{
       getPool.mockResolvedValue(pool('AMM'));
