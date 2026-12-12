@@ -131,7 +131,7 @@ async function realJupiterQuote(
     feeLamports:fee.toString()};
 }
 /** Read-only; fetches fresh executable transaction candidates. */
-export async function prepareAuthorizedAutoSpot(
+async function prepareAuthorizedAutoSpotOnce(
   raw:AuthorizedSpotRequest,conn:Connection,deps:PreparedAutoSpotDeps={},
 ):Promise<AuthorizedSpotPlan>{
   const request=checkRequest(raw);
@@ -183,6 +183,26 @@ export async function prepareAuthorizedAutoSpot(
   return {request,selection,candidate,quotes,checkedAt:now,
     quoteAndDecisionMs:Math.round((performance.now()-started)*100)/100,unavailable};
 }
+/**
+ * Refresh read-only candidates after transient API/RPC throttling before
+ * signing. NEVER retries an executed or unknown-outcome transaction.
+ */
+export async function prepareAuthorizedAutoSpot(
+  raw:AuthorizedSpotRequest,conn:Connection,deps:PreparedAutoSpotDeps={},
+):Promise<AuthorizedSpotPlan>{
+  for(let attempt=0;attempt<3;attempt++){
+    try{return await prepareAuthorizedAutoSpotOnce(raw,conn,deps);}
+    catch(error){
+      const message=error instanceof Error?error.message:String(error);
+      const allUnavailable=message.startsWith('AUTO_SPOT_NO_EXECUTABLE_ROUTE');
+      const transient=/\\b429\\b|rate limit|too many requests|LOOKUP_RPC_FAILED|RPC_ERROR/i.test(message);
+      if(!allUnavailable||!transient||attempt===2)throw error;
+      await sleep(attempt===0?650:1250);
+    }
+  }
+  throw Error('AUTO_SPOT_QUOTE_RETRY_EXHAUSTED');
+}
+
 function tokenAmount(rows:readonly any[]|null|undefined,owner:string,token:string):bigint {
   let sum=0n;
   for(const row of rows||[]){
