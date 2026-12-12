@@ -8,18 +8,13 @@ import * as path from 'path';
 import * as os from 'os';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {decimalToUnits} from './standaloneSpotPreview';
-import {
-  prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
-} from './authorizedSpotForward';
+import {executeUnderForwardWalletLock} from './authorizedSpotForward';
+import {prepareUnifiedSpotPlan,executeUnifiedSpotPlan,UnifiedSpotPlan} from './unifiedSpotRouter';
 import {prepareForwardBuild,executeForwardJupiter} from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
 import type {ForwardJupiterReceipt} from './spotForwardAdapters';
 import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
-import {
-  prepareAuthorizedDirectFallback,executeAuthorizedDirectFallback,
-  DirectFallbackReceipt,DirectFallbackPlan,
-} from './authorizedDirectFallback';
-import type {ForwardSpotPlan} from './authorizedSpotForward';
+import type {DirectFallbackReceipt} from './authorizedDirectFallback';
 
 export interface AuthorizedSpotCliRequest {
   walletFile:string;tokenMint:string;direction:'buy'|'sell';amount:string;
@@ -141,60 +136,48 @@ export async function runAuthorizedOneShotSpotTrade(
       executeForwardJupiter(build,signer,conn,undefined,'jito'));
     return result;
   }
-  let preview:ForwardSpotPlan|null=null;
-  let fallback:DirectFallbackPlan|null=null;
-  try{
-    preview=await prepareForwardSpotPlan(intent,conn);
-  }catch(error){
-    const message=error instanceof Error?error.message:String(error);
-    if(!message.startsWith('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'))
-      throw error;
-    // No transaction has been built or signed for execution. Extend reach
-    // to funded-tested direct AMM/CLMM and Pump markets only at this boundary.
-    // A failure AFTER signing never enters this fallback.
-    fallback=await prepareAuthorizedDirectFallback({...intent,tokenDecimals:decimals},conn);
-  }
-  if(preview){
-    const approveRoute=async(plan:ForwardSpotPlan)=>await request.approve({
-      selectedVenue:plan.selection.venue,selectedRouter:plan.selection.router,
-      comparedBoth:plan.selection.comparedCount>=2,
-      comparedVenues:plan.selection.comparedCount,
-      amount:request.amount,direction:request.direction,
-      estimatedOutputBaseUnits:plan.selectedQuote.expectedOutputBaseUnits,
-      estimatedRouteFeeLamports:plan.selectedQuote.estimatedNativeFeeLamports,
-      executableQuoteAvailable:true,
-    });
-    if(!await approveRoute(preview))return null;
-    // Never silently change a route after the owner's approval.
-    if(Date.now()-preview.checkedAt>9500){
-      preview=await prepareForwardSpotPlan(intent,conn);
-      if(!await approveRoute(preview))return null;
+  // The same router and approved candidate are used for EVERY independently
+  // authorized standard-delivery buy or sell. No separate exchange-specific
+  // CLI dispatch, no post-signing fallback and no second transaction.
+  let plan=await prepareUnifiedSpotPlan({...intent,tokenDecimals:decimals},conn);
+  const approvePlan=async(p:UnifiedSpotPlan):Promise<boolean>=>{
+    if(p.kind==='executable-quote'){
+      return request.approve({
+        selectedVenue:p.forward.selection.venue,
+        selectedRouter:p.forward.selection.router,
+        comparedBoth:p.comparedVenues>=2,
+        comparedVenues:p.comparedVenues,
+        amount:request.amount,direction:request.direction,
+        estimatedOutputBaseUnits:p.estimatedOutputBaseUnits,
+        estimatedRouteFeeLamports:p.estimatedNetworkFeeLamports,
+        executableQuoteAvailable:true,
+        submissionTransport:'standard',
+      });
     }
-    if(process.env.DRY_RUN==='true')throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
-    initializePersistentJournals();
-    const completed=await executeForwardSpotPlan(preview,signer,conn);
-    return completed.receipt;
+    return request.approve({
+      selectedVenue:p.direct.venue,
+      selectedRouter:p.direct.venue==='raydium-amm'?'amm':
+        p.direct.venue==='raydium-clmm'?'clmm':
+        p.direct.venue==='raydium-cpmm'?'cpmm':
+        p.direct.venue==='pumpswap-amm'?'pump-amm':'bonding-curve',
+      comparedBoth:false,comparedVenues:0,
+      amount:request.amount,direction:request.direction,
+      estimatedOutputBaseUnits:'UNAVAILABLE_DIRECT_ONCHAIN_SLIPPAGE_GUARD',
+      estimatedRouteFeeLamports:'UNAVAILABLE',
+      maxSlippagePercent:String(p.direct.slippageFraction*100),
+      verifiedPoolId:p.direct.pool.poolId,executableQuoteAvailable:false,
+      submissionTransport:'standard',
+    });
+  };
+  if(!await approvePlan(plan))return null;
+  if(Date.now()-plan.checkedAt>9500){
+    plan=await prepareUnifiedSpotPlan({...intent,tokenDecimals:decimals},conn);
+    // A renewed route is never silently substituted for the user's approval.
+    if(!await approvePlan(plan))return null;
   }
-  if(!fallback)throw Error('SPOT_NO_EXECUTABLE_DIRECT_OR_AGGREGATED_ROUTE');
-  const approveDirect=async(plan:DirectFallbackPlan)=>await request.approve({
-    selectedVenue:plan.venue,
-    selectedRouter:plan.venue==='raydium-amm'?'amm':
-      plan.venue==='raydium-clmm'?'clmm':
-      plan.venue==='raydium-cpmm'?'cpmm':
-      plan.venue==='pumpswap-amm'?'pump-amm':'bonding-curve',
-    comparedBoth:false,comparedVenues:1,amount:request.amount,
-    direction:request.direction,
-    estimatedOutputBaseUnits:'UNAVAILABLE_DIRECT_ONCHAIN_SLIPPAGE_GUARD',
-    estimatedRouteFeeLamports:'UNAVAILABLE',
-    maxSlippagePercent:String(plan.slippageFraction*100),
-    verifiedPoolId:plan.pool.poolId,executableQuoteAvailable:false,
-  });
-  if(!await approveDirect(fallback))return null;
-  if(Date.now()-fallback.checkedAt>9500){
-    fallback=await prepareAuthorizedDirectFallback({...intent,tokenDecimals:decimals},conn);
-    if(!await approveDirect(fallback))return null;
-  }
-  if(process.env.DRY_RUN==='true')throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
+  if(process.env.DRY_RUN==='true')
+    throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
   initializePersistentJournals();
-  return executeAuthorizedDirectFallback(fallback,signer,conn);
+  return executeUnifiedSpotPlan(plan,signer,conn);
+
 }
