@@ -653,10 +653,13 @@ export const sellAllTokens = async () => {
         throw Error('Sell All: finalized sale did not reduce token balance for '+owner);
       balance=next;
     }
-    if(balance>0.001)
-      throw Error('Sell All: unsold tokens remain in wallet '+owner+': '+balance);
+    // "Sell All" must never report full liquidation while even dust remains.
+    // Do not spend further fees on a sub-threshold balance automatically:
+    // return an actionable incomplete result instead of falsely claiming 0.
+    if(balance>0)
+      throw Error('SELL_ALL_RESIDUAL_TOKEN_BALANCE_UNSOLD: '+owner+': '+balance);
   }
-  console.log(chalk.green('Sell All: verified remaining balances in admin and every persisted session wallet'));
+  console.log(chalk.green('Sell All: verified zero remaining displayed token balances in admin and persisted session wallets'));
 };
 
 const handleUserOptions = async (tradingFlag?: { value: boolean }) => {
