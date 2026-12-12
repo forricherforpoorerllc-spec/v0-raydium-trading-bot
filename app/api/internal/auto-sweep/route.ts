@@ -17,6 +17,7 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
+import { acquireRecoveryPidFence } from '@/src/recoveryFence'
 
 // POST /api/internal/auto-sweep
 //
@@ -204,7 +205,22 @@ export async function POST(req: NextRequest) {
       const destPubkey = getEligibleSweepDestination(r)
       if (!destPubkey || keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
 
+      // Fence the entire recovery operation against ANY new dashboard worker.
+      // Checking .pid without holding it creates a funding/start race.
+      let releaseRecovery: (()=>void)|undefined
       try {
+        releaseRecovery=acquireRecoveryPidFence(
+          process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),r.sessionId)
+        // Recheck the archived-only eligibility after obtaining the fence.
+        const current=JSON.parse(fs.readFileSync(path.join(
+          process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),
+          r.sessionId+'_session.json'),'utf8'))
+        if(current.userId!==r.userId || current.admin?.address!==destPubkey.toBase58() ||
+           !Array.isArray(current.archivedWallets) ||
+           !current.archivedWallets.some((w:any)=>w.address===r.publicKey) ||
+           current.wallets?.some((w:any)=>w.address===r.publicKey) ||
+           current.holderWallets?.some((w:any)=>w.address===r.publicKey))
+          throw Error('AUTO_SWEEP_ELIGIBILITY_CHANGED_AFTER_FENCE')
         // A defunct process is not proof all previously broadcast swaps have
         // finished. No scheduled sweep may race an unknown trade or Jito tip.
         const tradeReceipts = await reconcileTradeJournal(connection, r.sessionId)
@@ -262,6 +278,9 @@ export async function POST(req: NextRequest) {
         if (allTxs.length < 500) allTxs.push(sig)
       } catch {
         walletsSkipped++
+      } finally {
+        // Journal state still retains any unresolved transaction signatures.
+        if(releaseRecovery)releaseRecovery()
       }
     })
 
