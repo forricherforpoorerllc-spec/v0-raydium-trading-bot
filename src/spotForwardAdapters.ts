@@ -6,7 +6,7 @@
  *
  * JupiterZ (RFQ co-signer) and OKX are deliberately NOT executable here:
  * the successful eight-leg QA did not prove their signing protocols.
- * No ties to legacy volume/holder/maker workers, no automatic retry.
+ * An uncertain signed transaction outcome must be reconciled without automatic resubmission.
  */
 import {
   Connection,Keypair,PublicKey,VersionedTransaction,TransactionMessage,
