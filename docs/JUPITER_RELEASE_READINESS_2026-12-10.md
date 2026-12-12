@@ -1,8 +1,7 @@
 # Jupiter Standalone Swap — Release Readiness (December 10, 2026)
 
 **Status: code tested in isolation; NOT activated or deployed. No live trade broadcast.**
-This is a user-authorized one-wallet spot swap feature and is not connected to
-multiwallet volume, synthetic holder, or scheduled trading strategies.
+This December 10 record describes the standalone user-authorized wallet spot feature; it is not a current integration status report.
 
 ## Current environment (read-only audit)
 
