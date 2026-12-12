@@ -75,7 +75,10 @@ export async function prepareAuthorizedDirectFallback(
   if(request.tokenMint===SOL||
      (request.direction!=='buy'&&request.direction!=='sell'))
     throw Error('DIRECT_SPOT_UNSUPPORTED_INTENT');
-  units(request.inputAmountBaseUnits);
+  const rawInput=units(request.inputAmountBaseUnits);
+  // Same owner-spend limit as the funded Jupiter one-wallet forward adapter.
+  if(request.direction==='buy'&&rawInput>5000000000n)
+    throw Error('DIRECT_SPOT_SOL_BUY_LIMIT_EXCEEDED');
   const decimals=request.direction==='buy'?9:request.tokenDecimals;
   finiteExactDecimal(request.inputAmountBaseUnits,decimals);
   const pool=await getPoolInfoForToken(request.tokenMint);
@@ -143,6 +146,16 @@ export async function executeAuthorizedDirectFallback(
   const amount=finiteExactDecimal(plan.inputAmountBaseUnits,decimals);
   if(plan.slippageFraction!==DIRECT_SLIPPAGE_FRACTION)
     throw Error('DIRECT_SPOT_SLIPPAGE_POLICY_CHANGED');
+  canonical(plan.tokenMint);
+  const mapped=plan.pool.poolType==='AMM'?'raydium-amm':
+    plan.pool.poolType==='CLMM'?'raydium-clmm':
+    plan.pool.poolType==='CPMM'?'raydium-cpmm':
+    plan.pool.poolType==='PumpSwap'?
+      (plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm'?
+        plan.venue:'unsupported'):'unsupported';
+  if(plan.venue!==mapped||plan.pool.poolInfo?.mint && plan.pool.poolType==='PumpSwap' &&
+     plan.pool.poolInfo.mint!==plan.tokenMint)
+    throw Error('DIRECT_SPOT_POOL_CHANGED_AFTER_APPROVAL');
   return executeUnderForwardWalletLock(plan.owner,async()=>{
     // RaydiumSwap is the funded-tested direct signer/submitter. AMM/CLMM/
     // CPMM use SDK-built V0 transactions; Pump stages are revalidated
