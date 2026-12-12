@@ -245,6 +245,8 @@ export async function launchRaydium(
       mintKeypair: fakeMintKeypair,
       poolId: fakePoolId,
       lpMint: fakeLpMint,
+      // Never present an invented on-chain signature for a simulated pool.
+      poolSignature: 'DRY_RUN_NO_BROADCAST',
       bundleResult: { bundleId: `DRY_RAYDIUM_${Date.now().toString(36)}`, status: 'landed' },
       snipeWallets,
     };
