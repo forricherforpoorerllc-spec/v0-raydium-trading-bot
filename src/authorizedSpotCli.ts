@@ -16,7 +16,7 @@ export interface AuthorizedSpotCliRequest {
   walletFile:string;tokenMint:string;direction:'buy'|'sell';amount:string;
   approve:(quote:{
     selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build';
-    selectedRouter:'cpmm'|'metis'|'dflow';
+    selectedRouter:'cpmm'|'metis'|'dflow'|'jupiterz'|'okx';
     comparedBoth:boolean;comparedVenues:number;
     amount:string;direction:'buy'|'sell';
     estimatedOutputBaseUnits:string;estimatedRouteFeeLamports:string;
