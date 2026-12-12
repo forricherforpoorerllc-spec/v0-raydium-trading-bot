@@ -205,7 +205,7 @@ async function main() {
       chalk.white('[2] Restart session from a specific point\n') +
       chalk.white('[3] Launch a new token\n') +
       chalk.white('[4] Freeze / Thaw token accounts\n') +
-      chalk.white('[5] Buy / Sell — authorized spot trade (Jupiter / Raydium)')));
+      chalk.white('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap')));
     let sessionOpt = parseInt(prompt('Choose Number: '), 10);
 
     let currentSessionFileName: string | undefined;
