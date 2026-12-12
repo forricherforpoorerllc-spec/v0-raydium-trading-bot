@@ -118,3 +118,27 @@ export async function executeUnifiedSpotPlan(
   }
   throw Error('UNIFIED_SPOT_UNKNOWN_PLAN');
 }
+
+/**
+ * The single live, backend-side execution entry for an authorized swap.
+ * Quote selection, direct fallback, signer identity and receipt verification
+ * must happen together. Callers cannot independently choose a DEX adapter.
+ *
+ * This method intentionally never retries signed or unknown submissions.
+ * The existing individual venue adapters reconcile their own signature.
+ */
+export async function executeUnifiedSpotOrder(
+  request:UnifiedSpotRequest,signer:Keypair,conn:Connection,
+  sessionJournalId?:string,deps:UnifiedSpotRouterDeps={},
+):Promise<{plan:UnifiedSpotPlan;receipt:UnifiedSpotResult}>{
+  if(signer.publicKey.toBase58()!==request.owner)
+    throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
+  const plan=await prepareUnifiedSpotPlan(request,conn,deps);
+  const receipt=await executeUnifiedSpotPlan(
+    plan,signer,conn,deps,sessionJournalId);
+  if(!receipt.signature||!Number.isSafeInteger(receipt.slot)||
+     receipt.slot<=0||!Number.isSafeInteger(receipt.feeLamports)||
+     receipt.feeLamports<0)
+    throw Error('UNIFIED_SPOT_UNVERIFIED_FINAL_RECEIPT');
+  return {plan,receipt};
+}
