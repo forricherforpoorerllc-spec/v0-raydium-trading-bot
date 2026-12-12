@@ -417,7 +417,7 @@ export async function POST(req: NextRequest) {
   if(body.snipeCount!==undefined &&
      (!Number.isSafeInteger(body.snipeCount)||body.snipeCount<0||body.snipeCount>3))
     return NextResponse.json({ok:false,
-      error:'snipeCount must be an integer between 0 and 3',
+      error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
     },{status:400})
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
