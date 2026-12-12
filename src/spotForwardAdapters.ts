@@ -106,7 +106,8 @@ export async function inspectForwardTransaction(
     ASSOCIATED_TOKEN_PROGRAM_ID.toBase58(),MEMO]);
   const wallet=new PublicKey(intent.owner);
   const wrappedAta=getAssociatedTokenAddressSync(new PublicKey(SOL),wallet);
-  let swaps=0,transfer=0n,price=0n,limit=200000n,nonCompute=0n;
+  let swaps=0,swapReferencesOwner=false;
+  let transfer=0n,price=0n,limit=200000n,nonCompute=0n;
   let priceSeen=false,limitSeen=false;
   const used:string[]=[];
   for(const ix of tx.message.compiledInstructions){
@@ -121,8 +122,9 @@ export async function inspectForwardTransaction(
       return k;
     };
     if(pid===METIS||pid===DFLOW){
-      swaps++;if(!ix.accountKeyIndexes.some(n=>keys.get(n)?.equals(wallet)))
-        throw Error('FORWARD_SWAP_DOES_NOT_REFERENCE_OWNER');
+      swaps++;
+      if(ix.accountKeyIndexes.some(n=>keys.get(n)?.equals(wallet)))
+        swapReferencesOwner=true;
     }else if(pid===ComputeBudgetProgram.programId.toBase58()){
       if(data[0]===2&&data.length===5&&!limitSeen){
         limitSeen=true;limit=BigInt(data.readUInt32LE(1));
@@ -162,7 +164,12 @@ export async function inspectForwardTransaction(
       }
     }
   }
-  if(swaps!==1)throw Error('FORWARD_EXACTLY_ONE_SWAP_REQUIRED');
+  // The funded DFlow Order used a TWO-INSTRUCTION router envelope.
+  // Metis remains exactly one swap instruction; DFlow permits its proven
+  // one- or two-instruction envelope, never an arbitrary instruction chain.
+  if(!swapReferencesOwner||router==='metis'&&swaps!==1||
+     router==='dflow'&&(swaps<1||swaps>2))
+    throw Error('FORWARD_ROUTER_INSTRUCTION_ENVELOPE_REJECTED');
   // Round UP the exact maximum possible compute priority fee.
   const effective=limitSeen?limit:
     (nonCompute+BigInt(swaps))*200000n<1400000n?
