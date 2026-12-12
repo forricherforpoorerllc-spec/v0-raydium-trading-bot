@@ -306,14 +306,14 @@ export async function executeAuthorizedAutoSpot(
   if(plan.candidate.kind==='raydium-direct'){
     // RaydiumSwap already journals the locally signed transaction and checks
     // its receipt. Never hand an aggregator transaction to this adapter.
-    const tokenDecimals=request.direction==='buy'?9:
-      (await conn.getParsedAccountInfo(new PublicKey(request.tokenMint))).value?.data;
     let decimals:number=9;
     if(request.direction==='sell'){
-      if(!tokenDecimals||!('parsed' in tokenDecimals)||
-        !Number.isInteger((tokenDecimals as any).parsed?.info?.decimals))
+      const tokenData=(await conn.getParsedAccountInfo(new PublicKey(request.tokenMint))).value?.data;
+      if(!tokenData||!('parsed' in tokenData)||
+        !Number.isInteger(tokenData.parsed?.info?.decimals))
         throw Error('AUTO_SPOT_TOKEN_DECIMALS_NOT_VERIFIED');
-      decimals=(tokenDecimals as any).parsed.info.decimals;
+      decimals=tokenData.parsed.info.decimals as number;
+      if(decimals<0||decimals>18)throw Error('AUTO_SPOT_TOKEN_DECIMALS_UNSUPPORTED');
     }
     const scale=10n**BigInt(decimals);
     const amount=units(request.inputAmountBaseUnits);
