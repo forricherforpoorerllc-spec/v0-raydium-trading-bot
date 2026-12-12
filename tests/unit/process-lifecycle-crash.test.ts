@@ -87,7 +87,7 @@ describe('SIGKILL at durable transaction preparation — genuine subprocess reco
     expect(first.unresolved).toBe(1);
     expect(listCustodyJournal(session)[0].state).toBe('unknown');
     rpc.getSignatureStatuses.mockResolvedValue({value:[{
-      slot:80001,confirmationStatus:'confirmed',err:null,
+      slot:80001,confirmationStatus:'finalized',err:null,
     }]});
     const recovered=await reconcileCustodyJournal(rpc,session);
     expect(recovered).toMatchObject({unresolved:0,confirmed:1});
