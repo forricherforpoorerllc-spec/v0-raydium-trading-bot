@@ -117,12 +117,12 @@ export async function submitCustodyTransfer(
         searchTransactionHistory: true,
       });
       const status = response.value[0];
-      if (status?.err) {
+      if (status?.confirmationStatus === 'finalized' && status.err) {
         markCustodyJournal(signature, 'failed', JSON.stringify(status.err), sessionId);
         throw new Error('CUSTODY_ONCHAIN_FAILED: ' + signature + ': ' + JSON.stringify(status.err));
       }
-      if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
-        markCustodyJournal(signature, 'confirmed', '', sessionId);
+      if (status?.confirmationStatus === 'finalized' && !status.err) {
+        markCustodyJournal(signature, 'confirmed', 'Finalized custody transfer', sessionId);
         return signature;
       }
       const currentHeight = await connection.getBlockHeight('confirmed');
