@@ -2,7 +2,6 @@
  * Deterministic automatic route selection for a single, owner-authorized spot
  * swap. PURE decision engine: no credentials, polling, signing or broadcasting.
  *
- * Intentionally separate from the legacy maker/volume/holder strategies.
  * The caller must obtain executable, independently validated quotes for
  * exactly the SAME mint pair and input amount. Discovery-only candidates
  * cannot be treated as priced routes.
