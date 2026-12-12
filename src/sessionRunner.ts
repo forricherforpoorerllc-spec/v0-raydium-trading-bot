@@ -35,6 +35,7 @@ import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
 import { waitForDurableParentStart } from './parentStartGate';
 import { journalSessionIds } from './sessionIdentity';
+import { requireResolvedForwardWallets } from './authorizedSpotForward';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -253,7 +254,20 @@ async function main(): Promise<void> {
     }
   }
 
-  // Do not advertise running until both independent journals have passed.
+  // An independent Jupiter spot lock is stronger than a generic signature
+  // status. A finalized signature alone cannot prove correct token deltas,
+  // so unresolved forwarded wallet policy must block the worker on restart.
+  const affectedWalletAddresses=[
+    Keypair.fromSecretKey(bs58.decode(adminPrivKey)).publicKey.toBase58(),
+    ...[sessionData.wallets,sessionData.archivedWallets,sessionData.holderWallets]
+      .flatMap((items:any)=>Array.isArray(items)?items:[])
+      .map((item:any)=>item?.address || item?.publicKey)
+      .filter((value:any):value is string=>typeof value==='string'&&value.length>0),
+  ];
+  requireResolvedForwardWallets(affectedWalletAddresses,sessionDir);
+
+  // Do not advertise running until both signature journals and the durable
+  // per-wallet forwarded-transaction locks have passed.
   emitEvent('status', { status: 'running' });
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
   const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
