@@ -570,7 +570,7 @@ export const sellAllTokens = async () => {
   // If the configured session directory is not persistent, use the existing
   // signed direct adapter rather than create misleading /tmp replay locks.
   const sessionDir = swapConfig.SESSION_DIR;
-  const persistentSession = path.isAbsolute(sessionDir) &&
+  const persistentSession = !swapConfig.DRY_RUN && path.isAbsolute(sessionDir) &&
     !sessionDir.startsWith('/tmp') && !sessionDir.startsWith('/var/tmp') &&
     !sessionDir.includes('..');
   if (persistentSession && !process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR) {
