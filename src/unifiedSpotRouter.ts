@@ -9,7 +9,7 @@
  */
 import {Connection,Keypair} from '@solana/web3.js';
 import {
-  prepareForwardSpotPlan,executeForwardSpotPlan,
+  prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
   ForwardSpotPlan,ForwardSpotResult,
 } from './authorizedSpotForward';
 import {
@@ -17,9 +17,19 @@ import {
   DirectFallbackPlan,DirectFallbackReceipt,
 } from './authorizedDirectFallback';
 import type {AuthorizedSpotRequest} from './authorizedAutoSpot';
+import {
+  prepareForwardBuild,executeForwardJupiter,
+  ForwardJupiterCandidate,ForwardSpotIntent,ForwardJupiterReceipt,
+} from './spotForwardAdapters';
+import {swapConfig} from './swapConfig';
 
 export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
+export type UnifiedSpotDelivery='standard'|'jito';
 export type UnifiedSpotPlan=
+  |{kind:'jito-build';request:UnifiedSpotRequest;
+     candidate:ForwardJupiterCandidate;selectedVenue:'jupiter-build';
+     comparedVenues:1;estimatedOutputBaseUnits:string;
+     estimatedNetworkFeeLamports:string;checkedAt:number;tipLamports:number}
   |{kind:'executable-quote';request:UnifiedSpotRequest;
      forward:ForwardSpotPlan;selectedVenue:ForwardSpotPlan['selection']['venue'];
      comparedVenues:number;estimatedOutputBaseUnits:string;
@@ -29,12 +39,14 @@ export type UnifiedSpotPlan=
      comparedVenues:0;estimatedOutputBaseUnits:null;
      estimatedNetworkFeeLamports:null;checkedAt:number};
 
-export type UnifiedSpotResult=ForwardSpotResult['receipt']|DirectFallbackReceipt;
+export type UnifiedSpotResult=ForwardSpotResult['receipt']|DirectFallbackReceipt|ForwardJupiterReceipt;
 export interface UnifiedSpotRouterDeps{
   prepareForward?:typeof prepareForwardSpotPlan;
   executeForward?:typeof executeForwardSpotPlan;
   prepareDirect?:typeof prepareAuthorizedDirectFallback;
   executeDirect?:typeof executeAuthorizedDirectFallback;
+  prepareJitoBuild?:typeof prepareForwardBuild;
+  executeJitoBuild?:typeof executeForwardJupiter;
 }
 
 const NO_EXECUTABLE_ROUTE='FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE';
@@ -46,6 +58,7 @@ function noRoute(error:unknown):boolean{
 /** Read-only. Both buy and sell request exactly the caller's input units. */
 export async function prepareUnifiedSpotPlan(
   raw:UnifiedSpotRequest,conn:Connection,deps:UnifiedSpotRouterDeps={},
+  delivery:UnifiedSpotDelivery='standard',
 ):Promise<UnifiedSpotPlan>{
   if(!raw || (raw.direction!=='buy'&&raw.direction!=='sell') ||
      !Number.isSafeInteger(raw.tokenDecimals) ||
@@ -130,10 +143,11 @@ export async function executeUnifiedSpotPlan(
 export async function executeUnifiedSpotOrder(
   request:UnifiedSpotRequest,signer:Keypair,conn:Connection,
   sessionJournalId?:string,deps:UnifiedSpotRouterDeps={},
+  delivery:UnifiedSpotDelivery='standard',
 ):Promise<{plan:UnifiedSpotPlan;receipt:UnifiedSpotResult}>{
   if(signer.publicKey.toBase58()!==request.owner)
     throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
-  const plan=await prepareUnifiedSpotPlan(request,conn,deps);
+  const plan=await prepareUnifiedSpotPlan(request,conn,deps,delivery);
   const receipt=await executeUnifiedSpotPlan(
     plan,signer,conn,deps,sessionJournalId);
   if(!receipt.signature||!Number.isSafeInteger(receipt.slot)||
