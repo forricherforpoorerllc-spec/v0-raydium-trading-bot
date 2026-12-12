@@ -32,6 +32,19 @@ describe('forwarded spot wallet lock blocks ordinary session restart',()=>{
         .toThrow('FORWARD_WALLET_SETTLEMENT_UNRESOLVED');
       expect(fs.existsSync(file)).toBe(true); // NEVER auto-delete.
     });
+  test('also checks session journal when an independent CLI journal is configured',()=>{
+    const session=fs.mkdtempSync(path.join(process.cwd(),'session-forward-recovery-'));
+    const sessionRoot=path.join(session,'.authorized-spot-journal');
+    try{
+      fs.mkdirSync(sessionRoot,{recursive:true,mode:0o700});
+      fs.writeFileSync(path.join(sessionRoot,'forward-wallet-'+owner+'.lock'),
+        'unknown submitted signature');
+      expect(()=>requireResolvedForwardWallets([owner],session))
+        .toThrow('FORWARD_WALLET_SETTLEMENT_UNRESOLVED');
+      expect(fs.existsSync(path.join(sessionRoot,'forward-wallet-'+owner+'.lock')))
+        .toBe(true);
+    }finally{fs.rmSync(session,{recursive:true,force:true});}
+  });
   test('invalid /tmp journal path is rejected even if it does not exist',()=>{
     process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR='/tmp/untrusted-forward-spots';
     expect(()=>requireResolvedForwardWallets([owner],process.cwd()))
