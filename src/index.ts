@@ -430,6 +430,12 @@ async function main() {
         const releaseFence = acquireRecoveryPidFence(SESSION_DIR, custodySessionId);
         try {
         const recovery = await loadSessionForRecovery(selectedFile);
+        // Explicit custody recovery is also a signed-wallet operation. Never
+        // sweep a wallet with an unknown Jupiter spot trade still in flight.
+        requireResolvedForwardWallets([
+          recovery.admin.publicKey,
+          ...recovery.wallets.map(wallet=>wallet.publicKey),
+        ],SESSION_DIR);
         process.env.BOT_SESSION_ID = custodySessionId;
         for (const journalId of journalIds) {
           const custody = await reconcileCustodyJournal(connection, journalId);
