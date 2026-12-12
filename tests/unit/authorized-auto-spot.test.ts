@@ -3,6 +3,8 @@ import {
   prepareAuthorizedAutoSpot,AuthorizedSpotRequest,PreparedAutoSpotDeps
 } from '../../src/authorizedAutoSpot';
 import type {JupiterPreparedSpotOrder} from '../../src/jupiterOrder';
+import {selectSolQuotedRaydiumPool} from '../../src/pool-keys';
+import {swapConfig} from '../../src/swapConfig';
 
 const OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
 const RAY='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
@@ -94,6 +96,18 @@ describe('authorized spot engine: actual adapter routing boundary',()=>{
     const two=await prepareAuthorizedAutoSpot(req,conn,deps);
     expect(one.selection.chosen).toBe('raydium-direct');
     expect(two.selection.chosen).toBe('jupiter');
+  });
+  test('CPMM discovery does not mistake a higher-liquidity AMM for a CPMM',()=>{
+    const pools=[
+      {id:POOL,programId:swapConfig.RAYDIUM_AMM_V4,type:'Standard',
+        mintA:{address:SOL},mintB:{address:RAY}},
+      {id:POOL,programId:PROGRAM,type:'Standard',
+        mintA:{address:SOL},mintB:{address:RAY}},
+    ];
+    expect(selectSolQuotedRaydiumPool(pools,RAY)?.poolType).toBe('AMM');
+    const cpmm=selectSolQuotedRaydiumPool(pools,RAY,'CPMM');
+    expect(cpmm?.poolType).toBe('CPMM');
+    expect(cpmm?.poolId).toBe(POOL);
   });
   test('exact sell mint orientation is bound to validated Jupiter order',async()=>{
     const sell={...req,direction:'sell' as const,inputAmountBaseUnits:'50000'};
