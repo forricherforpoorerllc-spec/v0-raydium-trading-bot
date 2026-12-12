@@ -11,15 +11,25 @@ import {decimalToUnits} from './standaloneSpotPreview';
 import {prepareForwardSpotPlan,executeForwardSpotPlan} from './authorizedSpotForward';
 import type {ForwardJupiterReceipt} from './spotForwardAdapters';
 import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
+import {
+  prepareAuthorizedDirectFallback,executeAuthorizedDirectFallback,
+  DirectFallbackReceipt,DirectFallbackPlan,
+} from './authorizedDirectFallback';
+import type {ForwardSpotPlan} from './authorizedSpotForward';
 
 export interface AuthorizedSpotCliRequest {
   walletFile:string;tokenMint:string;direction:'buy'|'sell';amount:string;
   approve:(quote:{
-    selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build';
-    selectedRouter:'cpmm'|'metis'|'dflow'|'jupiterz'|'okx';
+    selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build'|
+      'raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
+      'pump-bonding-curve'|'pumpswap-amm';
+    selectedRouter:'cpmm'|'metis'|'dflow'|'jupiterz'|'okx'|
+      'amm'|'clmm'|'bonding-curve'|'pump-amm';
     comparedBoth:boolean;comparedVenues:number;
     amount:string;direction:'buy'|'sell';
     estimatedOutputBaseUnits:string;estimatedRouteFeeLamports:string;
+    maxSlippagePercent?:string;verifiedPoolId?:string;
+    executableQuoteAvailable?:boolean;
   })=>Promise<boolean>|boolean;
 }
 function keyFromFile(file:string):Keypair {
@@ -37,7 +47,7 @@ function keyFromFile(file:string):Keypair {
 }
 export async function runAuthorizedOneShotSpotTrade(
   request:AuthorizedSpotCliRequest,
-):Promise<AuthorizedSpotReceipt|ForwardJupiterReceipt|null>{
+):Promise<AuthorizedSpotReceipt|ForwardJupiterReceipt|DirectFallbackReceipt|null>{
   if(request.direction!=='buy'&&request.direction!=='sell')
     throw Error('SPOT_INVALID_DIRECTION');
   const token=new PublicKey(request.tokenMint).toBase58();
@@ -72,34 +82,69 @@ export async function runAuthorizedOneShotSpotTrade(
     },0n);
     if(holdings<BigInt(units))throw Error('SPOT_WALLET_TOKEN_BALANCE_INSUFFICIENT');
   }
-  let preview=await prepareForwardSpotPlan(intent,conn);
-  const approval=async()=>{
-    const selected=preview.selectedQuote;
-    return await request.approve({
-      selectedVenue:preview.selection.venue,selectedRouter:preview.selection.router,
-      comparedBoth:preview.selection.comparedCount>=2,
-      comparedVenues:preview.selection.comparedCount,
-      amount:request.amount,direction:request.direction,
-      estimatedOutputBaseUnits:selected.expectedOutputBaseUnits,
-      estimatedRouteFeeLamports:selected.estimatedNativeFeeLamports,
-    });
+  // Persist the same wallet replay locks across process restart. All direct
+  // venues also store exact signed signatures outside the git worktree.
+  // This setting is initialized before ANY route is signed, not for quoting.
+  const initializePersistentJournals=()=>{
+    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||=
+      path.join(os.homedir(),'.solbot-authorized-spot-journal');
+    process.env.TRADE_JOURNAL_DIR||=
+      path.join(os.homedir(),'.solbot-authorized-trade-journal');
   };
-  if(!await approval())return null;
-  // No silent re-routing after the wallet owner has reviewed a quote.
-  // A slow confirmation prompt is allowed, but the renewed plan must receive
-  // a SECOND explicit approval before any signing or broadcast.
-  if(Date.now()-preview.checkedAt>9500){
+  let preview:ForwardSpotPlan|null=null;
+  let fallback:DirectFallbackPlan|null=null;
+  try{
     preview=await prepareForwardSpotPlan(intent,conn);
-    if(!await approval())return null;
+  }catch(error){
+    const message=error instanceof Error?error.message:String(error);
+    if(!message.startsWith('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'))
+      throw error;
+    // No transaction has been built or signed for execution. Extend reach
+    // to funded-tested direct AMM/CLMM and Pump markets only at this boundary.
+    // A failure AFTER signing never enters this fallback.
+    fallback=await prepareAuthorizedDirectFallback({...intent,tokenDecimals:decimals},conn);
+  }
+  if(preview){
+    const approveRoute=async(plan:ForwardSpotPlan)=>await request.approve({
+      selectedVenue:plan.selection.venue,selectedRouter:plan.selection.router,
+      comparedBoth:plan.selection.comparedCount>=2,
+      comparedVenues:plan.selection.comparedCount,
+      amount:request.amount,direction:request.direction,
+      estimatedOutputBaseUnits:plan.selectedQuote.expectedOutputBaseUnits,
+      estimatedRouteFeeLamports:plan.selectedQuote.estimatedNativeFeeLamports,
+      executableQuoteAvailable:true,
+    });
+    if(!await approveRoute(preview))return null;
+    // Never silently change a route after the owner's approval.
+    if(Date.now()-preview.checkedAt>9500){
+      preview=await prepareForwardSpotPlan(intent,conn);
+      if(!await approveRoute(preview))return null;
+    }
+    if(process.env.DRY_RUN==='true')throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
+    initializePersistentJournals();
+    const completed=await executeForwardSpotPlan(preview,signer,conn);
+    return completed.receipt;
+  }
+  if(!fallback)throw Error('SPOT_NO_EXECUTABLE_DIRECT_OR_AGGREGATED_ROUTE');
+  const approveDirect=async(plan:DirectFallbackPlan)=>await request.approve({
+    selectedVenue:plan.venue,
+    selectedRouter:plan.venue==='raydium-amm'?'amm':
+      plan.venue==='raydium-clmm'?'clmm':
+      plan.venue==='raydium-cpmm'?'cpmm':
+      plan.venue==='pumpswap-amm'?'pump-amm':'bonding-curve',
+    comparedBoth:false,comparedVenues:1,amount:request.amount,
+    direction:request.direction,
+    estimatedOutputBaseUnits:'UNAVAILABLE_DIRECT_ONCHAIN_SLIPPAGE_GUARD',
+    estimatedRouteFeeLamports:'UNAVAILABLE',
+    maxSlippagePercent:String(plan.slippageFraction*100),
+    verifiedPoolId:plan.pool.poolId,executableQuoteAvailable:false,
+  });
+  if(!await approveDirect(fallback))return null;
+  if(Date.now()-fallback.checkedAt>9500){
+    fallback=await prepareAuthorizedDirectFallback({...intent,tokenDecimals:decimals},conn);
+    if(!await approveDirect(fallback))return null;
   }
   if(process.env.DRY_RUN==='true')throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
-  // The private key is never printed or posted to a web route. Jupiter's
-  // persistent local journal is outside the repository, and wallet-wide locks
-  // prevent retrying an unresolved submitted transaction.
-  process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||=
-    path.join(os.homedir(),'.solbot-authorized-spot-journal');
-  // Execute exactly the same validated choice the owner approved.
-  // Expired plans require a NEW explicit approval; no silent route switch.
-  const completed=await executeForwardSpotPlan(preview,signer,conn);
-  return completed.receipt;
+  initializePersistentJournals();
+  return executeAuthorizedDirectFallback(fallback,signer,conn);
 }
