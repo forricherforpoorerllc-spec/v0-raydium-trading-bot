@@ -9,6 +9,8 @@ import { swapConfig } from './swapConfig';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
 import { journalSessionIds } from './sessionIdentity';
+import { requireResolvedForwardWallets } from './authorizedSpotForward';
+import { runSpotTradeMenu } from './spotMenu';
 import { acquireRecoveryPidFence } from './recoveryFence';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
@@ -136,6 +138,13 @@ async function runWithAutoRestart(
   // restart; stale wallet balances are not proof that a trade never landed.
   const journalIds = journalSessionIds(sessionFileName);
   process.env.BOT_SESSION_ID = journalIds[0];
+  // A Jupiter wallet lock is independent of generic chain signature finality.
+  // Refuse a resumed CLI session until the original authorized spot receipt
+  // and its balance/instruction policy are independently reconciled.
+  requireResolvedForwardWallets([
+    admin.publicKey,
+    ...wallets.map(wallet=>wallet.publicKey),
+  ],SESSION_DIR);
   for (const journalId of journalIds) {
     const custodyReceipts = await reconcileCustodyJournal(conn,journalId);
     const tradeReceipts = await reconcileTradeJournal(conn,journalId);
@@ -195,10 +204,18 @@ async function main() {
       chalk.white('[1] Start a new session\n') +
       chalk.white('[2] Restart session from a specific point\n') +
       chalk.white('[3] Launch a new token\n') +
-      chalk.white('[4] Freeze / Thaw token accounts')));
+      chalk.white('[4] Freeze / Thaw token accounts\\n') +
+      chalk.white('[5] Buy / Sell — authorized spot trade (Jupiter / Raydium)')));
     let sessionOpt = parseInt(prompt('Choose Number: '), 10);
 
     let currentSessionFileName: string | undefined;
+
+    if (sessionOpt === 5) {
+      // This uses the existing funded-tested one-wallet signer and receipt
+      // pipeline. It does not launch volume/holder/maker strategy sessions.
+      await runSpotTradeMenu(prompt,(message)=>console.log(chalk.cyan(message)));
+      return;
+    }
 
     if (sessionOpt === 1) {
       console.log(chalk.blueBright('Enter token address:'));
