@@ -26,7 +26,7 @@
 
 - The public bot session lifecycle enters `src/sessionRunner.ts` -> `src/dynamicTrade.ts` -> `src/startTrading.ts` -> `src/RaydiumSwap.ts`.
 - The Jupiter order/execution/receipt path is implemented in `src/jupiterSpotFlow.ts` and wired into actual user-authorized `app/api/spot/order`, `execute`, `status`, and `quote` routes.
-- The headless session/trading runtime does NOT import Jupiter's execution path. `src/spotRouteDiscovery.ts` only discovers quotes; it explicitly does not choose/execute a transaction.
+- Normal headless automated `performSwap()` and Jito buy bundling still use the signed Raydium/Pump transport; they have not been switched to Jupiter. The explicitly requested `sellAllTokens()` liquidation now calls the funded-tested `prepareForwardSpotPlan()` / `executeForwardSpotPlan()` router on a persistent session mount. Its Jupiter signatures are also journaled in the bot session, and session startup blocks any unresolved external spot-wallet lock. See `docs/spot-forward-integration.md` for exact scope, tests, and caveats.
 - Those two separate successful real-trade scenarios do NOT constitute a single green system acceptance of all bot capabilities.
 
 ## Still unproven, requires non-deceptive live user-authorized testing
