@@ -44,6 +44,7 @@ import {listCustodyJournal} from '@/src/custodyJournal'
 import { sendJitoBundle } from '@/src/jito'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
+import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import { randomBytes } from 'crypto'
@@ -497,6 +498,13 @@ export async function POST(req: NextRequest) {
       },
     })
   }
+
+  // The production signer cannot use ephemeral app paths for keys or journals.
+  // This validation occurs before any live RPC send, funding or mint reservation.
+  const persistenceIssue=liveLaunchPersistenceIssue()
+  if(persistenceIssue)return NextResponse.json({
+    ok:false,error:persistenceIssue,retryBlocked:true,
+  },{status:503})
 
   const launchUserId = getUserId(req)
   if (!launchUserId) return NextResponse.json({ok:false,error:'User identity required'},{status:401})
