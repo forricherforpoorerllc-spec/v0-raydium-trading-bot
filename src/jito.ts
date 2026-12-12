@@ -160,24 +160,27 @@ export function jitoStatusError(err: unknown): boolean {
   return true;
 }
 
-/** Actual confirmed signatures take precedence over bundle response statuses. */
+/** Finalized signatures take precedence over bundle response statuses. */
 async function verifyAllSignatures(
   connection: Connection, signatures: string[],
 ): Promise<'confirmed'|'pending'|'failed'|'partial'> {
   const answer = await connection.getSignatureStatuses(signatures,{searchTransactionHistory:true});
   if (!answer?.value || answer.value.length !== signatures.length) return 'pending';
   const statuses = answer.value;
-  if (statuses.some(x => x && x.err)) return 'failed';
-  const completed = statuses.filter(x => x && (
+  if (statuses.some(x => x?.confirmationStatus === 'finalized' && x.err)) return 'failed';
+  const finalized = statuses.filter(x => x?.confirmationStatus === 'finalized' && !x.err).length;
+  const observed = statuses.filter(x => x && (
     x.confirmationStatus === 'confirmed' || x.confirmationStatus === 'finalized'
   )).length;
-  if (completed === signatures.length) {
-    // All transactions must confirm in the same slot, including the tip.
+  if (finalized === signatures.length) {
+    // All signed swaps AND the tip must finalize in exactly the same slot.
     const slots = statuses.map(s => s?.slot);
     if (slots.some(s => !Number.isSafeInteger(s)) || new Set(slots).size !== 1) return 'partial';
     return 'confirmed';
   }
-  if (completed > 0) return 'partial';
+  // A complete confirmed-but-not-finalized set is still pending, not landed.
+  // An observed missing member can indicate a partial/uncled bundle.
+  if (observed > 0 && observed < signatures.length) return 'partial';
   return 'pending';
 }
 
@@ -307,7 +310,7 @@ export async function sendJitoBundle(
     const receipts=response?.value;
     const slots=receipts?.map(r=>r?.slot) || [];
     if(!receipts || receipts.length!==signatures.length ||
-       receipts.some(r=>!r || r.err || (r.confirmationStatus!=='confirmed'&&r.confirmationStatus!=='finalized')) ||
+       receipts.some(r=>!r || r.err || r.confirmationStatus!=='finalized') ||
        slots.some(slot=>!Number.isSafeInteger(slot)) || new Set(slots).size!==1) {
       for(const signature of signatures) {
         markTradeJournal(signature,'unknown',journalSession,'Cannot verify atomic same-slot signatures after acknowledgement');
@@ -315,7 +318,7 @@ export async function sendJitoBundle(
       throw Error('JITO_LANDED_RECEIPT_UNVERIFIED: '+bundleId);
     }
     for(const signature of signatures) {
-      markTradeJournal(signature,'confirmed',journalSession,'All bundle signatures confirmed in same slot',slots[0]!);
+      markTradeJournal(signature,'confirmed',journalSession,'All bundle signatures finalized in same slot',slots[0]!);
     }
   } else {
     for(const signature of signatures) {
