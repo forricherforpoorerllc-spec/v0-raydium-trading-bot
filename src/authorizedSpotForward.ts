@@ -1,0 +1,195 @@
+/**
+ * The bot's authorized one-shot spot coordinator.
+ *
+ * This is the FORWARD INTEGRATION: direct Raydium CPMM, Jupiter Order
+ * (one-signer Metis/DFlow), and Jupiter Build (Metis via own RPC) are all
+ * eligible for each independently requested spot order. A fresh comparison
+ * selects the best *eligible net* route; no venue is sticky.
+ *
+ * The legacy volume/holder/maker sessions remain intentionally untouched.
+ * No merge or deployment is performed by importing this module.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import {Connection,Keypair,PublicKey} from '@solana/web3.js';
+import {
+  prepareAuthorizedAutoSpot,executeAuthorizedAutoSpot,AuthorizedSpotRequest,
+  AuthorizedSpotReceipt,
+} from './authorizedAutoSpot';
+import {
+  prepareForwardOrder,prepareForwardBuild,executeForwardJupiter,
+  ForwardJupiterCandidate,ForwardSpotIntent,ForwardJupiterReceipt,
+} from './spotForwardAdapters';
+import {
+  chooseForwardSpotRoute,ForwardQuote,ForwardSelection,
+} from './spotForwardRoutes';
+
+const SOL='So11111111111111111111111111111111111111112';
+const JUPITER_DISABLED=async():Promise<never>=>{
+  throw Error('FORWARD_SUPERSEDED_JUPITER_V1');
+};
+export interface ForwardSpotPlan {
+  request:AuthorizedSpotRequest;selection:ForwardSelection;selectedQuote:ForwardQuote;
+  checkedAt:number;quotes:readonly ForwardQuote[];unavailable:readonly string[];
+  candidate:ForwardJupiterCandidate|{venue:'raydium-direct';plan:Awaited<ReturnType<typeof prepareAuthorizedAutoSpot>>};
+}
+export interface ForwardSpotResult{
+  plan:ForwardSpotPlan;receipt:AuthorizedSpotReceipt|ForwardJupiterReceipt;
+}
+function key(s:string):string{
+  const k=new PublicKey(s).toBase58();
+  if(k!==s)throw Error('FORWARD_NONCANONICAL_MINT');
+  return k;
+}
+function checkedRequest(i:AuthorizedSpotRequest):AuthorizedSpotRequest{
+  if(i.direction!=='buy'&&i.direction!=='sell')throw Error('FORWARD_BAD_DIRECTION');
+  key(i.owner);key(i.tokenMint);
+  if(i.tokenMint===SOL)throw Error('FORWARD_SOL_TO_SOL_UNSUPPORTED');
+  if(typeof i.inputAmountBaseUnits!=='string'||
+    !/^[1-9][0-9]*$/.test(i.inputAmountBaseUnits)||
+    BigInt(i.inputAmountBaseUnits)>(1n<<64n)-1n)
+    throw Error('FORWARD_BAD_INPUT');
+  return {...i};
+}
+function toIntent(i:AuthorizedSpotRequest):ForwardSpotIntent{
+  return {owner:i.owner,direction:i.direction,
+    inputMint:i.direction==='buy'?SOL:i.tokenMint,
+    outputMint:i.direction==='buy'?i.tokenMint:SOL,
+    inputAmountBaseUnits:i.inputAmountBaseUnits};
+}
+function shortError(e:unknown):string{
+  return String(e instanceof Error?e.message:e)
+    .replace(/https?:\/\/\S+/g,'[endpoint]').slice(0,110);
+}
+export interface ForwardPreparationDeps{
+  direct?:typeof prepareAuthorizedAutoSpot;
+  order?:typeof prepareForwardOrder;
+  build?:typeof prepareForwardBuild;
+  now?:()=>number;
+}
+export async function prepareForwardSpotPlan(
+  raw:AuthorizedSpotRequest,conn:Connection,deps:ForwardPreparationDeps={},
+):Promise<ForwardSpotPlan>{
+  const request=checkedRequest(raw),intent=toIntent(request);
+  const [direct,order,build]=await Promise.allSettled([
+    (deps.direct??prepareAuthorizedAutoSpot)(request,conn,{
+      jupiterQuote:JUPITER_DISABLED,
+    }),
+    (deps.order??prepareForwardOrder)(intent,conn),
+    (deps.build??prepareForwardBuild)(intent,conn),
+  ]);
+  const candidates=new Map<string,ForwardSpotPlan['candidate']>();
+  const quotes:ForwardQuote[]=[],unavailable:string[]=[];
+  if(direct.status==='fulfilled'&&direct.value.candidate.kind==='raydium-direct'){
+    const chosen=direct.value.quotes.find(q=>q.venue==='raydium-direct')!;
+    const q:ForwardQuote={
+      venue:'raydium-direct',router:'cpmm',
+      inputMint:intent.inputMint,outputMint:intent.outputMint,
+      inputAmountBaseUnits:intent.inputAmountBaseUnits,
+      expectedOutputBaseUnits:chosen.expectedOutputBaseUnits,
+      estimatedNativeFeeLamports:chosen.estimatedNativeFeeLamports,
+      observedAtMs:direct.value.checkedAt,
+    };
+    quotes.push(q);
+    candidates.set(q.venue,{venue:'raydium-direct',plan:direct.value});
+  }else unavailable.push('direct: '+shortError(direct.status==='rejected'?direct.reason:
+    Error('CPMM_NOT_ELIGIBLE')));
+  for(const [venue,result] of [
+    ['jupiter-order',order],['jupiter-build',build],
+  ] as const){
+    if(result.status==='fulfilled'){
+      const c=result.value;
+      if(c.venue!==venue||c.intent.owner!==request.owner||
+        c.intent.inputAmountBaseUnits!==request.inputAmountBaseUnits||
+        c.intent.inputMint!==intent.inputMint||c.intent.outputMint!==intent.outputMint)
+        throw Error('FORWARD_QUOTE_WRONG_EXECUTION_ADAPTER');
+      quotes.push(c.quote);candidates.set(venue,c);
+    }else unavailable.push(venue+': '+shortError(result.reason));
+  }
+  const now=deps.now?.()??Date.now();
+  const eligible=quotes.filter(q=>{
+    if(q.observedAtMs>now+500||now-q.observedAtMs>12000){
+      unavailable.push(q.venue+': QUOTE_EXPIRED_BEFORE_SELECTION');return false;
+    }
+    return true;
+  });
+  const selection=chooseForwardSpotRoute(intent,eligible,{nowMs:now});
+  const candidate=candidates.get(selection.venue);
+  const selectedQuote=eligible.find(x=>x.venue===selection.venue);
+  if(!candidate||!selectedQuote)throw Error('FORWARD_MISSING_SELECTED_ADAPTER');
+  return {request,selection,selectedQuote,checkedAt:now,
+    quotes:eligible,unavailable,candidate};
+}
+/**
+ * Shared wallet-wide exclusive lock while either Jupiter route or Raydium
+ * executes. Unknown settlement leaves the lock in place; no automatic unlock.
+ * Use the existing persistent journal mount, never /tmp.
+ */
+function acquireWalletLock(owner:string):()=>void{
+  const root=process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR;
+  if(!root||!path.isAbsolute(root)||root.startsWith('/tmp')||
+     root.startsWith('/var/tmp')||root.includes('..'))
+    throw Error('FORWARD_PERSISTENT_JOURNAL_REQUIRED');
+  fs.mkdirSync(root,{recursive:true,mode:0o700});
+  const stat=fs.lstatSync(root);
+  if(!stat.isDirectory()||stat.isSymbolicLink())
+    throw Error('FORWARD_PERSISTENT_JOURNAL_UNSAFE');
+  const lock=path.join(root,'forward-wallet-'+key(owner)+'.lock');
+  const handle=fs.openSync(lock,'wx',0o600);
+  try{
+    fs.writeSync(handle,JSON.stringify({owner,createdAt:new Date().toISOString(),
+      resolution:'No automatic retry; reconcile original signature if interrupted'}));
+    fs.fsyncSync(handle);
+  }finally{fs.closeSync(handle);}
+  const dir=fs.openSync(root,'r');try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
+  return ()=>{
+    fs.unlinkSync(lock);
+    const d=fs.openSync(root,'r');try{fs.fsyncSync(d);}finally{fs.closeSync(d);}
+  };
+}
+export async function executeForwardSpotPlan(
+  plan:ForwardSpotPlan,signer:Keypair,conn:Connection,
+):Promise<ForwardSpotResult>{
+  const i=checkedRequest(plan.request);
+  if(process.env.DRY_RUN==='true')throw Error('FORWARD_CANNOT_BROADCAST_IN_DRY_RUN');
+  if(i.owner!==signer.publicKey.toBase58())
+    throw Error('FORWARD_SIGNER_OWNER_MISMATCH');
+  if(Date.now()-plan.checkedAt>12000||
+     Date.now()-plan.selectedQuote.observedAtMs>12000)
+    throw Error('FORWARD_PLAN_EXPIRED_NEW_APPROVAL_REQUIRED');
+  if(plan.selectedQuote.venue!==plan.selection.venue||
+     plan.candidate.venue!==plan.selection.venue)
+    throw Error('FORWARD_CROSS_VENUE_DISPATCH_REJECTED');
+  const unlock=acquireWalletLock(i.owner);
+  let verified=false;
+  try{
+    let receipt:AuthorizedSpotReceipt|ForwardJupiterReceipt;
+    if(plan.candidate.venue==='raydium-direct'){
+      const original=plan.candidate.plan;
+      if(original.candidate.kind!=='raydium-direct'||
+        Date.now()-original.checkedAt>12000)
+        throw Error('FORWARD_DIRECT_POOL_QUOTE_EXPIRED');
+      // Existing audited Raydium execution obtains a fresh selection, with
+      // its Metis branch deliberately disabled. The ONLY eligible adapter
+      // is this same validated CPMM market for the exact original intent.
+      const directQuote=original.quotes.find(q=>q.venue==='raydium-direct')!;
+      const market=original.candidate;
+      const exec=await executeAuthorizedAutoSpot(i,signer,conn,{
+        jupiterQuote:JUPITER_DISABLED,
+        directQuote:async()=>({
+          market,expectedOutputBaseUnits:directQuote.expectedOutputBaseUnits,
+          feeLamports:directQuote.estimatedNativeFeeLamports,
+        }),
+      });
+      if(exec.plan.selection.chosen!=='raydium-direct')
+        throw Error('FORWARD_DIRECT_DISPATCH_WRONG_ADAPTER');
+      receipt=exec.receipt;
+    }else receipt=await executeForwardJupiter(plan.candidate,signer,conn);
+    verified=true;
+    return {plan,receipt};
+  }finally{
+    // Keep the persistent lock on ANY failure or uncertain outcome, even
+    // pre-signing, until the operator inspects/reconciles the intended order.
+    if(verified)unlock();
+  }
+}
