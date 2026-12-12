@@ -163,12 +163,13 @@ export async function reconcileCustodyJournal(
         (error instanceof Error ? error.message : String(error)));
     }
     const status = response.value[0];
-    if (status?.err) {
+    // Do not release the restart gate on a reversible confirmed receipt.
+    if (status?.confirmationStatus === 'finalized' && status.err) {
       markCustodyJournal(entry.signature, 'failed', JSON.stringify(status.err), sessionId);
-    } else if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
-      markCustodyJournal(entry.signature, 'confirmed', 'Reconciled from on-chain signature status', sessionId);
+    } else if (status?.confirmationStatus === 'finalized' && !status.err) {
+      markCustodyJournal(entry.signature, 'confirmed', 'Finalized on-chain signature status', sessionId);
     } else {
-      markCustodyJournal(entry.signature, 'unknown', 'No verified status on reconciliation', sessionId);
+      markCustodyJournal(entry.signature, 'unknown', 'Signature not finalized; original transfer must be reconciled', sessionId);
     }
   }
   // Include ALREADY failed records, not merely failures discovered in this
