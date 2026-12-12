@@ -32,8 +32,15 @@ export async function runSpotTradeMenu(
       write('Amount: '+quote.amount);
       write('Selected verified adapter: '+quote.selectedVenue+' / '+quote.selectedRouter);
       write('Executable venues compared: '+quote.comparedVenues);
-      write('Estimated output (token/SOL base units): '+quote.estimatedOutputBaseUnits);
-      write('Estimated network fee (lamports): '+quote.estimatedRouteFeeLamports);
+      if(quote.executableQuoteAvailable===false){
+        write('Verified direct market: '+quote.verifiedPoolId);
+        write('Price/output quote: unavailable for direct fallback.');
+        write('Maximum on-chain slippage: '+quote.maxSlippagePercent+'%.');
+        write('You are approving this unquoted direct order explicitly.');
+      }else{
+        write('Estimated output (token/SOL base units): '+quote.estimatedOutputBaseUnits);
+        write('Estimated network fee (lamports): '+quote.estimatedRouteFeeLamports);
+      }
       // Existing quote expiry logic will ask again if a second approval is
       // needed; never sign without exact owner acknowledgement.
       return ask('Type APPROVE to authorize THIS exact trade (anything else cancels): ').trim()==='APPROVE';
