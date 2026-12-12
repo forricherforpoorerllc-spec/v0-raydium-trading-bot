@@ -152,6 +152,23 @@ describe('independent direct-venue spot fallback, real bot adapter',()=>{
       },conn())).rejects.toThrow('DIRECT_SPOT_DECIMAL_NOT_EXACTLY_REPRESENTABLE');
       expect(getPool).not.toHaveBeenCalled();
     });
+  test('delayed finalized RPC indexing retries only receipt reads, never a second order',
+    async()=>{
+      const p=pool('AMM');p.poolInfo={id:p.poolId};
+      getPool.mockResolvedValue(p);
+      const rpc=conn();
+      (rpc.getTransaction as jest.Mock)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(mockFinalized('buy','1000000'));
+      const plan=await prepareAuthorizedDirectFallback({
+        owner:owner.publicKey.toBase58(),tokenMint:mint,direction:'buy',
+        inputAmountBaseUnits:'1000000',tokenDecimals:9,
+      },rpc);
+      const receipt=await executeAuthorizedDirectFallback(plan,owner,rpc);
+      expect(receipt.slot).toBe(712345);
+      expect(rpc.getTransaction).toHaveBeenCalledTimes(2);
+      expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
+    });
   test('post-submit missing finalized receipt stops and never submits a second trade',
     async()=>{
       const p=pool('CPMM');p.poolInfo={id:p.poolId};
