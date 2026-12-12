@@ -47,6 +47,7 @@ import { getUserId } from '@/lib/user'
 import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
+import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import { randomBytes } from 'crypto'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -1058,12 +1059,10 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      let poolTokenDecimals = decimals
-      let poolTokenSupply = totalSupply
+      let poolTokenSupplyUnits = exactSplMintSupply(totalSupply,decimals)
       if (body.existingMintAddress) {
         const mintInfo = await getMint(connection, new PublicKey(mintAddress))
-        poolTokenDecimals = mintInfo.decimals
-        poolTokenSupply = Number(mintInfo.supply) / Math.pow(10, mintInfo.decimals)
+        poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
       }
 
       // Phase 2: Build CPMM pool creation tx via raydium-sdk-v2
@@ -1100,9 +1099,11 @@ export async function POST(req: NextRequest) {
       const feeConfig = cpmmConfigs.find((c: any) => Number(c.index) === 0)
       if (!feeConfig) throw new Error('Standard CPMM index-0 fee tier is unavailable')
 
-      const tokenForPool = poolTokenSupply * (liquidityTokenPct / 100)
-      const mintAAmount = new BN(Math.floor(tokenForPool * Math.pow(10, poolTokenDecimals)).toString())
-      const mintBAmount = new BN(Math.floor(initialLiquiditySol * LAMPORTS_PER_SOL).toString())
+      // Keep exact u64 amounts even when an existing mint exceeds JS Number precision.
+      const poolAmounts=exactCpmmPoolAmounts(
+        poolTokenSupplyUnits,liquidityTokenPct,initialLiquiditySol)
+      const mintAAmount = new BN(poolAmounts.tokenUnits.toString())
+      const mintBAmount = new BN(poolAmounts.solLamports.toString())
 
       const poolCreateResult = await raydium.cpmm.createPool({
         programId: CPMM_PROGRAM,
