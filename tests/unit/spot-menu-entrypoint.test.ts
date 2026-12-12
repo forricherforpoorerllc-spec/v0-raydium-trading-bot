@@ -48,6 +48,26 @@ describe('main bot CLI independently authorized Jupiter/Raydium trading',()=>{
     expect(write.mock.calls.flat().join(' ')).toContain('jupiter-build / metis');
     expect(write.mock.calls.flat().join(' ')).toContain('Finalized trade signature');
   });
+  test('Jupiter-to-Jito menu passes delivery mode, tip and explicit confirmation through real entrypoint',async()=>{
+    delete process.env.DRY_RUN;
+    const ask=answers('/home/operator/wallet.json',mint,'1','0.005','APPROVE');
+    const write=jest.fn();
+    const execution=jest.fn(async(request:AuthorizedSpotCliRequest)=>{
+      expect(request.delivery).toBe('jito');
+      const approved=await request.approve({
+        ...quote,submissionTransport:'jito',jitoTipLamports:'10000',
+      });
+      expect(approved).toBe(true);
+      return {signature:'jito-finalized-mock',slot:947312,
+        explorerUrl:'https://solscan.io/tx/jito-finalized-mock',
+        venue:'jupiter-build',router:'metis',direction:'buy',
+        tokenDeltaBaseUnits:'240000',netSolDeltaLamports:'-5000000',feeLamports:5000};
+    });
+    const result=await runSpotTradeMenu(ask,write,execution as any,'jito');
+    expect(result).toBe('jito-finalized-mock');
+    expect(write.mock.calls.flat().join(' ')).toContain('Jito signed bundle');
+    expect(write.mock.calls.flat().join(' ')).toContain('Jito tip (lamports): 10000');
+  });
   test('a rejected approval is returned as false, never authorized',async()=>{
     delete process.env.DRY_RUN;
     const ask=answers('/home/operator/wallet.json',mint,'2','5.25','CANCEL');
@@ -83,7 +103,9 @@ describe('main bot CLI independently authorized Jupiter/Raydium trading',()=>{
   test('main bot actually offers and calls authorized one-shot trading',()=>{
     const source=fs.readFileSync(path.resolve(__dirname,'../../src/index.ts'),'utf8');
     expect(source).toContain('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap');
-    expect(source).toMatch(/if\s*\(sessionOpt\s*===\s*5\)\s*\{[\s\S]*?await runSpotTradeMenu\(/);
+    expect(source).toMatch(/if\s*\(sessionOpt\s*===\s*5\s*\|\|\s*sessionOpt\s*===\s*6\)\s*\{[\s\S]*?await runSpotTradeMenu\(/);
+    expect(source).toContain('[6] Buy / Sell — Jupiter Build via Jito bundle');
+    expect(source).toContain("sessionOpt===6?'jito':'standard'");
     expect(source).toContain('requireResolvedForwardWallets([');
   });
 });
