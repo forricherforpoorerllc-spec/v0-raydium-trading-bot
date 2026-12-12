@@ -117,6 +117,34 @@ describe('actual auto-sweep POST with synthetic records, no network broadcast', 
     expect(tx.instructions[0].data.readBigUInt64LE(4)).toBe(BigInt(999995000))
   })
 
+  it('holds the exclusive session PID fence throughout the signed sweep, then releases it',async()=>{
+    const {retired}=setup()
+    const pid=path.join(dir,'synthetic_12.09.2026_aabb.pid')
+    expect(fs.existsSync(pid)).toBe(false)
+    submit.mockImplementation(async(_conn:any,_tx:any,sender:Keypair)=>{
+      expect(sender.publicKey.toBase58()).toBe(retired.publicKey.toBase58())
+      expect(fs.existsSync(pid)).toBe(true)
+      expect(fs.readFileSync(pid,'utf8')).toContain('recovery:')
+      return 'OFFLINE_FENCED_RECEIPT_CONFIRMED'
+    })
+    const response=await POST(body)
+    expect(response.status).toBe(200)
+    expect((await response.json()).data.walletsSwept).toBe(1)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(fs.existsSync(pid)).toBe(false)
+  })
+
+  it('refuses an archived sweep when a different live process owns the PID fence',async()=>{
+    setup()
+    const pid=path.join(dir,'synthetic_12.09.2026_aabb.pid')
+    fs.writeFileSync(pid,'222222')
+    const response=await POST(body)
+    expect(response.status).toBe(200)
+    expect((await response.json()).data.walletsSwept).toBe(0)
+    expect(submit).not.toHaveBeenCalled()
+    expect(fs.readFileSync(pid,'utf8')).toBe('222222')
+  })
+
   it('never closes token accounts or sweeps SOL if even one token remains', async () => {
     setup(true)
     const response = await POST(body)
