@@ -400,7 +400,7 @@ export async function executeForwardJupiter(
     await reviewStandaloneJupiterInstructions(candidate.order,conn);
   if(candidate.venue==='jupiter-build'&&candidate.router!=='metis')
     throw Error('FORWARD_BUILD_ROUTER_IDENTITY');
-  const valid=await conn.isBlockhashValid(tx.message.recentBlockhash,'confirmed');
+  const valid=await conn.isBlockhashValid(tx.message.recentBlockhash,{commitment:'confirmed'});
   if(!valid.value)throw Error('FORWARD_ORDER_STALE_BLOCKHASH_NO_SEND');
   tx.sign([signer]);
   if(tx.message.header.numRequiredSignatures!==1||
