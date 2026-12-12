@@ -33,11 +33,8 @@ export interface PoolState {
   pumpStage?: 'bonding-curve' | 'graduated';
 }
 
-const RAYDIUM_POOL_TYPE_MAP: Record<string, PoolType> = {
-  Standard:     'AMM',
-  Concentrated: 'CLMM',
-  StandardCpmm: 'CPMM',
-};
+// Raydium API calls both AMM v4 and CPMM \"Standard\".
+// The program ID, not the category label, identifies the executable venue.
 
 // DexScreener dexId values that indicate a pump.fun / PumpSwap pool.
 // Normalized (dots/underscores → dashes, lower-cased) before comparison.
@@ -61,8 +58,16 @@ async function _checkPumpFunBondingCurve(tokenAddress: string): Promise<PoolStat
 
     const accountInfo = await connection.getAccountInfo(bondingCurvePDA);
     if (accountInfo && accountInfo.owner.equals(PUMP_FUN_PROGRAM)) {
+      // Official BondingCurve IDL: discriminator(8), five u64 fields,
+      // complete(bool) at offset 48. A completed curve is not an active
+      // bonding-curve venue; never classify it as available for buying.
+      const data = Buffer.from(accountInfo.data);
+      const curveDisc = Buffer.from([23, 183, 248, 55, 96, 216, 172, 96]);
+      if (data.length < 49 || !data.subarray(0, 8).equals(curveDisc) || data[48] !== 0) {
+        return null;
+      }
       console.log(chalk.green(
-        `Detected pump.fun bonding curve on-chain — PDA: ${bondingCurvePDA.toBase58().slice(0, 20)}…`
+        `Detected active pump.fun bonding curve on-chain — PDA: ${bondingCurvePDA.toBase58().slice(0, 20)}…`
       ));
       return {
         poolId:    bondingCurvePDA.toBase58(),
@@ -81,6 +86,44 @@ async function _checkPumpFunBondingCurve(tokenAddress: string): Promise<PoolStat
     console.log(chalk.yellow(`Pump.fun on-chain check failed: ${err.message}`));
     return null;
   }
+}
+
+// Validate Raydium's returned base/quote and on-chain program orientation.
+// Both mint orders are supported, but arbitrary token/token or USDC pairs are not.
+export function selectSolQuotedRaydiumPool(pools: any[], tokenAddress: string): PoolState | null {
+  const programs: Record<'AMM' | 'CLMM' | 'CPMM', string> = {
+    AMM: swapConfig.RAYDIUM_AMM_V4,
+    CLMM: swapConfig.RAYDIUM_CLMM,
+    CPMM: swapConfig.RAYDIUM_CPMM,
+  };
+  for (const pool of pools) {
+    // The live Raydium API reports \"Standard\" for AMM v4 AND CPMM.
+    // Match the actual on-chain program ID before selecting the SDK adapter.
+    const programId = pool?.programId;
+    const type: 'AMM' | 'CLMM' | 'CPMM' | null =
+      programId === programs.AMM ? 'AMM' :
+      programId === programs.CLMM ? 'CLMM' :
+      programId === programs.CPMM ? 'CPMM' : null;
+    if (!type) continue;
+    // The category must still agree with its executable program family.
+    if (type === 'CLMM' ? pool?.type !== 'Concentrated' :
+        !['Standard', ...(type === 'CPMM' ? ['StandardCpmm'] : [])].includes(pool?.type)) {
+      continue;
+    }
+    const mintA = pool?.mintA?.address;
+    const mintB = pool?.mintB?.address;
+    const exactSOLPair =
+      (mintA === tokenAddress && mintB === WSOL) ||
+      (mintA === WSOL && mintB === tokenAddress);
+    if (!exactSOLPair) continue;
+    try {
+      if (new PublicKey(pool.id).toBase58() !== pool.id) continue;
+    } catch {
+      continue;
+    }
+    return { poolId: pool.id, poolType: type, poolInfo: pool };
+  }
+  return null;
 }
 
 // ── Raydium pool lookup (internal) ───────────────────────────────────────────
@@ -105,15 +148,14 @@ async function _getRaydiumPool(tokenAddress: string): Promise<PoolState | null> 
 
     if (pools.length === 0) return null;
 
-    const pool     = pools[0];
-    const poolType = RAYDIUM_POOL_TYPE_MAP[pool.type];
-
-    if (!poolType) {
-      console.log(chalk.yellow(`Unknown Raydium pool type: ${pool.type}`));
+    // The API can return stale, unexpected or misidentified pools. Never pass
+    // an unverified pool to a SOL-denominated swap just because it is ranked #1.
+    const matching = selectSolQuotedRaydiumPool(pools, tokenAddress);
+    if (!matching) {
+      console.log(chalk.yellow('No verified SOL-quoted Raydium pool among API results.'));
       return null;
     }
-
-    return { poolId: pool.id, poolType, poolInfo: pool };
+    return matching;
   } catch (err: any) {
     console.log(chalk.red(`Raydium API error: ${err.message}`));
     return null;
@@ -133,11 +175,21 @@ export async function getPoolInfoForToken(tokenAddress: string): Promise<PoolSta
   // Step 1 — DexScreener: fast DEX identification
   try {
     const res = await axios.get(`${DEXSCREENER_API}/${tokenAddress}`, { timeout: 8000 });
-    const pairs: any[] = res.data?.pairs ?? [];
+    const pairs: any[] = Array.isArray(res.data?.pairs) ? res.data.pairs : [];
+    // DexScreener can return cross-chain pairs or a pair where the requested
+    // mint is the quote instead of the purchased asset. Reject both.
+    const eligiblePairs = pairs.filter(pair =>
+      pair?.chainId === 'solana' &&
+      pair?.baseToken?.address === tokenAddress &&
+      // This adapter's buy amount is SOL, not USDC or an arbitrary quote.
+      pair?.quoteToken?.address === WSOL &&
+      typeof pair?.pairAddress === 'string' &&
+      pair.pairAddress.length > 0
+    );
 
-    if (pairs.length > 0) {
-      // Pick the pair with the highest USD liquidity
-      const sorted = [...pairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
+    if (eligiblePairs.length > 0) {
+      // Rank only matching Solana markets by liquidity.
+      const sorted = [...eligiblePairs].sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
       const top    = sorted[0];
 
       // Normalize dexId: lower-case, replace dots/underscores/spaces with dashes

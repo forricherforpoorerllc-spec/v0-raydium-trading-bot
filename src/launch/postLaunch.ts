@@ -17,7 +17,6 @@ import {
   Keypair,
   PublicKey,
   Transaction,
-  sendAndConfirmTransaction,
 } from '@solana/web3.js';
 import {
   AuthorityType,
@@ -32,6 +31,7 @@ import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
 import WalletWithNumber from '../wallet';
+import {submitCustodyTransfer} from '../custodySettlement';
 
 // ── Revoke mint authority ─────────────────────────────────────────────────────
 // Sets the mint authority to null so no new tokens can ever be minted.
@@ -39,6 +39,7 @@ export async function revokeMintAuthority(
   adminWallet: WalletWithNumber,
   mintAddress: string,
   connection: Connection,
+  sessionId = mintAddress,
 ): Promise<string | null> {
   if (swapConfig.DRY_RUN) {
     console.log(chalk.gray(`[DRY-RUN] Would revoke mint authority for ${mintAddress}`));
@@ -71,7 +72,7 @@ export async function revokeMintAuthority(
   tx.recentBlockhash = blockhash;
   tx.feePayer = adminKeypair.publicKey;
 
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId});
   console.log(chalk.green(`  ✓ Mint authority revoked — tx: ${sig}`));
   return sig;
 }
@@ -82,6 +83,7 @@ export async function revokeFreezeAuthority(
   adminWallet: WalletWithNumber,
   mintAddress: string,
   connection: Connection,
+  sessionId = mintAddress,
 ): Promise<string | null> {
   if (swapConfig.DRY_RUN) {
     console.log(chalk.gray(`[DRY-RUN] Would revoke freeze authority for ${mintAddress}`));
@@ -114,7 +116,7 @@ export async function revokeFreezeAuthority(
   tx.recentBlockhash = blockhash;
   tx.feePayer = adminKeypair.publicKey;
 
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId});
   console.log(chalk.green(`  ✓ Freeze authority revoked — tx: ${sig}`));
   return sig;
 }
@@ -126,6 +128,7 @@ export async function burnLPTokens(
   adminWallet: WalletWithNumber,
   lpMintAddress: string,
   connection: Connection,
+  sessionId = lpMintAddress,
 ): Promise<string | null> {
   if (swapConfig.DRY_RUN) {
     console.log(chalk.gray(`[DRY-RUN] Would burn LP tokens — mint: ${lpMintAddress}`));
@@ -170,7 +173,7 @@ export async function burnLPTokens(
   tx.recentBlockhash = blockhash;
   tx.feePayer = adminKeypair.publicKey;
 
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId});
   console.log(chalk.green(`  ✓ LP tokens burned — liquidity permanently locked`));
   console.log(chalk.green(`    tx: ${sig}`));
   return sig;
@@ -182,27 +185,28 @@ export async function runPostLaunch(
   mintAddress: string,
   lpMintAddress: string | null,
   connection: Connection,
+  sessionId = process.env.BOT_SESSION_ID || mintAddress,
 ): Promise<void> {
   console.log(chalk.bold.white('\n  POST-LAUNCH OPERATIONS'));
   console.log(chalk.bold.white('  ' + '─'.repeat(50)));
 
   if (launchConfig.REVOKE_MINT_AUTHORITY) {
     console.log(chalk.cyan('\n  Revoking mint authority...'));
-    await revokeMintAuthority(adminWallet, mintAddress, connection);
+    await revokeMintAuthority(adminWallet, mintAddress, connection, sessionId);
   } else {
     console.log(chalk.yellow('  Skipping mint authority revocation (LAUNCH_REVOKE_MINT_AUTHORITY=false)'));
   }
 
   if (launchConfig.REVOKE_FREEZE_AUTHORITY) {
     console.log(chalk.cyan('\n  Revoking freeze authority...'));
-    await revokeFreezeAuthority(adminWallet, mintAddress, connection);
+    await revokeFreezeAuthority(adminWallet, mintAddress, connection, sessionId);
   } else {
     console.log(chalk.yellow('  Skipping freeze authority revocation (LAUNCH_REVOKE_FREEZE_AUTHORITY=false)'));
   }
 
   if (launchConfig.BURN_LP && lpMintAddress) {
     console.log(chalk.cyan('\n  Burning LP tokens...'));
-    await burnLPTokens(adminWallet, lpMintAddress, connection);
+    await burnLPTokens(adminWallet, lpMintAddress, connection, sessionId);
   } else if (launchConfig.BURN_LP && !lpMintAddress) {
     console.log(chalk.yellow('  LAUNCH_BURN_LP=true but no LP mint available (pump.fun has no LP tokens)'));
   } else {

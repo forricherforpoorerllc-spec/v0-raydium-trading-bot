@@ -1,84 +1,76 @@
+/**
+ * Cooperative process shutdown.
+ *
+ * A signal requests cancellation; it does NOT establish that outstanding
+ * trading/custody tasks have settled, or authorize a successful process exit.
+ * The lifecycle owner calls finishGracefulShutdown only AFTER awaiting its
+ * active tasks, including wallet recovery and receipt reconciliation.
+ */
 import chalk from 'chalk';
 import { createLogger } from './logger';
-import { closeLogStream } from './logger';
 import { alertShutdown } from './alerts';
 
 const log = createLogger('shutdown');
-
 type ShutdownCallback = () => Promise<void>;
 
 let shutdownRequested = false;
 let shutdownCallbacks: ShutdownCallback[] = [];
-let isShuttingDown = false;
+let handlersInstalled = false;
+let finalizePromise: Promise<void> | null = null;
 
-/**
- * Returns true if a graceful shutdown has been requested (SIGTERM/SIGINT).
- * Trading loops should check this periodically and wind down cleanly.
- */
 export function isShutdownRequested(): boolean {
   return shutdownRequested;
 }
-
-/**
- * Register a callback to run during graceful shutdown.
- * Callbacks run in registration order. Each gets up to 15 seconds.
- */
-export function onShutdown(cb: ShutdownCallback): void {
-  shutdownCallbacks.push(cb);
-}
-
-/**
- * Programmatically request a graceful shutdown (e.g. from sessionRunner).
- */
 export function requestShutdown(): void {
   shutdownRequested = true;
 }
 
+/** Callbacks execute only after the caller has settled custody work. */
+export function onShutdown(cb: ShutdownCallback): void {
+  if (finalizePromise) throw new Error('SHUTDOWN_FINALIZATION_ALREADY_STARTED');
+  shutdownCallbacks.push(cb);
+}
+
 /**
- * Install SIGTERM/SIGINT handlers. Call once at startup.
- * On first signal: sets shutdownRequested=true and runs all registered callbacks.
- * On second signal: forces immediate exit.
+ * Await after active work drains. No timeout or Promise.race may allow this
+ * method to claim completion while a callback is still running.
  */
-export function installShutdownHandlers(): void {
-  const handler = async (signal: string) => {
-    if (isShuttingDown) {
-      // Second signal — force exit
-      console.log(chalk.red('\nForced exit.'));
-      process.exit(1);
-    }
-
-    isShuttingDown = true;
-    shutdownRequested = true;
-
-    console.log(chalk.bold.yellow(`\n  ╔══ GRACEFUL SHUTDOWN (${signal}) ══════════════════════╗`));
-    console.log(chalk.yellow('  ║  Finishing current round, collecting funds...     ║'));
-    console.log(chalk.yellow('  ║  Press Ctrl+C again to force exit.                ║'));
-    console.log(chalk.bold.yellow('  ╚═══════════════════════════════════════════════════╝\n'));
-
-    log.info(`Graceful shutdown requested (${signal})`);
-
-    // Fire alert (best-effort)
-    alertShutdown(`Received ${signal}`).catch(() => {});
-
-    // Run shutdown callbacks with per-callback timeout
-    for (const cb of shutdownCallbacks) {
-      try {
-        await Promise.race([
-          cb(),
-          new Promise<void>((_, reject) =>
-            setTimeout(() => reject(new Error('Shutdown callback timeout')), 15_000)
-          ),
-        ]);
-      } catch (err: any) {
-        log.error(`Shutdown callback failed: ${err.message}`);
+export async function finishGracefulShutdown(): Promise<void> {
+  if (!shutdownRequested) return;
+  if (!finalizePromise) {
+    finalizePromise = (async () => {
+      for (const callback of shutdownCallbacks) {
+        await callback(); // A failed callback is NOT successful shutdown.
       }
+      log.info('Shutdown callbacks settled; lifecycle owner may now exit.');
+    })();
+  }
+  await finalizePromise;
+}
+
+/**
+ * Install once. SIGTERM, SIGINT, and repeated signals only request stop.
+ * Forced SIGKILL or host-level eviction cannot be caught; restart must
+ * reconcile durable session, custody, and trade journals.
+ *
+ * Injectable event source permits isolated signal tests without touching
+ * the Jest runner's real process signal handlers.
+ */
+export function installShutdownHandlers(source: Pick<NodeJS.Process, 'on'> = process): void {
+  if (handlersInstalled) return;
+  handlersInstalled = true;
+  const handle = (signal: 'SIGTERM' | 'SIGINT') => {
+    if (shutdownRequested) {
+      log.warn('Shutdown already requested; still waiting for lifecycle settlement.');
+      return;
     }
-
-    closeLogStream();
-    log.info('Shutdown complete.');
-    process.exit(0);
+    requestShutdown();
+    console.log(chalk.yellow('Received ' + signal +
+      ': stopping new work; waiting for outstanding transfers and wallet recovery.'));
+    log.info('Cooperative shutdown requested (' + signal + ')');
+    alertShutdown('Received ' + signal).catch(() => {});
+    // Intentionally NO process.exit(), forced timeout, or early callback.
   };
-
-  process.on('SIGTERM', () => handler('SIGTERM'));
-  process.on('SIGINT', () => handler('SIGINT'));
+  source.on('SIGTERM', () => handle('SIGTERM'));
+  source.on('SIGINT', () => handle('SIGINT'));
 }

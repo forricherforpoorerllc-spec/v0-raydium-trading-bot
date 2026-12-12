@@ -119,6 +119,7 @@ interface TokenCard {
   address: string
   logoUrl?: string | null
   poolType: string
+  poolId: string
   priceUsd: string
   volume24h: number
   liquidity: number
@@ -259,13 +260,17 @@ function VolumeBotPageInner() {
     try {
       const res = await api.lookupToken(addr)
       const d = res.data as any
-      const isPumpFun = d.pool?.dex === "pump_fun" || d.pool?.poolType === "bonding-curve"
+      if(!d.pool?.poolEligible || !d.pool?.poolId){
+        throw Error("No supported SOL-quoted trading pool was discovered. Create a pool or use a token with a compatible market.")
+      }
+      const isPumpFun = d.pool?.poolType === "PumpSwap"
       setTokenCard({
         name: d.token?.name || "",
         symbol: d.token?.symbol || "",
         address: d.token?.address || addr,
         logoUrl: d.token?.logoUrl,
-        poolType: isPumpFun ? "bonding-curve" : (d.pool?.poolType || "AMM"),
+        poolType: d.pool?.poolType,
+        poolId: d.pool?.poolId,
         priceUsd: d.pool?.priceUsd || "0",
         volume24h: d.pool?.volume24h || 0,
         liquidity: d.pool?.liquidity || 0,
@@ -394,7 +399,7 @@ function VolumeBotPageInner() {
         adminPrivateKey: effectiveKey,
         solToDistribute: parseFloat(solAmount) || 1,
         poolInfo: {
-          poolId: tokenCard.pairUrl.split("/").pop() || "",
+          poolId: tokenCard.poolId,
           poolType: tokenCard.poolType === "bonding-curve" ? "PumpSwap" : tokenCard.poolType,
           baseMint: tokenCard.address,
           quoteMint: "So11111111111111111111111111111111111111112",
@@ -470,8 +475,8 @@ function VolumeBotPageInner() {
     setActionLoading("stop")
     try {
       await api.stopSession(activeSession.id)
-      setActiveSession((s) => s ? { ...s, status: "completed" } : s)
-      toast("Session stopped", "success")
+      setActiveSession((s) => s ? { ...s, status: "stopping" } : s)
+      toast("Stop requested — waiting for the session to finish and settle wallets", "success")
     } catch (e: any) { toast(e.message || "Failed to stop session", "error") }
     setActionLoading(null)
   }
@@ -480,8 +485,8 @@ function VolumeBotPageInner() {
     setSellAllLoading(true)
     try {
       await api.sellAllSession(activeSession.id)
-      setActiveSession((s) => s ? { ...s, status: "completed" } : s)
-      toast("Sell all executed — collecting remaining SOL", "success")
+      setActiveSession((s) => s ? { ...s, status: "stopping" } : s)
+      toast("Sell All requested — awaiting transaction receipts and final balances", "success")
     } catch (e: any) { toast(e.message || "Sell all failed", "error") }
     setSellAllLoading(false)
     setSellAllConfirm(false)
@@ -563,7 +568,8 @@ function VolumeBotPageInner() {
                 symbol: d.token?.symbol || activeSession.symbol,
                 address: d.token?.address || activeSession.tokenAddress,
                 logoUrl: d.token?.logoUrl,
-                poolType: d.pool?.poolType || "bonding-curve",
+                poolType: d.pool?.poolType || "UNAVAILABLE",
+                poolId: d.pool?.poolId || "",
                 priceUsd: d.pool?.priceUsd || "0",
                 volume24h: d.pool?.volume24h || 0,
                 liquidity: d.pool?.liquidity || 0,
@@ -1339,11 +1345,11 @@ function VolumeBotPageInner() {
                   {actionLoading === "resume" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />} Resume
                 </button>
               ) : null}
-              <button onClick={handleStop} disabled={actionLoading !== null} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
+              <button onClick={handleStop} disabled={actionLoading !== null || (!isRunning && !isPaused)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
                 {actionLoading === "stop" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />} Stop
               </button>
               {!sellAllConfirm ? (
-                <button onClick={() => setSellAllConfirm(true)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-sell/30 bg-sell/10 text-sell hover:bg-sell/20 transition-colors font-medium">
+                <button onClick={() => setSellAllConfirm(true)} disabled={!isRunning && !isPaused} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-sell/30 bg-sell/10 text-sell hover:bg-sell/20 transition-colors font-medium">
                   <AlertTriangle className="w-3.5 h-3.5" /> Sell All
                 </button>
               ) : (

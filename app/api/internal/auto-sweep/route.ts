@@ -1,16 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as crypto from 'crypto'
+import * as fs from 'fs'
+import * as path from 'path'
 import {
   Keypair, PublicKey, Transaction, SystemProgram,
-  sendAndConfirmTransaction, LAMPORTS_PER_SOL,
+  LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 import {
   TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID,
-  createCloseAccountInstruction, AccountLayout,
+  createCloseAccountInstruction,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
+import { reconcileCustodyJournal } from '@/src/custodyJournal'
+import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 
 // POST /api/internal/auto-sweep
 //
@@ -28,7 +34,7 @@ export const maxDuration = 300
 // A plain SOL wallet has no rent minimum — draining to 0 is valid.
 // We skip a wallet only if there is literally nothing to recover after fees.
 const MIN_NET_LAMPORTS = 1          // 1 lamport — skip only if net is zero or negative
-const BATCH_CONCURRENCY = 6         // conservative: each wallet does several RPC calls
+const BATCH_CONCURRENCY = 1  // funder/SOL reservations must not race across wallets         // conservative: each wallet does several RPC calls
 
 function getCronSecret(): string | null {
   return process.env.CRON_SECRET?.trim() || null
@@ -57,6 +63,7 @@ async function batchProcess<T>(
     await Promise.allSettled(items.slice(i, i + concurrency).map(fn))
   }
 }
+
 
 // ── Precise fee calculation ──────────────────────────────────────────────────
 // Uses getFeeForMessage so we pay the EXACT network fee, not a guess.
@@ -102,94 +109,48 @@ async function closeTokenAccounts(
   destPubkey: PublicKey,
   connection: import('@solana/web3.js').Connection,
   funder: Keypair | null,
+  sessionId: string,
 ): Promise<{ txSigs: string[] }> {
   const txSigs: string[] = []
+  // All program and account queries must succeed; a rate-limited RPC is not
+  // proof of no tokens. Token-2022 accounts need not be only 165 bytes.
+  const zeroAccounts = await assertSweepAccountsEmpty(keypair.publicKey, connection)
 
   for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
-    let accounts: { pubkey: PublicKey }[]
-    try {
-      accounts = await connection.getProgramAccounts(programId, {
-        filters: [
-          { dataSize: AccountLayout.span },
-          { memcmp: { offset: 32, bytes: keypair.publicKey.toBase58() } },
-        ],
-      }) as any
-    } catch {
-      continue
-    }
-
-    if (accounts.length === 0) continue
-
-    // Batch up to 8 close instructions per tx — well within the 1232-byte limit
+    const accounts = zeroAccounts.filter(a => a.programId.equals(programId))
     for (let i = 0; i < accounts.length; i += 8) {
       const batch = accounts.slice(i, i + 8)
       const closeTx = new Transaction()
       for (const acc of batch) {
-        closeTx.add(
-          createCloseAccountInstruction(
-            acc.pubkey,         // token account to close
-            destPubkey,         // rent goes directly to your fee wallet
-            keypair.publicKey,  // owner (must sign)
-            [],
-            programId,
-          ),
-        )
+        closeTx.add(createCloseAccountInstruction(
+          acc.pubkey,
+          destPubkey, // Rent belongs to this session's admin, not the platform.
+          keypair.publicKey, [], programId,
+        ))
       }
-
-      // The owner wallet pays the close fee. Check if it can afford it.
-      const walletBalance = await connection.getBalance(keypair.publicKey)
+      const walletBalance = await connection.getBalance(keypair.publicKey, 'confirmed')
       const exactFee = await getExactFee(closeTx, keypair.publicKey, connection)
-      if (exactFee === null) continue
-
-      let signers: Keypair[] = [keypair]
-
+      if (exactFee === null || !Number.isSafeInteger(exactFee) || exactFee < 0) {
+        throw new Error('Cannot verify token-account closure transaction fee')
+      }
       if (walletBalance < exactFee) {
-        // Wallet is broke — can't self-fund the close fee.
-        // Each account in this batch holds ~2,039,280 lam rent. The funder
-        // spends exactFee (~5,000 lam) to unlock batch.length * 2,039,280 lam.
-        // Net profit to funder: (batch.length * 2,039,280) - exactFee >> 0.
-        if (!funder) continue // no funder configured — skip, leave rent stranded
-        const funderBalance = await connection.getBalance(funder.publicKey)
-        if (funderBalance < exactFee + 5_000) continue // funder itself is too low — skip
-
-        // Fund the wallet with exactly enough to cover the close fee
-        const fundTx = new Transaction().add(
-          SystemProgram.transfer({
-            fromPubkey: funder.publicKey,
-            toPubkey: keypair.publicKey,
-            lamports: exactFee,
-          }),
-        )
+        if (!funder) throw new Error('Insufficient close fee; no funder available')
+        const funderBalance = await connection.getBalance(funder.publicKey, 'confirmed')
+        const fundTx = new Transaction().add(SystemProgram.transfer({
+          fromPubkey: funder.publicKey,
+          toPubkey: keypair.publicKey,
+          lamports: exactFee,
+        }))
         const fundFee = await getExactFee(fundTx, funder.publicKey, connection)
-        if (fundFee === null) continue
-        // Re-check funder can cover both its own transfer fee and the close fee it's fronting
-        if (funderBalance < exactFee + fundFee + 5_000) continue
-
-        try {
-          const { blockhash } = await connection.getLatestBlockhash()
-          fundTx.recentBlockhash = blockhash
-          fundTx.feePayer = funder.publicKey
-          await sendAndConfirmTransaction(connection, fundTx, [funder], { commitment: 'confirmed' })
-        } catch {
-          continue // fund tx failed — skip this batch
+        if (fundFee === null || funderBalance < exactFee + fundFee + 5000) {
+          throw new Error('Insufficient funded rescue reserve')
         }
-
-        // Now the wallet can afford the close fee
-        signers = [keypair]
+        await submitCustodyTransfer(connection, fundTx, funder, [], { sessionId })
       }
-
-      try {
-        const { blockhash } = await connection.getLatestBlockhash()
-        closeTx.recentBlockhash = blockhash
-        closeTx.feePayer = keypair.publicKey
-        const sig = await sendAndConfirmTransaction(connection, closeTx, signers, { commitment: 'confirmed' })
-        txSigs.push(sig)
-      } catch {
-        // Close failed — continue with next batch
-      }
+      const sig = await submitCustodyTransfer(connection, closeTx, keypair, [], { sessionId })
+      txSigs.push(sig)
     }
   }
-
   return { txSigs }
 }
 
@@ -205,16 +166,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
 
-  // ── Destination ─────────────────────────────────────────────────────────
-  const destination = process.env.PLATFORM_FEE_WALLET?.trim()
-  if (!destination) {
-    return NextResponse.json({ ok: false, error: 'PLATFORM_FEE_WALLET not set' }, { status: 503 })
-  }
-  let destPubkey: PublicKey
-  try {
-    destPubkey = new PublicKey(destination)
-  } catch {
-    return NextResponse.json({ ok: false, error: 'PLATFORM_FEE_WALLET is not a valid Solana address' }, { status: 503 })
+  // Protect existing accounts against unreviewed scheduled sweeps.
+  if (process.env.AUTO_SWEEP_ENABLED !== 'true') {
+    return NextResponse.json({ ok: false, error: 'Auto-sweep disabled pending operator authorization' }, { status: 503 })
   }
 
   // ── Sweep all users ──────────────────────────────────────────────────────
@@ -247,12 +201,23 @@ export async function POST(req: NextRequest) {
         keypair = Keypair.fromSecretKey(bs58.decode(r.privateKey))
       } catch { walletsSkipped++; return }
       if (keypair.publicKey.toBase58() !== r.publicKey) { walletsSkipped++; return }
-      if (keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
+      const destPubkey = getEligibleSweepDestination(r)
+      if (!destPubkey || keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
 
       try {
+        // A defunct process is not proof all previously broadcast swaps have
+        // finished. No scheduled sweep may race an unknown trade or Jito tip.
+        const tradeReceipts = await reconcileTradeJournal(connection, r.sessionId)
+        if (tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
+          throw new Error('Unresolved or failed trading receipts prevent scheduled wallet sweep')
+        }
+        const custodyReceipts = await reconcileCustodyJournal(connection, r.sessionId)
+        if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0) {
+          throw new Error('Unresolved or failed custody receipts prevent scheduled wallet sweep')
+        }
         // ── Step 1: close all token accounts ───────────────────────────
         // Rent goes directly to destPubkey. Funder rescues broke wallets.
-        const { txSigs: closeSigs } = await closeTokenAccounts(keypair, destPubkey, connection, funder)
+        const { txSigs: closeSigs } = await closeTokenAccounts(keypair, destPubkey, connection, funder, r.sessionId)
         allTxs.push(...closeSigs)
 
         // ── Step 2: get the wallet's remaining SOL balance ──────────────
@@ -290,13 +255,7 @@ export async function POST(req: NextRequest) {
             lamports: sendLamports,
           }),
         )
-        const { blockhash } = await connection.getLatestBlockhash()
-        finalTx.recentBlockhash = blockhash
-        finalTx.feePayer = keypair.publicKey
-
-        const sig = await sendAndConfirmTransaction(connection, finalTx, [keypair], {
-          commitment: 'confirmed',
-        })
+        const sig = await submitCustodyTransfer(connection, finalTx, keypair, [], { sessionId: r.sessionId })
 
         totalSweptLamports += sendLamports
         walletsSwept++
@@ -311,7 +270,7 @@ export async function POST(req: NextRequest) {
 
   const totalSweptSol = parseFloat((totalSweptLamports / LAMPORTS_PER_SOL).toFixed(6))
   console.log(
-    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} sol=${totalSweptSol} → ${destination}`
+    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} recoveredSol=${totalSweptSol} to session admin wallets`
   )
 
   return NextResponse.json({
@@ -323,7 +282,7 @@ export async function POST(req: NextRequest) {
       walletsSwept,
       walletsSkipped,
       totalSweptSol,
-      destination,
+      destination: 'per-session admin wallet',
       txCount: allTxs.length,
       txs: allTxs.slice(0, 50),
     },

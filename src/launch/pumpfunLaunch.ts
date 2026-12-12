@@ -22,20 +22,17 @@ import {
   Connection,
   Keypair,
   VersionedTransaction,
-  SystemProgram,
-  Transaction,
-  sendAndConfirmTransaction,
-  LAMPORTS_PER_SOL,
-  PublicKey,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
 import fetch from 'node-fetch';
 import * as fs from 'fs';
 import chalk from 'chalk';
-import FormData from 'form-data';
+import { uploadPumpMetadata } from './pinataMetadata';
+import { buildSharedPumpCreateTx } from './pumpfunSharedCreate';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
 import WalletWithNumber from '../wallet';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -44,94 +41,65 @@ export interface PumpfunLaunchResult {
   mintKeypair: Keypair;
   bundleResult: BundleResult;
   snipeWallets: WalletWithNumber[];
+  launchFee?: ConfirmedCliLaunchFeeResult;
 }
 
 // ── IPFS metadata upload ──────────────────────────────────────────────────────
-// pump.fun provides a free IPFS gateway for token metadata.
-// Returns the IPFS metadata URI used in the create transaction.
-async function uploadMetadataToIPFS(): Promise<string> {
-  const form = new FormData();
-
-  // Image — either from a local file path or a remote URI
+// Pump.fun discontinued its direct /api/ipfs upload endpoint. Use the current
+// supported public-IPFS provider (Pinata); requires PINATA_JWT.
+export async function uploadMetadataToIPFS(): Promise<string> {
+  let image: Buffer;
+  let imageMime = 'image/png';
   if (launchConfig.TOKEN_IMAGE_PATH && fs.existsSync(launchConfig.TOKEN_IMAGE_PATH)) {
-    form.append('file', fs.createReadStream(launchConfig.TOKEN_IMAGE_PATH));
+    image = fs.readFileSync(launchConfig.TOKEN_IMAGE_PATH);
+    const ext = launchConfig.TOKEN_IMAGE_PATH.split('.').pop()?.toLowerCase();
+    imageMime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' :
+      ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : 'image/png';
   } else if (launchConfig.TOKEN_IMAGE_URI) {
-    // Fetch the remote image and attach it
-    const imgRes = await fetch(launchConfig.TOKEN_IMAGE_URI);
-    if (!imgRes.ok) throw new Error(`Failed to fetch image from ${launchConfig.TOKEN_IMAGE_URI}: ${imgRes.status}`);
-    const imgBuf = Buffer.from(await imgRes.arrayBuffer());
-    form.append('file', imgBuf, { filename: 'token.png', contentType: 'image/png' });
+    if (launchConfig.TOKEN_IMAGE_URI.startsWith('data:')) {
+      const comma = launchConfig.TOKEN_IMAGE_URI.indexOf(',');
+      if (comma < 0) throw new Error('Invalid image data URI');
+      imageMime = launchConfig.TOKEN_IMAGE_URI.slice(5,comma).split(';')[0] || 'image/png';
+      image = Buffer.from(launchConfig.TOKEN_IMAGE_URI.slice(comma+1),'base64');
+    } else {
+      const response = await fetch(launchConfig.TOKEN_IMAGE_URI);
+      if (!response.ok) throw new Error('Token image fetch failed: '+response.status);
+      image = Buffer.from(await response.arrayBuffer());
+      imageMime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
+    }
   } else {
     throw new Error('No token image provided — set LAUNCH_TOKEN_IMAGE_PATH or LAUNCH_TOKEN_IMAGE_URI');
   }
-
-  form.append('name', launchConfig.TOKEN_NAME);
-  form.append('symbol', launchConfig.TOKEN_SYMBOL);
-  form.append('description', launchConfig.TOKEN_DESCRIPTION || `${launchConfig.TOKEN_NAME} token`);
-
-  if (launchConfig.TOKEN_TWITTER)  form.append('twitter', launchConfig.TOKEN_TWITTER);
-  if (launchConfig.TOKEN_TELEGRAM) form.append('telegram', launchConfig.TOKEN_TELEGRAM);
-  if (launchConfig.TOKEN_WEBSITE)  form.append('website', launchConfig.TOKEN_WEBSITE);
-  form.append('showName', 'true');
-
-  const response = await fetch('https://pump.fun/api/ipfs', {
-    method: 'POST',
-    body: form as any,
+  const metadataUri = await uploadPumpMetadata({
+    name:launchConfig.TOKEN_NAME,
+    symbol:launchConfig.TOKEN_SYMBOL,
+    description:launchConfig.TOKEN_DESCRIPTION,
+    image,imageMime,
+    twitter:launchConfig.TOKEN_TWITTER,
+    telegram:launchConfig.TOKEN_TELEGRAM,
+    website:launchConfig.TOKEN_WEBSITE,
   });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`pump.fun IPFS upload failed (${response.status}): ${errText.slice(0, 300)}`);
-  }
-
-  const data = await response.json() as { metadataUri?: string };
-  if (!data.metadataUri) {
-    throw new Error('pump.fun IPFS upload returned no metadataUri');
-  }
-
-  console.log(chalk.green(`  Metadata uploaded to IPFS: ${data.metadataUri}`));
-  return data.metadataUri;
+  console.log(chalk.green('  Metadata uploaded to IPFS: '+metadataUri));
+  return metadataUri;
 }
 
 // ── Build the create transaction ──────────────────────────────────────────────
 // Generates a fresh mint keypair and builds the pump.fun create tx via pumpportal API.
-async function buildCreateTx(
+export async function buildCreateTx(
   adminKeypair: Keypair,
   mintKeypair: Keypair,
   metadataUri: string,
 ): Promise<VersionedTransaction> {
-  const body: Record<string, string | number> = {
-    publicKey:        adminKeypair.publicKey.toBase58(),
-    action:           'create',
-    tokenMetadata:    JSON.stringify({
-      name:    launchConfig.TOKEN_NAME,
-      symbol:  launchConfig.TOKEN_SYMBOL,
-      uri:     metadataUri,
-    }),
-    mint:             mintKeypair.publicKey.toBase58(),
-    denominatedInSol: 'true',
-    amount:           String(launchConfig.PUMPFUN_DEV_BUY_SOL),
-    slippage:         swapConfig.SLIPPAGE_PERCENT,
-    priorityFee:      swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
-    pool:             'pump',
-  };
-
-  const response = await fetch(swapConfig.PUMPPORTAL_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  return buildSharedPumpCreateTx(adminKeypair,mintKeypair,{
+    name:launchConfig.TOKEN_NAME,
+    symbol:launchConfig.TOKEN_SYMBOL,
+    uri:metadataUri,
+  },{
+    devBuySol:launchConfig.PUMPFUN_DEV_BUY_SOL,
+    slippagePercent:swapConfig.SLIPPAGE_PERCENT,
+    priorityFeeSol:swapConfig.PUMPSWAP_PRIORITY_FEE_SOL,
+    portalUrl:swapConfig.PUMPPORTAL_URL,
   });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`PumpPortal create API ${response.status}: ${errText.slice(0, 400)}`);
-  }
-
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const tx = VersionedTransaction.deserialize(bytes);
-  // Sign with both admin (payer) and mint keypair (new token mint authority)
-  tx.sign([adminKeypair, mintKeypair]);
-  return tx;
 }
 
 // ── Build a snipe-buy transaction ─────────────────────────────────────────────
@@ -205,23 +173,6 @@ export async function launchPumpfun(
   console.log(chalk.cyan('  Step 1/4: Uploading metadata to IPFS...'));
   const metadataUri = await uploadMetadataToIPFS();
 
-  // ── Launch fee (required) ───────────────────────────────────────────────
-  if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
-    const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
-    const feeTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: adminKeypair.publicKey,
-        toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
-        lamports: feeLamports,
-      }),
-    );
-    try {
-      await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
-    } catch (error) {
-      throw new Error(`Launch fee transfer failed: ${(error as Error).message}`);
-    }
-  }
-
   // ── Step 2: Generate mint keypair ───────────────────────────────────────
   const mintKeypair = Keypair.generate();
   const mintAddress = mintKeypair.publicKey.toBase58();
@@ -253,18 +204,30 @@ export async function launchPumpfun(
   // ── Step 4: Send Jito bundle ────────────────────────────────────────────
   console.log(chalk.cyan(`  Step 4/4: Sending Jito bundle [${bundleTxs.length} txs + tip]...`));
 
-  // Override Jito tip for launch (may be higher than normal trading tip)
-  const originalTip = swapConfig.JITO_TIP_LAMPORTS;
-  (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
-
+  // Per-call launch tip: never mutate the shared live trading configuration.
   let bundleResult: BundleResult;
   try {
-    bundleResult = await sendJitoBundle(bundleTxs, connection, adminKeypair);
-  } finally {
-    // Restore original tip
-    (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
+    bundleResult = await sendJitoBundle(
+      bundleTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
+    );
+  } catch(error:any) {
+    // Unknown transport status must not hide the original mint signer or
+    // encourage a second token creation. The signed bundle journal retains
+    // the original signature(s) for separate on-chain reconciliation.
+    bundleResult = {bundleId:'RECONCILE_ORIGINAL_SIGNED_BUNDLE',status:'timeout'};
+    console.log(chalk.yellow('  Launch bundle outcome unresolved; reconcile original signatures before considering another creation.'));
   }
 
+  // A launch fee is charged only AFTER all create-bundle signatures have
+  // confirmed in the same slot. Unknown/failed bundles never trigger a fee.
+  // Fee uncertainty must not cause a second token creation.
+  const launchFee=bundleResult.status==='landed'
+    ? await settleConfirmedCliLaunchFee(
+      connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_pumpfun_'+mintAddress,
+    )
+    : undefined;
+  if(launchFee?.status==='requires-reconciliation')
+    console.log(chalk.yellow('  Platform fee unresolved: '+launchFee.note));
   // ── Report result ───────────────────────────────────────────────────────
   if (bundleResult.status === 'landed') {
     console.log(chalk.bold.green('\n  ✓ LAUNCH BUNDLE LANDED'));
@@ -284,5 +247,6 @@ export async function launchPumpfun(
     mintKeypair,
     bundleResult,
     snipeWallets,
+    launchFee,
   };
 }

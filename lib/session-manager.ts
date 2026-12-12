@@ -13,7 +13,7 @@ import type {
 } from './types'
 import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
-import { backupWallets } from './wallet-recovery'
+import { backupWalletsVerified } from './wallet-recovery'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
 type Listener = (event: SessionEvent) => void
@@ -63,12 +63,23 @@ function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
 }
 
+/** Restart uses the original strategy stored in the session file. */
+function persistedStrategy(value: unknown): Strategy {
+  return value === 'INCREASE_VOLUME_ONLY' || value === 'INCREASE_HOLDERS' ||
+    value === 'INCREASE_MAKERS_VOLUME' ? value : 'INCREASE_MAKERS_VOLUME'
+}
+
 // ── Per-session key encryption (AES-256-GCM, mirrors src/sessionEncryption.ts) ──
 // Encrypts private keys in session files when SESSION_ENCRYPTION_KEY is set.
 // Returns the value unchanged if no encryption key is configured.
 function encryptKey(plaintext: string): string {
   const hex = process.env.SESSION_ENCRYPTION_KEY
-  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) return plaintext
+  if (!hex || hex.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(hex)) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('SESSION_ENCRYPTION_KEY must be a valid 64-character hex value before creating a funded session')
+    }
+    return plaintext
+  }
   const { createCipheriv, randomBytes } = require('crypto') as typeof import('crypto')
   const key = new Uint8Array(Buffer.from(hex, 'hex'))
   const iv  = randomBytes(16)
@@ -117,7 +128,7 @@ class SessionManager {
     const perUser: Record<string, number> = {}
     let global = 0
     for (const live of this.sessions.values()) {
-      if (live.status === 'running' || live.status === 'paused') {
+      if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
         global++
         perUser[live.userId] = (perUser[live.userId] || 0) + 1
       }
@@ -128,30 +139,60 @@ class SessionManager {
   private countActive(userId?: string): number {
     let n = 0
     for (const live of this.sessions.values()) {
-      if (live.status !== 'running' && live.status !== 'paused') continue
+      if (live.status !== 'running' && live.status !== 'paused' && live.status !== 'stopping') continue
       if (userId && live.userId !== userId) continue
       n++
     }
     return n
   }
 
-  private reapOrphanProcesses(): void {
-    const dir = getSessionDir()
-    if (!fs.existsSync(dir)) return
+  /** Persist this before releasing any restart or recovery fence. */
+  private markInterrupted(sessionId: string): void {
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)) throw Error('Invalid interrupted session identifier')
+    const dir=getSessionDir()
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    const file=path.join(dir,sessionId+'.interrupted')
+    const fd=fs.openSync(file,'a',0o600)
     try {
-      for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.pid'))) {
-        const sessionId = f.replace(/\.pid$/, '')
-        if (sessionId) this.interruptedSessionIds.add(sessionId)
-        const pidPath = path.join(dir, f)
-        try {
-          const pid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
-          if (Number.isFinite(pid) && pid > 0) {
-            try { process.kill(pid, 'SIGTERM') } catch { /* already dead */ }
-          }
-        } catch { /* ignore */ }
-        try { fs.unlinkSync(pidPath) } catch { /* ignore */ }
+      fs.writeSync(fd,JSON.stringify({sessionId,interruptedAt:new Date().toISOString()})+'\n')
+      fs.fsyncSync(fd)
+    } finally { fs.closeSync(fd) }
+    const dfd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
+    this.interruptedSessionIds.add(sessionId)
+  }
+
+  private reapOrphanProcesses(): void {
+    const dir=getSessionDir()
+    if (!fs.existsSync(dir)) return
+    // Persisted interruption flags survive multiple application restarts.
+    for (const f of fs.readdirSync(dir).filter(name=>name.endsWith('.interrupted'))) {
+      const sessionId=f.slice(0,-'.interrupted'.length)
+      if (/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)) this.interruptedSessionIds.add(sessionId)
+    }
+    for (const f of fs.readdirSync(dir).filter(name=>name.endsWith('.pid'))) {
+      const sessionId=f.slice(0,-'.pid'.length)
+      if (!/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)) continue
+      // On a crash, a PID can refer to an unrelated process after reuse.
+      // An interruption marker must be durable BEFORE inspecting the PID.
+      this.markInterrupted(sessionId)
+      const pidPath=path.join(dir,f)
+      const pid=Number(fs.readFileSync(pidPath,'utf8').trim())
+      if (!Number.isSafeInteger(pid) || pid<=1) continue
+      try { process.kill(pid,0) } catch (error:any) {
+        if (error?.code==='ESRCH') fs.unlinkSync(pidPath)
+        continue
       }
-    } catch { /* dir read failed, non-fatal */ }
+      if (process.platform!=='linux') continue
+      let command:string[]
+      try { command=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0').filter(Boolean) }
+      catch { continue }
+      const i=command.indexOf('--session-file')
+      if (i<0 || command[i+1]!==sessionId+'_session.json' ||
+          !command.some(arg=>arg.endsWith('sessionRunner.ts'))) continue
+      try { process.kill(pid,'SIGTERM') } catch { /* marker + pid remain fenced */ }
+      // Do not remove a live process PID file until an observed process exit.
+    }
   }
 
   private markInterruptedSessions(): void {
@@ -168,31 +209,44 @@ class SessionManager {
   }
 
   private writePidFile(fileName: string, pid: number): void {
-    try {
-      const sessionId = fileName.replace(/_session\.json$/, '')
-      fs.writeFileSync(path.join(getSessionDir(), `${sessionId}.pid`), String(pid))
-    } catch { /* non-fatal */ }
+    if (!Number.isSafeInteger(pid) || pid < 2) throw Error('SESSION_INVALID_CHILD_PID')
+    const dir=getSessionDir()
+    const id=fileName.replace(/_session\.json$/,'')
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    // wx refuses to replace an old PID fence, even across server restarts.
+    const fd=fs.openSync(path.join(dir,id+'.pid'),'wx',0o600)
+    try { fs.writeSync(fd,String(pid));fs.fsyncSync(fd) }
+    finally { fs.closeSync(fd) }
+    const dirFd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dirFd) } finally { fs.closeSync(dirFd) }
   }
 
-  private removePidFile(fileName: string): void {
+  private removePidFile(fileName: string, expectedPid: number | undefined): void {
+    // A different process might own a stale PID sentinel after a restart.
+    // Do not remove its fence when this newly spawned child fails to start.
+    if (!expectedPid || !Number.isSafeInteger(expectedPid)) return
+    const sessionId=fileName.replace(/_session\.json$/,'')
+    const file=path.join(getSessionDir(),sessionId+'.pid')
     try {
-      const sessionId = fileName.replace(/_session\.json$/, '')
-      fs.unlinkSync(path.join(getSessionDir(), `${sessionId}.pid`))
-    } catch { /* ignore */ }
+      if (Number(fs.readFileSync(file,'utf8').trim())===expectedPid) {
+        fs.unlinkSync(file)
+      }
+    } catch { /* missing file stays absent, other PID stays untouched */ }
   }
 
   private async withSessionLock<T>(fileName: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.sessionLocks.get(fileName) || Promise.resolve()
     let release: () => void = () => {}
     const current = new Promise<void>((resolve) => { release = resolve })
-    this.sessionLocks.set(fileName, prev.then(() => current))
+    const queued = prev.then(() => current)
+    this.sessionLocks.set(fileName, queued)
 
     await prev
     try {
       return await fn()
     } finally {
       release()
-      if (this.sessionLocks.get(fileName) === current) {
+      if (this.sessionLocks.get(fileName) === queued) {
         this.sessionLocks.delete(fileName)
       }
     }
@@ -203,17 +257,7 @@ class SessionManager {
     const dir = getSessionDir()
     if (!fs.existsSync(dir)) return []
 
-    // Cleanup orphan sell-all flags from crashed/terminated processes
-    for (const flag of fs.readdirSync(dir).filter(f => f.endsWith('_sellall.flag'))) {
-      const sessionId = flag.replace('_sellall.flag', '')
-      const fileName = `${sessionId}_session.json`
-      const proc = this.processes.get(fileName)
-      // Only delete if no live process AND no active session tracking
-      if (!proc?.pid && !this.sessions.has(fileName)) {
-        try { fs.unlinkSync(path.join(dir, flag)) } catch { /* ignore */ }
-      }
-    }
-
+    // Pending Sell All requests survive parent crashes for recovery review.
     const files = fs.readdirSync(dir).filter(f => f.endsWith('_session.json'))
     const summaries: SessionSummary[] = []
 
@@ -229,9 +273,9 @@ class SessionManager {
           id: file.replace('_session.json', ''),
           fileName: file,
           token: raw.tokenName || file.split('_')[0],
-          symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+          symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
           tokenAddress: raw.tokenAddress || '',
-          strategy: live?.strategy || 'INCREASE_MAKERS_VOLUME',
+          strategy: live?.strategy || persistedStrategy(raw.strategy),
           status: live?.status || (this.interruptedSessionIds.has(file.replace('_session.json', '')) ? 'error' : 'completed'),
           walletCount: raw.wallets?.length || 0,
           lap: live?.lap || 0,
@@ -262,30 +306,42 @@ class SessionManager {
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
       const live = this.sessions.get(fileName)
 
-      const wallets: WalletInfo[] = (raw.wallets || []).map((w: any) => ({
-        number: w.number,
-        address: w.address,
-        role: 'trading' as const,
-        generationTimestamp: w.generationTimestamp,
-      }))
-
-      if (raw.admin) {
-        wallets.unshift({
-          number: 0,
-          address: raw.admin.address,
-          role: 'admin',
-        })
+      // The funded custody checks cover every wallet generation, not only
+      // the latest trading-wallet array. Expose the complete recoverable
+      // inventory to balance and recovery screens, without any private keys.
+      // A holder can also appear in archivedWallets; show it once with
+      // its more useful holder role, while preserving active-wallet priority.
+      const known=new Set<string>()
+      const wallets:WalletInfo[]=[]
+      const add=(records:unknown,role:WalletInfo['role'])=>{
+        if(!Array.isArray(records))return
+        for(const item of records){
+          if(!item||typeof item.address!=='string'||!item.address)
+            throw Error('Malformed saved wallet inventory: missing address')
+          const key=new PublicKey(item.address).toBase58()
+          if(known.has(key))continue
+          known.add(key)
+          wallets.push({
+            number:Number.isInteger(item.number)?item.number:0,
+            address:key,role,
+            generationTimestamp:item.generationTimestamp||item.retiredAt||item.archivedAt,
+          })
+        }
       }
+      if(raw.admin)add([raw.admin],'admin')
+      add(raw.wallets,'trading')
+      add(raw.holderWallets,'holder')
+      add(raw.archivedWallets,'archived')
 
       return {
         id: sessionId,
         fileName,
         token: raw.tokenName || '',
-        symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+        symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
         tokenAddress: raw.tokenAddress || '',
-        strategy: live?.strategy || 'INCREASE_MAKERS_VOLUME',
+        strategy: live?.strategy || persistedStrategy(raw.strategy),
         status: live?.status || (this.interruptedSessionIds.has(sessionId) ? 'error' : 'completed'),
-        walletCount: wallets.length,
+        walletCount: (raw.wallets || []).length,
         lap: live?.lap || 0,
         buys: live?.buys || 0,
         sells: live?.sells || 0,
@@ -294,10 +350,12 @@ class SessionManager {
         startedAt: raw.timestamp || '',
         timestamp: raw.timestamp || '',
         poolInfo: raw.poolKeys ? {
-          poolId: raw.poolKeys.id || '',
-          poolType: 'AMM',
+          poolId: raw.poolKeys.poolId || raw.poolKeys.id || '',
+          poolType: raw.poolKeys.poolType || 'AMM',
+          pumpStage: raw.poolKeys.pumpStage,
           baseMint: raw.poolKeys.baseMint || '',
           quoteMint: raw.poolKeys.quoteMint || '',
+          lpMint: raw.poolKeys.lpMint,
         } : null,
         wallets,
       }
@@ -320,8 +378,13 @@ class SessionManager {
     poolInfo: PoolInfo
     userId: string
   }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
+    // Reject unencrypted private-key storage before generating or importing wallets.
+    if (process.env.NODE_ENV === 'production' &&
+        !/^[a-fA-F0-9]{64}$/.test(process.env.SESSION_ENCRYPTION_KEY || '')) {
+      throw new Error('SESSION_ENCRYPTION_KEY must be configured for secure wallet sessions')
+    }
     const dir = getSessionDir()
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 
     // Admin wallet
     let adminKeypair: Keypair
@@ -342,7 +405,18 @@ class SessionManager {
     // Trading wallets — use pre-generated keys from client if provided, otherwise generate fresh
     const wallets: WalletInfo[] = []
     if (params.tradingWallets && params.tradingWallets.length > 0) {
+      const seen = new Set<string>()
       for (const w of params.tradingWallets) {
+        let actual: Keypair
+        try {
+          actual = Keypair.fromSecretKey(bs58.decode(w.privateKey))
+        } catch {
+          throw new Error('Invalid imported trading wallet private key')
+        }
+        if (actual.publicKey.toBase58() !== w.address || seen.has(w.address)) {
+          throw new Error('Imported trading wallet address/key mismatch or duplicate address')
+        }
+        seen.add(w.address)
         wallets.push({
           number: w.number,
           address: w.address,
@@ -390,17 +464,23 @@ class SessionManager {
       tokenAddress: params.tokenAddress,
       poolKeys: params.poolInfo,
       tokenName: params.tokenName,
+      tokenSymbol: params.tokenSymbol,
+      strategy: params.strategy,
       timestamp,
     }
 
     const sessionPath = path.join(dir, fileName)
-    fs.writeFileSync(sessionPath, JSON.stringify(sessionData, null, 2))
-    try { fs.chmodSync(sessionPath, 0o600) } catch { /* best-effort */ }
+    // The FIRST wallet record must also survive a hard process kill.
+    const fd=fs.openSync(sessionPath,'wx',0o600)
+    try { fs.writeFileSync(fd,JSON.stringify(sessionData,null,2));fs.fsyncSync(fd) }
+    finally { fs.closeSync(fd) }
+    const dfd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
 
     // Back up admin + initial trading wallets (lap 0) so we can recover funds
     // even if the session file is lost or corrupted.
     const createdAt = now.toISOString()
-    backupWallets([
+    backupWalletsVerified([
       {
         sessionId,
         userId: params.userId,
@@ -461,12 +541,56 @@ class SessionManager {
     }
   }
 
+  /** Serialize wallet mutations with Start/Pause/Stop for this session.
+   * A paused or stopping child still owns funds; neither permits recovery.
+   * The PID file is checked as a second process-existence fence.
+   */
+  async withCustodyLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const live = this.ensureLive(sessionId)
+    if (!live) throw new Error('Session not found')
+    return this.withSessionLock(live.fileName, async () => {
+      const child = this.processes.get(live.fileName)
+      const pidPath = path.join(getSessionDir(), live.id + '.pid')
+      if (['running', 'paused', 'stopping'].includes(live.status) ||
+          Boolean(child?.pid) || fs.existsSync(pidPath)) {
+        throw new Error('CUSTODY_SESSION_ACTIVE: stop trading and verify the child has exited before moving funds')
+      }
+      return fn()
+    })
+  }
+
+  /** Retire only after every wallet has been verified empty and its encrypted
+   * session record has been durably archived. No process may still own it. */
+  retireClosedSession(sessionId: string): void {
+    const live = this.findLive(sessionId)
+    if (!live) return
+    const proc = this.processes.get(live.fileName)
+    if (proc?.pid || ['running','paused','stopping'].includes(live.status)) {
+      throw new Error('CUSTODY_SESSION_ACTIVE: cannot retire an active session')
+    }
+    this.sessions.delete(live.fileName)
+    this.interruptedSessionIds.delete(live.id)
+    const marker=path.join(getSessionDir(),live.id+'.interrupted')
+    if (fs.existsSync(marker)) fs.unlinkSync(marker)
+  }
+
   // Start trading for a session
   async startSession(sessionId: string, checkpoint?: number): Promise<boolean> {
     const live = this.ensureLive(sessionId)
     if (!live) return false
     return this.withSessionLock(live.fileName, async () => {
+      if (this.interruptedSessionIds.has(live.id) ||
+          fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted'))) {
+        throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
+      }
+      if (live.status === 'error') {
+        throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
+      }
       if (live.status === 'running') return true
+      if (this.processes.get(live.fileName)?.pid ||
+          fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
+        throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
+      }
 
       // ── Concurrency caps (cheap free-tier protection) ──
       if (this.countActive() >= MAX_ACTIVE_SESSIONS_GLOBAL) {
@@ -492,7 +616,12 @@ class SessionManager {
       })
 
       // Spawn the real trading subprocess
-      this.spawnTrading(live)
+      try { this.spawnTrading(live) } catch(error) {
+        live.status='error'
+        live.tradingFlag.value=false
+        this.events.emit(sessionId,{kind:'status',data:{status:'error',sessionId},ts:Date.now()})
+        throw error
+      }
       return true
     })
   }
@@ -533,7 +662,15 @@ class SessionManager {
     if (!live) return false
 
     return this.withSessionLock(live.fileName, async () => {
+      if (this.interruptedSessionIds.has(live.id) ||
+          fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted'))) {
+        throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
+      }
+      if (live.status === 'error') {
+        throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
+      }
       if (live.status === 'running') return true
+      if (live.status === 'stopping') return false
 
       live.status = 'running'
       live.pauseFlag.value = false
@@ -545,8 +682,16 @@ class SessionManager {
       if (proc?.pid) {
         try { process.kill(proc.pid, 'SIGUSR2') } catch { /* process may have already exited */ }
       } else {
-        // Process not running — respawn from current lap
-        this.spawnTrading(live)
+        // A stale or unknown PID may still own the wallet.
+        if (fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
+          throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
+        }
+        try { this.spawnTrading(live) } catch(error) {
+          live.status='error'
+          live.tradingFlag.value=false
+          this.events.emit(sessionId,{kind:'status',data:{status:'error',sessionId},ts:Date.now()})
+          throw error
+        }
       }
 
       this.events.emit(sessionId, {
@@ -574,49 +719,21 @@ class SessionManager {
       }
 
       if (proc?.pid) {
-        try { process.kill(proc.pid, 'SIGTERM') } catch { /* process may have already exited */ }
+        live.status = 'stopping'
+        this.events.emit(sessionId, { kind: 'status', data: { status: 'stopping', sessionId }, ts: Date.now() })
+        try {
+          process.kill(proc.pid, 'SIGTERM')
+        } catch {
+          live.status = 'error'
+          this.events.emit(sessionId, { kind: 'error', data: { message: 'Failed to signal bot; verify balances and recover wallets manually', sessionId }, ts: Date.now() })
+          this.events.emit(sessionId, { kind: 'status', data: { status: 'error', sessionId }, ts: Date.now() })
+        }
       } else {
-        // No subprocess running, mark completed immediately
-        live.status = 'completed'
-        this.events.emit(sessionId, {
-          kind: 'status',
-          data: { status: 'completed', sessionId },
-          ts: Date.now(),
-        })
-      }
-      return true
-    })
-  }
-
-  // Emergency liquidation flow — stops trading and sells all token holdings.
-  async sellAllSession(sessionId: string): Promise<boolean> {
-    const live = this.ensureLive(sessionId)
-    if (!live) return false
-
-    return this.withSessionLock(live.fileName, async () => {
-      // Write the sell-all flag file so the subprocess knows to sell before stopping
-      const sellAllFlag = path.join(getSessionDir(), `${live.id}_sellall.flag`)
-      try { fs.writeFileSync(sellAllFlag, '') } catch { /* non-fatal */ }
-
-      live.tradingFlag.value = false
-      live.pauseFlag.value = false
-
-      const proc = this.processes.get(live.fileName)
-      if (live.status === 'completed' && !proc?.pid) {
-        try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
-        return true
-      }
-
-      if (proc?.pid) {
-        // Send SIGTERM — subprocess checks for the flag and sells all before exiting
-        try { process.kill(proc.pid, 'SIGTERM') } catch { /* process may have already exited */ }
-      } else {
-        // No subprocess running — clean up flag and emit completed
-        try { fs.unlinkSync(sellAllFlag) } catch { /* ignore */ }
+        // An absent process does NOT prove funds were collected.
         live.status = 'error'
         this.events.emit(sessionId, {
           kind: 'error',
-          data: { message: 'Sell All: no active trading process found.', sessionId },
+          data: { message: 'No active trading process to collect funds; inspect archived wallets and recover manually', sessionId },
           ts: Date.now(),
         })
         this.events.emit(sessionId, {
@@ -629,6 +746,51 @@ class SessionManager {
     })
   }
 
+  // Sell All is an explicit asynchronous command to a live child. A request
+  // acknowledgement must not be reported as an on-chain sale confirmation.
+  async sellAllSession(sessionId: string): Promise<boolean> {
+    const live=this.ensureLive(sessionId)
+    if(!live)return false
+    return this.withSessionLock(live.fileName,async()=>{
+      const proc=this.processes.get(live.fileName)
+      if(!proc?.pid || (live.status!=='running' && live.status!=='paused'))
+        throw new Error('SELL_ALL_REQUIRES_ACTIVE_TRADING_PROCESS: no live child to execute this command')
+
+      // The child reads this marker only AFTER safely stopping its trade
+      // tasks and collecting funds. Fsync it before delivering SIGTERM.
+      const dir=getSessionDir()
+      const flag=path.join(dir,`${live.id}_sellall.flag`)
+      let fd:number
+      try {fd=fs.openSync(flag,'wx',0o600)}
+      catch(error:any){
+        if(error?.code==='EEXIST')
+          throw new Error('SELL_ALL_ALREADY_REQUESTED: original child is still settling')
+        throw error
+      }
+      try {fs.writeSync(fd,'SELL_ALL\\n');fs.fsyncSync(fd)}
+      finally {fs.closeSync(fd)}
+      const dirFd=fs.openSync(dir,'r')
+      try{fs.fsyncSync(dirFd)}finally{fs.closeSync(dirFd)}
+
+      live.tradingFlag.value=false
+      live.pauseFlag.value=false
+      try{process.kill(proc.pid,'SIGTERM')}
+      catch(error:any){
+        this.markInterrupted(live.id)
+        live.status='error'
+        this.events.emit(sessionId,{
+          kind:'error',data:{message:'Sell All signal failed; original receipts and wallet balances need reconciliation',sessionId},ts:Date.now(),
+        })
+        throw new Error('SELL_ALL_SIGNAL_FAILED: '+String(error?.message||error))
+      }
+      live.status='stopping'
+      this.events.emit(sessionId,{
+        kind:'status',data:{status:'stopping',sessionId},ts:Date.now(),
+      })
+      return true // Request accepted; success is emitted only by the child.
+    })
+  }
+
   // Get on-chain balances for a session's wallets
   async getWalletBalances(sessionId: string): Promise<{
     address: string; number: number; role: string; sol: number;
@@ -637,55 +799,44 @@ class SessionManager {
     const detail = await this.getSession(sessionId)
     if (!detail) return []
 
-    // Use getConnectionWithFallback so we always get a live RPC node
-    let conn: Awaited<ReturnType<typeof getConnectionWithFallback>> | null = null
-    try { conn = await getConnectionWithFallback() } catch { /* all RPC endpoints down */ }
-    let mintPubkey: PublicKey | null = null
-    if (detail.tokenAddress) {
-      try {
-        mintPubkey = new PublicKey(detail.tokenAddress)
-      } catch { /* invalid address, skip token lookups */ }
-    }
+    // Fail closed on any RPC outage. Previously this endpoint claimed an
+    // unverified zero balance and read only the first token account, which can
+    // make recoverable wallet funds appear lost.
+    const conn = await getConnectionWithFallback()
+    if (!conn) throw new Error('Cannot verify wallet balances: no RPC connection')
+    const mintPubkey = detail.tokenAddress ? new PublicKey(detail.tokenAddress) : null
 
-    // Fetch all wallet balances in parallel — reduces latency from O(n) serial to O(1)
-    const results = await Promise.allSettled(
-      detail.wallets.map(async (w) => {
-        let sol = 0
-        let tokens = 0
-
-        try {
-          const lamports = conn ? await conn.getBalance(new PublicKey(w.address)) : 0
-          sol = lamports / LAMPORTS_PER_SOL
-        } catch { /* RPC failure, default to 0 */ }
-
-        if (mintPubkey && conn) {
-          try {
-            const accounts = await conn.getTokenAccountsByOwner(
-              new PublicKey(w.address),
-              { mint: mintPubkey },
-            )
-            if (accounts.value.length > 0) {
-              const balance = await conn.getTokenAccountBalance(accounts.value[0].pubkey)
-              tokens = Number(balance.value.uiAmount) || 0
-            }
-          } catch { /* no token account or RPC failure */ }
+    const results = await Promise.all(
+      detail.wallets.map(async w => {
+        const owner = new PublicKey(w.address)
+        const lamports = await conn.getBalance(owner, 'confirmed')
+        if (!Number.isSafeInteger(lamports) || lamports < 0) {
+          throw new Error('Unverifiable SOL balance for ' + w.address)
         }
-
+        let tokens = 0
+        if (mintPubkey) {
+          const accounts = await conn.getTokenAccountsByOwner(owner, { mint: mintPubkey }, 'confirmed')
+          for (const account of accounts.value) {
+            const result = await conn.getTokenAccountBalance(account.pubkey, 'confirmed')
+            const balance = Number(result.value.uiAmountString ?? result.value.uiAmount)
+            if (!Number.isFinite(balance) || balance < 0) {
+              throw new Error('Unverifiable token balance for ' + account.pubkey.toBase58())
+            }
+            tokens += balance
+          }
+        }
         return {
           address: w.address,
           number: w.number,
           role: w.role,
-          sol,
+          sol: lamports / LAMPORTS_PER_SOL,
           tokens,
           tokenSymbol: detail.symbol,
           txCount: 0,
         }
-      })
+      }),
     )
-
     return results
-      .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
-      .map(r => r.value)
   }
 
   // Get session status for a specific session
@@ -716,9 +867,9 @@ class SessionManager {
         fileName,
         userId: raw.userId || '',
         status: 'idle',
-        strategy: 'INCREASE_MAKERS_VOLUME',
+        strategy: persistedStrategy(raw.strategy),
         token: raw.tokenName || '',
-        symbol: (raw.tokenName || '').toUpperCase().slice(0, 6),
+        symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
         tokenAddress: raw.tokenAddress || '',
         adminWallet: raw.admin?.address || '',
         wallets: (raw.wallets || []).map((wallet: any, index: number) => ({
@@ -728,10 +879,12 @@ class SessionManager {
           generationTimestamp: wallet.generationTimestamp,
         })),
         poolInfo: raw.poolKeys ? {
-          poolId: raw.poolKeys.id || raw.poolKeys.poolId || '',
+          poolId: raw.poolKeys.poolId || raw.poolKeys.id || '',
           poolType: raw.poolKeys.poolType || 'AMM',
+          pumpStage: raw.poolKeys.pumpStage,
           baseMint: raw.poolKeys.baseMint || '',
           quoteMint: raw.poolKeys.quoteMint || '',
+          lpMint: raw.poolKeys.lpMint,
         } : null,
         lap: 0,
         buys: 0,
@@ -752,6 +905,11 @@ class SessionManager {
 
   /** Check if a session belongs to a given userId. Reads from live state or disk. */
   checkOwnership(sessionId: string, userId: string | null | undefined): boolean {
+    // All session API routes pass through this check before joining an
+    // on-disk path. A request parameter must never contain a path separator,
+    // traversal sequence, or non-canonical filename.
+    if(typeof sessionId!=='string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId) ||
+       sessionId==='.' || sessionId==='..')return false
     if (!userId || typeof userId !== 'string' || userId.trim().length === 0) return false
     const live = this.findLive(sessionId)
     if (live) return live.userId === userId
@@ -768,10 +926,10 @@ class SessionManager {
 
   // ─── Real trading subprocess ────────────────────────────────────────────
   private spawnTrading(live: LiveSession): void {
-    // Kill any existing process for this session before spawning a new one
-    const existing = this.processes.get(live.fileName)
-    if (existing?.pid) {
-      try { process.kill(existing.pid, 'SIGTERM') } catch { /* ignore */ }
+    // Never replace a live subprocess without proof its custody is settled.
+    const existing=this.processes.get(live.fileName)
+    if (existing?.pid || fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
+      throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
     }
 
     const botDir = path.join(process.cwd(), 'src')
@@ -796,23 +954,23 @@ class SessionManager {
 
     const proc = spawn(tsNodeBin, args, {
       cwd: process.cwd(),
-      env: buildSubprocessEnv(live.userId) as NodeJS.ProcessEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {...buildSubprocessEnv(live.userId),BOT_START_GATE:'1'} as unknown as NodeJS.ProcessEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
 
-    // Guard against startup hangs (ts-node/module resolution deadlocks)
+    // Readiness is the child's post-reconciliation BOT_EVENT, not OS spawn.
     const startupTimeout = setTimeout(() => {
-      try { proc.kill('SIGKILL') } catch { /* ignore */ }
-    }, 15_000)
-    proc.on('spawn', () => clearTimeout(startupTimeout))
+      try { proc.kill('SIGKILL') } catch { /* already exited */ }
+    }, 45_000)
     proc.on('exit', () => clearTimeout(startupTimeout))
 
     // Prevent unhandled 'error' events (e.g. ENOENT when ts-node is missing)
     // from crashing the server process.
     proc.on('error', (err) => {
       clearTimeout(startupTimeout)
+      this.markInterrupted(live.id)
       this.processes.delete(live.fileName)
-      this.removePidFile(live.fileName)
+      this.removePidFile(live.fileName,proc.pid)
       if (live.status === 'running' || live.status === 'paused') {
         const errMsg = err.message.includes('ENOENT')
           ? 'Trading engine not found — run: npm install (in root and src/ directories).'
@@ -834,7 +992,22 @@ class SessionManager {
     })
 
     this.processes.set(live.fileName, proc)
-    if (proc.pid) this.writePidFile(live.fileName, proc.pid)
+    try {
+      if (!proc.pid || !proc.stdin) throw Error('SESSION_CHILD_START_FAILED')
+      // Only release the child to network work AFTER PID file+directory fsync.
+      this.writePidFile(live.fileName,proc.pid)
+      proc.stdin.on('error',(error)=>{
+        process.stderr.write('[Session '+live.id+'] startup gate error: '+error.message+'\n')
+        try { this.markInterrupted(live.id) } catch { /* halt safely */ }
+        try { proc.kill('SIGKILL') } catch { /* exited */ }
+      })
+      proc.stdin.end('START\n')
+    } catch(error) {
+      try { proc.kill('SIGKILL') } catch { /* exited */ }
+      try { this.markInterrupted(live.id) } catch { /* halt safely */ }
+      this.processes.delete(live.fileName)
+      throw error
+    }
 
     // Buffer for incomplete lines
     let lineBuffer = ''
@@ -846,6 +1019,9 @@ class SessionManager {
         if (!line.startsWith('BOT_EVENT:')) continue
         try {
           const ev = JSON.parse(line.slice('BOT_EVENT:'.length))
+          if (ev.kind === 'status' && ev.data?.status === 'running') {
+            clearTimeout(startupTimeout)
+          }
           this.applyBotEvent(live, ev)
         } catch (e) {
           process.stderr.write(`[Session ${live.id}] Malformed event: ${line.slice(0, 200)}\n`)
@@ -859,10 +1035,11 @@ class SessionManager {
 
     proc.on('exit', (code) => {
       this.processes.delete(live.fileName)
-      this.removePidFile(live.fileName)
-      if (live.status === 'running' || live.status === 'paused') {
-        if (code !== null && code !== 0) {
-          // Non-zero exit — session crashed, surface error state to UI
+      this.removePidFile(live.fileName,proc.pid)
+      if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
+        if (code !== 0) {
+          this.markInterrupted(live.id)
+          // Non-zero or signal exit — session crashed, surface error state to UI
           this.events.emit(live.id, {
             kind: 'error',
             data: { message: `Trading process exited unexpectedly (code ${code}). Restart the session to resume.`, sessionId: live.id },
@@ -898,8 +1075,14 @@ class SessionManager {
         } else if (s === 'running' || s === 'selling') {
           live.status = 'running'
           live.pauseFlag.value = false
+        } else if (s === 'stopping') {
+          live.status = 'stopping'
+          live.tradingFlag.value = false
         } else if (s === 'completed') {
           live.status = 'completed'
+          live.tradingFlag.value = false
+        } else if (s === 'error') {
+          live.status = 'error'
           live.tradingFlag.value = false
         }
         this.events.emit(live.id, { kind: 'status', data: { status: s as SessionStatus, sessionId: live.id }, ts: ev.ts ?? Date.now() })

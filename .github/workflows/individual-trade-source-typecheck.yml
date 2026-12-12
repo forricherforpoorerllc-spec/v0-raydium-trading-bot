@@ -1,0 +1,24 @@
+name: Individual trade module typecheck
+on:
+  push:
+    branches:
+      - fix/pump-trade-validation-2026-12-09
+permissions:
+  contents: read
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install runtime dependencies (no lifecycle scripts)
+        working-directory: src
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Compile-check individual trade modules, excluding unrelated simulators
+        working-directory: src
+        run: |
+          printf '%s\n' '{"extends":"./tsconfig.json","include":["RaydiumSwap.ts","pool-keys.ts","pumpMarketValidation.ts"],"exclude":["node_modules"]}' > tsconfig.individual-trades.json
+          ./node_modules/.bin/tsc --noEmit --project tsconfig.individual-trades.json

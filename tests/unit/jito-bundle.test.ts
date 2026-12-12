@@ -1,175 +1,198 @@
 /**
- * tests/unit/jito-bundle.test.ts
- *
- * Tests Jito bundle utilities — tip account rotation, bundle size limits,
- * chunk array logic, and bundle status types. These are critical for MEV
- * protection; incorrect implementation causes silent bundle failures.
+ * REAL src/jito.ts transport exercised against an in-process HTTP JSON-RPC server.
+ * No production Jito send, no real wallet funding and no chain broadcasts.
  */
+import * as http from 'http';
+import {
+  Keypair, TransactionMessage, SystemProgram, VersionedTransaction,
+} from '@solana/web3.js';
+import bs58 from 'bs58';
 
-// ── Inline the exact constants from src/jito.ts ──────────────────────────────
+process.env.RPC_URL = process.env.RPC_URL || 'https://solana-rpc.publicnode.com';
+const {swapConfig} = require('../../src/swapConfig');
+const {sendJitoBundle,chunkArray,jitoStatusError} = require('../../src/jito');
 
-const JITO_TIP_ACCOUNTS = [
+const tips=[
   '96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5',
   'HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe',
   'Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY',
-  'ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1uw1nbn3M4B',
+  'ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1zt6iGPaS49',
   'DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh',
   'ADuUkR4vqLUMWXxW9gh6D6L8pMSawimctcNZ5pGwDcEt',
   'DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL',
   '3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT',
-]
-
-const JITO_TIP_LAMPORTS = 10_000
-const MAX_BUNDLE_SIZE = 4   // user txs — tip is always appended as tx[4]
-const MAX_TOTAL_SIZE = 5    // including tip tx
-
-type BundleStatus = 'landed' | 'failed' | 'invalid' | 'timeout'
-
-function chunkArray<T>(arr: T[], size: number): T[][] {
-  const chunks: T[][] = []
-  for (let i = 0; i < arr.length; i += size) {
-    chunks.push(arr.slice(i, i + size))
-  }
-  return chunks
+];
+const blockhash=Keypair.generate().publicKey.toBase58();
+function signed(payer=Keypair.generate(),recentBlockhash=blockhash):VersionedTransaction {
+  const tx=new VersionedTransaction(new TransactionMessage({
+    payerKey:payer.publicKey,recentBlockhash,
+    instructions:[SystemProgram.transfer({
+      fromPubkey:payer.publicKey,toPubkey:Keypair.generate().publicKey,lamports:1,
+    })],
+  }).compileToV0Message());
+  tx.sign([payer]);
+  return tx;
+}
+function unsigned():VersionedTransaction {
+  const payer=Keypair.generate();
+  return new VersionedTransaction(new TransactionMessage({
+    payerKey:payer.publicKey,recentBlockhash:blockhash,
+    instructions:[SystemProgram.transfer({
+      fromPubkey:payer.publicKey,toPubkey:Keypair.generate().publicKey,lamports:1,
+    })],
+  }).compileToV0Message());
+}
+function rpc(){
+  return {
+    getBalance:jest.fn().mockResolvedValue(1e9),
+    getLatestBlockhash:jest.fn().mockResolvedValue({blockhash}),
+    getSignatureStatuses:jest.fn().mockResolvedValue({value:[]}),
+    sendTransaction:jest.fn().mockResolvedValue('PROHIBITED_DIRECT_FALLBACK'),
+  };
 }
 
-function randomTipAccount(): string {
-  return JITO_TIP_ACCOUNTS[Math.floor(Math.random() * JITO_TIP_ACCOUNTS.length)]!
+type MockReply={status?:number;result?:any;error?:any};
+let server:http.Server,port=0;
+let calls:Array<{method:string;path:string;params:any}>=[];
+let reply:(method:string,path:string,params:any)=>MockReply=()=>({status:500});
+function mock(method:string,path:string,params:any):MockReply {
+  if(method==='getTipAccounts') return {result:tips};
+  return reply(method,path,params);
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('Jito tip accounts', () => {
-  test('there are exactly 8 official Jito tip accounts', () => {
-    expect(JITO_TIP_ACCOUNTS).toHaveLength(8)
-  })
-
-  test('all tip accounts are valid Solana base58 addresses (32-44 chars)', () => {
-    const base58Regex = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
-    for (const addr of JITO_TIP_ACCOUNTS) {
-      expect(base58Regex.test(addr)).toBe(true)
-    }
-  })
-
-  test('all tip accounts are unique (no duplicates)', () => {
-    const unique = new Set(JITO_TIP_ACCOUNTS)
-    expect(unique.size).toBe(JITO_TIP_ACCOUNTS.length)
-  })
-
-  test('randomTipAccount returns one of the 8 accounts', () => {
-    for (let i = 0; i < 50; i++) {
-      const picked = randomTipAccount()
-      expect(JITO_TIP_ACCOUNTS).toContain(picked)
-    }
-  })
-
-  test('tip rotation distributes across all accounts over many calls', () => {
-    const counts: Record<string, number> = {}
-    for (let i = 0; i < 800; i++) {
-      const acc = randomTipAccount()
-      counts[acc] = (counts[acc] || 0) + 1
-    }
-    // Each account should be picked at least once in 800 calls (prob ~1 in 1e30 to miss)
-    for (const acc of JITO_TIP_ACCOUNTS) {
-      expect(counts[acc]).toBeGreaterThan(0)
-    }
-  })
-})
-
-describe('Jito tip amount', () => {
-  test('default tip is 10,000 lamports (0.00001 SOL)', () => {
-    expect(JITO_TIP_LAMPORTS).toBe(10_000)
-  })
-
-  test('tip covers at minimum 1 validator slot', () => {
-    // Minimum meaningful tip is > 0
-    expect(JITO_TIP_LAMPORTS).toBeGreaterThan(0)
-  })
-})
-
-describe('Bundle size constraints', () => {
-  test('max user transactions per bundle is 4', () => {
-    expect(MAX_BUNDLE_SIZE).toBe(4)
-  })
-
-  test('max total bundle size including tip is 5', () => {
-    expect(MAX_TOTAL_SIZE).toBe(5)
-  })
-
-  test('a full bundle of 4 trades + 1 tip = 5 transactions total', () => {
-    const trades = ['tx1', 'tx2', 'tx3', 'tx4']
-    const tip = 'tip-tx'
-    const bundle = [...trades, tip]
-    expect(bundle).toHaveLength(5)
-  })
-})
-
-describe('chunkArray utility', () => {
-  test('splits 8 items into 2 chunks of 4', () => {
-    const result = chunkArray([1, 2, 3, 4, 5, 6, 7, 8], 4)
-    expect(result).toHaveLength(2)
-    expect(result[0]).toEqual([1, 2, 3, 4])
-    expect(result[1]).toEqual([5, 6, 7, 8])
-  })
-
-  test('splits 5 items into [4, 1]', () => {
-    const result = chunkArray([1, 2, 3, 4, 5], 4)
-    expect(result).toHaveLength(2)
-    expect(result[0]).toHaveLength(4)
-    expect(result[1]).toHaveLength(1)
-  })
-
-  test('returns empty array for empty input', () => {
-    expect(chunkArray([], 4)).toHaveLength(0)
-  })
-
-  test('returns single chunk when input <= size', () => {
-    const result = chunkArray([1, 2, 3], 4)
-    expect(result).toHaveLength(1)
-    expect(result[0]).toEqual([1, 2, 3])
-  })
-
-  test('handles chunk size of 1 (one item per bundle)', () => {
-    const result = chunkArray([1, 2, 3], 1)
-    expect(result).toHaveLength(3)
-    expect(result.every(c => c.length === 1)).toBe(true)
-  })
-
-  test('works with wallet transactions (realistic 10-wallet scenario)', () => {
-    const wallets = Array.from({ length: 10 }, (_, i) => `wallet-${i}`)
-    const chunks = chunkArray(wallets, 4)
-    expect(chunks).toHaveLength(3)           // [4, 4, 2]
-    expect(chunks[0]).toHaveLength(4)
-    expect(chunks[1]).toHaveLength(4)
-    expect(chunks[2]).toHaveLength(2)
-    // All wallets accounted for
-    expect(chunks.flat()).toHaveLength(10)
-  })
-})
-
-describe('Bundle status types', () => {
-  test('valid BundleStatus values are landed, failed, invalid, timeout', () => {
-    const validStatuses: BundleStatus[] = ['landed', 'failed', 'invalid', 'timeout']
-    expect(validStatuses).toHaveLength(4)
-  })
-
-  test('landed means all transactions confirmed atomically', () => {
-    const status: BundleStatus = 'landed'
-    expect(status).toBe('landed')
-  })
-
-  test('timeout does not mean failure (bundle may still land)', () => {
-    // Important: timeout ≠ failure. Tests verify this distinction is preserved.
-    const status: BundleStatus = 'timeout'
-    expect(status).not.toBe('failed')
-    expect(status).not.toBe('invalid')
-  })
-})
-
-describe('Jito block engine URL', () => {
-  test('default block engine is NY mainnet', () => {
-    const url = process.env.JITO_BLOCK_ENGINE_URL || 'https://ny.mainnet.block-engine.jito.wtf'
-    expect(url).toContain('jito')
-    expect(url).toContain('https://')
-  })
-})
+beforeAll(async()=>{
+  server=http.createServer((req,res)=>{
+    let body='';
+    req.on('data',chunk=>body+=chunk);
+    req.on('end',()=>{
+      try{
+        const data=JSON.parse(body);
+        calls.push({method:data.method,path:req.url||'',params:data.params});
+        const answer=mock(data.method,req.url||'',data.params);
+        const status=answer.status||200;
+        res.writeHead(status,{'content-type':'application/json'});
+        res.end(JSON.stringify({jsonrpc:'2.0',id:1,result:answer.result,error:answer.error}));
+      }catch(err){
+        res.writeHead(500);
+        res.end('mock failure: '+String(err));
+      }
+    });
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',()=>resolve()));
+  const addr=server.address();
+  port=typeof addr==='object'&&addr?addr.port:0;
+});
+afterAll(async()=>{
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+});
+describe('Jito real-source HTTP and signed bundle regression',()=>{
+  beforeEach(()=>{
+    calls=[];
+    reply=()=>({status:500});
+    swapConfig.JITO_BLOCK_ENGINE_URL='http://127.0.0.1:'+port;
+    swapConfig.JITO_TIP_LAMPORTS=10_000;
+  });
+  test('status response recognizes {Ok:null} and actual error',()=>{
+    expect(jitoStatusError(null)).toBe(false);
+    expect(jitoStatusError({Ok:null})).toBe(false);
+    expect(jitoStatusError({Err:{InstructionError:[0,'Custom']}})).toBe(true);
+    expect(jitoStatusError({InstructionError:[0,'InsufficientFunds']})).toBe(true);
+  });
+  test('bundle chunking works and rejects zero and negative sizes',()=>{
+    expect(chunkArray([1,2,3,4,5],4)).toEqual([[1,2,3,4],[5]]);
+    expect(chunkArray([],4)).toEqual([]);
+    expect(()=>chunkArray([1],0)).toThrow('INVALID_CHUNK_SIZE');
+    expect(()=>chunkArray([1],-1)).toThrow('INVALID_CHUNK_SIZE');
+  });
+  test('rejects missing signatures, duplicate wallets and excessive bundle sizes before HTTP',async()=>{
+    const c=rpc(),admin=Keypair.generate(),payer=Keypair.generate();
+    await expect(sendJitoBundle([signed(),signed(),signed(),signed(),signed()],c as any,admin))
+      .rejects.toThrow('INVALID_BUNDLE_SIZE');
+    await expect(sendJitoBundle([signed(payer),signed(payer)],c as any,admin))
+      .rejects.toThrow('DUPLICATE_TRADING_WALLET');
+    await expect(sendJitoBundle([unsigned()],c as any,admin))
+      .rejects.toThrow('MISSING_SIGNATURE');
+    expect(calls).toHaveLength(0);
+  });
+  test('rejects unauthorized tip before HTTP',async()=>{
+    const c=rpc(),admin=Keypair.generate();
+    swapConfig.JITO_TIP_LAMPORTS=0;
+    await expect(sendJitoBundle([signed()],c as any,admin))
+      .rejects.toThrow('TIP_OUT_OF_SAFE_RANGE');
+    swapConfig.JITO_TIP_LAMPORTS=99999999;
+    await expect(sendJitoBundle([signed()],c as any,admin))
+      .rejects.toThrow('TIP_OUT_OF_SAFE_RANGE');
+    expect(calls).toHaveLength(0);
+  });
+  test('sends four signed trades with different blockhashes and one verified tip; confirms each signature in same slot',async()=>{
+    const txs=[signed(),signed(Keypair.generate(),Keypair.generate().publicKey.toBase58()),
+      signed(),signed()];
+    const c=rpc(),admin=Keypair.generate();
+    let submitted:VersionedTransaction[]=[];
+    let inflightSeen=false,bundleStatusesSeen=false;
+    reply=(method,path,params)=>{
+      if(method==='sendBundle'){
+        expect(path).toBe('/api/v1/bundles');
+        expect(params[1]).toEqual({encoding:'base64'});
+        expect(params[0]).toHaveLength(5);
+        submitted=params[0].map((b64:string)=>VersionedTransaction.deserialize(Buffer.from(b64,'base64')));
+        const tip=submitted[4];
+        expect(tip.message.staticAccountKeys[0].equals(admin.publicKey)).toBe(true);
+        const instruction=tip.message.compiledInstructions[0];
+        const destination=tip.message.staticAccountKeys[instruction.accountKeyIndexes[1]];
+        expect(tips).toContain(destination.toBase58());
+        expect(tip.signatures[0].some(byte=>byte!==0)).toBe(true);
+        return {result:'fake-jito-bundle-id'};
+      }
+      if(method==='getInflightBundleStatuses'){
+        expect(path).toBe('/api/v1/getInflightBundleStatuses');
+        inflightSeen=true;
+        return {result:{value:[{bundle_id:'fake-jito-bundle-id',status:'Landed'}]}};
+      }
+      if(method==='getBundleStatuses'){
+        expect(path).toBe('/api/v1/getBundleStatuses');
+        bundleStatusesSeen=true;
+        const signatures=submitted.map(tx=>bs58.encode(Buffer.from(tx.signatures[0])));
+        return {result:{value:[{
+          bundle_id:'fake-jito-bundle-id',
+          confirmation_status:'confirmed',err:{Ok:null},transactions:signatures,
+        }]}};
+      }
+      return {status:500};
+    };
+    let rpcPoll=0;
+    c.getSignatureStatuses.mockImplementation(async(signatures:string[])=>{
+      expect(signatures).toHaveLength(5);
+      rpcPoll++;
+      return {value:signatures.map(()=>rpcPoll===1?null:{
+        slot:400000001,err:null,confirmationStatus:'confirmed',
+      })};
+    });
+    const result=await sendJitoBundle(txs,c as any,admin);
+    expect(result.status).toBe('landed');
+    expect(inflightSeen).toBe(true);
+    expect(bundleStatusesSeen).toBe(true);
+    expect(result.signatures).toEqual(txs.map(tx=>bs58.encode(Buffer.from(tx.signatures[0]))));
+    expect(calls.some(x=>x.method==='getTipAccounts'&&x.path==='/api/v1/getTipAccounts')).toBe(true);
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+  },25000);
+  test('HTTP 503 after attempted submission is unknown outcome, never direct fallback',async()=>{
+    const c=rpc(),admin=Keypair.generate();
+    reply=(method)=>method==='sendBundle'?{status:503}:{status:500};
+    await expect(sendJitoBundle([signed()],c as any,admin))
+      .rejects.toThrow('JITO_SUBMISSION_OUTCOME_UNKNOWN');
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+    expect(calls.some(x=>x.method==='sendBundle')).toBe(true);
+  },20000);
+  test('uncled partial replay with different confirmation slots is rejected, not called a landed bundle',async()=>{
+    const c=rpc(),admin=Keypair.generate();
+    reply=(method)=>method==='sendBundle'?{result:'fake-jito-replay'}:{result:{value:[{status:'Landed'}]}};
+    c.getSignatureStatuses.mockImplementation(async(signatures:string[])=>({
+      value:signatures.map((_:string,index:number)=>({
+        slot:400000001+(index===0?1:0),err:null,confirmationStatus:'finalized',
+      })),
+    }));
+    await expect(sendJitoBundle([signed()],c as any,admin))
+      .rejects.toThrow('JITO_ONCHAIN_INCONSISTENT_BUNDLE_RECEIPTS');
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+  },20000);
+});

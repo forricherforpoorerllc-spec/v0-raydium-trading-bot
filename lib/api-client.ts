@@ -4,7 +4,7 @@ import type { ApiResponse } from '@/lib/types'
 
 const BASE = ''
 
-// HTTP status codes that are safe to retry (transient server-side errors)
+// Transient response codes are retried for GET only. Never replay state-changing launch requests.
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504])
 
 async function apiFetch<T>(
@@ -13,8 +13,19 @@ async function apiFetch<T>(
   _attempt = 1,
 ): Promise<ApiResponse<T>> {
   const MAX_ATTEMPTS = 3
+  const method = (opts?.method || 'GET').toUpperCase()
+  const isReadOnly = method === 'GET' || method === 'HEAD'
+  // IPFS/Jito launch and wallet custody fan-out may legitimately take minutes.
+  // In particular, funding 100 wallets cannot complete under a 20s deadline.
+  // Never transparently retry POST when the server might already have sent SOL.
+  const isCustodyTransfer = method === 'POST' &&
+    /^\/api\/sessions\/[^/]+\/(wallets|sweep|close)$/.test(path)
+  const timeoutMs = path === '/api/launch' ? 180_000 :
+    isCustodyTransfer ? 305_000 :
+    path.startsWith('/api/token/lookup?') ? 45_000 :
+    path.startsWith('/api/launch?') ? 75_000 : 20_000
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 20_000)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const res = await fetch(`${BASE}${path}`, {
       credentials: 'include',
@@ -25,29 +36,35 @@ async function apiFetch<T>(
     clearTimeout(timer)
     const json = await res.json()
     // Retry transient HTTP errors on read-only requests only (POSTs modify state)
-    const isReadOnly = !opts?.method || opts.method === 'GET'
     if (!json.ok && RETRY_STATUS.has(res.status) && isReadOnly && _attempt < MAX_ATTEMPTS) {
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
       return apiFetch<T>(path, opts, _attempt + 1)
     }
     if (!json.ok) {
+      const recoveryHint = typeof json.recoveryId === 'string'
+        ? ' Recovery reference: ' + json.recoveryId + '. Do not submit a new token launch until it is reconciled.'
+        : ''
       const details = json.details
       if (details && typeof details === 'object') {
         const msg = details.requiredSol && details.balanceSol
           ? `${json.error || 'API error'} (balance: ${Number(details.balanceSol).toFixed(4)} SOL, required: ${Number(details.requiredSol).toFixed(4)} SOL)`
           : (json.error || 'API error')
-        throw new Error(msg)
+        throw new Error(msg + recoveryHint)
       }
-      throw new Error(json.error || 'API error')
+      throw new Error((json.error || 'API error') + recoveryHint)
     }
     return json
   } catch (e: any) {
     clearTimeout(timer)
-    // Retry on network errors / timeouts — safe for all methods since request never reached the server
-    const isNetworkErr = e instanceof TypeError || e.name === 'AbortError'
-    if (isNetworkErr && _attempt < MAX_ATTEMPTS) {
+    // Network errors and aborted requests do not prove that a POST was not received.
+    // Never automatically replay a launch, fee payment, or custody operation.
+    const isNetworkErr = e instanceof TypeError || e?.name === 'AbortError'
+    if (isNetworkErr && isReadOnly && _attempt < MAX_ATTEMPTS) {
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
       return apiFetch<T>(path, opts, _attempt + 1)
+    }
+    if (isNetworkErr && !isReadOnly) {
+      throw new Error('Connection lost or request timed out. This operation may have reached Solana. Check your wallet and the transaction status before attempting it again.')
     }
     throw e
   }
@@ -103,10 +120,11 @@ export async function getWalletBalances(sessionId: string) {
 }
 
 // ─── Wallet actions ────────────────────────────────────────────────────────
-export async function distributeCollect(sessionId: string, action: 'distribute' | 'collect') {
+export async function distributeCollect(sessionId: string, action: 'distribute' | 'collect',
+  options?:{distributeTokens?:boolean}) {
   return apiFetch<any>(`/api/sessions/${encodeURIComponent(sessionId)}/wallets`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, ...(action==='distribute' && options ? options : {}) }),
   })
 }
 
@@ -143,6 +161,10 @@ export async function launchToken(body: Record<string, unknown>) {
   })
 }
 
+export async function getLaunchStatus(requestId: string) {
+  return apiFetch<any>('/api/launch?requestId=' + encodeURIComponent(requestId) + '&refresh=1')
+}
+
 export async function uploadImage(file: File) {
   const fd = new FormData()
   fd.append('file', file)
@@ -154,6 +176,40 @@ export async function uploadImage(file: File) {
   const json = await res.json()
   if (!json.ok || !json.uri) throw new Error(json.error || 'Image upload failed')
   return json as { uri: string }
+}
+
+export async function getToken2022OwnedFeeSources(input:{mint:string;authority:string}) {
+ const params=new URLSearchParams({mint:input.mint,authority:input.authority})
+ return apiFetch<{accounts:Array<{address:string;withheldBaseUnits:string}>;
+  destination:string;destinationExists:boolean}>('/api/token2022/withdraw-fees?'+params.toString())
+}
+
+export async function withdrawToken2022WithheldFees(body:{
+ mint:string;adminPrivateKey:string;sourceTokenAccount:string
+}) {
+ return apiFetch<any>('/api/token2022/withdraw-fees',{method:'POST',body:JSON.stringify(body)})
+}
+
+export async function mutateToken2022Metadata(body:{
+ mint:string;adminPrivateKey:string;action:'update'|'revoke';
+ field?:'name'|'symbol'|'uri';value?:string
+}) {
+ return apiFetch<any>('/api/token2022/metadata',{method:'POST',body:JSON.stringify(body)})
+}
+
+export async function getToken2022OwnedTransferAccounts(input:{
+ mint:string;authority:string;amount?:string
+}) {
+ const params=new URLSearchParams({mint:input.mint,authority:input.authority})
+ if(input.amount)params.set('amount',input.amount)
+ return apiFetch<{decimals:number;accounts:Array<{address:string;amountBaseUnits:string;isFrozen:boolean}>;
+  quote?:{amountBaseUnits:string;feeBaseUnits:string;netBaseUnits:string}}>('/api/token2022/transfer?'+params.toString())
+}
+export async function transferToken2022OwnedFee(body:{
+ mint:string;adminPrivateKey:string;sourceTokenAccount:string
+ destinationTokenAccount:string;amount:string;expectedFeeBaseUnits:string
+}) {
+ return apiFetch<any>('/api/token2022/transfer',{method:'POST',body:JSON.stringify(body)})
 }
 
 // ─── Freeze ────────────────────────────────────────────────────────────────
@@ -174,7 +230,11 @@ export async function freezeAction(body: Record<string, unknown>) {
 }
 
 // ─── Burn ──────────────────────────────────────────────────────────────────
-export async function burnTokens(body: { mint: string; adminPrivateKey: string; amount?: number; burnAll?: boolean }) {
+export async function closeOwnedTokenAccount(body:{mint:string;adminPrivateKey:string}) {
+ return apiFetch<any>('/api/token/close-account',{method:'POST',body:JSON.stringify(body)})
+}
+
+export async function burnTokens(body: { mint: string; adminPrivateKey: string; amount?: number | string; burnAll?: boolean }) {
   return apiFetch<any>('/api/burn', {
     method: 'POST',
     body: JSON.stringify(body),

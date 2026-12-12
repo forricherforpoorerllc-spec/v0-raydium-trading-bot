@@ -1,6 +1,6 @@
 // ─── Shared types between API routes and frontend ────────────────────────────
 
-export type SessionStatus = 'idle' | 'running' | 'paused' | 'completed' | 'error'
+export type SessionStatus = 'idle' | 'running' | 'paused' | 'stopping' | 'completed' | 'error'
 export type Strategy = 'INCREASE_MAKERS_VOLUME' | 'INCREASE_VOLUME_ONLY' | 'INCREASE_HOLDERS'
 export type SwapDirection = 'buy' | 'sell'
 
@@ -29,7 +29,7 @@ export interface WalletInfo {
   number: number
   address: string
   privateKey?: string // only included in server-side, never sent to client
-  role: 'admin' | 'trading'
+  role: 'admin' | 'trading' | 'archived' | 'holder'
   generationTimestamp?: string
 }
 

@@ -21,6 +21,9 @@ interface LaunchResult {
   tradingSession?: { sessionId: string }
   generatedPrivateKey?: string
   failedSnipeWallets?: Array<{ publicKey: string; privateKey: string }>
+  recoveryId?: string
+  platformFeeStatus?: string
+  platformFeeSignature?: string
 }
 
 // ── Tooltip ────────────────────────────────────────────────────────────────────
@@ -144,6 +147,12 @@ export default function PumpfunLaunchPage() {
   // Step 3 — Review & Launch
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState("")
+  const [recoveryId,setRecoveryId]=useState("")
+  const [recoveryState,setRecoveryState]=useState("")
+  const [checkingRecovery,setCheckingRecovery]=useState(false)
+  useEffect(()=>{
+    try{setRecoveryId(window.sessionStorage.getItem('pumpfun-current-launch-id')||'')}catch{}
+  },[])
   const [preflightLoading, setPreflightLoading] = useState(false)
   const [preflightError, setPreflightError] = useState("")
   const [preflightResult, setPreflightResult] = useState<{
@@ -155,6 +164,7 @@ export default function PumpfunLaunchPage() {
 
   // Step 4 — Success
   const [result, setResult] = useState<LaunchResult | null>(null)
+  const bundleLanded = result?.bundleStatus === 'landed'
   const [bondingCurvePct, setBondingCurvePct] = useState<number | null>(null)
 
   const reviewStep = mode === "launch+volume" ? 4 : 3
@@ -262,7 +272,7 @@ export default function PumpfunLaunchPage() {
   }, [step, reviewStep, dryRun, adminKeyMode, adminPrivKey, genPrivkey, devBuySol, jitoTip, snipeCount, mode, tradingWalletCount, tradingSol])
 
   useEffect(() => {
-    if (step !== successStep || dryRun || !result?.mintAddress) {
+    if (step !== successStep || dryRun || !bundleLanded || !result?.mintAddress) {
       setBondingCurvePct(null)
       return
     }
@@ -286,11 +296,50 @@ export default function PumpfunLaunchPage() {
       cancelled = true
       clearInterval(timer)
     }
-  }, [step, dryRun, result?.mintAddress])
+  }, [step, dryRun, bundleLanded, result?.mintAddress])
+
+  const checkExistingLaunch = async()=>{
+    if(!recoveryId)return
+    setCheckingRecovery(true)
+    try{
+      const response=await api.getLaunchStatus(recoveryId)
+      const d=response.data
+      setRecoveryState(d.state||'unknown')
+      if(d.state==='confirmed' && d.mintAddress){
+        setMode('launch')
+        setResult({
+          mintAddress:d.mintAddress,bundleStatus:'landed',snipeCount:0,
+          bundleId:d.bundleId,note:d.note,
+          platformFeeStatus:d.platformFeeStatus,
+          platformFeeSignature:d.platformFeeSignature,
+          tradingSession:d.tradingSessionId?{sessionId:d.tradingSessionId}:undefined,
+        })
+        setStep(4)
+        setLaunchError('')
+      }else{
+        setLaunchError('Original launch: '+d.state+
+          (d.chainCheck?.reason?'. '+d.chainCheck.reason:'')+
+          '. Recovery ID: '+recoveryId+'. Do not submit another launch.')
+      }
+    }catch(err:any){setLaunchError(err.message||'Recovery status could not be read')}
+    finally{setCheckingRecovery(false)}
+  }
 
   const handleLaunch = async () => {
     setLaunching(true)
     setLaunchError("")
+    let stableRequestId: string|undefined
+    if(!dryRun){
+      try{
+        stableRequestId=window.sessionStorage.getItem('pumpfun-current-launch-id')||crypto.randomUUID()
+        window.sessionStorage.setItem('pumpfun-current-launch-id',stableRequestId)
+        setRecoveryId(stableRequestId)
+      }catch{
+        setLaunchError('Cannot safely preserve this launch identity. Enable session storage and try again.')
+        setLaunching(false)
+        return
+      }
+    }
     try {
       let finalImageUri = imageUri
       if (imageFile) {
@@ -301,6 +350,7 @@ export default function PumpfunLaunchPage() {
 
       const res = await api.launchToken({
         mode: "pumpfun",
+        requestId:stableRequestId,
         // Always pass the key — generate mode uses the client-side keypair so the wallet can be pre-funded
         adminPrivateKey: adminKeyMode === "import" ? adminPrivKey.trim() : (genPrivkey || undefined),
         name: name.trim(),
@@ -319,18 +369,22 @@ export default function PumpfunLaunchPage() {
       const d = res.data
       setResult({
         mintAddress: d?.mintAddress || "",
-        bundleStatus: d?.bundleStatus || "confirmed",
+        bundleStatus: d?.bundleStatus || "unknown",
         snipeCount: d?.snipeCount ?? snipeCount,
         bundleId: d?.bundleId,
         adminWallet: d?.adminWallet,
+        recoveryId: d?.recoveryId,
         note: d?.note,
         tradingSession: d?.tradingSession,
         generatedPrivateKey: d?.generatedPrivateKey,
         failedSnipeWallets: d?.failedSnipeWallets,
+        platformFeeStatus:d?.platformFeeStatus,
+        platformFeeSignature:d?.platformFeeSignature,
       })
       setStep(successStep)
     } catch (e: any) {
-      setLaunchError(e.message || "Unknown launch error")
+      setLaunchError((e.message || "Unknown launch error")+
+        (stableRequestId ? " Recovery reference: "+stableRequestId+". Check existing status before retrying." : ""))
     } finally {
       setLaunching(false)
     }
@@ -346,6 +400,11 @@ export default function PumpfunLaunchPage() {
     setName(""); setSymbol(""); setDescription("")
     setImageUri(""); setImageFile(null); setPreviewUrl("")
     setResult(null); setLaunchError("")
+    if(dryRun || bundleLanded){
+      try{window.sessionStorage.removeItem('pumpfun-current-launch-id')}catch{}
+      setRecoveryId('')
+      setRecoveryState('')
+    }
     setStep1Errors([]); setStep2Errors([])
     setTradingWalletCount(20); setTradingSol("1")
   }
@@ -371,6 +430,21 @@ export default function PumpfunLaunchPage() {
         </p>
       </div>
 
+      {/* Durable recovery survives reloads and uncertain network responses. */}
+      {recoveryId && !dryRun && (
+        <div className="mb-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs">
+          <p className="font-semibold">Existing launch recovery reference</p>
+          <p className="font-mono break-all mt-1">{recoveryId}</p>
+          {recoveryState && <p className="mt-1">Status: {recoveryState}</p>}
+          <button type="button" onClick={checkExistingLaunch} disabled={checkingRecovery}
+            className="mt-2 px-3 py-1.5 rounded border border-border disabled:opacity-50">
+            {checkingRecovery ? 'Checking original launch…' : 'Check original launch status'}
+          </button>
+          <p className="mt-2 text-muted-foreground">
+            A connection error does not mean the transaction failed. Do not start another launch until the original is reconciled.
+          </p>
+        </div>
+      )}
       {/* ── Step 0: Mode Picker ──────────────────────────────────────────── */}
       {step === 0 && (
         <div className="flex flex-col gap-4">
@@ -869,17 +943,17 @@ export default function PumpfunLaunchPage() {
               { label: "Jito tip ≥ 10,000 lamports", ok: parseInt(jitoTip) >= 10_000 },
               { label: "Admin wallet configured", ok: adminKeyMode === "generate" || !!adminPrivKey },
               {
-                label: adminKeyMode === "import"
-                  ? (preflightLoading
-                    ? "Checking imported admin wallet SOL balance..."
-                    : preflightResult
-                      ? `Admin SOL ${preflightResult.balanceSol.toFixed(4)} / required ${preflightResult.requiredSol.toFixed(4)}`
+                label: preflightLoading
+                  ? "Checking admin wallet SOL balance..."
+                  : preflightResult
+                    ? `Admin SOL ${preflightResult.balanceSol.toFixed(4)} / required ${preflightResult.requiredSol.toFixed(4)}`
+                    : dryRun
+                      ? "Preview does not require wallet funding"
                       : preflightError
                         ? `Preflight failed: ${preflightError}`
-                        : "Unable to verify wallet balance")
-                  : "Generated admin wallet cannot be preflight-checked before funding",
-                ok: adminKeyMode === "import" ? !!preflightResult?.sufficient : true,
-                warn: adminKeyMode !== "import",
+                        : "Unable to verify admin wallet balance",
+                ok: dryRun || !!preflightResult?.sufficient,
+                warn: dryRun,
               },
               { label: dryRun ? "Dry run — no real transactions will be submitted" : "Live mode — transactions will go on-chain", ok: true, warn: dryRun },
             ].map((c, i) => (
@@ -908,7 +982,7 @@ export default function PumpfunLaunchPage() {
             </button>
             <button
               onClick={handleLaunch}
-              disabled={launching || preflightLoading || (adminKeyMode === "import" && !dryRun && !preflightResult?.sufficient)}
+              disabled={launching || preflightLoading || (!dryRun && !preflightResult?.sufficient)}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {launching
@@ -923,17 +997,21 @@ export default function PumpfunLaunchPage() {
       {step === successStep && result && (
         <div className="flex flex-col gap-5">
           {/* Success header */}
-          <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
-            <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
+          <div className={`text-center p-6 rounded-lg border ${dryRun || bundleLanded ? "border-buy/20 bg-buy/5" : "border-amber-400/30 bg-amber-400/10"}`}>
+            {dryRun || bundleLanded
+              ? <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
+              : <AlertCircle className="w-10 h-10 text-amber-400 mx-auto mb-3" />}
             <p className="text-lg font-bold">
-              {dryRun ? "Simulation complete" : result.tradingSession ? "Launched + Volume Running" : "Token launched!"}
+              {dryRun ? "Simulation complete" : !bundleLanded ? "Launch outcome not verified" : result.tradingSession ? "Launched + Trading Session Started" : "Token launched!"}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               {dryRun
-                ? "Dry run completed — no real transactions submitted."
+                ? "Preview complete. No token, trading session, or wallet distribution was created."
+                : !bundleLanded
+                ? `Bundle status: ${result.bundleStatus}. The transaction may have landed; check chain receipts and wallet balances before any retry.`
                 : result.tradingSession
-                ? `${tradingWalletCount} wallets are now pushing volume on your token.`
-                : `Bundle ${result.bundleStatus}. ${result.snipeCount} snipe${result.snipeCount !== 1 ? "s" : ""} included.`}
+                ? `Session created for ${tradingWalletCount} wallets. Verify activity in Manage Session.`
+                : `Bundle landed. ${result.snipeCount} snipe${result.snipeCount !== 1 ? "s" : ""} requested.`}
             </p>
           </div>
 
@@ -947,6 +1025,16 @@ export default function PumpfunLaunchPage() {
             </div>
           )}
 
+          {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
+            <div className="rounded-lg border border-border bg-card p-3 text-xs">
+              <span>Platform fee: <strong>{result.platformFeeStatus}</strong></span>
+              {result.platformFeeSignature && (
+                <a href={`https://solscan.io/tx/${result.platformFeeSignature}`}
+                  target="_blank" rel="noopener noreferrer"
+                  className="ml-2 text-primary underline">View confirmed fee transaction</a>
+              )}
+            </div>
+          )}
           {/* Mint address */}
           {result.mintAddress && (
             <div className="rounded-lg border border-border bg-card p-4">
@@ -1015,7 +1103,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           {/* DexScreener embed */}
-          {result.mintAddress && !dryRun && (
+          {result.mintAddress && !dryRun && bundleLanded && (
             <div className="rounded-lg border border-border overflow-hidden">
               <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2">
                 <BarChart3 className="w-3.5 h-3.5 text-primary" />
@@ -1039,7 +1127,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           {/* Bonding curve progress */}
-          {!dryRun && (
+          {!dryRun && bundleLanded && (
             <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
               <div className="flex items-center justify-between text-xs mb-2">
                 <span className="flex items-center gap-1.5 text-amber-400 font-medium">
@@ -1069,7 +1157,7 @@ export default function PumpfunLaunchPage() {
           )}
 
           {/* Live session card */}
-          {result.tradingSession && (
+          {bundleLanded && result.tradingSession && (
             <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
               <div className="flex items-center gap-2 mb-2">
                 <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
@@ -1089,22 +1177,22 @@ export default function PumpfunLaunchPage() {
 
           {/* CTAs */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {result.tradingSession ? (
+            {bundleLanded && result.tradingSession ? (
               <a
                 href={`/dashboard/sessions`}
                 className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
               >
                 <BarChart3 className="w-4 h-4" /> Manage Session →
               </a>
-            ) : (
+            ) : bundleLanded ? (
               <a
                 href={`/dashboard/volume${result.mintAddress ? `?token=${result.mintAddress}` : ""}`}
                 className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors"
               >
-                <TrendingUp className="w-4 h-4" /> Push Volume →
+                <TrendingUp className="w-4 h-4" /> Open Trading →
               </a>
-            )}
-            {result.mintAddress && (
+            ) : null}
+            {bundleLanded && result.mintAddress && (
               <a
                 href={`/dashboard/freeze?token=${result.mintAddress}`}
                 className="flex items-center justify-center gap-2 py-2.5 rounded-lg border border-border bg-card text-sm hover:bg-secondary transition-colors"
@@ -1112,7 +1200,7 @@ export default function PumpfunLaunchPage() {
                 <ShieldCheck className="w-4 h-4" /> Manage Freeze
               </a>
             )}
-            {!dryRun && result.mintAddress && (
+            {!dryRun && bundleLanded && result.mintAddress && (
               <a
                 href={`https://pump.fun/coin/${result.mintAddress}`}
                 target="_blank"
@@ -1124,9 +1212,11 @@ export default function PumpfunLaunchPage() {
             )}
           </div>
 
-          <button onClick={resetForm} className="text-xs text-muted-foreground hover:text-foreground transition-colors self-center">
-            ← Launch another token
-          </button>
+          {(dryRun || bundleLanded) && (
+            <button onClick={resetForm} className="text-xs text-muted-foreground hover:text-foreground transition-colors self-center">
+              ← Launch another token
+            </button>
+          )}
         </div>
       )}
     </div>

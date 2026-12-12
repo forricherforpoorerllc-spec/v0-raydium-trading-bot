@@ -22,13 +22,19 @@
 import 'dotenv/config';
 import * as path from 'path';
 import * as fs from 'fs';
-import { Connection } from '@solana/web3.js';
+import { Connection, Keypair } from '@solana/web3.js';
+import bs58 from 'bs58';
 
 import { decrypt } from './sessionEncryption';
 import { setTradingEventCallback, setTradingPaused, sellAllTokens, loadTradingConfig } from './startTrading';
 import { setLapEventCallback, setWalletBackupCallback, dynamicTrade } from './dynamicTrade';
 import WalletWithNumber from './wallet';
 import { swapConfig } from './swapConfig';
+import { requestShutdown } from './shutdown';
+import { reconcileCustodyJournal } from './custodyJournal';
+import { reconcileTradeJournal } from './tradeJournal';
+import { waitForDurableParentStart } from './parentStartGate';
+import { journalSessionIds } from './sessionIdentity';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -44,6 +50,11 @@ if (!sessionFile) {
   process.stderr.write('sessionRunner: --session-file is required\n');
   process.exit(1);
 }
+
+// Validate before joining or reading disk. Session IDs and paths must never
+// resolve outside the authorized session directory.
+const sessionJournalIds = journalSessionIds(sessionFile);
+const sessionId = sessionJournalIds[0];
 
 // ── Session file load ─────────────────────────────────────────────────────────
 const sessionDir  = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions');
@@ -64,6 +75,10 @@ try {
 
 if (!sessionData?.admin?.privateKey) {
   process.stderr.write('sessionRunner: session file missing admin.privateKey\n');
+  process.exit(1);
+}
+if (sessionData.rotation?.stage && sessionData.rotation.stage !== 'complete') {
+  process.stderr.write('sessionRunner: ROTATION_INCOMPLETE; wallet funding/token receipts require manual reconciliation before restart\n');
   process.exit(1);
 }
 
@@ -91,6 +106,43 @@ let clearIdx = latestWallets.length + 1;
 while (process.env[`WALLET_PRIVATE_KEY_${clearIdx}`]) {
   delete process.env[`WALLET_PRIVATE_KEY_${clearIdx}`];
   clearIdx++;
+}
+
+/**
+ * Sell All must use the FINAL persisted wallet generation, not the env snapshot
+ * captured before trading/rotation. Include archived and retained wallets:
+ * a session with several funded laps can hold balances in any of them.
+ * Every wallet key is verified against its saved public address before use.
+ */
+function loadSellAllWalletInventory():void {
+  const latest=JSON.parse(fs.readFileSync(sessionPath,'utf8'));
+  if(latest?.rotation?.stage && latest.rotation.stage!=='complete')
+    throw Error('SELL_ALL_ROTATION_UNRESOLVED: recover saved wallet custody first')
+  const records=[
+    ...(Array.isArray(latest.wallets)?latest.wallets:[]),
+    ...(Array.isArray(latest.archivedWallets)?latest.archivedWallets:[]),
+    ...(Array.isArray(latest.holderWallets)?latest.holderWallets:[]),
+  ];
+  const unique=new Map<string,string>();
+  const adminId=Keypair.fromSecretKey(bs58.decode(adminPrivKey)).publicKey.toBase58();
+  for(const item of records){
+    if(!item?.address||!item?.privateKey)
+      throw Error('SELL_ALL_WALLET_INVENTORY_CORRUPT: missing address or recovery key')
+    const secret=decrypt(item.privateKey);
+    const verified=Keypair.fromSecretKey(bs58.decode(secret)).publicKey.toBase58();
+    if(verified!==item.address)
+      throw Error('SELL_ALL_WALLET_KEY_MISMATCH: '+item.address)
+    if(verified!==adminId)unique.set(verified,secret);
+  }
+  // Reset old startup keys before filling in each original wallet.
+  for(let i=1;process.env[`WALLET_PRIVATE_KEY_${i}`];i++)
+    delete process.env[`WALLET_PRIVATE_KEY_${i}`];
+  [...unique.values()].forEach((secret,i)=>{
+    process.env[`WALLET_PRIVATE_KEY_${i+1}`]=secret;
+  });
+  if(unique.size===0)throw Error('SELL_ALL_WALLET_INVENTORY_EMPTY')
+  process.env.ADMIN_WALLET_PRIVATE_KEY=adminPrivKey;
+  process.env.TOKEN_ADDRESS=latest.tokenAddress;
 }
 
 // ── Event emission ────────────────────────────────────────────────────────────
@@ -123,14 +175,15 @@ setTradingEventCallback((type, data) => {
 setLapEventCallback((data) => emitEvent('lap', data));
 
 // ── Sell-all flag file path ───────────────────────────────────────────────────
-const sessionId   = sessionFile.replace('_session.json', '');
+process.env.BOT_SESSION_ID = sessionId;
 const sellAllFlag = path.join(sessionDir, `${sessionId}_sellall.flag`);
 
 // Back up each new batch of lap wallets so funds can always be manually recovered
 setWalletBackupCallback((wallets, lap) => {
   try {
-    const { backupWallets } = require('../lib/wallet-recovery');
-    backupWallets(wallets.map((w: WalletWithNumber) => ({
+    const { backupWalletsVerified } = require('../lib/wallet-recovery');
+    if (!sessionData.userId) throw new Error('Missing session userId; cannot write a verified recovery backup');
+    backupWalletsVerified(wallets.map((w: WalletWithNumber) => ({
       sessionId,
       userId: sessionData.userId || 'unknown',
       lap,
@@ -140,7 +193,9 @@ setWalletBackupCallback((wallets, lap) => {
       tokenAddress: sessionData.tokenAddress,
       createdAt: new Date().toISOString(),
     })));
-  } catch { /* non-fatal — never break trading on backup write failure */ }
+  } catch (error: any) {
+    throw new Error('Wallet backup failed; refusing to proceed to another funded round: ' + (error?.message || String(error)));
+  }
 });
 
 // ── Trading flag (shared with dynamicTrade inner loops) ───────────────────────
@@ -159,36 +214,47 @@ process.on('SIGUSR2', () => {
   emitEvent('status', { status: 'running' });
 });
 
-process.on('SIGTERM', async () => {
+const handleStopSignal = () => {
   if (shutdownInProgress) return;
   shutdownInProgress = true;
 
+  // Request stop; do not exit. dynamicTrade must drain all pending wallet
+  // operations, collect confirmed balances, and report recovery failures.
+  requestShutdown();
   globalTradingFlag.value = false;
-  setTradingPaused(false); // unpause so loops can exit
-
-  const isSellAll = fs.existsSync(sellAllFlag);
-  if (isSellAll) {
-    emitEvent('status', { status: 'selling' });
-    try {
-      // loadTradingConfig ensures walletKeys/tokenAddress are current
-      loadTradingConfig();
-      await sellAllTokens();
-      fs.unlinkSync(sellAllFlag);
-    } catch (err: any) {
-      emitEvent('error', { message: `Sell-all failed: ${err.message}` });
-    }
-  }
-
-  emitEvent('status', { status: 'completed' });
-  process.exit(0);
-});
+  setTradingPaused(false);
+  emitEvent('status', { status: 'stopping' });
+};
+process.on('SIGTERM', handleStopSignal);
+process.on('SIGINT', handleStopSignal);
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
-  emitEvent('status', { status: 'running' });
-
+  // A dashboard worker must not create an RPC connection or begin any transfer
+  // until its parent has fsync'd the PID sentinel on persistent storage. If
+  // the parent is killed or its disk write fails, stdin closes and we exit.
+  await waitForDurableParentStart(process.stdin,process.env.BOT_START_GATE==='1');
   const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
 
+  // A crash may have occurred after a custody transfer was submitted. Before
+  // any resumed trades, reconcile EVERY journaled signature. A missing RPC
+  // status must not be mistaken for a failed, safely retryable transaction.
+  for (const journalId of sessionJournalIds) {
+    const journal = await reconcileCustodyJournal(connection, journalId);
+    if (journal.unresolved > 0 || journal.failed > 0) {
+      throw new Error('Custody journal ' + journalId + ' requires reconciliation before restart: ' +
+        journal.unresolved + ' unknown, ' + journal.failed + ' failed.');
+    }
+    const trades = await reconcileTradeJournal(connection, journalId);
+    if (trades.unresolved > 0 || trades.failed > 0) {
+      throw new Error('Unresolved/failed signed trades or Jito receipts for ' +
+        journalId + ': ' + trades.unresolved + ' unknown, ' + trades.failed +
+        ' failed. Manual settlement and balance review required.');
+    }
+  }
+
+  // Do not advertise running until both independent journals have passed.
+  emitEvent('status', { status: 'running' });
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
   const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
     WalletWithNumber.fromPrivateKey(decrypt(w.privateKey), w.number ?? 1)
@@ -212,6 +278,16 @@ async function main(): Promise<void> {
       startLap,
       sessionFile,  // pass the actual filename so dynamicTrade never has to reconstruct it
     );
+    // SIGTERM may have requested a Sell All. Never race liquidation with
+    // the trading tasks or wallet collection. The main path reaches here
+    // only after dynamicTrade has finished the custody handoff.
+    if (fs.existsSync(sellAllFlag)) {
+      emitEvent('status', { status: 'selling' });
+      loadSellAllWalletInventory();
+      loadTradingConfig();
+      await sellAllTokens();
+      fs.unlinkSync(sellAllFlag);
+    }
     emitEvent('status', { status: 'completed' });
     process.exit(0);
   } catch (err: any) {
@@ -221,4 +297,11 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+main().catch((error: unknown) => {
+  // Startup reconciliation is outside the dynamicTrade catch. Still emit an
+  // explicit error state and exit nonzero; never leave the session "running".
+  const message = error instanceof Error ? error.message : String(error);
+  emitEvent('error', { message });
+  emitEvent('status', { status: 'error' });
+  process.exitCode = 1;
+});

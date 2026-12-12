@@ -1,0 +1,61 @@
+/**
+ * Eligibility and zero-balance guards shared by the auto-sweep route and
+ * offline tests. Next.js route modules may export only HTTP handlers/config.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import {Connection,PublicKey} from '@solana/web3.js';
+import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token';
+
+/**
+ * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
+ * generations (including admin and active wallets), not only abandoned ones.
+ * Do not drain a wallet without a matching archived session record.
+ */
+export function getEligibleSweepDestination(
+  record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string },
+  sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
+): PublicKey | null {
+  if (record.role !== 'trading' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
+  const file = path.join(sessionDir, record.sessionId + '_session.json')
+  const pidFile = path.join(sessionDir, record.sessionId + '.pid')
+  if (fs.existsSync(pidFile) || !fs.existsSync(file)) return null
+  let session: any
+  try { session = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
+  if (!session || session.userId !== record.userId) return null
+  const admin = session.admin?.address
+  if (!admin || admin === record.publicKey) return null
+  const archived = Array.isArray(session.archivedWallets) ? session.archivedWallets : []
+  const active = Array.isArray(session.wallets) ? session.wallets : []
+  const holders = Array.isArray(session.holderWallets) ? session.holderWallets : []
+  if (!archived.some((w: any) => w.address === record.publicKey)) return null
+  if (active.some((w: any) => w.address === record.publicKey)) return null
+  if (holders.some((w: any) => w.address === record.publicKey)) return null
+  const createdTime = new Date(record.createdAt).getTime()
+  if (!Number.isFinite(createdTime) || Date.now() - createdTime < 48 * 60 * 60 * 1000) return null
+  try { return new PublicKey(admin) } catch { return null }
+}
+
+/**
+ * Read all classic SPL and Token-2022 token accounts. A failed RPC call is
+ * UNKNOWN, not empty. Never attempt account closure if ANY balance is nonzero.
+ */
+export async function assertSweepAccountsEmpty(
+  owner: PublicKey,
+  connection: Connection,
+): Promise<{ programId: PublicKey; pubkey: PublicKey }[]> {
+  const found: { programId: PublicKey; pubkey: PublicKey }[] = []
+  for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+    const response = await connection.getTokenAccountsByOwner(owner, { programId }, 'confirmed')
+    for (const account of response.value) {
+      const balance = await connection.getTokenAccountBalance(account.pubkey, 'confirmed')
+      const units = BigInt(balance.value.amount)
+      if (units !== BigInt(0)) {
+        throw new Error('Wallet still holds tokens; auto-sweep prohibited for ' + account.pubkey.toBase58())
+      }
+      found.push({ programId, pubkey: account.pubkey })
+    }
+  }
+  return found
+}
+

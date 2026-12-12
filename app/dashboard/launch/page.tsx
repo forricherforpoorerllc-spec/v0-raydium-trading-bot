@@ -86,6 +86,7 @@ export default function LaunchPage() {
   const [symbol, setSymbol] = useState("")
   const [description, setDescription] = useState("")
   const [imageUri, setImageUri] = useState("")
+  const [imageFile, setImageFile] = useState<File | null>(null)
   const [twitter, setTwitter] = useState("")
   const [telegram, setTelegram] = useState("")
   const [website, setWebsite] = useState("")
@@ -145,10 +146,47 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
+  const [launchRecoveryId, setLaunchRecoveryId] = useState("")
+  const [checkingRecovery, setCheckingRecovery] = useState(false)
+  useEffect(() => {
+    try { setLaunchRecoveryId(sessionStorage.getItem("general-launch-current-id") || "") }
+    catch { /* Browser storage may be unavailable. */ }
+  }, [])
+
+  const checkOriginalLaunch = async () => {
+    if (!launchRecoveryId) return
+    setCheckingRecovery(true)
+    try {
+      const response = await api.getLaunchStatus(launchRecoveryId)
+      const attempt = response.data
+      if (attempt.state === 'confirmed' && attempt.mintAddress) {
+        setResult({
+          mintAddress:attempt.mintAddress,
+          poolId:attempt.poolId,
+          bundleId:attempt.bundleId,
+          bundleStatus:'landed',
+          snipeCount:0,
+          recoveryId:launchRecoveryId,
+          lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
+          platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
+          postLaunchErrors:attempt.postLaunchErrors,
+          note:attempt.note || 'Original launch confirmed; no new transaction submitted.',
+        })
+        setLaunchError("")
+        try { sessionStorage.removeItem("general-launch-current-id") } catch {}
+      } else {
+        setLaunchError("Original launch status: " + (attempt.state || "unknown") +
+          (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
+          ". Keep the original recovery reference for the next receipt check.")
+      }
+    } catch (e: any) {
+      setLaunchError(e?.message || "Could not retrieve the original launch status.")
+    } finally { setCheckingRecovery(false) }
+  }
 
   const estimatedRequiredSol = (() => {
     const jitoTipSol = (parseInt(jitoTip) || 100_000) / 1e9
@@ -160,8 +198,13 @@ export default function LaunchPage() {
     const initialLiquidity = parseFloat(initialLiquiditySol) || 0
     const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
     const mintRentSol = 0.0021
+    const metadataRentSol = 0.02
+    const cpmmCreateSol = 0.15
+    const cpmmPoolRentSol = 0.05
     const bufferSol = 0.03
-    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol + bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
+    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol +
+      metadataRentSol + cpmmCreateSol + cpmmPoolRentSol +
+      bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
   })()
 
   useEffect(() => {
@@ -201,7 +244,7 @@ export default function LaunchPage() {
     if (!description.trim()) errs.push("Token description is required")
     if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
-    if (mode === "pumpfun" && !dryRun && !imageUri.trim()) errs.push("Image URL is required for pump.fun launch")
+    if (!dryRun && !imageUri.trim() && !imageFile) errs.push("A token image file or URL is required for both pump.fun and Raydium minting")
     if (mode === "raydium") {
       const liq = parseFloat(initialLiquiditySol)
       if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
@@ -214,6 +257,18 @@ export default function LaunchPage() {
     if (!validate()) return
     setLaunching(true)
     setLaunchError("")
+    let stableRequestId: string | undefined
+    if (!dryRun) {
+      try {
+        stableRequestId = sessionStorage.getItem("general-launch-current-id") || crypto.randomUUID()
+        sessionStorage.setItem("general-launch-current-id", stableRequestId)
+        setLaunchRecoveryId(stableRequestId)
+      } catch {
+        setLaunchError("Cannot retain the launch recovery ID in this browser. Enable session storage before submitting.")
+        setLaunching(false)
+        return
+      }
+    }
     try {
       // Preflight balance check — block early with a useful message instead of a raw API error
       if (!dryRun && adminPrivateKey.trim()) {
@@ -232,13 +287,21 @@ export default function LaunchPage() {
           // non-fatal — preflight failure shouldn't block the attempt
         }
       }
+      // Reuse the existing verified upload endpoint. It supplies the image
+      // data URI consumed by the shared Pinata metadata pipeline.
+      let finalImageUri = imageUri.trim()
+      if (imageFile) {
+        const uploaded = await api.uploadImage(imageFile)
+        finalImageUri = uploaded.uri
+      }
       const res = await api.launchToken({
         mode,
+        requestId:stableRequestId,
         adminPrivateKey: adminPrivateKey.trim(),
         name: name.trim(),
         symbol: symbol.trim(),
         description: description.trim(),
-        imageUri: imageUri.trim() || undefined,
+        imageUri: finalImageUri || undefined,
         twitter: twitter.trim() || undefined,
         telegram: telegram.trim() || undefined,
         website: website.trim() || undefined,
@@ -261,18 +324,20 @@ export default function LaunchPage() {
         snipeCount: d.snipeCount ?? snipeCount,
         bundleId: d.bundleId,
         note: d.note,
+        recoveryId:d.recoveryId || stableRequestId,
+        lpBurnStatus:d.lpBurnStatus,
+        lpBurnSignature:d.lpBurnSignature,
+        platformFeeStatus:d.platformFeeStatus,
+        platformFeeSignature:d.platformFeeSignature,
+        postLaunchErrors:d.postLaunchErrors,
       })
-    } catch (e: any) {
-      const raw: string = e.message || "Unknown error"
-      if (/pumpportal|pump\.fun|400/i.test(raw)) {
-        setLaunchError(
-          "pump.fun rejected the request. Common causes: insufficient SOL in admin wallet, " +
-          "invalid or unreachable image URL, or pump.fun API is temporarily down. " +
-          "Verify your admin wallet has enough SOL (dev buy amount + ~0.1 SOL for fees)."
-        )
-      } else {
-        setLaunchError(raw)
+      if (!dryRun && d.bundleStatus === 'landed') {
+        try { sessionStorage.removeItem("general-launch-current-id") } catch {}
       }
+    } catch (e: any) {
+      setLaunchError((e?.message || "Launch response unavailable") +
+        (stableRequestId ? " Original recovery reference: " + stableRequestId +
+          ". Check its status before another launch." : ""))
     } finally {
       setLaunching(false)
     }
@@ -287,6 +352,16 @@ export default function LaunchPage() {
           Deploy a new token on pump.fun or Raydium CPMM with optional sniper wallets, authority revocation, and Jito bundle submission.
         </p>
       </div>
+
+      {launchRecoveryId && !dryRun && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+          <span>Original launch reference: <code className="break-all">{launchRecoveryId}</code></span>
+          <button type="button" onClick={checkOriginalLaunch} disabled={checkingRecovery}
+            className="rounded border border-border px-3 py-1 hover:bg-secondary">
+            {checkingRecovery ? "Checking..." : "Check original launch status"}
+          </button>
+        </div>
+      )}
 
       {/* Mode selector */}
       <div className="grid grid-cols-2 gap-3">
@@ -334,7 +409,7 @@ export default function LaunchPage() {
             placeholder="A brief description of what makes this token special..." />
           <span className="text-sm text-muted-foreground text-right">{description.length}/500</span>
         </Field>
-        <Field label="Image URL" tooltip="Direct URL to token image (PNG/JPG/GIF, 500×500 recommended). For pump.fun this is uploaded to their IPFS.">
+        <Field label="Token Image" tooltip="Upload PNG/JPG/GIF/WebP (up to 5MB), or provide a direct image URL. Metadata is uploaded through the configured Pinata service.">
           <div className="flex gap-2">
             <input value={imageUri} onChange={(e) => setImageUri(e.target.value)}
               className="flex-1 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
@@ -346,6 +421,10 @@ export default function LaunchPage() {
               <Upload className="w-4 h-4" />
             </button>
           </div>
+          <input type="file" accept="image/png,image/jpeg,image/gif,image/webp"
+            onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+            className="text-sm text-muted-foreground file:mr-3 file:rounded file:border file:border-border file:bg-secondary file:px-3 file:py-1 file:text-foreground" />
+          {imageFile && <p className="text-xs text-muted-foreground">Selected image: {imageFile.name}</p>}
         </Field>
       </Section>
 
@@ -578,7 +657,7 @@ export default function LaunchPage() {
               </div>
               <p className="text-sm text-amber font-medium mt-1">⚠ Only use a dedicated launch wallet — never your main wallet</p>
             </div>
-            <Field label="Private Key (base58)" required tooltip="The private key of your admin wallet. Never stored or sent to any server.">
+            <Field label="Private Key (base58)" required tooltip="Dedicated admin wallet key used by the launch server to sign your requested transaction.">
               <div className="relative">
                 <input
                   type={showAdminKey ? "text" : "password"}
@@ -676,7 +755,7 @@ export default function LaunchPage() {
         <div className="rounded-lg border border-buy/30 bg-buy/5 p-4 flex flex-col gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-buy">
             <CheckCircle className="w-4 h-4" />
-            {dryRun ? "Dry Run Complete" : "Launch Submitted"}
+            {dryRun ? "Dry Run Complete" : result.bundleStatus === "landed" ? "Launch Confirmed" : "Launch Requires Review"}
           </div>
           <div className="grid sm:grid-cols-2 gap-3 text-sm">
             <div className="p-3 rounded-md bg-background border border-border">
@@ -695,8 +774,32 @@ export default function LaunchPage() {
             </div>
             <div className="p-3 rounded-md bg-background border border-border">
               <p className="text-muted-foreground mb-1">Snipe Wallets</p>
-              <p className="font-mono text-foreground">{result.snipeCount} wallets filled</p>
+              <p className="font-mono text-foreground">{result.snipeCount} wallets requested</p>
             </div>
+            {result.recoveryId && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Recovery Reference</p>
+                <p className="font-mono text-foreground break-all">{result.recoveryId}</p>
+              </div>
+            )}
+            {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Launch platform fee</p>
+                <p className="font-mono text-foreground">{result.platformFeeStatus}</p>
+                {result.platformFeeSignature && <a className="underline text-primary break-all"
+                  href={`https://solscan.io/tx/${result.platformFeeSignature}`}
+                  target="_blank" rel="noopener noreferrer">View fee receipt</a>}
+              </div>
+            )}
+            {result.lpBurnStatus && result.lpBurnStatus !== 'not-requested' && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Raydium LP burn</p>
+                <p className="font-mono text-foreground">{result.lpBurnStatus}</p>
+                {result.lpBurnSignature && <a className="underline text-primary break-all"
+                  href={`https://solscan.io/tx/${result.lpBurnSignature}`}
+                  target="_blank" rel="noopener noreferrer">View burn receipt</a>}
+              </div>
+            )}
             {result.bundleId && (
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Bundle ID</p>
@@ -712,7 +815,7 @@ export default function LaunchPage() {
           </div>
           <div className="flex items-start gap-2 p-3 rounded-md bg-yellow-400/5 border border-yellow-400/20 text-sm text-yellow-400">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            Save your mint keypair — it is required for post-launch operations and cannot be recovered.
+            Keep your admin-wallet private key backed up. Your mint address and launch status are available through the recovery reference.
           </div>
           <div className="grid sm:grid-cols-2 gap-3 pt-1">
             <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`}

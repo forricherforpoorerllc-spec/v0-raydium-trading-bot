@@ -4,7 +4,6 @@ import {
   Keypair,
   PublicKey,
   Transaction,
-  sendAndConfirmTransaction,
 } from '@solana/web3.js'
 import {
   createFreezeAccountInstruction,
@@ -16,7 +15,12 @@ import {
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { requireAuth } from '@/lib/auth'
+import {submitCustodyTransfer} from '@/src/custodySettlement'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import {
+  readFreezeMintState,requireFreezeAuthority,readFreezeHolderAccounts,
+  inspectFreezeTokenAccount,
+} from '@/src/launch/freezeProgramSafety'
 
 type Action = 'freeze' | 'thaw' | 'freeze_all' | 'thaw_all' | 'freeze_whales'
 
@@ -32,21 +36,7 @@ interface ActionBody {
   excludeOwners?: string[]
 }
 
-async function getHolders(mint: PublicKey, connection: Connection) {
-  const filters = [
-    { dataSize: AccountLayout.span },
-    { memcmp: { offset: 0, bytes: mint.toBase58() } },
-  ]
-  try {
-    const [legacy, token2022] = await Promise.all([
-      connection.getProgramAccounts(TOKEN_PROGRAM_ID, { filters }),
-      connection.getProgramAccounts(TOKEN_2022_PROGRAM_ID, { filters }).catch(() => []),
-    ])
-    return [...legacy, ...token2022]
-  } catch {
-    return connection.getProgramAccounts(TOKEN_PROGRAM_ID, { filters })
-  }
-}
+
 
 // POST /api/freeze/action
 export async function POST(req: NextRequest) {
@@ -92,68 +82,62 @@ export async function POST(req: NextRequest) {
   try {
     const connection = await getConnectionWithFallback()
 
-    // ── Validate freeze authority before any operation ─────────────────────────
-    try {
-      const mintInfo = await connection.getAccountInfo(mintPubkey)
-      if (!mintInfo) {
-        return NextResponse.json({ ok: false, error: 'Mint account not found on-chain' }, { status: 404 })
-      }
-      const mintData = MintLayout.decode(new Uint8Array(mintInfo.data))
-      if (mintData.freezeAuthorityOption === 0) {
-        return NextResponse.json({ ok: false, error: 'Freeze authority has been revoked on this token. Freeze/thaw actions are permanently disabled.' }, { status: 400 })
-      }
-      const onChainAuthority = new PublicKey(mintData.freezeAuthority).toBase58()
-      if (onChainAuthority !== adminKeypair.publicKey.toBase58()) {
-        return NextResponse.json({ ok: false, error: `The provided key is not the freeze authority for this token. Expected: ${onChainAuthority.slice(0, 8)}…${onChainAuthority.slice(-4)}` }, { status: 403 })
-      }
-    } catch (mintErr: any) {
-      if (mintErr instanceof Response || mintErr?.status) throw mintErr
-      // If we can't read mint info, let the tx attempt proceed and fail naturally
-    }
+    // No RPC / mint parsing failure may authorize freeze or thaw.
+    const mintState=await readFreezeMintState(connection,mintPubkey)
+    requireFreezeAuthority(mintState,adminKeypair.publicKey)
+    const journalSession='freeze_'+mintPubkey.toBase58()
+    if(action==='freeze_whales'&&(!thresholdBalance||!/^[1-9][0-9]*$/.test(thresholdBalance)))
+      return NextResponse.json({ok:false,error:'Positive raw-unit threshold is required'},{status:400})
 
     // ── Single freeze ─────────────────────────────────────────────────────────
     if (action === 'freeze') {
+      const address=new PublicKey(tokenAccount!)
+      const current=await inspectFreezeTokenAccount(connection,address,mintPubkey,mintState)
+      if(current.isFrozen)
+        return NextResponse.json({ok:false,error:'Account is already frozen'},{status:409})
       const tx = new Transaction().add(
         createFreezeAccountInstruction(
-          new PublicKey(tokenAccount!),
-          mintPubkey,
-          adminKeypair.publicKey,
+          address,mintPubkey,adminKeypair.publicKey,[],mintState.programId,
         ),
       )
-      const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair])
+      const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:journalSession})
       return NextResponse.json({ ok: true, data: { sig, frozen: [tokenAccount] } })
     }
 
     // ── Single thaw ───────────────────────────────────────────────────────────
     if (action === 'thaw') {
+      const address=new PublicKey(tokenAccount!)
+      const current=await inspectFreezeTokenAccount(connection,address,mintPubkey,mintState)
+      if(!current.isFrozen)
+        return NextResponse.json({ok:false,error:'Account is not frozen'},{status:409})
       const tx = new Transaction().add(
         createThawAccountInstruction(
-          new PublicKey(tokenAccount!),
-          mintPubkey,
-          adminKeypair.publicKey,
+          address,mintPubkey,adminKeypair.publicKey,[],mintState.programId,
         ),
       )
-      const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair])
+      const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:journalSession})
       return NextResponse.json({ ok: true, data: { sig, thawed: [tokenAccount] } })
     }
 
     // ── Batch operations ──────────────────────────────────────────────────────
-    const accounts = await getHolders(mintPubkey, connection)
+    const accounts = await readFreezeHolderAccounts(connection,mintPubkey,mintState)
     const excludeSet = new Set([...excludeOwners, adminKeypair.publicKey.toBase58()])
 
     const frozen: string[] = []
     const thawed: string[] = []
     const skipped: string[] = []
     const failed: string[] = []
+    const receipts:Array<{tokenAccount:string;signature:string;action:string}>=[]
 
-    for (const { pubkey, account } of accounts) {
-      const decoded = AccountLayout.decode(account.data)
-      const owner = new PublicKey(decoded.owner).toBase58()
-      const balance = decoded.amount
-      const isFrozen = decoded.state === 2
+    for (const record of accounts) {
+      const pubkey=record.address
+      const owner=record.owner.toBase58()
+      const balance=record.amount
+      const isFrozen=record.isFrozen
 
-      // Skip excluded owners and zero-balance accounts
-      if (excludeSet.has(owner) || balance === BigInt(0)) {
+      // Do not exclude zero-balance frozen ATAs from thaw_all.
+      if (excludeSet.has(owner) ||
+          (action !== 'thaw_all' && balance===0n)) {
         skipped.push(pubkey.toBase58())
         continue
       }
@@ -181,11 +165,12 @@ export async function POST(req: NextRequest) {
       try {
         const instruction =
           action === 'thaw_all'
-            ? createThawAccountInstruction(pubkey, mintPubkey, adminKeypair.publicKey)
-            : createFreezeAccountInstruction(pubkey, mintPubkey, adminKeypair.publicKey)
+            ? createThawAccountInstruction(pubkey,mintPubkey,adminKeypair.publicKey,[],mintState.programId)
+            : createFreezeAccountInstruction(pubkey,mintPubkey,adminKeypair.publicKey,[],mintState.programId)
 
         const tx = new Transaction().add(instruction)
-        await sendAndConfirmTransaction(connection, tx, [adminKeypair])
+        const signature=await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:journalSession})
+        receipts.push({tokenAccount:pubkey.toBase58(),signature,action})
 
         if (action === 'thaw_all') {
           thawed.push(pubkey.toBase58())
@@ -197,7 +182,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true, data: { frozen, thawed, skipped, failed } })
+    return NextResponse.json({ ok: true, data: { frozen, thawed, skipped, failed,receipts,
+      partial:failed.length>0,receiptSession:journalSession } })
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
   }

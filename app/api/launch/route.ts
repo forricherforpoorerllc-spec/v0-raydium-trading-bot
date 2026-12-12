@@ -18,6 +18,7 @@ import {
   AuthorityType,
   createSetAuthorityInstruction,
   TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
@@ -26,90 +27,58 @@ import {
   MINT_SIZE,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
+import { uploadPumpMetadata } from '@/src/launch/pinataMetadata'
+import {buildSharedPumpCreateTx} from '@/src/launch/pumpfunSharedCreate'
+import {createSPLTokenWithMetadata,exactSplMintSupply} from '@/src/launch/splMintWithMetadata'
+import {
+  createToken2022WithOnMintMetadata,token2022RevokeMetadataAuthorityTx,
+} from '@/src/launch/token2022Metadata'
+import {getTokenMetadata} from '@solana/spl-token'
+import {validateFungibleMetadata} from '@/src/launch/metaplexMetadata'
+import {calculatePumpLaunchBudget} from '@/src/launch/pumpLaunchBudget'
+import {validateToken2022TransferFee} from '@/src/launch/token2022TransferFee'
+import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,recordConfirmedLaunchOutcome,LaunchAttemptConflict} from '@/lib/launch-attempts'
+import {reconcileSavedLaunchAttempt} from '@/lib/launch-reconciliation'
+import {listTradeJournal} from '@/src/tradeJournal'
+import {listCustodyJournal} from '@/src/custodyJournal'
+import { sendJitoBundle } from '@/src/jito'
+import { backupWalletsVerified } from '@/lib/wallet-recovery'
+import { getUserId } from '@/lib/user'
+import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
+import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { planExactSolDistribution } from '@/src/rotationFunding'
+import { randomBytes } from 'crypto'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const PUMPPORTAL_URL = process.env.PUMPPORTAL_URL || 'https://pumpportal.fun/api/trade-local'
-const JITO_URL = process.env.JITO_BLOCK_ENGINE_URL || 'https://ny.mainnet.block-engine.jito.wtf'
-const JITO_BUNDLE_URL = `${JITO_URL}/api/v1/bundles`
-
-const JITO_TIP_ACCOUNTS = [
-  '96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5',
-  'HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe',
-  'Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY',
-  'ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1uw1nbn3M4B',
-  'DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh',
-]
-
 import { getConnection } from '@/lib/rpc'
 
-function randomTipAccount(): PublicKey {
-  return new PublicKey(JITO_TIP_ACCOUNTS[Math.floor(Math.random() * JITO_TIP_ACCOUNTS.length)]!)
-}
-
-// ── Jito bundle helpers ───────────────────────────────────────────────────────
-
-async function buildTipTx(payer: Keypair, tipLamports: number, connection: Connection): Promise<VersionedTransaction> {
-  const { blockhash } = await connection.getLatestBlockhash('confirmed')
-  const msg = new TransactionMessage({
-    payerKey: payer.publicKey,
-    recentBlockhash: blockhash,
-    instructions: [
-      SystemProgram.transfer({
-        fromPubkey: payer.publicKey,
-        toPubkey: randomTipAccount(),
-        lamports: tipLamports,
-      }),
-    ],
-  }).compileToV0Message()
-  const tx = new VersionedTransaction(msg)
-  tx.sign([payer])
-  return tx
-}
-
-async function sendBundle(bundle: VersionedTransaction[]): Promise<string> {
-  const serialized = bundle.map((tx) => bs58.encode(tx.serialize()))
-  const res = await fetch(JITO_BUNDLE_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'sendBundle', params: [serialized] }),
-  })
-  if (!res.ok) throw new Error(`Jito HTTP ${res.status}: ${await res.text().catch(() => '')}`)
-  const json = await res.json() as { result?: string; error?: { message?: string } }
-  if (json.error) throw new Error(`Jito error: ${json.error.message}`)
-  if (!json.result) throw new Error('Jito returned no bundle ID')
-  return json.result
-}
-
-async function pollBundle(bundleId: string): Promise<'landed' | 'failed' | 'invalid' | 'timeout'> {
-  const deadline = Date.now() + 60_000
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 600))
-    try {
-      const res = await fetch(JITO_BUNDLE_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBundleStatuses', params: [[bundleId]] }),
-      })
-      const json = await res.json() as any
-      const entry = json?.result?.value?.[0]
-      if (!entry) continue
-      if (entry.err) return 'failed'
-      const conf = entry.confirmation_status as string | undefined
-      if (conf === 'confirmed' || conf === 'finalized') return 'landed'
-      if (entry.status === 'Invalid') return 'invalid'
-    } catch { /* retry */ }
+/** Save encrypted admin/snipe wallet keys before any possible chain submission. */
+function backupLaunchKeys(
+  userId: string, launchRecoveryId: string, tokenAddress: string,
+  wallets: Keypair[], role: 'admin' | 'trading',
+): void {
+  const key = process.env.SESSION_ENCRYPTION_KEY || ''
+  if (!/^[0-9a-fA-F]{64}$/.test(key)) {
+    throw new Error('Launch requires SESSION_ENCRYPTION_KEY for encrypted wallet recovery')
   }
-  return 'timeout'
+  const createdAt = new Date().toISOString()
+  backupWalletsVerified(wallets.map(kp => ({
+    sessionId:launchRecoveryId, userId, lap:0, role,
+    publicKey:kp.publicKey.toBase58(),privateKey:bs58.encode(kp.secretKey),
+    tokenAddress,createdAt,
+  })))
 }
 
 // ── Distribute SOL from admin wallet to trading wallets ───────────────────────
 // Called before startSession so wallets have SOL on lap 1.
-// Non-fatal: wrapped in try/catch by callers. Max 20 wallets per tx (Solana size limit).
+// Transfer receipts are persisted with the existing custody journal.
 async function distributeToTradingWallets(
   adminKeypair: Keypair,
   wallets: Array<{ address: string }>,
   totalSolToDistribute: number,
   connection: Connection,
+  custodySessionId: string,
 ): Promise<void> {
   if (wallets.length === 0) return
   const PLATFORM_FEE_WALLET_ADDR = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
@@ -130,8 +99,21 @@ async function distributeToTradingWallets(
     )
   }
 
-  const afterFee = requestedLamports
-  const perWalletBase = Math.floor(afterFee / wallets.length)
+  // Apply the SAME lamport-preserving plan as normal wallet distribution.
+  // Reject an underfunded or non-unique set before a fee is sent.
+  if(!Number.isInteger(LAUNCH_FEE_BPS)||LAUNCH_FEE_BPS<0||LAUNCH_FEE_BPS>=10_000)
+    throw Error('Invalid launch distribution platform fee')
+  const recipients=wallets.map(w=>new PublicKey(w.address))
+  if(new Set(recipients.map(x=>x.toBase58())).size!==recipients.length ||
+      recipients.some(x=>x.equals(adminKeypair.publicKey)))
+    throw Error('Launch distribution requires distinct non-admin wallets')
+  const plan=planExactSolDistribution({
+    grossLamports:requestedLamports,walletCount:wallets.length,
+    feeBps:0,jitterPercent:10,minLamports:2_000_000,
+  })
+  const walletAmountList=wallets.map((wallet,i)=>({
+    wallet,lamports:plan.amountLamports[i],
+  }))
 
   // Platform fee tx
   if (feeLamports > 0) {
@@ -144,18 +126,7 @@ async function distributeToTradingWallets(
       toPubkey: new PublicKey(PLATFORM_FEE_WALLET_ADDR),
       lamports: feeLamports,
     }))
-    await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
-  }
-
-  // Jitter wallet balances slightly, but normalize back to the exact requested total.
-  const walletAmountList = wallets.map((wallet) => {
-    const jitter = 1 + (Math.random() * 0.2 - 0.1) // ±10% per wallet
-    return { wallet, lamports: Math.floor(perWalletBase * jitter) }
-  })
-  const rawTotal = walletAmountList.reduce((sum, entry) => sum + entry.lamports, 0)
-  const scale = rawTotal > afterFee && rawTotal > 0 ? afterFee / rawTotal : 1
-  if (scale < 1) {
-    walletAmountList.forEach((entry) => { entry.lamports = Math.floor(entry.lamports * scale) })
+    await submitCustodyTransfer(connection, feeTx, adminKeypair, [], {sessionId:custodySessionId})
   }
 
   // Distribute to trading wallets in batches of 20 to stay within tx size limits
@@ -176,7 +147,7 @@ async function distributeToTradingWallets(
       }
     }
     if (distTx.instructions.length > 0) {
-      await sendAndConfirmTransaction(connection, distTx, [adminKeypair])
+      await submitCustodyTransfer(connection, distTx, adminKeypair, [], {sessionId:custodySessionId})
     }
   }
 }
@@ -204,48 +175,16 @@ async function uploadToIPFS(params: {
     imgMime = imgRes.headers.get('content-type')?.split(';')[0] || 'image/png'
   }
 
-  // Build multipart form — use node-compatible FormData approach
-  const boundary = `----FormBoundary${Date.now().toString(16)}`
-  const parts: Uint8Array[] = []
-
-  function addField(name: string, value: string) {
-    parts.push(new TextEncoder().encode(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
-    ))
-  }
-
-  function addFile(name: string, filename: string, contentType: string, data: Uint8Array) {
-    parts.push(new TextEncoder().encode(
-      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`
-    ))
-    parts.push(data)
-    parts.push(new TextEncoder().encode('\r\n'))
-  }
-
-  const imgExt = imgMime.split('/')[1] || 'png'
-  addFile('file', `token.${imgExt}`, imgMime, new Uint8Array(imgBuf))
-  addField('name', params.name)
-  addField('symbol', params.symbol)
-  addField('description', params.description || `${params.name} on Solana`)
-  if (params.twitter)  addField('twitter', params.twitter)
-  if (params.telegram) addField('telegram', params.telegram)
-  if (params.website)  addField('website', params.website)
-  addField('showName', 'true')
-  parts.push(new TextEncoder().encode(`--${boundary}--\r\n`))
-
-  const body = new Uint8Array(Buffer.concat(parts))
-  const res = await fetch('https://pump.fun/api/ipfs', {
-    method: 'POST',
-    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
-    body,
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => '(no body)')
-    throw new Error(`IPFS upload failed (${res.status}): ${text.slice(0, 300)}`)
-  }
-  const data = await res.json() as { metadataUri?: string }
-  if (!data.metadataUri) throw new Error('IPFS upload returned no metadataUri')
-  return data.metadataUri
+  return uploadPumpMetadata({
+    name:params.name,
+    symbol:params.symbol,
+    description:params.description,
+    image:imgBuf,
+    imageMime:imgMime,
+    twitter:params.twitter,
+    telegram:params.telegram,
+    website:params.website,
+  });
 }
 
 async function buildPumpfunCreateTx(
@@ -253,34 +192,18 @@ async function buildPumpfunCreateTx(
   mintKeypair: Keypair,
   metadataUri: string,
   devBuySol: number,
+  tokenName: string,
+  tokenSymbol: string,
   slippage = 5,
   priorityFee = 0.0001,
-): Promise<VersionedTransaction> {
-  const body = {
-    publicKey: adminKeypair.publicKey.toBase58(),
-    action: 'create',
-    tokenMetadata: JSON.stringify({
-      name: '', // filled by pumpportal from metadataUri
-      symbol: '',
-      uri: metadataUri,
-    }),
-    mint: mintKeypair.publicKey.toBase58(),
-    denominatedInSol: 'true',
-    amount: String(devBuySol),
-    slippage,
-    priorityFee,
-    pool: 'pump',
-  }
-  const res = await fetch(PUMPPORTAL_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+):Promise<VersionedTransaction> {
+  // Same construction, signer checks and encoding used by the verified CLI.
+  return buildSharedPumpCreateTx(adminKeypair,mintKeypair,{
+    name:tokenName,symbol:tokenSymbol,uri:metadataUri,
+  },{
+    devBuySol,slippagePercent:slippage,priorityFeeSol:priorityFee,
+    portalUrl:PUMPPORTAL_URL,
   })
-  if (!res.ok) throw new Error(`PumpPortal create API ${res.status}: ${(await res.text()).slice(0, 300)}`)
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  const tx = VersionedTransaction.deserialize(bytes)
-  tx.sign([adminKeypair, mintKeypair])
-  return tx
 }
 
 async function buildPumpfunSnipeTx(
@@ -394,61 +317,43 @@ async function buildRaydiumCpmmSnipeTxWithRetry(
   throw lastErr
 }
 
-// ── Raydium SPL token creation (Phase 1 only — CPMM pool needs SDK) ───────────
-
-async function createSPLToken(
-  adminKeypair: Keypair,
-  connection: Connection,
-  totalSupply: number,
-  decimals: number,
-): Promise<{ mintAddress: string; mintKeypair: Keypair }> {
-  const mintKeypair = Keypair.generate()
-  const lamports = await getMinimumBalanceForRentExemptMint(connection)
-  const adminAta = getAssociatedTokenAddressSync(mintKeypair.publicKey, adminKeypair.publicKey)
-  const supplyRaw = BigInt(Math.floor(totalSupply * Math.pow(10, decimals)))
-
-  const tx = new Transaction().add(
-    SystemProgram.createAccount({
-      fromPubkey: adminKeypair.publicKey,
-      newAccountPubkey: mintKeypair.publicKey,
-      space: MINT_SIZE,
-      lamports,
-      programId: TOKEN_PROGRAM_ID,
-    }),
-    createInitializeMintInstruction(mintKeypair.publicKey, decimals, adminKeypair.publicKey, adminKeypair.publicKey),
-    createAssociatedTokenAccountInstruction(adminKeypair.publicKey, adminAta, adminKeypair.publicKey, mintKeypair.publicKey),
-    createMintToInstruction(mintKeypair.publicKey, adminAta, adminKeypair.publicKey, supplyRaw),
-  )
-
-  await sendAndConfirmTransaction(connection, tx, [adminKeypair, mintKeypair])
-  return { mintAddress: mintKeypair.publicKey.toBase58(), mintKeypair }
-}
+// SPL mint + metadata are constructed by src/launch/splMintWithMetadata.
 
 async function revokeAuthority(
-  adminKeypair: Keypair,
-  mintAddress: string,
-  authorityType: AuthorityType,
-  connection: Connection,
-): Promise<string | null> {
-  const mint = new PublicKey(mintAddress)
-  const mintInfo = await connection.getParsedAccountInfo(mint)
-  const info = (mintInfo.value?.data as any)?.parsed?.info
-  const field = authorityType === AuthorityType.MintTokens ? 'mintAuthority' : 'freezeAuthority'
-  if (!info?.[field]) return null
-
-  const tx = new Transaction().add(
-    createSetAuthorityInstruction(mint, adminKeypair.publicKey, authorityType, null, [], TOKEN_PROGRAM_ID),
+  adminKeypair:Keypair,mintAddress:string,
+  authorityType:AuthorityType,connection:Connection,sessionId='mint_authority',
+):Promise<string|null> {
+  const mint=new PublicKey(mintAddress)
+  const account=await connection.getAccountInfo(mint,'confirmed')
+  if(!account || (!account.owner.equals(TOKEN_PROGRAM_ID)&&
+                  !account.owner.equals(TOKEN_2022_PROGRAM_ID)))
+    throw Error('UNSUPPORTED_MINT_PROGRAM_FOR_AUTHORITY_REVOCATION')
+  const programId=account.owner
+  const existing=await getMint(connection,mint,'confirmed',programId)
+  const authority=authorityType===AuthorityType.MintTokens
+    ? existing.mintAuthority : existing.freezeAuthority
+  if(!authority)return null
+  if(!authority.equals(adminKeypair.publicKey))
+    throw Error('MINT_AUTHORITY_SIGNER_MISMATCH')
+  const tx=new Transaction().add(createSetAuthorityInstruction(
+    mint,adminKeypair.publicKey,authorityType,null,[],programId,
+  ))
+  const sig=await submitCustodyTransfer(
+    connection,tx,adminKeypair,[],{sessionId},
   )
-  const { blockhash } = await connection.getLatestBlockhash('confirmed')
-  tx.recentBlockhash = blockhash
-  tx.feePayer = adminKeypair.publicKey
-  return sendAndConfirmTransaction(connection, tx, [adminKeypair])
+  const verified=await getMint(connection,mint,'confirmed',programId)
+  const remaining=authorityType===AuthorityType.MintTokens
+    ? verified.mintAuthority : verified.freezeAuthority
+  if(remaining)throw Error('AUTHORITY_REVOCATION_RECEIPT_UNCERTAIN_'+sig)
+  return sig
 }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
 
 interface LaunchBody {
   mode: 'pumpfun' | 'raydium'
+  /** Stable browser-generated UUID, required for funded Pump.fun launch. */
+  requestId?: string
   adminPrivateKey?: string
   name: string
   symbol: string
@@ -461,6 +366,10 @@ interface LaunchBody {
   devBuySol?: number
   snipeCount?: number
   snipeSolPerWallet?: number
+  // SPL mint program: classic by default; Token-2022 has its own on-mint metadata.
+  tokenStandard?: 'spl'|'token2022'
+  revokeMetadataUpdate?: boolean
+  token2022TransferFee?:{basisPoints:number;maximumFeeBaseUnits:string}
   // Raydium
   initialLiquiditySol?: number
   liquidityTokenPct?: number
@@ -497,10 +406,53 @@ export async function POST(req: NextRequest) {
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
   }
+  if(!['pumpfun','raydium'].includes(mode))
+    return NextResponse.json({ok:false,error:'Unknown launch mode'},{status:400})
+  // An existing mint is not a new mint-only operation. Do not create a
+  // durable launch reservation that can never be terminally confirmed.
+  if(mode==='raydium' && body.existingMintAddress && body.createPool===false)
+    return NextResponse.json({ok:false,
+      error:'An existing mint requires pool creation. For mint-only, omit existingMintAddress.',
+    },{status:400})
+  if(body.snipeCount!==undefined &&
+     (!Number.isSafeInteger(body.snipeCount)||body.snipeCount<0||body.snipeCount>3))
+    return NextResponse.json({ok:false,
+      error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
+    },{status:400})
+  if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
+    return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
+  if(body.token2022TransferFee){
+    if(body.tokenStandard!=='token2022')return NextResponse.json({
+      ok:false,error:'Transfer fees require Token-2022 mint program',
+    },{status:400})
+    try{validateToken2022TransferFee(body.token2022TransferFee)}
+    catch(error:any){return NextResponse.json({
+      ok:false,error:String(error?.message||error),
+    },{status:400})}
+  }
+  if(mode==='raydium'&&body.tokenStandard==='token2022'&&
+      (body.createPool!==false||Boolean(body.existingMintAddress)))
+    return NextResponse.json({ok:false,
+      error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
+      {status:400})
+
+  if(!dryRun && mode==='raydium' && !body.existingMintAddress){
+    if(!body.imageUri?.trim())
+      return NextResponse.json({ok:false,error:'Token image is required for Metaplex metadata'},{status:400})
+    if(!process.env.PINATA_JWT)
+      return NextResponse.json({ok:false,error:'Metadata image/JSON upload unavailable: configure PINATA_JWT'},{status:503})
+    try{
+      // Validate token name/symbol and supply before any IPFS upload or SOL spend.
+      validateFungibleMetadata({name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:'https://ipfs.io/ipfs/bafybeigdyrztauzbzl5yfrkxsbl3krlrjkewgiwdzctne6g2jwqthxdtii'})
+      exactSplMintSupply(body.totalSupply ?? 1_000_000_000,body.decimals ?? 9)
+    }catch(error:any){
+      return NextResponse.json({ok:false,error:error.message},{status:400})
+    }
+  }
 
   // Validate trading wallet count up-front so users don't silently get fewer wallets than requested
   if (body.tradingWalletCount !== undefined) {
-    if (!Number.isFinite(body.tradingWalletCount) || body.tradingWalletCount < 1 || body.tradingWalletCount > 100) {
+    if (!Number.isSafeInteger(body.tradingWalletCount) || body.tradingWalletCount < 1 || body.tradingWalletCount > 100) {
       return NextResponse.json(
         { ok: false, error: 'tradingWalletCount must be between 1 and 100' },
         { status: 400 }
@@ -524,36 +476,12 @@ export async function POST(req: NextRequest) {
     const fakeMint = Keypair.generate().publicKey.toBase58()
     const shouldCreatePool = mode === 'raydium' ? body.createPool !== false : false
 
-    // Simulate auto-trade session creation in dry run
-    let tradingSession: { sessionId: string } | undefined
-    let note: string | undefined
-    if (body.startTrading) {
-      try {
-        const userId = (await import('@/lib/user')).getUserId(req)!
-        const mgr = (await import('@/lib/session-manager')).getSessionManager()
-        const result = await mgr.createSession({
-          tokenAddress: fakeMint,
-          tokenName: name,
-          tokenSymbol: symbol,
-          strategy: body.tradingStrategy || 'INCREASE_MAKERS_VOLUME',
-          walletCount: Math.min(body.tradingWalletCount ?? 20, 100),
-          adminKeyMode: 'import',
-          adminPrivateKey: adminPrivateKey || bs58.encode(adminKeypair.secretKey),
-          solToDistribute: body.tradingSolToDistribute ?? 1,
-          userId,
-          poolInfo: {
-            poolId: shouldCreatePool ? `POOL_${fakeMint.slice(0, 8)}` : '',
-            poolType: mode === 'pumpfun' ? 'PumpSwap' : 'CPMM',
-            baseMint: fakeMint,
-            quoteMint: 'So11111111111111111111111111111111111111112',
-          },
-        })
-        await mgr.startSession(result.sessionId)
-        tradingSession = { sessionId: result.sessionId }
-      } catch (err: any) {
-        note = `Dry run launch succeeded, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
-      }
-    }
+    // A preview must be side-effect free: no on-disk session, wallet funding,
+    // sessionRunner, Jito submission, network trade, or auto-start.
+    const tradingSession: undefined = undefined
+    const note = body.startTrading
+      ? 'Preview only: no trading session or wallet distribution was created or started.'
+      : undefined
 
     return NextResponse.json({
       ok: true,
@@ -571,6 +499,33 @@ export async function POST(req: NextRequest) {
     })
   }
 
+  // The production signer cannot use ephemeral app paths for keys or journals.
+  // This validation occurs before any live RPC send, funding or mint reservation.
+  const persistenceIssue=liveLaunchPersistenceIssue()
+  if(persistenceIssue)return NextResponse.json({
+    ok:false,error:persistenceIssue,retryBlocked:true,
+  },{status:503})
+
+  const launchUserId = getUserId(req)
+  if (!launchUserId) return NextResponse.json({ok:false,error:'User identity required'},{status:401})
+  // One stable recovery reference is used by the API, trade journal, and UI.
+  const newMintOnly=mode==='raydium' && body.createPool===false && !body.existingMintAddress
+  if(!dryRun && newMintOnly && (!body.requestId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId)))
+    return NextResponse.json({ok:false,
+      error:'A stable UUID request ID is required for mint-only creation; refresh the token wizard.'},
+      {status:400})
+  const launchRecoveryId = body.requestId || 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
+  let attemptReserved=false
+  let possibleOnChainActivity=false
+  if(mode!=='pumpfun') {
+    try {
+      backupLaunchKeys(launchUserId,launchRecoveryId,body.existingMintAddress || 'pending-launch', [adminKeypair], 'admin')
+    } catch(error:any) {
+      return NextResponse.json({ok:false,error:'Launch wallet backup failed before any funding: '+error.message},{status:503})
+    }
+  }
+
   let connection: Connection | undefined
   try {
     connection = getConnection()
@@ -582,6 +537,53 @@ export async function POST(req: NextRequest) {
       if (!body.imageUri) {
         return NextResponse.json({ ok: false, error: 'imageUri is required for pump.fun launch' }, { status: 400 })
       }
+
+      let launchBudget: ReturnType<typeof calculatePumpLaunchBudget>
+      try {
+        launchBudget=calculatePumpLaunchBudget({
+          devBuySol:body.devBuySol,
+          snipeCount:body.snipeCount,
+          snipeSolPerWallet:body.snipeSolPerWallet,
+          jitoTipLamports:body.jitoTipLamports,
+        })
+      } catch(e:any) {
+        return NextResponse.json({ok:false,error:e?.message || 'Invalid Pump.fun launch configuration'},{status:400})
+      }
+      // Important: cost gate precedes IPFS upload, platform fee, funding and
+      // ANY signed mainnet submission. Never charge an underfunded launch.
+      const ownerBalanceLamports=await connection.getBalance(adminKeypair.publicKey,'confirmed')
+      if(ownerBalanceLamports<launchBudget.requiredLamports){
+        return NextResponse.json({ok:false,error:'Insufficient SOL for Pump.fun launch; no funds sent.',
+          details:{
+            balanceSol:ownerBalanceLamports/LAMPORTS_PER_SOL,
+            requiredSol:launchBudget.requiredLamports/LAMPORTS_PER_SOL,
+            platformFeeSol:launchBudget.platformFeeLamports/LAMPORTS_PER_SOL,
+            devBuySol:launchBudget.devBuyLamports/LAMPORTS_PER_SOL,
+            snipeFundingSol:launchBudget.snipeFundingLamports/LAMPORTS_PER_SOL,
+            jitoTipSol:launchBudget.jitoTipLamports/LAMPORTS_PER_SOL,
+            rentAndGasReserveSol:launchBudget.estimatedRentAndGasReserveLamports/LAMPORTS_PER_SOL,
+          }},{status:400})
+      }
+
+      // Durable single-flight fence: a replay cannot generate a second mint.
+      // Reserve only after validation and funding, and before any upload or send.
+      if(!body.requestId){
+        return NextResponse.json({ok:false,error:'Launch request ID is required. Refresh the dashboard before sending real SOL.'},{status:400})
+      }
+      try{
+        reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58(),'pumpfun')
+        attemptReserved=true
+      }catch(error:any){
+        if(error instanceof LaunchAttemptConflict){
+          return NextResponse.json({ok:false,
+            error:'A launch attempt already exists. Inspect its recovery reference before any retry.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true,
+          },{status:409})
+        }
+        return NextResponse.json({ok:false,error:error?.message||'Unable to reserve launch request'},{status:400})
+      }
+      // Encrypted wallet recovery is saved after reservation and before trading.
+      backupLaunchKeys(launchUserId,launchRecoveryId,'pending-launch',[adminKeypair],'admin')
 
       // 1. Upload metadata
       const metadataUri = await uploadToIPFS({
@@ -596,27 +598,14 @@ export async function POST(req: NextRequest) {
       // 2. Generate mint keypair + build create tx
       const mintKeypair = Keypair.generate()
       const mintAddress = mintKeypair.publicKey.toBase58()
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'prepared',mintAddress})
 
-      // Launch fee — 1% of devBuySol, minimum 0.01 SOL
-      {
-        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-        const devBuySol = body.devBuySol ?? 0
-        const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, devBuySol * 0.01) * LAMPORTS_PER_SOL)
-        if (LAUNCH_FEE_LAMPORTS > 0) {
-          const feeTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: adminKeypair.publicKey,
-              toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-              lamports: LAUNCH_FEE_LAMPORTS,
-            }),
-          )
-          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
-        }
-      }
-
+      // Build the real create transaction before any platform charge.
+      // PumpPortal errors must not collect a fee or fund snipe wallets.
       const createTx = await buildPumpfunCreateTx(
         adminKeypair, mintKeypair, metadataUri,
         body.devBuySol ?? 0,
+        name, symbol,
         5, 0.0001,
       )
 
@@ -645,7 +634,9 @@ export async function POST(req: NextRequest) {
           }
         }
         if (fundTx.instructions.length > 0) {
-          await sendAndConfirmTransaction(connection, fundTx, [adminKeypair])
+          backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,snipeKeypairs,'trading')
+          possibleOnChainActivity=true
+          await submitCustodyTransfer(connection, fundTx, adminKeypair, [], {sessionId:launchRecoveryId})
         }
 
         for (const kp of snipeKeypairs) {
@@ -659,52 +650,84 @@ export async function POST(req: NextRequest) {
       }
 
       // 4. Build tip + send bundle (max 4 user txs + 1 tip = 5)
-      const tipTx = await buildTipTx(adminKeypair, jitoTip, connection)
-      const bundleId = await sendBundle([createTx, ...snipeTxs, tipTx])
-      const bundleStatus = await pollBundle(bundleId)
+      // Shared signed-bundle transport verifies every trade and tip receipt.
+      // The first network submission may become ambiguous even on an HTTP
+      // timeout. Persist that possibility before Jito can receive any bytes.
+      possibleOnChainActivity=true
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'possible_submission',mintAddress})
+      const launched = await sendJitoBundle([createTx,...snipeTxs],connection,adminKeypair,jitoTip,launchRecoveryId)
+      const bundleId = launched.bundleId
+      const bundleStatus = launched.status
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:bundleStatus==='landed'?'confirmed':'needs_review',mintAddress,bundleId,
+        platformFeeStatus:bundleStatus==='landed'&&launchBudget.platformFeeLamports>0?
+          'needs_review':'not-charged',
+        note:bundleStatus==='landed'?'Verified same-slot Jito receipts':'Bundle not proven final; do not retry',
+      })
 
-      // Sweep snipe wallet SOL back to admin if bundle did not land.
-      // If any refund fails, return those wallet keys to the user so funds
-      // remain manually recoverable instead of being silently stranded.
-      const failedSnipeWallets: Array<{ publicKey: string; privateKey: string }> = []
-      if (bundleStatus !== 'landed' && snipeKeypairs.length > 0) {
-        for (const kp of snipeKeypairs) {
-          try {
-            const bal = await connection.getBalance(kp.publicKey)
-            const sweep = bal - 10_000
-            if (sweep > 0) {
-              const sweepTx = new Transaction().add(SystemProgram.transfer({
-                fromPubkey: kp.publicKey,
-                toPubkey: adminKeypair.publicKey,
-                lamports: sweep,
-              }))
-              await sendAndConfirmTransaction(connection, sweepTx, [kp])
-            }
-          } catch {
-            failedSnipeWallets.push({
-              publicKey: kp.publicKey.toBase58(),
-              privateKey: bs58.encode(kp.secretKey),
-            })
-          }
+      // Only charge the platform launch fee AFTER the entire submitted bundle
+      // is verified landed by Jito and on-chain signatures. Never charge an
+      // unconfirmed/failed token launch. A fee failure must never provoke a
+      // duplicate token creation.
+      let feeNote: string | undefined
+      let pumpPlatformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
+      let pumpPlatformFeeSignature:string|undefined
+      if(bundleStatus==='landed' && launchBudget.platformFeeLamports>0){
+        try{
+          const recipient=process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+          const feeTx=new Transaction().add(SystemProgram.transfer({
+            fromPubkey:adminKeypair.publicKey,
+            toPubkey:new PublicKey(recipient),
+            lamports:launchBudget.platformFeeLamports,
+          }))
+          pumpPlatformFeeSignature=await submitCustodyTransfer(
+            connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
+          )
+          pumpPlatformFeeStatus='confirmed'
+        }catch(error:any){
+          // The token is still launched. The fee journal must be reconciled
+          // before attempting payment; do not repeat the launch.
+          pumpPlatformFeeStatus='needs_review'
+          feeNote='Token launch confirmed, but platform fee status requires journal reconciliation; do not retry token creation.'
         }
       }
 
-      // 5. Post-launch authority revocations (best-effort, after bundle lands)
+      // A Jito timeout is UNKNOWN, not proof no signed transaction executed.
+      // Never race a potential late landing with a refund. Keys are encrypted.
+      const failedSnipeWallets: Array<{ publicKey: string; privateKey: string }> = []
+      if (bundleStatus !== 'landed') {
+        failedSnipeWallets.push(...snipeKeypairs.map(kp => ({
+          publicKey: kp.publicKey.toBase58(),
+          privateKey: bs58.encode(kp.secretKey),
+        })))
+      }
+
+      // 5. Post-launch authority revocations. Report real outcomes to
+      // callers and preserve them for launch-status recovery.
       const postLaunchTxs: string[] = []
+      const postLaunchErrors: string[] = []
       if (bundleStatus === 'landed') {
         if (body.revokeMint) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.MintTokens, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection,launchRecoveryId)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Mint authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
         if (body.revokeFreeze) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.FreezeAccount, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection,launchRecoveryId)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Freeze authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
       }
 
       // ── Auto-trade after pumpfun launch ─────────────────────────────────
       let tradingSession: { sessionId: string } | undefined
-      let note: string | undefined
+      let note: string | undefined = feeNote
       if (body.startTrading && bundleStatus === 'landed') {
         try {
           const userId = (await import('@/lib/user')).getUserId(req)!
@@ -727,19 +750,33 @@ export async function POST(req: NextRequest) {
             },
           })
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
-          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection)
+          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection, launchRecoveryId)
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
         } catch (err: any) {
-          note = `Token launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
+          note = [note,`Token launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`].filter(Boolean).join(' ')
         }
       } else if (body.startTrading) {
-        note = `Token launched, but auto-trading was skipped because bundle status was ${bundleStatus}.`
+        note = [note,`Token launch not verified; auto-trading was skipped because bundle status was ${bundleStatus}.`].filter(Boolean).join(' ')
       }
 
       if (failedSnipeWallets.length > 0) {
-        const refundNote = `${failedSnipeWallets.length} pre-funded snipe wallet(s) could not be auto-refunded after the bundle result. Save the recovery keys below and sweep them manually.`
+        const refundNote = `${failedSnipeWallets.length} pre-funded snipe wallet(s) were not automatically refunded because the bundle outcome is ambiguous. Their encrypted recovery keys are retained; save the keys below and sweep them manually.`
         note = note ? `${note} ${refundNote}` : refundNote
+      }
+      if(postLaunchErrors.length)
+        note=[note,...postLaunchErrors].filter(Boolean).join(' ')
+      if(bundleStatus==='landed'){
+        try {
+          recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+            note,postLaunchTxs,postLaunchErrors,
+            platformFeeStatus:pumpPlatformFeeStatus,
+            platformFeeSignature:pumpPlatformFeeSignature,
+            tradingSessionId:tradingSession?.sessionId,
+          })
+        }catch(error:any){
+          note=[note,'Could not save launch follow-up status: '+String(error?.message||error).slice(0,160)].filter(Boolean).join(' ')
+        }
       }
 
       return NextResponse.json({
@@ -750,9 +787,13 @@ export async function POST(req: NextRequest) {
           mintAddress,
           bundleId,
           bundleStatus,
+          recoveryId:launchRecoveryId,
+          platformFeeStatus:pumpPlatformFeeStatus,
+          platformFeeSignature:pumpPlatformFeeSignature,
           snipeCount,
           metadataUri,
           postLaunchTxs,
+          postLaunchErrors,
           tradingSession,
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
@@ -776,6 +817,8 @@ export async function POST(req: NextRequest) {
         const liquidityForCheck = shouldCreatePool ? initialLiquiditySol : 0
         const launchFeeLamports = Math.floor(Math.max(0.01, liquidityForCheck * 0.01) * LAMPORTS_PER_SOL)
         const mintRentLamports = body.existingMintAddress ? 0 : await getMinimumBalanceForRentExemptMint(connection)
+        // Extra conservative PDA rent, before charging any platform fee.
+        const metadataRentReserveLamports=body.existingMintAddress ? 0 : await connection.getMinimumBalanceForRentExemption(1000)
         const safetyBufferLamports = Math.floor(0.03 * LAMPORTS_PER_SOL)
         const jitoTipLamports = shouldCreatePool ? (body.jitoTipLamports ?? 100_000) : 0
         const snipeFundingLamports = shouldCreatePool && snipeCount > 0
@@ -784,13 +827,23 @@ export async function POST(req: NextRequest) {
         const snipeFeeBufferLamports = shouldCreatePool && snipeCount > 0
           ? Math.floor(0.005 * LAMPORTS_PER_SOL) * snipeCount
           : 0
+        // Raydium mainnet CPMM charges 0.15 SOL to create a pool,
+        // IN ADDITION TO liquidity, account rents, launch fees and gas.
+        // Previous preflight omitted the 0.15 SOL and ~0.04 SOL pool rent,
+        // so an underfunded wallet could pay our platform fee before failing.
+        // Conservative pool rent reserve is reconciled by the real SDK build.
+        const cpmmCreateFeeLamports = shouldCreatePool ? 150_000_000 : 0
+        const cpmmRentReserveLamports = shouldCreatePool ? 50_000_000 : 0
         const requiredLamports =
           Math.floor(liquidityForCheck * LAMPORTS_PER_SOL) +
+          cpmmCreateFeeLamports +
+          cpmmRentReserveLamports +
           launchFeeLamports +
           jitoTipLamports +
           snipeFundingLamports +
           snipeFeeBufferLamports +
           mintRentLamports +
+          metadataRentReserveLamports +
           safetyBufferLamports
 
         if (adminBalanceLamports < requiredLamports) {
@@ -810,6 +863,9 @@ export async function POST(req: NextRequest) {
                 snipeFundingSol: snipeFundingLamports / LAMPORTS_PER_SOL,
                 snipeFeeBufferSol: snipeFeeBufferLamports / LAMPORTS_PER_SOL,
                 mintRentSol: mintRentLamports / LAMPORTS_PER_SOL,
+                metadataRentReserveSol: metadataRentReserveLamports / LAMPORTS_PER_SOL,
+                cpmmCreationFeeSol: cpmmCreateFeeLamports / LAMPORTS_PER_SOL,
+                cpmmPoolRentReserveSol: cpmmRentReserveLamports / LAMPORTS_PER_SOL,
                 bufferSol: safetyBufferLamports / LAMPORTS_PER_SOL,
               },
             },
@@ -818,50 +874,186 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Phase 1: Mint token when needed.
-      let mintAddress = body.existingMintAddress?.trim() || ''
-      if (!mintAddress) {
-        const created = await createSPLToken(adminKeypair, connection, totalSupply, decimals)
-        mintAddress = created.mintAddress
+      // Both minting and pool creation are irreversible paid operations.
+      // The UI supplies one UUID for this exact request, and retrying that
+      // UUID must never launch a second token or pool.
+      if(!body.requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+        return NextResponse.json({ok:false,
+          error:'Stable UUID launch ID is required for Raydium mint/pool creation.',
+        },{status:400})
+      try {
+        reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58(),newMintOnly?'mint-only':'raydium-pool')
+        attemptReserved=true
+      } catch(error:any) {
+        if(error instanceof LaunchAttemptConflict)
+          return NextResponse.json({ok:false,
+            error:'Existing Raydium attempt must be recovered; a duplicate mint or pool is blocked.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true,
+          },{status:409})
+        return NextResponse.json({ok:false,
+          error:String(error?.message||'Raydium request registry unavailable'),
+        },{status:503})
       }
-
-      // Launch fee — 1% of initialLiquiditySol, minimum 0.01 SOL
-      {
-        const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-        const liquiditySol = body.initialLiquiditySol ?? 0
-        const LAUNCH_FEE_LAMPORTS = Math.floor(Math.max(0.01, liquiditySol * 0.01) * LAMPORTS_PER_SOL)
-        if (LAUNCH_FEE_LAMPORTS > 0) {
-          const feeTx = new Transaction().add(
-            SystemProgram.transfer({
-              fromPubkey: adminKeypair.publicKey,
-              toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-              lamports: LAUNCH_FEE_LAMPORTS,
-            }),
-          )
-          await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
+      // First upload image and JSON. Only after a valid public URI is available
+      // do we build one atomic SPL/Token-2022 mint + metadata transaction.
+      let mintAddress=body.existingMintAddress?.trim() || ''
+      let metadataUri: string | undefined
+      let metadataAccount: string | undefined
+      let mintSignature: string | undefined
+      if(!mintAddress){
+        metadataUri=await uploadToIPFS({
+          name:name.trim(),symbol:symbol.trim().toUpperCase(),
+          description:body.description || name.trim()+' SPL token',
+          imageUri:body.imageUri!,
+          twitter:body.twitter,telegram:body.telegram,website:body.website,
+        })
+        const metadata={name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:metadataUri}
+        validateFungibleMetadata(metadata)
+        // Pre-record the exact new mint before the first possible send.
+        const preparedMint=Keypair.generate()
+        if(preparedMint){
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:'prepared',mintAddress:preparedMint.publicKey.toBase58(),
+          })
+          // The constructor includes a one-shot broadcast. Mark possible
+          // submission BEFORE calling; exceptions are not proof of no send.
+          possibleOnChainActivity=true
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:'possible_submission',mintAddress:preparedMint.publicKey.toBase58(),
+          })
         }
+        const created=body.tokenStandard==='token2022'
+          ? await createToken2022WithOnMintMetadata(
+              adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
+              body.token2022TransferFee,preparedMint,
+            )
+          : await createSPLTokenWithMetadata(
+              adminKeypair,connection,totalSupply,decimals,metadata,launchRecoveryId,
+              preparedMint,
+            )
+        mintAddress=created.mintAddress
+        metadataAccount=created.metadataAccount
+        mintSignature=created.mintSignature
       }
 
-      // Mint-only flow used by Phase 5 token creation wizard.
+      // Existing-mint pool creation must be recoverable too: persist
+      // the selected mint before the first fee or pool transaction.
+      if(body.existingMintAddress) {
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:'prepared',mintAddress,
+        })
+      }
+      possibleOnChainActivity=true
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress,
+      })
+
+      // Mint-only: preserve the confirmed mint result even if an independent,
+      // irreversible post-mint authority instruction later fails.
       if (!shouldCreatePool) {
-        const postLaunchTxs: string[] = []
-        if (body.revokeMint) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.MintTokens, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        // The independent mint has already settled. Save its identity before
+        // collecting a fee or changing authorities; neither step can undo it.
+        if(newMintOnly){
+          updateLaunchAttempt(launchUserId,launchRecoveryId,{
+            state:'confirmed',mintAddress,mintSignature,metadataUri,
+            tokenStandard:body.tokenStandard==='token2022'?'token2022':'spl',
+            platformFeeStatus:'needs_review',
+            note:'Mint confirmed; independent fee and authority steps pending',
+          })
         }
-        if (body.revokeFreeze) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.FreezeAccount, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        let mintPlatformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
+        let mintPlatformFeeSignature:string|undefined
+        let mintPlatformFeeNote:string|undefined
+        const mintOnlyFeeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
+        if(mintOnlyFeeLamports>0){
+          try{
+            const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
+              '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+            const feeTx=new Transaction().add(SystemProgram.transfer({
+              fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,
+              lamports:mintOnlyFeeLamports,
+            }))
+            mintPlatformFeeSignature=await submitCustodyTransfer(
+              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
+            )
+            mintPlatformFeeStatus='confirmed'
+          }catch(error:any){
+            mintPlatformFeeStatus='needs_review'
+            mintPlatformFeeNote='Mint confirmed; fee receipt needs reconciliation. '+
+              String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
+          }
+        }
+        const postLaunchTxs: string[] = []
+        const authorityErrors:string[]=[]
+        for(const [enabled,kind] of [
+          [body.revokeMint,AuthorityType.MintTokens],
+          [body.revokeFreeze,AuthorityType.FreezeAccount],
+        ] as Array<[boolean|undefined,AuthorityType]>){
+          if(!enabled)continue
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,kind,connection,launchRecoveryId)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            authorityErrors.push(String(error?.message||'Authority change unresolved').slice(0,250))
+          }
+        }
+        if(body.tokenStandard==='token2022'&&body.revokeMetadataUpdate){
+          try{
+            const mint=new PublicKey(mintAddress)
+            const tx=token2022RevokeMetadataAuthorityTx(mint,adminKeypair.publicKey)
+            const sig=await submitCustodyTransfer(
+              connection,tx,adminKeypair,[],{sessionId:launchRecoveryId},
+            )
+            const meta=await getTokenMetadata(
+              connection,mint,'confirmed',TOKEN_2022_PROGRAM_ID,
+            )
+            if(meta?.updateAuthority&&
+               !meta.updateAuthority.equals(SystemProgram.programId))
+              throw Error('TOKEN2022_METADATA_REVOKE_RECEIPT_UNCERTAIN')
+            postLaunchTxs.push(sig)
+          }catch(error:any){
+            authorityErrors.push(String(error?.message||'Metadata authority revoke unresolved').slice(0,250))
+          }
         }
 
+        if(newMintOnly){
+          // Mint was saved as confirmed before any fee collection. Subsequent
+          // receipts update that terminal record without creating a new mint.
+          recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+            mintAddress,
+            mintSignature,
+            metadataUri,
+            tokenStandard:body.tokenStandard==='token2022'?'token2022':'spl',
+            postLaunchTxs,
+            authorityErrors,
+            platformFeeStatus:mintPlatformFeeStatus,
+            platformFeeSignature:mintPlatformFeeSignature,
+            note:[mintPlatformFeeNote,authorityErrors.length?
+              'Requested authority changes need follow-up':
+              'Mint and requested post-mint operations confirmed'].filter(Boolean).join(' '),
+          })
+        }
         return NextResponse.json({
           ok: true,
           data: {
             adminWallet: adminKeypair.publicKey.toBase58(),
             generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
             mintAddress,
+            recoveryId:newMintOnly?launchRecoveryId:undefined,
             mintOnly: true,
+            tokenStandard:body.tokenStandard||'spl',
+            token2022TransferFee:body.token2022TransferFee,
+            metadataUri,
+            metadataAccount,
+            mintSignature,
             postLaunchTxs,
+            authorityErrors,
+            platformFeeStatus:mintPlatformFeeStatus,
+            platformFeeSignature:mintPlatformFeeSignature,
+            authorityRevocationComplete:authorityErrors.length===0,
+            note:[mintPlatformFeeNote,authorityErrors.length?
+              'Token minted, but one or more authority operations require receipt reconciliation. Do not create a second token.':
+              undefined].filter(Boolean).join(' ') || undefined,
           },
         })
       }
@@ -876,13 +1068,20 @@ export async function POST(req: NextRequest) {
 
       // Phase 2: Build CPMM pool creation tx via raydium-sdk-v2
       // @ts-ignore — types resolve after npm install (raydium-sdk-v2 + bn.js)
-      const { Raydium, TxVersion } = await import('@raydium-io/raydium-sdk-v2') as { Raydium: any; TxVersion: any }
+      const { Raydium, TxVersion, CREATE_CPMM_POOL_PROGRAM, CREATE_CPMM_POOL_FEE_ACC } =
+         await import('@raydium-io/raydium-sdk-v2') as {
+           Raydium: any; TxVersion: any;
+           CREATE_CPMM_POOL_PROGRAM: PublicKey; CREATE_CPMM_POOL_FEE_ACC: PublicKey
+         }
       // @ts-ignore
       const { default: BN } = await import('bn.js') as { default: new (...args: any[]) => any }
 
       const WSOL = new PublicKey('So11111111111111111111111111111111111111112')
-      const CPMM_PROGRAM  = new PublicKey('CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C')
-      const CPMM_FEE_RECV = new PublicKey('DNXgeM9EiQDMFv7TWGP3mo2NaBrq3fRRAJhRXW5qWbQ9')
+      // SDK v2 constants follow the actual mainnet CPMM deployment.
+      // The previous hardcoded fee receiver disagreed with this SDK's
+      // CREATE_CPMM_POOL_FEE_ACC and would reject real pool initialization.
+      const CPMM_PROGRAM = CREATE_CPMM_POOL_PROGRAM
+      const CPMM_FEE_RECV = CREATE_CPMM_POOL_FEE_ACC
 
       const raydium = await Raydium.load({
         owner: adminKeypair,
@@ -895,9 +1094,11 @@ export async function POST(req: NextRequest) {
 
       const cpmmConfigs = await raydium.api.getCpmmConfigs()
       if (!cpmmConfigs.length) throw new Error('No CPMM configs returned from Raydium API')
-      const feeConfig = cpmmConfigs.reduce((best: any, c: any) =>
-        c.tradeFeeRate < best.tradeFeeRate ? c : best,
-      )
+      // Pick Raydium's standard index-0, 0.25%-trade-fee tier explicitly.
+      // "Lowest fee" is not the advertised default and varies by newly
+      // published AmmConfig entries.
+      const feeConfig = cpmmConfigs.find((c: any) => Number(c.index) === 0)
+      if (!feeConfig) throw new Error('Standard CPMM index-0 fee tier is unavailable')
 
       const tokenForPool = poolTokenSupply * (liquidityTokenPct / 100)
       const mintAAmount = new BN(Math.floor(tokenForPool * Math.pow(10, poolTokenDecimals)).toString())
@@ -928,12 +1129,70 @@ export async function POST(req: NextRequest) {
         'unknown'
 
       const poolTx = (poolCreateResult as any).transaction as VersionedTransaction
-      if (!poolTx) throw new Error('Raydium SDK did not return a transaction from createPool — ensure raydium-sdk-v2 >= 0.2.39-alpha')
+      if (!(poolTx instanceof VersionedTransaction)) {
+        throw new Error('Raydium SDK did not return a V0 transaction from CPMM createPool')
+      }
+      if (!poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey)) {
+        throw new Error('CPMM_CREATE_UNEXPECTED_FEE_PAYER')
+      }
+      // createPool() builds a transaction; unlike execute(), it is NOT a
+      // guarantee the fee payer has signed. Explicitly sign all SDK-supplied
+      // account signers and check the complete signing envelope BEFORE Jito.
+      const sdkSigners: Keypair[] = Array.isArray((poolCreateResult as any).signers)
+        ? (poolCreateResult as any).signers
+        : []
+      poolTx.sign([adminKeypair, ...sdkSigners.filter(kp =>
+        !kp.publicKey.equals(adminKeypair.publicKey))])
+      if (poolTx.signatures.length !== poolTx.message.header.numRequiredSignatures ||
+          poolTx.signatures.some(sig => sig.every(byte => byte === 0))) {
+        throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE')
+      }
 
-      // Phase 3: Jito bundle [poolCreateTx, tipTx]
-      const tipTx = await buildTipTx(adminKeypair, jitoTip, connection)
-      const bundleId = await sendBundle([poolTx, tipTx])
-      const bundleStatus = await pollBundle(bundleId)
+      // Phase 3: Jito bundle [poolCreateTx, tipTx]. Persist pool identity
+      // before submission so an interrupted browser response can be recovered.
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress,
+        poolId:poolId==='unknown'?undefined:poolId,
+        note:'Raydium pool transaction signed; awaiting bundle receipts',
+      })
+      const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
+      const bundleId = launched.bundleId
+      const bundleStatus = launched.status
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:bundleStatus==='landed'?'confirmed':'needs_review',
+        mintAddress,poolId:poolId==='unknown'?undefined:poolId,bundleId,
+        platformFeeStatus:bundleStatus==='landed'?'needs_review':'not-charged',
+        note:bundleStatus==='landed'
+          ? 'Raydium pool confirmed by on-chain bundle receipts'
+          : 'Pool outcome not confirmed; original transaction must be reconciled',
+      })
+
+      // Pool-creation fee is due ONLY after the exact bundle has landed and
+      // its signed transactions have verified on chain. Preserve a confirmed
+      // pool even when the fee transfer's acknowledgement is uncertain.
+      let platformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
+      let platformFeeSignature:string|undefined
+      let platformFeeNote:string|undefined
+      if(bundleStatus==='landed'){
+        const feeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
+        if(feeLamports>0){
+          const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
+            '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+          const feeTx=new Transaction().add(SystemProgram.transfer({
+            fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,lamports:feeLamports,
+          }))
+          try{
+            platformFeeSignature=await submitCustodyTransfer(
+              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
+            )
+            platformFeeStatus='confirmed'
+          }catch(error:any){
+            platformFeeStatus='needs_review'
+            platformFeeNote='Pool is confirmed; platform fee outcome requires custody receipt reconciliation. '
+              +String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
+          }
+        }
+      }
 
       // Optional Raydium launch snipe: run immediately after pool bundle lands.
       // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
@@ -964,7 +1223,8 @@ export async function POST(req: NextRequest) {
             }
           }
           if (fundTx.instructions.length > 0) {
-            await sendAndConfirmTransaction(connection, fundTx, [adminKeypair])
+            backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,snipeKeypairs,'trading')
+            await submitCustodyTransfer(connection, fundTx, adminKeypair, [], {sessionId:launchRecoveryId})
           }
 
           let snipeTxs: VersionedTransaction[] = []
@@ -987,73 +1247,85 @@ export async function POST(req: NextRequest) {
           }
 
           if (!snipeBundleStatus && snipeTxs.length > 0) {
-            const snipeTipTx = await buildTipTx(adminKeypair, jitoTip, connection)
-            snipeBundleId = await sendBundle([...snipeTxs, snipeTipTx])
-            snipeBundleStatus = await pollBundle(snipeBundleId)
+            const sniped = await sendJitoBundle(snipeTxs,connection,adminKeypair,jitoTip,launchRecoveryId)
+            snipeBundleId = sniped.bundleId
+            snipeBundleStatus = sniped.status
           } else if (!snipeBundleStatus) {
             snipeBundleStatus = 'skipped'
           }
 
+          // Never refund a pre-funded wallet on an ambiguous Jito outcome.
+          // All keys have already been verified in encrypted recovery storage.
           if (snipeBundleStatus !== 'landed') {
-            for (const kp of snipeKeypairs) {
-              try {
-                const bal = await connection.getBalance(kp.publicKey)
-                const sweep = bal - 10_000
-                if (sweep > 0) {
-                  const sweepTx = new Transaction().add(SystemProgram.transfer({
-                    fromPubkey: kp.publicKey,
-                    toPubkey: adminKeypair.publicKey,
-                    lamports: sweep,
-                  }))
-                  await sendAndConfirmTransaction(connection, sweepTx, [kp])
-                }
-              } catch {
-                failedSnipeWallets.push({
-                  publicKey: kp.publicKey.toBase58(),
-                  privateKey: bs58.encode(kp.secretKey),
-                })
-              }
-            }
+            failedSnipeWallets.push(...snipeKeypairs.map(kp => ({
+              publicKey:kp.publicKey.toBase58(),
+              privateKey:bs58.encode(kp.secretKey),
+            })))
           }
         }
       } else {
         snipeBundleStatus = 'not-requested'
       }
 
-      // Phase 4: Post-launch (burn LP, revoke authorities)
+      // Phase 4: execute requested on-chain post-launch operations. Return the
+      // actual receipts or failures instead of silently swallowing LP burn errors.
       const postLaunchTxs: string[] = []
+      const postLaunchErrors: string[] = []
+      let lpBurnStatus:'not-requested'|'burned'|'no-lp-balance'|'failed'|'skipped' =
+        body.burnLp ? 'skipped' : 'not-requested'
+      let lpBurnSignature:string|undefined
       if (bundleStatus === 'landed') {
-        if (body.burnLp && lpMint !== 'unknown') {
-          try {
-            const lpMintPubkey = new PublicKey(lpMint)
-            const adminLpAta = getAssociatedTokenAddressSync(lpMintPubkey, adminKeypair.publicKey)
-            const lpBal = await connection.getTokenAccountBalance(adminLpAta)
-            const lpAmount = BigInt(lpBal.value.amount)
-            if (lpAmount > BigInt(0)) {
-              const burnTx = new Transaction().add(
-                createBurnCheckedInstruction(adminLpAta, lpMintPubkey, adminKeypair.publicKey, lpAmount, 9),
-              )
-              const { blockhash } = await connection.getLatestBlockhash('confirmed')
-              burnTx.recentBlockhash = blockhash
-              burnTx.feePayer = adminKeypair.publicKey
-              const sig = await sendAndConfirmTransaction(connection, burnTx, [adminKeypair])
-              postLaunchTxs.push(sig)
+        if (body.burnLp) {
+          if (lpMint === 'unknown') {
+            lpBurnStatus='failed'
+            postLaunchErrors.push('LP burn requested but Raydium did not return the LP mint')
+          } else {
+            try {
+              const lpMintPubkey=new PublicKey(lpMint)
+              const lpMintInfo=await getMint(connection,lpMintPubkey)
+              const adminLpAta=getAssociatedTokenAddressSync(lpMintPubkey,adminKeypair.publicKey)
+              const lpBal=await connection.getTokenAccountBalance(adminLpAta)
+              const lpAmount=BigInt(lpBal.value.amount)
+              if (lpAmount>0n) {
+                const tx=new Transaction().add(
+                  createBurnCheckedInstruction(
+                    adminLpAta,lpMintPubkey,adminKeypair.publicKey,lpAmount,lpMintInfo.decimals,
+                  ),
+                )
+                lpBurnSignature=await submitCustodyTransfer(connection,tx,adminKeypair,[],{sessionId:launchRecoveryId})
+                postLaunchTxs.push(lpBurnSignature)
+                lpBurnStatus='burned'
+              } else {
+                lpBurnStatus='no-lp-balance'
+                postLaunchErrors.push('LP burn requested but admin wallet holds no LP tokens')
+              }
+            } catch(error:any) {
+              lpBurnStatus='failed'
+              postLaunchErrors.push('LP burn incomplete: '+String(error?.message||error).slice(0,180))
             }
-          } catch { /* best-effort */ }
+          }
         }
-        if (body.revokeMint) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.MintTokens, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        if(body.revokeMint){
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.MintTokens,connection,launchRecoveryId)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Mint authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
-        if (body.revokeFreeze) {
-          const sig = await revokeAuthority(adminKeypair, mintAddress, AuthorityType.FreezeAccount, connection).catch(() => null)
-          if (sig) postLaunchTxs.push(sig)
+        if(body.revokeFreeze){
+          try {
+            const sig=await revokeAuthority(adminKeypair,mintAddress,AuthorityType.FreezeAccount,connection,launchRecoveryId)
+            if(sig)postLaunchTxs.push(sig)
+          }catch(error:any){
+            postLaunchErrors.push('Freeze authority revocation incomplete: '+String(error?.message||error).slice(0,180))
+          }
         }
       }
 
       // ── Auto-trade after raydium launch ────────────────────────────────
       let tradingSession: { sessionId: string } | undefined
-      let note: string | undefined
+      let note: string | undefined = platformFeeNote
       if (body.startTrading && bundleStatus === 'landed') {
         try {
           const userId = (await import('@/lib/user')).getUserId(req)!
@@ -1076,7 +1348,7 @@ export async function POST(req: NextRequest) {
             },
           })
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
-          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection)
+          await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection, launchRecoveryId)
           await mgr.startSession(result.sessionId)
           tradingSession = { sessionId: result.sessionId }
         } catch (err: any) {
@@ -1094,8 +1366,22 @@ export async function POST(req: NextRequest) {
       }
 
       if (failedSnipeWallets.length > 0) {
-        const refundNote = `${failedSnipeWallets.length} Raydium snipe wallet(s) could not be auto-refunded. Save the recovery keys below and sweep manually.`
+        const refundNote = `${failedSnipeWallets.length} Raydium snipe wallet(s) were not automatically refunded after an unconfirmed bundle. Recovery keys have been durably saved.`
         note = note ? `${note} ${refundNote}` : refundNote
+      }
+      if(postLaunchErrors.length>0)
+        note=[note,...postLaunchErrors].filter(Boolean).join(' ')
+      if(bundleStatus==='landed'){
+        try{
+          recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+            note:note || 'Raydium CPMM pool confirmed',
+            lpBurnStatus,lpBurnSignature,postLaunchTxs,postLaunchErrors,
+            platformFeeStatus,platformFeeSignature,
+            snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
+          })
+        }catch(error:any){
+          note=[note,'Could not save pool follow-up status: '+String(error?.message||error).slice(0,160)].filter(Boolean).join(' ')
+        }
       }
 
       return NextResponse.json({
@@ -1107,12 +1393,18 @@ export async function POST(req: NextRequest) {
           poolId,
           lpMint,
           usedExistingMint: Boolean(body.existingMintAddress),
+          recoveryId:launchRecoveryId,
           bundleId,
           bundleStatus,
+          platformFeeStatus,
+          platformFeeSignature,
           snipeCount,
           snipeBundleId,
           snipeBundleStatus,
           postLaunchTxs,
+          lpBurnStatus,
+          lpBurnSignature,
+          postLaunchErrors,
           tradingSession,
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
@@ -1122,6 +1414,16 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: false, error: 'Unknown mode' }, { status: 400 })
   } catch (err: any) {
+    // Never unlock after any potential funding or bundle submission.
+    // A transport error is not proof a transaction was never received.
+    if(attemptReserved){
+      try{
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:possibleOnChainActivity?'needs_review':'rejected_before_submission',
+          note:possibleOnChainActivity?'Possible chain activity; reconcile signature journals first':'Failed before any possible chain submission',
+        })
+      }catch{/* Preserve prior terminal result and original error. */}
+    }
     if (err instanceof SendTransactionError || typeof err?.getLogs === 'function') {
       let logs: string[] = Array.isArray(err?.logs) ? err.logs : []
       try {
@@ -1161,6 +1463,69 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    return NextResponse.json({ ok: false, error: err?.message || 'Unknown launch error' }, { status: 500 })
+    return NextResponse.json({
+      ok:false,error:err?.message || 'Unknown launch error',
+      recoveryId:attemptReserved?launchRecoveryId:undefined,
+      retryBlocked:attemptReserved&&possibleOnChainActivity,
+    },{status:500})
+  }
+}
+
+/**
+ * Read-only recovery. Never resubmits any signature or discloses wallet keys.
+ * Owner lookup is scoped to the same authenticated identity as launch.
+ */
+export async function GET(req: NextRequest) {
+  const authErr=(await import('@/lib/auth')).requireAuth(req)
+  if(authErr)return authErr
+  const userId=getUserId(req)
+  const requestId=req.nextUrl.searchParams.get('requestId') || ''
+  if(!userId || !requestId)return NextResponse.json({ok:false,error:'Recovery reference required'},{status:400})
+  try{
+    let attempt=findLaunchAttempt(userId,requestId)
+    if(!attempt)return NextResponse.json({ok:false,error:'Launch recovery reference not found'},{status:404})
+    // A status refresh checks the ORIGINAL recorded signatures, not a new
+    // send. This allows a landed launch to recover after an HTTP timeout.
+    let chainCheck:Awaited<ReturnType<typeof reconcileSavedLaunchAttempt>>|undefined
+    if(req.nextUrl.searchParams.get('refresh')==='1'){
+      chainCheck=await reconcileSavedLaunchAttempt(getConnection(),userId,attempt)
+      attempt=findLaunchAttempt(userId,requestId)||attempt
+    }
+    const receipts=listTradeJournal(requestId).map(entry=>({
+      signature:entry.signature,state:entry.state,slot:entry.slot,
+      bundleKey:entry.bundleKey,source:'trade',
+    }))
+    // Mint-only transfers, platform fees and authority operations use the
+    // separate durable custody journal. Read it WITHOUT resubmitting anything.
+    const custody=listCustodyJournal(requestId).map(entry=>({
+      signature:entry.signature,state:entry.state,
+      source:'custody',
+    }))
+    return NextResponse.json({ok:true,data:{
+      recoveryId:attempt.requestId,
+      state:attempt.state,
+      adminWallet:attempt.ownerWallet,
+      mintAddress:attempt.mintAddress,
+      mintSignature:attempt.mintSignature,
+      tokenStandard:attempt.tokenStandard,
+      metadataUri:attempt.metadataUri,
+      authorityErrors:attempt.authorityErrors,
+      poolId:attempt.poolId,
+      bundleId:attempt.bundleId,
+      lpBurnStatus:attempt.lpBurnStatus,
+      lpBurnSignature:attempt.lpBurnSignature,
+      platformFeeStatus:attempt.platformFeeStatus,
+      platformFeeSignature:attempt.platformFeeSignature,
+      postLaunchTxs:attempt.postLaunchTxs,
+      postLaunchErrors:attempt.postLaunchErrors,
+      snipeBundleStatus:attempt.snipeBundleStatus,
+      tradingSessionId:attempt.tradingSessionId,
+      note:attempt.note,
+      chainCheck,
+      signatures:[...receipts,...custody],
+      retryBlocked:attempt.state!=='confirmed' && attempt.state!=='rejected_before_submission',
+    }})
+  }catch{
+    return NextResponse.json({ok:false,error:'Recovery reference invalid or unavailable'},{status:400})
   }
 }
