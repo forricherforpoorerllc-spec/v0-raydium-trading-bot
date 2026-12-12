@@ -205,15 +205,18 @@ async function main() {
       chalk.white('[2] Restart session from a specific point\n') +
       chalk.white('[3] Launch a new token\n') +
       chalk.white('[4] Freeze / Thaw token accounts\n') +
-      chalk.white('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap')));
+      chalk.white('[5] Buy / Sell — auto-route Jupiter, Raydium, Pump.fun and PumpSwap\\n') +
+      chalk.white('[6] Buy / Sell — Jupiter Build via Jito bundle')));
     let sessionOpt = parseInt(prompt('Choose Number: '), 10);
 
     let currentSessionFileName: string | undefined;
 
-    if (sessionOpt === 5) {
-      // This uses the existing funded-tested one-wallet signer and receipt
-      // pipeline. It does not launch volume/holder/maker strategy sessions.
-      await runSpotTradeMenu(prompt,(message)=>console.log(chalk.cyan(message)));
+    if (sessionOpt === 5 || sessionOpt === 6) {
+      // Single independently approved trade: either regular venue selection
+      // or the same verified Jupiter Build routed through Jito bundle delivery.
+      // Existing trading strategies and wallet recovery paths are unchanged.
+      await runSpotTradeMenu(prompt,(message)=>console.log(chalk.cyan(message)),
+        undefined,sessionOpt===6?'jito':'standard');
       return;
     }
 
