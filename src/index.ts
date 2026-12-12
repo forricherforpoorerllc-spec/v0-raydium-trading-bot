@@ -195,8 +195,7 @@ async function main() {
       chalk.white('[1] Start a new session\n') +
       chalk.white('[2] Restart session from a specific point\n') +
       chalk.white('[3] Launch a new token\n') +
-      chalk.white('[4] Freeze / Thaw token accounts\\n') +
-      chalk.white('[5] One-time spot trade (automatic exchange routing)')));
+      chalk.white('[4] Freeze / Thaw token accounts')));
     let sessionOpt = parseInt(prompt('Choose Number: '), 10);
 
     let currentSessionFileName: string | undefined;
@@ -1049,40 +1048,6 @@ async function main() {
         }
       }
 
-    } else if (sessionOpt === 5) {
-      // Independent wallet-authorized spot order. Not a volume/holder lap.
-      // Every request freshly compares and binds eligible exchange adapters.
-      const {runAuthorizedOneShotSpotTrade}=await import('./authorizedSpotCli');
-      const walletFile=prompt('Local wallet backup JSON file (absolute path): ').trim();
-      const mint=prompt('Token mint address: ').trim();
-      const directionInput=prompt('Direction [buy/sell]: ').trim().toLowerCase();
-      if(directionInput!=='buy'&&directionInput!=='sell')
-        throw Error('Choose buy or sell');
-      const amount=prompt(directionInput==='buy'?'SOL to spend: ':'Tokens to sell: ').trim();
-      const receipt=await runAuthorizedOneShotSpotTrade({
-        walletFile,tokenMint:mint,direction:directionInput,amount,
-        approve: async selection=>{
-          console.log(chalk.cyan(
-            'Automatic route: '+selection.selectedVenue+
-            ' (router '+selection.selectedRouter+')'+
-            ' | eligible routes compared: '+selection.comparedVenues+
-            ' | estimated output base units: '+selection.estimatedOutputBaseUnits+
-            ' | estimated network fee: '+selection.estimatedRouteFeeLamports+' lamports'
-          ));
-          return prompt('Authorize ONE real '+directionInput+' (type YES): ').trim()==='YES';
-        },
-      });
-      if(receipt) {
-        console.log(chalk.green(
-          'Finalized '+receipt.venue+' '+receipt.direction+' | '+receipt.signature+
-          ' | token change '+receipt.tokenDeltaBaseUnits+
-          ' | SOL lamports change '+receipt.netSolDeltaLamports
-        ));
-        console.log(chalk.cyan(receipt.explorerUrl));
-      } else {
-        console.log(chalk.yellow('Spot trade canceled. No order submitted.'));
-      }
-      return;
     } else {
       log('Invalid option. Exiting...', 'red');
       return;
