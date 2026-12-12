@@ -74,6 +74,20 @@ describe('authorized spot engine: actual adapter routing boundary',()=>{
     expect(result.selection.chosen).toBe('jupiter');
     expect(result.unavailable.join(' ')).toMatch(/RPC 429/);
   });
+  test('temporary all-provider RPC 429 re-quotes before signing and recovers',async()=>{
+    let directCalls=0;
+    const result=await prepareAuthorizedAutoSpot(req,conn,make({
+      directQuote:async()=>{
+        directCalls++;
+        if(directCalls===1)throw Error('RPC_ERROR, 429 Too Many Requests');
+        return {market,expectedOutputBaseUnits:'100000',feeLamports:'35000'};
+      },
+      jupiterQuote:async()=>{throw Error('JUPITER_INSTRUCTION_LOOKUP_RPC_FAILED');},
+    }));
+    expect(directCalls).toBe(2);
+    expect(result.selection.chosen).toBe('raydium-direct');
+    expect(result.unavailable.join(' ')).toMatch(/LOOKUP_RPC_FAILED/);
+  });
   test('only direct Raydium available does not invent a Jupiter venue',async()=>{
     const result=await prepareAuthorizedAutoSpot(req,conn,make({
       jupiterQuote:async()=>{throw Error('JUPITER_ORDER_HTTP_400');}
