@@ -56,12 +56,19 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
     // connection prototype so no HTTP RPC escapes this zero-broadcast test.
     const actualConnectionPrototype=Object.getPrototypeOf(
       new RaydiumSwap('https://offline.invalid',bs58.encode(admin.secretKey)).connection);
+    let adminRawQueries=0;
     jest.spyOn(actualConnectionPrototype,'getParsedTokenAccountsByOwner').mockImplementation(
-      async(owner:any)=>({value:owner.toBase58()!==admin.publicKey.toBase58()?[]:[{
-        account:{data:{parsed:{info:{
-          owner:admin.publicKey.toBase58(),mint:token,tokenAmount:{amount:'500000'},
-        }}}},
-      }]} as any));
+      async(owner:any)=>{
+        if(owner.toBase58()!==admin.publicKey.toBase58())
+          return {value:[]} as any;
+        // Initial exact input is 500000; finalized post-sale is ZERO.
+        // Unlike a display balance, this is the authoritative raw unit count.
+        adminRawQueries++;
+        return {value:[{account:{data:{parsed:{info:{
+          owner:admin.publicKey.toBase58(),mint:token,
+          tokenAmount:{amount:adminRawQueries===1?'500000':'0'},
+        }}}}}]} as any;
+      });
     jest.spyOn(RaydiumSwap.prototype,'swap').mockResolvedValue('direct_only_sig');
     prep.mockResolvedValue(fakePlan);
     exec.mockResolvedValue({plan:fakePlan,receipt:{signature:'jupiter_verified_sig'}});
@@ -97,6 +104,24 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
     expect(exec).not.toHaveBeenCalled();
     expect(pool).toHaveBeenCalledTimes(1);
     expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
+  });
+  test('never claims liquidation complete if even a dust token amount remains',async()=>{
+    jest.spyOn(RaydiumSwap.prototype,'getTokenBalance').mockResolvedValue(0.0005);
+    await expect(sellAllTokens()).rejects.toThrow(
+      'SELL_ALL_RESIDUAL_TOKEN_BASE_UNITS_UNSOLD');
+    expect(prep).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
+    expect(RaydiumSwap.prototype.swap).not.toHaveBeenCalled();
+  });
+  test('cannot claim completed liquidation when finalized balance RPC fails',async()=>{
+    jest.spyOn(RaydiumSwap.prototype,'getTokenBalance').mockResolvedValue(0);
+    const proto=Object.getPrototypeOf(
+      new RaydiumSwap('https://offline.invalid',bs58.encode(admin.secretKey)).connection);
+    jest.spyOn(proto,'getParsedTokenAccountsByOwner')
+      .mockRejectedValue(Error('RPC_DOWN_NO_FINALIZED_BALANCE'));
+    await expect(sellAllTokens()).rejects.toThrow('RPC_DOWN_NO_FINALIZED_BALANCE');
+    expect(prep).not.toHaveBeenCalled();
+    expect(exec).not.toHaveBeenCalled();
   });
   test('DRY_RUN never requests live Jupiter quotes or signs a forwarded spot order',async()=>{
     swapConfig.DRY_RUN=true;
