@@ -25,6 +25,39 @@ const WSOL            = 'So11111111111111111111111111111111111111112';
 
 export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap';
 
+/**
+ * DexScreener may return many chains or token/quote orientations in an
+ * arbitrary order. Never let an unrelated first result overwrite the mint
+ * identity of the token that the session is actually trading.
+ *
+ * Metadata only: this does not select a trading venue or execute orders.
+ */
+export function selectVerifiedDexTokenMetadata(
+  pairs:unknown,mintAddress:string,
+):{name:string;symbol:string}|null{
+  if(!Array.isArray(pairs))return null;
+  try {
+    if(new PublicKey(mintAddress).toBase58()!==mintAddress)return null;
+  }catch{return null;}
+  const candidates=pairs.filter((pair:any)=>
+    pair?.chainId==='solana'&&
+    pair?.baseToken?.address===mintAddress&&
+    typeof pair.baseToken.name==='string'&&
+    typeof pair.baseToken.symbol==='string'&&
+    pair.baseToken.name.trim().length>0&&pair.baseToken.name.length<=120&&
+    pair.baseToken.symbol.trim().length>0&&pair.baseToken.symbol.length<=40
+  );
+  const sorted=candidates.sort((left:any,right:any)=>{
+    const liquidity=(x:any)=>{
+      const v=x?.liquidity?.usd;
+      return typeof v==='number'&&Number.isFinite(v)&&v>=0?v:0;
+    };
+    return liquidity(right)-liquidity(left);
+  });
+  const best=sorted[0];
+  return best?{name:best.baseToken.name.trim(),symbol:best.baseToken.symbol.trim()}:null;
+}
+
 export interface PoolState {
   poolId:     string;
   poolType:   PoolType;
