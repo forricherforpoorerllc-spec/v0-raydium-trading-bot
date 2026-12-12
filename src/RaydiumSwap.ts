@@ -733,13 +733,13 @@ class RaydiumSwap {
           searchTransactionHistory:true,
         });
         const status=response.value;
-        if(status?.err){
+        if(status?.confirmationStatus==='finalized' && status.err){
           markTradeJournal(txid,'failed',undefined,JSON.stringify(status.err));
           throw new Error('SWAP_ONCHAIN_FAILED: signature '+txid+': '+JSON.stringify(status.err));
         }
-        if(status?.confirmationStatus==='confirmed'||status?.confirmationStatus==='finalized'){
+        if(status?.confirmationStatus==='finalized' && !status.err){
           markTradeJournal(txid,'confirmed',undefined,
-            'Verified signed direct swap',status.slot);
+            'Finalized signed direct swap',status.slot);
           return txid;
         }
       } catch(error:any){
