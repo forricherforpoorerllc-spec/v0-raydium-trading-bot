@@ -45,7 +45,7 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
         return bs58.encode(signed.signature!);
       }),
       getSignatureStatuses:jest.fn(async()=>({value:[{
-        slot:12345,confirmationStatus:'confirmed',err:null,
+        slot:12345,confirmationStatus:'finalized',err:null,
       }]})),
     };
   });
@@ -120,9 +120,9 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
     expect(conn.sendRawTransaction).toHaveBeenCalledTimes(1);
   });
 
-  test('confirmed on-chain failure is persistently counted across repeated reconciliation',async()=>{
+  test('finalized on-chain failure is persistently counted across repeated reconciliation',async()=>{
     conn.getSignatureStatuses.mockResolvedValue({value:[{
-      slot:123,confirmationStatus:'confirmed',err:{InstructionError:[0,'Custom']},
+      slot:123,confirmationStatus:'finalized',err:{InstructionError:[0,'Custom']},
     }]});
     await expect(submitCustodyTransfer(conn,tx,payer,[],{
       sessionId:session,pollIntervalMs:1,timeoutMs:40,
