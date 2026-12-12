@@ -29,12 +29,13 @@ import {getConnectionWithFallback} from '@/lib/rpc';
 import {submitCustodyTransfer} from '@/src/custodySettlement';
 import {reconcileCustodyJournal} from '@/src/custodyJournal';
 import {reconcileTradeJournal} from '@/src/tradeJournal';
-import {requireEmptyCustodyTokenInventory} from '@/src/custodyInventory';
+import {requireEmptyCustodyTokenInventory,readCustodyTokenInventory} from '@/src/custodyInventory';
 import {resolveTokenProgram,readTokenCustodySnapshot} from '@/src/walletTokenCustody';
 import {TOKEN_PROGRAM_ID,getAccount,getMint} from '@solana/spl-token';
 import {POST as walletPost} from '@/app/api/sessions/[id]/wallets/route';
 import {POST as closePost} from '@/app/api/sessions/[id]/close/route';
 import {POST as sweepPost} from '@/app/api/sessions/[id]/sweep/route';
+import {DELETE as deleteSession} from '@/app/api/sessions/[id]/route';
 
 const mgrFactory=getSessionManager as jest.Mock;
 const rpcFactory=getConnectionWithFallback as jest.Mock;
@@ -42,6 +43,7 @@ const submit=submitCustodyTransfer as jest.Mock;
 const journal=reconcileCustodyJournal as jest.Mock;
 const tradeJournal=reconcileTradeJournal as jest.Mock;
 const empty=requireEmptyCustodyTokenInventory as jest.Mock;
+const inventory=readCustodyTokenInventory as jest.Mock;
 const mintProgram=resolveTokenProgram as jest.Mock;
 const snapshot=readTokenCustodySnapshot as jest.Mock;
 const getAccountMock=getAccount as jest.Mock;
@@ -87,6 +89,7 @@ describe('dashboard funds route safety, completely synthetic no broadcast',()=>{
     journal.mockResolvedValue({checked:0,confirmed:0,failed:0,unresolved:0});
     tradeJournal.mockResolvedValue({checked:0,confirmed:0,failed:0,unresolved:0});
     empty.mockResolvedValue([]);
+    inventory.mockResolvedValue([]);
     mintProgram.mockResolvedValue(TOKEN_PROGRAM_ID);
     getMintMock.mockResolvedValue({decimals:6});
     getAccountMock.mockImplementation(async (_:any)=>({owner:admin.publicKey,mint:mint.publicKey,isFrozen:false}));
@@ -222,4 +225,44 @@ describe('dashboard funds route safety, completely synthetic no broadcast',()=>{
     expect(submit).not.toHaveBeenCalled();
     expect(fs.existsSync(sessionPath())).toBe(true);
   });
+  test('session delete blocks an admin wallet with recoverable SOL and preserves all keys',async()=>{
+    const response=await deleteSession({} as any,params);
+    expect(response.status).toBe(409);
+    expect(fs.existsSync(sessionPath())).toBe(true);
+    expect(manager.retireClosedSession).not.toHaveBeenCalled();
+    expect(inventory).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  test('session delete verifies Token and Token-2022 inventories; even zero-unit accounts retain rent',async()=>{
+    conn.getBalance.mockResolvedValue(0);
+    inventory.mockResolvedValue([{address:Keypair.generate().publicKey,amount:0n}]);
+    const response=await deleteSession({} as any,params);
+    expect(response.status).toBe(409);
+    expect(fs.existsSync(sessionPath())).toBe(true);
+    expect(manager.retireClosedSession).not.toHaveBeenCalled();
+  });
+
+  test('session delete refuses to discard the only durable record with unresolved prior receipts',async()=>{
+    tradeJournal.mockResolvedValue({checked:1,confirmed:0,failed:0,unresolved:1});
+    conn.getBalance.mockResolvedValue(0);
+    const response=await deleteSession({} as any,params);
+    expect(response.status).toBe(409);
+    expect(fs.existsSync(sessionPath())).toBe(true);
+    expect(inventory).not.toHaveBeenCalled();
+  });
+
+  test('only proven-empty saved wallets can be archived; no wallet key is destroyed',async()=>{
+    conn.getBalance.mockResolvedValue(0);
+    const response=await deleteSession({} as any,params);
+    expect(response.status).toBe(200);
+    expect(fs.existsSync(sessionPath())).toBe(false);
+    const archived=path.join(dir,'.removed',id+'_session.json');
+    expect(fs.existsSync(archived)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(archived,'utf8')).wallets).toHaveLength(2);
+    expect(inventory).toHaveBeenCalledTimes(3);
+    expect(manager.retireClosedSession).toHaveBeenCalledWith(id);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
 });
