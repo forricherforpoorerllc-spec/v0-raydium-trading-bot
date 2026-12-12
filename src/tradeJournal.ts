@@ -115,7 +115,25 @@ export function markTradeJournal(
   if ((old.state==='confirmed' || old.state==='failed') && state!==old.state) {
     throw new Error('Cannot overwrite terminal trade receipt');
   }
-  if (slot!==undefined && (!Number.isSafeInteger(slot) || slot<1)) throw new Error('Invalid trade receipt slot');
+  // The durable journal represents a SINGLE already-signed transaction.
+  // After the network request begins or acknowledgement becomes uncertain,
+  // it must NEVER be downgraded to the pre-submission state. A crash or
+  // duplicate API call must not erase the ambiguity that protects the wallet.
+  const allowedNext:Record<TradeJournalState,readonly TradeJournalState[]>={
+    prepared:['prepared','submitted','unknown','confirmed','failed'],
+    submitted:['submitted','unknown','confirmed','failed'],
+    unknown:['unknown','confirmed','failed'],
+    confirmed:['confirmed'],
+    failed:['failed'],
+  };
+  if(!allowedNext[old.state]?.includes(state))
+    throw new Error('TRADE_JOURNAL_ILLEGAL_STATE_REGRESSION');
+  if (slot!==undefined && (!Number.isSafeInteger(slot) || slot<1))
+    throw new Error('Invalid trade receipt slot');
+  if (state==='confirmed' && !Number.isSafeInteger(slot??old.slot))
+    throw new Error('TRADE_JOURNAL_CONFIRMED_SLOT_REQUIRED');
+  if (old.slot!==undefined && slot!==undefined && old.slot!==slot)
+    throw new Error('TRADE_JOURNAL_SLOT_IMMUTABLE');
   const entry={...old,state,slot:slot??old.slot,note:note.slice(0,260),updatedAt:new Date().toISOString()};
   updateFile(filename,entry);
   return entry;
