@@ -22,6 +22,7 @@ import {prepareStandaloneJupiterOrder,JupiterPreparedSpotOrder} from './jupiterO
 import {reviewStandaloneJupiterInstructions} from './jupiterInstructionPolicy';
 import {waitForJupiterGeneralApiBudget} from './jupiterApiRateGate';
 import {prepareStandaloneSpotJournal,markStandaloneSpotJournal} from './jupiterSpotJournal';
+import {prepareTradeJournal,markTradeJournal} from './tradeJournal';
 import type {ForwardQuote,ForwardVenue} from './spotForwardRoutes';
 
 const SOL='So11111111111111111111111111111111111111112';
@@ -389,6 +390,7 @@ async function settleForwardJupiter(
 }
 export async function executeForwardJupiter(
   candidate:ForwardJupiterCandidate,signer:Keypair,conn:Connection,
+  sessionJournalId?:string,
 ):Promise<ForwardJupiterReceipt>{
   const i=checkIntent(candidate.intent);
   if(process.env.DRY_RUN==='true')throw Error('FORWARD_REAL_EXECUTION_DISABLED');
@@ -421,6 +423,10 @@ export async function executeForwardJupiter(
   const signedBytes=Buffer.from(tx.serialize());
   const signedMessage=Buffer.from(tx.message.serialize());
   prepareStandaloneSpotJournal(candidate.order,signature,signedBytes.toString('base64'));
+  // For trades entered through the bot session, record the identical signed
+  // transaction in its own durable restart journal BEFORE any network send.
+  // The standalone journal remains the wallet-wide replay lock.
+  if(sessionJournalId)prepareTradeJournal(tx,signature,'swap',sessionJournalId);
   let reason='SUBMISSION_UNKNOWN';
   if(candidate.venue==='jupiter-order'){
     const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),20000);
@@ -446,17 +452,22 @@ export async function executeForwardJupiter(
         'RPC_DIFFERENT_SIGNATURE_UNKNOWN';
     }catch{reason='RPC_SUBMISSION_OUTCOME_UNKNOWN';}
   }
-  markStandaloneSpotJournal(signature,reason.endsWith('UNKNOWN')?
-    'unknown':'submitted',reason);
+  const submissionUnknown=reason.endsWith('UNKNOWN');
+  markStandaloneSpotJournal(signature,submissionUnknown?'unknown':'submitted',reason);
+  if(sessionJournalId)markTradeJournal(signature,submissionUnknown?'unknown':'submitted',sessionJournalId,reason);
   try{
     const receipt=await settleForwardJupiter(conn,candidate,signature,signedMessage);
     markStandaloneSpotJournal(signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
+    if(sessionJournalId)markTradeJournal(signature,'confirmed',sessionJournalId,
+      'Finalized Jupiter receipt; exact signed message and balances',receipt.slot);
     return receipt;
   }catch(error){
     // The journal wallet lock stays closed for unknown/policy-violating
     // settlement. An external reviewer must reconcile this ORIGINAL signature.
     if(!String(error).includes('UNKNOWN_FINALITY'))
       markStandaloneSpotJournal(signature,'unknown',sanitize(error));
+    if(sessionJournalId)markTradeJournal(signature,'unknown',sessionJournalId,
+      'Jupiter settlement unresolved: '+sanitize(error));
     throw error;
   }
 }
