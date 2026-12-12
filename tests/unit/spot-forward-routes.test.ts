@@ -1,7 +1,11 @@
 import {chooseForwardSpotRoute,ForwardQuote} from '../../src/spotForwardRoutes';
 import {prepareForwardSpotPlan} from '../../src/authorizedSpotForward';
 import type {ForwardSpotIntent,ForwardJupiterCandidate} from '../../src/spotForwardAdapters';
-import type {Connection} from '@solana/web3.js';
+import {inspectForwardTransaction} from '../../src/spotForwardAdapters';
+import {
+  Connection,Keypair,PublicKey,TransactionMessage,TransactionInstruction,
+  SystemProgram,VersionedTransaction,
+} from '@solana/web3.js';
 const SOL='So11111111111111111111111111111111111111112';
 const RAY='4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R';
 const OWNER='J2jT394dEdrNyM4HWdctzwv9UMcFk1ziNqsZVteEmRdb';
@@ -99,5 +103,42 @@ describe('forward spot coordinator dispatch',()=>{
         intent:{...intent,outputMint:OWNER}}),
       build:async()=>{throw Error('BUILD_UNAVAILABLE');},
     })).rejects.toThrow('FORWARD_QUOTE_WRONG_EXECUTION_ADAPTER');
+  });
+});
+
+describe('funded-tested DFlow and Metis signing envelopes',()=>{
+  const key=new PublicKey(OWNER);
+  const dflow=new PublicKey('DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH');
+  const metis=new PublicKey('JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4');
+  const account={pubkey:key,isSigner:true,isWritable:true};
+  const makeTx=(program:PublicKey,n:number)=>new VersionedTransaction(
+    new TransactionMessage({payerKey:key,
+      recentBlockhash:Keypair.generate().publicKey.toBase58(),
+      instructions:Array.from({length:n},()=>new TransactionInstruction({
+        programId:program,keys:[account],data:Buffer.from([1]),
+      }))}).compileToV0Message());
+  test('DFlow accepts the 2-instruction envelope actually seen in funded QA',async()=>{
+    const r=await inspectForwardTransaction(bogusConn,makeTx(dflow,2),intent,'dflow');
+    expect(r.programIds).toEqual([dflow.toBase58(),dflow.toBase58()]);
+    expect(BigInt(r.priorityLamports)).toBe(0n);
+  });
+  test('DFlow rejects extra third router instruction',async()=>{
+    await expect(inspectForwardTransaction(bogusConn,makeTx(dflow,3),intent,'dflow'))
+      .rejects.toThrow('FORWARD_ROUTER_INSTRUCTION_ENVELOPE_REJECTED');
+  });
+  test('Metis still requires exactly one swap instruction',async()=>{
+    await expect(inspectForwardTransaction(bogusConn,makeTx(metis,2),intent,'metis'))
+      .rejects.toThrow('FORWARD_ROUTER_INSTRUCTION_ENVELOPE_REJECTED');
+  });
+  test('One unauthorized SOL transfer to an outside account is rejected',async()=>{
+    const outside=Keypair.generate().publicKey;
+    const tx=new VersionedTransaction(new TransactionMessage({payerKey:key,
+      recentBlockhash:Keypair.generate().publicKey.toBase58(),
+      instructions:[
+        new TransactionInstruction({programId:dflow,keys:[account],data:Buffer.from([1])}),
+        SystemProgram.transfer({fromPubkey:key,toPubkey:outside,lamports:1000}),
+      ]}).compileToV0Message());
+    await expect(inspectForwardTransaction(bogusConn,tx,intent,'dflow'))
+      .rejects.toThrow('FORWARD_UNAUTHORIZED_SOL_TRANSFER');
   });
 });
