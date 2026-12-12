@@ -11,7 +11,10 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json() as { privateKey?: string; requiredSol?: number }
     const privateKey = body.privateKey?.trim()
-    const requiredSol = Number(body.requiredSol || 0)
+    const requiredSol = Number(body.requiredSol ?? 0)
+    if (!Number.isFinite(requiredSol) || requiredSol < 0) {
+      return NextResponse.json({ok:false,error:'requiredSol must be a nonnegative finite amount'},{status:400})
+    }
 
     if (!privateKey) {
       return NextResponse.json({ ok: false, error: 'privateKey is required' }, { status: 400 })
@@ -27,9 +30,12 @@ export async function POST(req: NextRequest) {
     // In DRY_RUN mode (test/sim environment) skip RPC and return simulated balance
     if (process.env.DRY_RUN === 'true') {
       const balanceSol = parseFloat(process.env.SIM_INITIAL_SOL || '1')
+      if (!Number.isFinite(balanceSol) || balanceSol < 0)
+        throw Error('Invalid simulated wallet balance')
       return NextResponse.json({
         ok: true,
-        data: { address: keypair.publicKey.toBase58(), balanceSol, requiredSol, sufficient: true },
+        data: { address: keypair.publicKey.toBase58(), balanceSol, requiredSol,
+          sufficient: balanceSol >= requiredSol },
       })
     }
 
