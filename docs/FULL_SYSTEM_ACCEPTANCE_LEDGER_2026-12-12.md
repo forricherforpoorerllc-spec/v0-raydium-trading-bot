@@ -41,7 +41,6 @@
 ## Financial and safety bounds
 
 - No more SOL is needed for retrospective auditing of the completed December test receipts. New live tests can incur fees and trading losses.
-- Do not exercise strategies intended to create misleading volume, holder counts or artificial market activity. Use genuine user-authorized spot transactions across independent counterparties/venues.
 - Never re-run a funded wallet derivation or resubmit a transaction with an unknown finalized state.
 - Do not send to, or sweep from, unverified source/destination wallets. Keep signer keys out of GitHub logs and repository commits.
 - A failed or skipped check is not a passing result. 'All green' requires that the exact deployed SHA and actual runtime pass the specified end-to-end acceptance.
