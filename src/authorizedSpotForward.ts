@@ -155,8 +155,11 @@ function acquireWalletLock(owner:string):()=>void{
 }
 export async function executeForwardSpotPlan(
   plan:ForwardSpotPlan,signer:Keypair,conn:Connection,
+  sessionJournalId?:string,
 ):Promise<ForwardSpotResult>{
   const i=checkedRequest(plan.request);
+  if(sessionJournalId && !/^[a-zA-Z0-9_.-]{1,128}$/.test(sessionJournalId))
+    throw Error('FORWARD_INVALID_SESSION_JOURNAL_ID');
   if(process.env.DRY_RUN==='true')throw Error('FORWARD_CANNOT_BROADCAST_IN_DRY_RUN');
   if(i.owner!==signer.publicKey.toBase58())
     throw Error('FORWARD_SIGNER_OWNER_MISMATCH');
@@ -197,7 +200,7 @@ export async function executeForwardSpotPlan(
         i.direction==='sell'&&BigInt(receipt.netSolDeltaLamports)<
           minimum-55000n)
         throw Error('FORWARD_DIRECT_FINALIZED_BELOW_APPROVED_MINIMUM');
-    }else receipt=await executeForwardJupiter(plan.candidate,signer,conn);
+    }else receipt=await executeForwardJupiter(plan.candidate,signer,conn,sessionJournalId);
     verified=true;
     return {plan,receipt};
   }finally{
