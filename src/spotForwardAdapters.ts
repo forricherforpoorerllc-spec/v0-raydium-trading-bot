@@ -455,19 +455,24 @@ export async function executeForwardJupiter(
   const submissionUnknown=reason.endsWith('UNKNOWN');
   markStandaloneSpotJournal(signature,submissionUnknown?'unknown':'submitted',reason);
   if(sessionJournalId)markTradeJournal(signature,submissionUnknown?'unknown':'submitted',sessionJournalId,reason);
+  let receipt:ForwardJupiterReceipt;
   try{
-    const receipt=await settleForwardJupiter(conn,candidate,signature,signedMessage);
-    markStandaloneSpotJournal(signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
-    if(sessionJournalId)markTradeJournal(signature,'confirmed',sessionJournalId,
-      'Finalized Jupiter receipt; exact signed message and balances',receipt.slot);
-    return receipt;
+    receipt=await settleForwardJupiter(conn,candidate,signature,signedMessage);
   }catch(error){
-    // The journal wallet lock stays closed for unknown/policy-violating
-    // settlement. An external reviewer must reconcile this ORIGINAL signature.
+    // Keep both replay locks unresolved if finality or receipt policy failed.
+    // Never construct a second signed transaction on this branch.
     if(!String(error).includes('UNKNOWN_FINALITY'))
       markStandaloneSpotJournal(signature,'unknown',sanitize(error));
     if(sessionJournalId)markTradeJournal(signature,'unknown',sessionJournalId,
       'Jupiter settlement unresolved: '+sanitize(error));
     throw error;
   }
+  // Once the exact finalized message and balance policy pass, persist the
+  // bot session terminal record BEFORE unlocking the standalone spot wallet.
+  // A disk error cannot accidentally turn a verified wallet into a retryable
+  // one, and cannot downgrade a terminal record inside the catch block.
+  if(sessionJournalId)markTradeJournal(signature,'confirmed',sessionJournalId,
+    'Finalized Jupiter receipt; exact signed message and balances',receipt.slot);
+  markStandaloneSpotJournal(signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
+  return receipt;
 }
