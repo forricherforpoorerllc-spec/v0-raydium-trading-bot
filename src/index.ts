@@ -1064,7 +1064,8 @@ async function main() {
         approve: async selection=>{
           console.log(chalk.cyan(
             'Automatic route: '+selection.selectedVenue+
-            ' | both compared: '+String(selection.comparedBoth)+
+            ' (router '+selection.selectedRouter+')'+
+            ' | eligible routes compared: '+selection.comparedVenues+
             ' | estimated output base units: '+selection.estimatedOutputBaseUnits+
             ' | estimated network fee: '+selection.estimatedRouteFeeLamports+' lamports'
           ));
