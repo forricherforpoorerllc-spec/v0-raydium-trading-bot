@@ -65,6 +65,20 @@ describe('dashboard -> Pump create -> Jito -> receipt recovery (NO BROADCAST)',(
   }
   fs.rmSync(dir,{recursive:true,force:true})
  })
+ test('rejects an existing mint in mint-only mode before any wallet backup or broadcast',async()=>{
+  const res=await POST(req({...body,mode:'raydium',
+   existingMintAddress:Keypair.generate().publicKey.toBase58(),createPool:false}))
+  expect(res.status).toBe(400)
+  expect(uploadPumpMetadata).not.toHaveBeenCalled()
+  expect(sendJitoBundle).not.toHaveBeenCalled()
+  expect(submitCustodyTransfer).not.toHaveBeenCalled()
+ })
+ test('rejects fractional snipe count before a new launch transaction',async()=>{
+  const res=await POST(req({...body,snipeCount:1.5}))
+  expect(res.status).toBe(400)
+  expect(buildSharedPumpCreateTx).not.toHaveBeenCalled()
+  expect(sendJitoBundle).not.toHaveBeenCalled()
+ })
  test('confirmed Jito creation is journal-linked to same recovery UUID; later fee and retries do not remint',async()=>{
   const stages:string[]=[]
   buildSharedPumpCreateTx.mockImplementation(async()=>{stages.push('create');return {qaOnly:true}})
