@@ -123,7 +123,7 @@ describe('Jito real-source HTTP and signed bundle regression',()=>{
       .rejects.toThrow('TIP_OUT_OF_SAFE_RANGE');
     expect(calls).toHaveLength(0);
   });
-  test('sends four signed trades with different blockhashes and one verified tip; confirms each signature in same slot',async()=>{
+  test('sends four signed trades with different blockhashes and one verified tip; finalizes each signature in same slot',async()=>{
     const txs=[signed(),signed(Keypair.generate(),Keypair.generate().publicKey.toBase58()),
       signed(),signed()];
     const c=rpc(),admin=Keypair.generate();
@@ -164,7 +164,7 @@ describe('Jito real-source HTTP and signed bundle regression',()=>{
       expect(signatures).toHaveLength(5);
       rpcPoll++;
       return {value:signatures.map(()=>rpcPoll===1?null:{
-        slot:400000001,err:null,confirmationStatus:'confirmed',
+        slot:400000001,err:null,confirmationStatus:'finalized',
       })};
     });
     const result=await sendJitoBundle(txs,c as any,admin);
