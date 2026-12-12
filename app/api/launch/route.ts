@@ -437,6 +437,19 @@ export async function POST(req: NextRequest) {
       error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
       {status:400})
 
+  // Reject invalid pool size BEFORE creating a mint, reserving a paid
+  // launch, uploading metadata, or submitting any transaction.
+  if(mode==='raydium' && body.createPool!==false){
+    const initial=body.initialLiquiditySol??5
+    const percent=body.liquidityTokenPct??20
+    if(typeof initial!=='number'||!Number.isFinite(initial)||initial<=0 ||
+       typeof percent!=='number'||!Number.isFinite(percent)||
+       percent<=0||percent>100){
+      return NextResponse.json({ok:false,
+        error:'Pool liquidity must be positive SOL and token allocation between 0 and 100 percent'
+      },{status:400})
+    }
+  }
   if(!dryRun && mode==='raydium' && !body.existingMintAddress){
     if(!body.imageUri?.trim())
       return NextResponse.json({ok:false,error:'Token image is required for Metaplex metadata'},{status:400})
