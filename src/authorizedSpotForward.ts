@@ -11,6 +11,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareAuthorizedAutoSpot,executeAuthorizedAutoSpot,AuthorizedSpotRequest,
@@ -133,12 +134,17 @@ export function requireResolvedForwardWallets(
   const validDir=(value:string)=>path.isAbsolute(value) &&
     !value.startsWith('/tmp') && !value.startsWith('/var/tmp') &&
     !value.includes('..');
-  const root=configured || (
-    validDir(persistentSessionDir) ?
-      path.join(persistentSessionDir,'.authorized-spot-journal') : null
-  );
-  if(!root)return;
-  if(!validDir(root))throw Error('FORWARD_PERSISTENT_JOURNAL_REQUIRED');
+  if(configured&&!validDir(configured))
+    throw Error('FORWARD_PERSISTENT_JOURNAL_REQUIRED');
+  // Dashboard sessions, independently authorized CLI orders, and explicitly
+  // configured journals can use DIFFERENT persistent mounts. A wallet may
+  // have an in-flight transaction in any of them. Inspect all known roots.
+  const implicitSession=validDir(persistentSessionDir)?
+    path.join(persistentSessionDir,'.authorized-spot-journal'):null;
+  const implicitCli=path.join(os.homedir(),'.solbot-authorized-spot-journal');
+  const roots=[...new Set([configured,implicitSession,
+    validDir(implicitCli)?implicitCli:null]
+    .filter((value):value is string=>typeof value==='string'&&value.length>0))];
   // existsSync can silently report false on a permission/I/O failure.
   // Treat ONLY ENOENT as absent; every other filesystem error stops trading.
   const statOrMissing=(file:string):fs.Stats|null=>{
@@ -148,16 +154,18 @@ export function requireResolvedForwardWallets(
       throw Error('FORWARD_JOURNAL_UNREADABLE: '+file);
     }
   };
-  const stat=statOrMissing(root);
-  if(!stat)return;
-  if(!stat.isDirectory()||stat.isSymbolicLink())
-    throw Error('FORWARD_PERSISTENT_JOURNAL_UNSAFE');
-  for(const owner of new Set(owners)){
-    const address=key(owner);
-    for(const filename of ['forward-wallet-'+address+'.lock',
-      'wallet-'+address+'.lock']){
-      if(statOrMissing(path.join(root,filename)))
-        throw Error('FORWARD_WALLET_SETTLEMENT_UNRESOLVED: '+address);
+  const addresses=[...new Set(owners)].map(key);
+  for(const root of roots){
+    const stat=statOrMissing(root);
+    if(!stat)continue;
+    if(!stat.isDirectory()||stat.isSymbolicLink())
+      throw Error('FORWARD_PERSISTENT_JOURNAL_UNSAFE');
+    for(const address of addresses){
+      for(const filename of ['forward-wallet-'+address+'.lock',
+        'wallet-'+address+'.lock']){
+        if(statOrMissing(path.join(root,filename)))
+          throw Error('FORWARD_WALLET_SETTLEMENT_UNRESOLVED: '+address);
+      }
     }
   }
 }
