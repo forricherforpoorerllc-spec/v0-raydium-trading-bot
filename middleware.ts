@@ -51,12 +51,11 @@ function withSessionCookie(res: NextResponse, signedValue: string): NextResponse
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
 
-  // An unauthenticated cross-origin request must never mutate session,
-  // wallet, recovery or account settings, even if it carries a valid cookie.
-  const sensitive = pathname.startsWith('/api/sessions') ||
-    pathname.startsWith('/api/recover') ||
-    pathname.startsWith('/api/settings') ||
-    pathname.startsWith('/api/wallet/preflight')
+  // Protect every state-changing API endpoint, not only the session routes.
+  // Token, mint, freeze, metadata and account-recovery mutations have the same
+  // cross-origin requirements as the custody endpoints. Internal server-to-
+  // server jobs have no browser Origin/Sec-Fetch-Site header and remain valid.
+  const sensitive = pathname.startsWith('/api/')
   if (sensitive && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const origin = req.headers.get('origin')
     const fetchSite = req.headers.get('sec-fetch-site')
