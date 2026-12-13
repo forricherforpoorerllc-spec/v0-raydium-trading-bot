@@ -170,7 +170,7 @@ export async function POST(
       if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile)
       return NextResponse.json({ok:true,data:{
         tokensBurned:0,accountsClosed:closed,
-        solRecovered:(solRecoveredLamports-platformFee)/LAMPORTS_PER_SOL,
+        solRecovered:solRecoveredLamports/LAMPORTS_PER_SOL,
         txCount:txs.length,txs:txs.slice(0,50),
         encryptedRecoveryArchive:true,
       }})
