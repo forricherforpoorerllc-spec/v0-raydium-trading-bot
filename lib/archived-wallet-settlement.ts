@@ -26,9 +26,12 @@ export async function verifyArchivedWalletReceipts(
       const when=Date.parse(item.createdAt)
       if(!Number.isFinite(when))throw Error('ARCHIVED_WALLET_RECEIPT_TIME_INVALID')
       if(when>cutoff){
-        if(item.payer===walletAddress)
+        if(kind==='trade' && item.payer===walletAddress)
           throw Error('ARCHIVED_WALLET_REUSED_AFTER_RETIREMENT')
-        continue
+        // Later-lap operations on OTHER wallets do not delay this archive.
+        // Recovery custody receipts signed by THIS wallet must settle before
+        // the scheduler can issue another closure or transfer.
+        if(item.payer!==walletAddress)continue
       }
       if(item.state==='confirmed')continue
       if(item.state==='failed')throw Error('ARCHIVED_WALLET_EARLIER_RECEIPT_FAILED')
