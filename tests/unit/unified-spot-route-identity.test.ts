@@ -45,8 +45,7 @@ describe('unified spot intent and receipt identity',()=>{
     '%s passes only matching executable quotes and finalized receipts',async direction=>{
       const forward=quote(direction);
       const executeForward=jest.fn(async()=>({plan:forward,receipt:receipt(direction)}));
-      const deps={prepareForward:async()=>forward,executeForward}
-        as unknown as UnifiedSpotRouterDeps;
+      const deps=({prepareForward:async()=>forward,executeForward} as unknown as UnifiedSpotRouterDeps);
       const result=await executeUnifiedSpotOrder(
         request(direction),signer,conn,undefined,deps);
       expect(result.receipt.direction).toBe(direction);
@@ -60,8 +59,7 @@ describe('unified spot intent and receipt identity',()=>{
     const forward=quote('sell');
     forward.selectedQuote.inputMint=Keypair.generate().publicKey.toBase58();
     const executeForward=jest.fn();
-    const deps={prepareForward:async()=>forward,executeForward}
-      as unknown as UnifiedSpotRouterDeps;
+    const deps=({prepareForward:async()=>forward,executeForward} as unknown as UnifiedSpotRouterDeps);
     await expect(executeUnifiedSpotOrder(request('sell'),signer,conn,undefined,deps))
       .rejects.toThrow('UNIFIED_SPOT_FORWARD_QUOTE_IDENTITY_MISMATCH');
     expect(executeForward).not.toHaveBeenCalled();
