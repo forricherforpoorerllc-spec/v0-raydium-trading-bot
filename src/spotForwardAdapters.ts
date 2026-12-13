@@ -391,6 +391,83 @@ async function settleForwardJupiter(
   }
   throw Error('FORWARD_UNKNOWN_FINALITY_NO_RESUBMISSION_'+signature);
 }
+/**
+ * An independently inspected, signed and simulated Jupiter Build leg.
+ * Preparing it cannot broadcast. A multi-wallet Jito bundle may include at
+ * most four such legs; the ADMIN signer funds the single bundle tip.
+ */
+export interface PreparedForwardJitoBuild {
+  candidate: ForwardJupiterCandidate
+  transaction: VersionedTransaction
+  signature: string
+  signedMessage: Buffer
+  signedTransactionBase64: string
+}
+
+export async function signForwardJitoBuild(
+  candidate: ForwardJupiterCandidate, signer: Keypair, conn: Connection,
+): Promise<PreparedForwardJitoBuild> {
+  const intent=checkIntent(candidate.intent);
+  if(candidate.venue!=='jupiter-build'||candidate.router!=='metis'||
+     candidate.order.taker!==intent.owner||
+     signer.publicKey.toBase58()!==intent.owner||
+     candidate.order.inputMint!==intent.inputMint||
+     candidate.order.outputMint!==intent.outputMint||
+     candidate.order.inputAmountBaseUnits!==intent.inputAmountBaseUnits)
+    throw Error('FORWARD_JITO_GROUP_CANDIDATE_IDENTITY_MISMATCH');
+  if(Date.now()-candidate.checkedAt>9500||candidate.checkedAt>Date.now()+500)
+    throw Error('FORWARD_JITO_GROUP_QUOTE_EXPIRED');
+  const tx=VersionedTransaction.deserialize(Buffer.from(candidate.order.transactionBase64,'base64'));
+  await inspectForwardTransaction(conn,tx,intent,'metis');
+  const valid=await conn.isBlockhashValid(tx.message.recentBlockhash,{commitment:'confirmed'});
+  if(!valid.value)throw Error('FORWARD_JITO_GROUP_STALE_BLOCKHASH_NO_SEND');
+  tx.sign([signer]);
+  if(tx.message.header.numRequiredSignatures!==1||
+     !tx.message.staticAccountKeys[0].equals(signer.publicKey))
+    throw Error('FORWARD_JITO_GROUP_WRONG_SIGNING_ENVELOPE');
+  const signature=bs58.encode(Buffer.from(tx.signatures[0]));
+  const checked=await conn.simulateTransaction(tx,{
+    commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false,
+  });
+  if(!checked.value||checked.value.err!==null)
+    throw Error('FORWARD_JITO_GROUP_SIGNED_SIMULATION_FAILED');
+  return {candidate,transaction:tx,signature,
+    signedMessage:Buffer.from(tx.message.serialize()),
+    signedTransactionBase64:Buffer.from(tx.serialize()).toString('base64')};
+}
+
+/** Fail closed: crash after durable reservation must not permit a second swap. */
+export function reserveForwardJitoBuild(prepared: PreparedForwardJitoBuild): void {
+  prepareStandaloneSpotJournal(
+    prepared.candidate.order,prepared.signature,prepared.signedTransactionBase64,
+  );
+}
+
+export function markForwardJitoBuildUnknown(
+  prepared: PreparedForwardJitoBuild,reason: string,
+): void {
+  markStandaloneSpotJournal(prepared.signature,'unknown',sanitize(reason));
+}
+
+/** Verify exact finalized swap message and balances before releasing its lock. */
+export async function finalizeForwardJitoBuild(
+  prepared: PreparedForwardJitoBuild,conn: Connection,
+): Promise<ForwardJupiterReceipt> {
+  try {
+    const receipt=await settleForwardJupiter(conn,prepared.candidate,
+      prepared.signature,prepared.signedMessage);
+    if(receipt.signature!==prepared.signature)
+      throw Error('FORWARD_JITO_GROUP_FINAL_RECEIPT_SIGNATURE_MISMATCH');
+    markStandaloneSpotJournal(prepared.signature,'finalized-verified',
+      'EXACT_BUNDLED_MESSAGE_AND_BALANCES_MATCH');
+    return receipt;
+  }catch(error){
+    // Keep wallet locked until its original signed transaction is reconciled.
+    try { markForwardJitoBuildUnknown(prepared,sanitize(error)); } catch {}
+    throw error;
+  }
+}
+
 export async function executeForwardJupiter(
   candidate:ForwardJupiterCandidate,signer:Keypair,conn:Connection,
   sessionJournalId?:string,
