@@ -109,8 +109,9 @@ async function verifyFeeTransfer(
   const read=deps.readFeeTx??conn.getParsedTransaction.bind(conn);
   const tx=await read(feeSignature,{commitment:'finalized',
     maxSupportedTransactionVersion:0});
-  if(!tx||tx.meta?.err||tx.transaction.signatures[0]!==feeSignature||
-     tx.slot<record.swapSlot)
+  if(!tx||!tx.meta||tx.meta.err!==null||
+     tx.transaction.signatures[0]!==feeSignature||
+     !Number.isSafeInteger(tx.slot)||tx.slot<record.swapSlot)
     return false;
   const transfers=tx.transaction.message.instructions.filter(i=>
     'parsed' in i&&i.program==='system'&&
@@ -158,6 +159,25 @@ export function assertNoPendingSpotFees(owner:string):void{
     const entry=existing(path.join(root,name));
     if(entry.owner===owner&&entry.state!=='verified')
       throw Error('SPOT_FEE_PREVIOUS_SWAP_UNRECONCILED_'+entry.swapSignature);
+  }
+}
+/**
+ * Read-only recovery gate. Before allowing a fresh authorized order, resolve
+ * any prior pending fee by inspecting the original custody signature. The
+ * collector NEVER prepares or broadcasts a second fee transfer here.
+ */
+export async function reconcilePendingSpotFeesForOwner(
+  owner:string,conn:Connection,deps:SpotFeeCollectorDeps={},
+):Promise<void>{
+  if(new PublicKey(owner).toBase58()!==owner)
+    throw Error('SPOT_FEE_INVALID_OWNER');
+  const root=storeDir();
+  for(const name of fs.readdirSync(root)){
+    if(!name.endsWith('.json'))continue;
+    const file=path.join(root,name),entry=existing(file);
+    if(entry.owner!==owner||entry.state==='verified')continue;
+    try{await resolveOriginal(file,entry,conn,deps);}
+    catch{throw Error('SPOT_FEE_PREVIOUS_SWAP_UNRECONCILED_'+entry.swapSignature);}
   }
 }
 /** Never rebroadcast. Reconcile by the exact original signature only. */
