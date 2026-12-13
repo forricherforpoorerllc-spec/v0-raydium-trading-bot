@@ -376,6 +376,29 @@ async function assertApprovedBuyHasFeeReserve(
 }
 
 /**
+ * Sells are still permitted after BUYs pause, because selling can realize SOL
+ * required for fee settlement. But do not spend previously accrued platform
+ * fees on the SELL's own network costs. Any infeasible sale remains available
+ * for explicit recovery rather than silently exhausting its fee balance.
+ */
+async function assertApprovedLapSellHasNetworkSol(
+  plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
+  approval:ApprovedFeeContext,
+):Promise<void>{
+  if(approval.settlementMode!=='lap'||plan.request.direction!=='sell')return;
+  const existingDue=sumOutstandingLapFees(approval.sessionId,plan.request.owner);
+  const estimate=plan.estimatedNetworkFeeLamports===null?
+    100000n:BigInt(plan.estimatedNetworkFeeLamports);
+  // The 100k allowance is ordinary network uncertainty, NOT a platform charge.
+  const required=existingDue+(estimate>100000n?estimate:100000n);
+  const balance=await conn.getBalance(signer.publicKey,'finalized');
+  if(!Number.isSafeInteger(balance)||balance<0)
+    throw Error('UNIFIED_SPOT_LAP_SELL_BALANCE_UNVERIFIED');
+  if(BigInt(balance)<required)
+    throw Error('UNIFIED_SPOT_LAP_SELL_NETWORK_SOL_INSUFFICIENT');
+}
+
+/**
  * One owner-authorized settlement boundary for both directions and every
  * verified supported venue. A swap receipt is NEVER reported as fee-paid
  * until a separate finalized fee transfer has been verified.
@@ -481,6 +504,7 @@ export async function executeApprovedUnifiedSpotPlan(
       owner,conn);
     (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
     await assertApprovedBuyHasFeeReserve(plan,signer,conn,false,feeApproval);
+    await assertApprovedLapSellHasNetworkSol(plan,signer,conn,feeApproval);
     const receipt=await executeUnifiedSpotPlan(
       plan,signer,conn,deps,sessionJournalId);
     return await settleApprovedUnifiedReceipt(plan,signer,conn,feeApproval,deps,receipt);
