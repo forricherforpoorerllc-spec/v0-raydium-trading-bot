@@ -1,10 +1,6 @@
 import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
 import {executeApprovedUnifiedSpotOrder,executeApprovedUnifiedJitoBuyBundle,
   AuthorizedUnifiedFeeReceipt} from './unifiedSpotRouter';
-const describeLapFee=(fee:AuthorizedUnifiedFeeReceipt):string=>
-  fee.state==='accrued'
-    ?'0.5% accrued ('+fee.feeLamports+' lamports; atomic payout at lap collection)'
-    :'0.5% paid '+fee.signature;
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
@@ -22,6 +18,12 @@ import { chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
 import * as path from 'path';
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
+
+const describeLapFee=(fee:AuthorizedUnifiedFeeReceipt):string=>
+  fee.state==='accrued'
+    ?'0.5% accrued ('+fee.feeLamports+' lamports; atomic payout at lap collection)'
+    :'0.5% paid '+fee.signature;
+
 
 // ── Swap retry / backoff ───────────────────────────────────────────────────
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
