@@ -7,7 +7,7 @@
  * Jupiter/CPMM quote exists BEFORE signing. Pool discovery is not a quote.
  * Never reroute or rebroadcast after a signed/unknown transaction.
  */
-import {Connection,Keypair} from '@solana/web3.js';
+import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
   ForwardSpotPlan,ForwardSpotResult,
@@ -152,8 +152,19 @@ export async function prepareUnifiedSpotPlan(
     const tip=swapConfig.JITO_TIP_LAMPORTS;
     if(!Number.isSafeInteger(tip)||tip<1000||tip>5000000)
       throw Error('UNIFIED_SPOT_JITO_TIP_OUT_OF_RANGE');
-    // Includes both the bundle tip and the separate tip transaction fee.
+    // The Jito tip is funded before execution: a sell must not count on
+    // SOL proceeds from a transaction that has not yet finalized.
     const tipWithTxFee=BigInt(tip)+5000n;
+    const platformFee=BigInt(quoteSpotTradeFee(request.direction,
+      request.direction==='buy'?request.inputAmountBaseUnits:
+        candidate.quote.expectedOutputBaseUnits).feeLamports);
+    const preflightReserve=tipWithTxFee+30000n+(
+      request.direction==='buy'?
+        BigInt(request.inputAmountBaseUnits)+platformFee:0n);
+    const ownerBalance=await conn.getBalance(new PublicKey(request.owner),'confirmed');
+    if(!Number.isSafeInteger(ownerBalance)||ownerBalance<0||
+       BigInt(ownerBalance)<preflightReserve)
+      throw Error('UNIFIED_SPOT_JITO_TIP_AND_TRADE_SOL_UNFUNDED');
     return {kind:'jito-build',request,candidate,
       selectedVenue:'jupiter-build',comparedVenues:1,
       estimatedOutputBaseUnits:candidate.quote.expectedOutputBaseUnits,
