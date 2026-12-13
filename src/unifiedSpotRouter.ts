@@ -371,3 +371,30 @@ export async function executeApprovedUnifiedSpotPlan(
     approvedSettlementOwners.delete(owner);
   }
 }
+
+/**
+ * Single public backend facade for a user-initiated buy or sell.
+ * Plan selection, standard/Jito transport, verified swap receipt, and the
+ * approved 50-bps fee transfer all use the SAME execution boundary.
+ *
+ * For interactive approvals, callers may still prepare a plan, show its
+ * exact quote to the owner, and use executeApprovedUnifiedSpotPlan directly.
+ */
+export async function executeApprovedUnifiedSpotOrder(
+  request:UnifiedSpotRequest,signer:Keypair,conn:Connection,
+  feeApproval:{approvedFeeBps:50;sessionId:string},
+  deps:UnifiedSpotRouterDeps={},
+  delivery:UnifiedSpotDelivery='standard',
+):Promise<{
+  plan:UnifiedSpotPlan;receipt:UnifiedSpotResult;
+  platformFee:AuthorizedUnifiedFeeReceipt;
+}>{
+  if(!request||signer.publicKey.toBase58()!==request.owner)
+    throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
+  if(feeApproval?.approvedFeeBps!==50)
+    throw Error('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
+  const plan=await prepareUnifiedSpotPlan(request,conn,deps,delivery);
+  const settled=await executeApprovedUnifiedSpotPlan(
+    plan,signer,conn,feeApproval,deps,feeApproval.sessionId);
+  return {plan,...settled};
+}
