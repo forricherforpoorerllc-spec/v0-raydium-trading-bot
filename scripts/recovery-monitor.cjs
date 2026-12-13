@@ -1,0 +1,118 @@
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+
+const HOUR = 3600000
+const RETRY = 300000
+const COUNTS = ['due', 'checked', 'funded', 'empty', 'unknown']
+
+function statusPath(env = process.env) {
+  if (!env.SESSION_DIR || !path.isAbsolute(env.SESSION_DIR)) throw Error('SESSION_DIR must be an absolute path')
+  return path.join(env.SESSION_DIR, '.recovery-monitor', 'status.json')
+}
+
+function readStatus(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+function writeStatus(file, value) {
+  const dir = path.dirname(file)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const temp = path.join(dir, '.status-' + randomUUID())
+  let fd
+  try {
+    fd = fs.openSync(temp, 'wx', 0o600)
+    fs.writeFileSync(fd, JSON.stringify(value) + '\n')
+    fs.fsyncSync(fd)
+    fs.closeSync(fd)
+    fd = undefined
+    fs.renameSync(temp, file)
+    const dirfd = fs.openSync(dir, 'r')
+    try { fs.fsyncSync(dirfd) } finally { fs.closeSync(dirfd) }
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+    try { fs.unlinkSync(temp) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  }
+}
+
+// Accept aggregate monitoring results only; never persist keys or arbitrary server data.
+function normalizeReport(value) {
+  if (!value || typeof value.ok !== 'boolean' || value.transfers !== 0 ||
+      !COUNTS.every(k => Number.isSafeInteger(value[k]) && value[k] >= 0) ||
+      value.checked !== value.funded + value.empty ||
+      value.checked + value.unknown > value.due) throw Error('INVALID_REVIEW_RESPONSE')
+  if (value.ok && (value.checked !== value.due || value.unknown !== 0)) throw Error('INCOMPLETE_REVIEW')
+  return Object.fromEntries([['ok', value.ok], ...COUNTS.map(k => [k, value[k]]), ['transfers', 0]])
+}
+
+function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, log = console, port = env.PORT || '3000' } = {}) {
+  if (env.RECOVERY_MONITOR_ENABLED !== 'true') return () => {}
+  const secret = env.CRON_SECRET
+  const parsedPort = Number(port)
+  if (!secret || !Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+    log.error('[recovery-monitor] Invalid scheduler configuration')
+    return () => {}
+  }
+  let file
+  try { file = statusPath(env) } catch {
+    log.error('[recovery-monitor] Persistent status path missing')
+    return () => {}
+  }
+  let stopped = false
+  let timer
+  let controller
+  function schedule(delay) {
+    if (!stopped) timer = setTimeout(() => { void tick() }, delay)
+  }
+  async function tick() {
+    let previous = null
+    let success = false
+    const startedAt = new Date().toISOString()
+    try {
+      previous = readStatus(file)
+      writeStatus(file, { ...previous, state: 'running', startedAt })
+      controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 285000)
+      try {
+        const response = await fetcher('http://127.0.0.1:' + parsedPort + '/api/internal/recovery-review', {
+          method: 'POST', headers: { authorization: 'Bearer ' + secret },
+          signal: controller.signal, redirect: 'error',
+        })
+        const report = normalizeReport(await response.json())
+        success = response.ok && report.ok
+        writeStatus(file, {
+          state: success ? 'complete' : 'incomplete',
+          startedAt, finishedAt: new Date().toISOString(),
+          lastSuccessAt: success ? new Date().toISOString() : previous?.lastSuccessAt || null,
+          report,
+        })
+      } finally { clearTimeout(timeout); controller = undefined }
+      log.info('[recovery-monitor] ' + (success ? 'Review complete' : 'Review incomplete'))
+    } catch {
+      try {
+        writeStatus(file, {
+          state: 'failed', startedAt, finishedAt: new Date().toISOString(),
+          lastSuccessAt: previous?.lastSuccessAt || null, report: null,
+        })
+      } catch { log.error('[recovery-monitor] Cannot persist review status') }
+      log.error('[recovery-monitor] Review failed; retry scheduled')
+    } finally {
+      schedule(success ? HOUR : RETRY)
+    }
+  }
+  // Wait briefly for Next to bind. A startup or transient RPC failure is retried.
+  schedule(15000)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    controller?.abort()
+  }
+}
+
+module.exports = { startRecoveryMonitor, normalizeReport, statusPath, readStatus, writeStatus }
