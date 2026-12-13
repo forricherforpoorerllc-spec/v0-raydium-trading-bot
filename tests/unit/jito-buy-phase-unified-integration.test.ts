@@ -122,4 +122,25 @@ describe('legacy Jito buy phase now calls one approved group router',()=>{
       expect(w.buildTx).not.toHaveBeenCalled()
     }
   })
+  test('partial group fee failure emits only trades whose fees were actually verified',async()=>{
+    const tradingFlag={value:true}
+    const prior=Object.assign(new Error('CHILD_FEE_UNSETTLED'),{
+      feeSettlementStatus:'unresolved',
+      swapReceipt:{signature:'unsettled_original_child',slot:102},
+      jitoVerifiedTrades:ownerKeys.slice(0,3).map((key,i)=>({
+        owner:key.publicKey.toBase58(),
+        receipt:{signature:'confirmed_child_'+i},
+        platformFee:{rateBps:50,signature:'paid_fee_'+i},
+      })),
+    })
+    group.mockRejectedValue(prior)
+    await expect(routedJitoBuyPhase(
+      wallets.map(w=>({swap:w.swap,number:w.number})),admin,tradingFlag,
+    )).rejects.toBe(prior)
+    expect(group).toHaveBeenCalledTimes(1)
+    expect(events).toHaveLength(3)
+    expect(events.every(e=>e.type==='buy')).toBe(true)
+    expect(events.some(e=>e.tx==='unsettled_original_child')).toBe(false)
+  })
+
 })
