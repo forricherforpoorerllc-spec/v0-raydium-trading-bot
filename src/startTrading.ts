@@ -523,13 +523,10 @@ export const routedJitoBuyPhase = async (
       // The router owns route selection, signed Jupiter Build policies,
       // grouped Jito delivery, finalized swap receipts AND 0.5% transfers.
       // A single unknown receipt halts subsequent groups, never retries.
-      const settled=await executeApprovedUnifiedJitoBuyBundle(
-        ready.map(({request,signer})=>({request,signer})),
-        connection,adminKeypair,
-        {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone'},
-      );
       const byOwner=new Map(ready.map(item=>[item.request.owner,item]));
-      for(const trade of settled.trades){
+      const reportVerified=(trades:Awaited<ReturnType<
+        typeof executeApprovedUnifiedJitoBuyBundle>>['trades'])=>{
+      for(const trade of trades){
         const item=byOwner.get(trade.owner);
         if(!item)throw Error('JITO_GROUP_SETTLED_UNKNOWN_WALLET');
         _swapEventCallback?.('buy',{
@@ -542,6 +539,25 @@ export const routedJitoBuyPhase = async (
           ' | verified 0.5% fee '+trade.platformFee.signature,
         ));
       }
+      };
+      let settled:Awaited<ReturnType<typeof executeApprovedUnifiedJitoBuyBundle>>;
+      try{
+        settled=await executeApprovedUnifiedJitoBuyBundle(
+          ready.map(({request,signer})=>({request,signer})),
+          connection,adminKeypair,
+          {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone'},
+        );
+      }catch(error){
+        // Preserve successful, fully fee-settled child receipts in the feed
+        // even when another member of the same atomic bundle has an
+        // unsettled fee. Never label the unsettled member as successful.
+        const verified=(error as {jitoVerifiedTrades?:unknown})?.jitoVerifiedTrades;
+        if(Array.isArray(verified)&&verified.length){
+          reportVerified(verified);
+        }
+        throw error;
+      }
+      reportVerified(settled.trades);
       console.log(chalk.green('[JITO] Unified bundle '+settled.bundleId+
         ' verified with '+settled.trades.length+' swaps and one admin tip'));
     }
