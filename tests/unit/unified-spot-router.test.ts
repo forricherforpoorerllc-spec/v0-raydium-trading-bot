@@ -51,7 +51,9 @@ describe('unified router: both authorized spot directions',()=>{
       const prepareForward=jest.fn(async()=>quote);
       const prepareDirect=jest.fn(async()=>direct(direction));
       const executeForward=jest.fn(async()=>({
-        plan:quote,receipt:{...result,direction,venue:'jupiter-build'},
+        plan:quote,receipt:{...result,direction,venue:'jupiter-build',
+          tokenDeltaBaseUnits:direction==='buy'?'250000':'-1000000',
+          netSolDeltaLamports:direction==='buy'?'-1005000':'125000'},
       }));
       const plan=await prepareUnifiedSpotPlan(request(direction),rpc,{
         prepareForward,prepareDirect,
@@ -72,7 +74,9 @@ describe('unified router: both authorized spot directions',()=>{
     async(direction)=>{
       const prepareForward=jest.fn(async()=>{throw Error('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE');});
       const prepareDirect=jest.fn(async()=>direct(direction));
-      const executeDirect=jest.fn(async()=>({...result,direction}));
+      const executeDirect=jest.fn(async()=>({...result,direction,
+        tokenDeltaBaseUnits:direction==='buy'?'250000':'-1000000',
+        netSolDeltaLamports:direction==='buy'?'-1005000':'125000'}));
       const plan=await prepareUnifiedSpotPlan(request(direction),rpc,{
         prepareForward,prepareDirect,
       } as unknown as UnifiedSpotRouterDeps);
