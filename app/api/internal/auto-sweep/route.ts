@@ -239,13 +239,17 @@ export async function POST(req: NextRequest) {
           ...(Array.isArray(current.archivedWallets)?current.archivedWallets:[]),
           ...(Array.isArray(current.holderWallets)?current.holderWallets:[]),
         ]
+        const generatedAdmin = r.role === 'admin' &&
+          current.admin?.address === r.publicKey &&
+          current.admin?.generatedForSession === true
         if(current.userId!==r.userId ||
            fs.existsSync(path.join(sessionDir,r.sessionId+'.interrupted')) ||
            (current.rotation?.stage && current.rotation.stage!=='complete') ||
            !recoveryWindowDue(window) ||
            verifiedPayee?.toBase58()!==destPubkey.toBase58() ||
-           !allWallets.some((w:any)=>w?.address===r.publicKey) ||
-           current.admin?.address===r.publicKey)
+           (!generatedAdmin && !allWallets.some((w:any)=>w?.address===r.publicKey)) ||
+           (r.role==='admin' && !generatedAdmin) ||
+           (r.role==='trading' && current.admin?.address===r.publicKey))
           throw Error('AUTO_SWEEP_ELIGIBILITY_CHANGED_AFTER_FENCE')
         // A defunct process is not proof all previously broadcast swaps have
         // finished. No scheduled sweep may race an unknown trade or Jito tip.
