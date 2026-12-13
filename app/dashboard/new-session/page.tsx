@@ -967,6 +967,7 @@ export default function NewSessionPage() {
                     solToDistribute: parseFloat(solToDistribute) || 0.5,
                     distributeTokens,
                     residualCustodyAccepted: recoveryTermsAccepted,
+                    adminWalletGeneratedForSession: adminKeyMode === 'generate',
                     poolInfo: poolData || {
                       poolId: "",
                       poolType: "AMM",
