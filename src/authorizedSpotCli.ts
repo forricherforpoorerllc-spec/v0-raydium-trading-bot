@@ -8,12 +8,11 @@ import * as path from 'path';
 import * as os from 'os';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {decimalToUnits} from './standaloneSpotPreview';
-import {prepareUnifiedSpotPlan,executeUnifiedSpotPlan,UnifiedSpotPlan} from './unifiedSpotRouter';
+import {prepareUnifiedSpotPlan,executeApprovedUnifiedSpotPlan,UnifiedSpotPlan} from './unifiedSpotRouter';
 import type {ForwardJupiterReceipt} from './spotForwardAdapters';
 import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
 import type {DirectFallbackReceipt} from './authorizedDirectFallback';
 import {quoteSpotTradeFee} from './spotTradeFeePolicy';
-import {collectSpotTradeFee} from './spotTradeFeeCollector';
 import {swapConfig} from './swapConfig';
 
 export interface AuthorizedSpotCliRequest {
@@ -166,20 +165,7 @@ export async function runAuthorizedOneShotSpotTrade(
   if(process.env.DRY_RUN==='true')
     throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
   initializePersistentJournals();
-  const receipt=await executeUnifiedSpotPlan(plan,signer,conn);
-  // The swap is already finalized here. If fee collection becomes uncertain,
-  // never submit another swap or fee payment with a new signature.
-  const paid=await collectSpotTradeFee({
-    owner:intent.owner,direction:intent.direction,
-    swapSignature:receipt.signature,swapSlot:receipt.slot,
-    inputAmountBaseUnits:intent.inputAmountBaseUnits,
-    netSolDeltaLamports:receipt.netSolDeltaLamports,
-    networkFeeLamports:receipt.feeLamports,
-  },signer,conn,'authorized',50);
-  if(paid.state!=='verified'||!paid.feeSignature)
-    throw Error('SPOT_FEE_UNRESOLVED_POST_SWAP_'+receipt.signature);
-  return {...receipt,platformFee:{
-    rateBps:50,feeLamports:paid.feeLamports,
-    signature:paid.feeSignature,recipient:paid.recipient,
-  }};
+  const {receipt,platformFee}=await executeApprovedUnifiedSpotPlan(
+    plan,signer,conn,{approvedFeeBps:50,sessionId:'authorized'});
+  return {...receipt,platformFee};
 }
