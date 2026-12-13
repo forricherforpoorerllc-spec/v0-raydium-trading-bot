@@ -1,37 +1,27 @@
-# 48-hour session-close recovery — development specification
+# Twelve-hour archived-wallet recovery — development specification
 
-**Status:** Implemented on the development branch only. Not merged, deployed, funded-tested or activated on Render.
+**Status:** Code on the development branch only; not merged, deployed, funded-tested or activated on Render.
 
-## Two paths, never confused
+## Two independent paths
 
-**Trader-initiated recovery** preserves the existing stop / sweep / close API. The trading child must stop and settle its original transactions before withdrawal. A successful manual sweep records an fsync'd session recovery marker. An active session or a completed manual recovery is NEVER a candidate for automatic payee collection.
+**Trader-initiated sweep:** When the trader stops, the existing stop/sweep/close flow collects funds into the trader's session-admin wallet or their chosen destination. A confirmed manual sweep writes a durable user-recovered marker and blocks later unattended collection for that session. It does not change the rules of trading laps.
 
-**Unattended recovery** begins its 48-hour clock **when the trading session's worker actually exits**, not whenever an individual trading wallet is archived during an active lap. All remaining session wallets are considered: current trading wallets, retired archived wallets, retained holder wallets, and the session-generated admin wallet. An imported external admin wallet is not an automatic payee source.
+**Automatic archive recovery:** Each trading wallet permanently retired by a completed lap rotation receives its own immutable `archivedAt` checkpoint in the session file. Exactly **12 hours after that individual wallet's archival**, the internal scheduler may recover remaining SOL and supported SPL/Token-2022 balances to the separately designated `PLATFORM_RECOVERY_PAYEE_WALLET`. **The trading session can continue running new laps.** The whole session ending does not start or reset any recovery clock.
 
-The session's explicit custody acceptance records the policy version, acceptance time and the designated recovery payee. Historical sessions without verifiable consent are not retroactively enrolled. Session-specific authorized balances can transfer to the separate PLATFORM_RECOVERY_PAYEE_WALLET (not PLATFORM_FEE_WALLET), where they are customer liabilities, not earned fee revenue.
+**Excluded:** currently active trading wallets, retained holder wallets, both session-generated and imported admin wallets, unknown wallets and incomplete lap rotations. The system never reuses an archived trading wallet for later laps. It rechecks retirement, eligibility and destination under a process-wide archive-recovery lock.
 
-## Interrupted trading
+**Authorization and accounting:** New sessions explicitly record acceptance of the 12-hour archived-wallet recovery terms, policy version, acceptance time and designated payee. Existing sessions without matching authorization are not retroactively enrolled. Recovered assets remain separately recorded customer property in SOL/token custody journals, not earned platform trading fees. The recovery wallet must not be the platform fee wallet. No automatic user reimbursement occurs.
 
-An interrupted session records its own original timestamp and stays transfer-blocked until:
-- No real bot PID is present and the exclusive recovery fence has been acquired.
-- Pending Jupiter/Raydium/Jito trade receipts and custody receipts are reconciled to final known outcomes.
-- Any forward-wallet locks are resolved, and the wallet rotation is complete.
-- Session-specific custody authorization is verified and user recovery is not complete.
+## Worker safety and uncertain transactions
 
-An internal, non-broadcast reconciliation pass can then promote the original interruption time to a terminal recovery window; it never changes the start time merely by scanning it. Unknown receipts, missing keys, unsupported token transfer extensions, and incomplete rotations are BLOCKED rather than guessed away. The owner console reports exceptions.
+A live trading process PID does not by itself prevent recovery of *previously archived* wallets after a completed rotation. The recovery endpoint must verify that the wallet is absent from active and holder inventories, that the current rotation is complete, that it has been archived for 12 hours, and that original signatures affecting the archived wallet are finalized. Newer-lap trade receipts belonging to other wallets do not block the archived wallet.
 
-## Keys, ledger, idempotency
+Auto recovery and trader-initiated sweep/close share an exclusive, fsync'd archive-recovery mutex, so they cannot transfer the same wallet concurrently. On crash, unresolved custody transfer signatures are not automatically replaced with newly signed transactions; the original durable journal must be reconciled. An interrupted worker is reconciled without broadcasting before any archived-wallet recovery is allowed.
 
-Wallet keys stay in encrypted, fsynced recovery storage. Public inventory monitoring does not decrypt them. Asset transfer intents are durably journaled before signatures are submitted. Original signature identity is persisted and reconciled; uncertain RPC results must never trigger a new spend with a different transaction signature. Residual principal is recorded in per-session customer SOL and token custody ledgers, distinct from the 0.5% platform fee ledger.
+## Configuration and release prerequisites
 
-Successful trader manual recovery supersedes the scheduled path. Restarting a legitimate new session clears the previous terminal and manual-recovery markers.
+Render existing production service: `v0-raydium-trading-bot` (`srv-d7rtmrv7f7vs73d8shgg`), Starter. At the most recent inspection no persistent disk was attached. Attach an actual disk at `/data`; configure `SESSION_DIR=/data/sessions`, `RECOVERY_DIR=/data/.wallet-recovery`, and trade/custody journals under the disk. Recovery refuses funded transfers when the mount cannot be verified.
 
-## Deployment prerequisites for the EXISTING Render service
+Use encrypted session storage, separately managed `PLATFORM_RECOVERY_PAYEE_WALLET`, `CRON_SECRET`, `AUTO_SWEEP_ENABLED`, `RECOVERY_CUSTODY_TRANSFERS_ENABLED`, valid RPC/Jito settings, and confirmed transaction fee reserves. Integrated monitoring runs on the existing service and checks approximately every 15 minutes after a successful pass.
 
-Existing production service: `v0-raydium-trading-bot` (Render service `srv-d7rtmrv7f7vs73d8shgg`, main branch). No persistent disk was shown by the Render API during the audit.
-
-Attach a disk at `/data` to this **existing** service, not a duplicate service. Mount `SESSION_DIR=/data/sessions`, `RECOVERY_DIR=/data/.wallet-recovery`, `USER_SETTINGS_DIR=/data/users`, and all trade/custody/fee journals to that disk. The money-bearing path verifies a distinct live filesystem mount; a writable container folder alone is insufficient.
-
-Configure `SESSION_ENCRYPTION_KEY`, `SESSION_AUTH_SECRET`, `CRON_SECRET`, `OWNER_TOKEN`, `OWNER_CONSOLE_PATH`, `RPC_URL`, and the separately owned `PLATFORM_RECOVERY_PAYEE_WALLET`. The Render template on this branch sets monitoring and authorized-custody switches for use after the disk and secrets are verified. It does **not** configure production simply by existing in GitHub.
-
-A real attached disk and restart survival, production secrets, a funded transaction and return test, complete TypeScript/build and unit tests, and explicit production release are outstanding. **Do not merge, deploy or enable a funded sweep merely because code was committed.**
+**Do not claim production readiness without** a verified mounted disk, build and no-broadcast test results, valid production secrets, interruption/restart verification and a controlled funded acceptance test. This branch has not been deployed.
