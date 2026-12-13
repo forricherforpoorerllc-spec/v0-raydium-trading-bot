@@ -242,7 +242,9 @@ async function buildTables(raw:any,conn:Connection):Promise<AddressLookupTableAc
 async function getBuildJson(i:ForwardSpotIntent):Promise<any>{
   await waitForJupiterGeneralApiBudget();
   const query=new URLSearchParams({inputMint:i.inputMint,outputMint:i.outputMint,
-    amount:i.inputAmountBaseUnits,taker:i.owner,slippageBps:'100'});
+    amount:i.inputAmountBaseUnits,taker:i.owner,slippageBps:'100',
+    // Jupiter can also issue v1 transactions; this signer requires v0.
+    transactionVersion:'0'});
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),15000);
   try{
     const resp=await fetch('https://api.jup.ag/swap/v2/build?'+query.toString(),{
