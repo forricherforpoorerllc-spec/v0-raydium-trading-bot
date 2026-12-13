@@ -144,6 +144,22 @@ async function resolveOriginal(
   update(file,complete);
   return complete;
 }
+/**
+ * A prior swap can be finalized while the subsequent fee transfer remains
+ * unknown. Block NEW swaps from that wallet until the ORIGINAL receipt has
+ * been reconciled. Never charge a second fee to cover an earlier unpaid one.
+ */
+export function assertNoPendingSpotFees(owner:string):void{
+  if(new PublicKey(owner).toBase58()!==owner)
+    throw Error('SPOT_FEE_INVALID_OWNER');
+  const root=storeDir();
+  for(const name of fs.readdirSync(root)){
+    if(!name.endsWith('.json'))continue;
+    const entry=existing(path.join(root,name));
+    if(entry.owner===owner&&entry.state!=='verified')
+      throw Error('SPOT_FEE_PREVIOUS_SWAP_UNRECONCILED_'+entry.swapSignature);
+  }
+}
 /** Never rebroadcast. Reconcile by the exact original signature only. */
 export async function reconcileSpotTradeFee(
   swapSignature:string,conn:Connection,
