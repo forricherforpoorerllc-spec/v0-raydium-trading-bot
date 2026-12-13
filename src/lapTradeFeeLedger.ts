@@ -203,20 +203,25 @@ export function markLapFeePayoutPaid(intent:LapFeePayoutIntent,signature:string)
     throw Error('LAP_FEE_PAYOUT_IDENTITY_CHANGED')
   if(saved.state==='paid'&&saved.signature!==signature)
     throw Error('LAP_FEE_PAYOUT_SIGNATURE_CHANGED')
-  if(saved.state!=='paid')replaceAtomic(file,{...saved,state:'paid',signature,paidAt:new Date().toISOString()})
-  let verified=0n
-  for(const swapSignature of saved.swapSignatures){
-    const feeFilePath=feeFile(swapSignature)
-    const trade=assertFee(read<LapTradeFee>(feeFilePath)!)
+  const trades=saved.swapSignatures.map(swapSignature=>{
+    const trade=assertFee(read<LapTradeFee>(feeFile(swapSignature))!)
     if(trade.sessionId!==saved.sessionId||trade.owner!==saved.wallet||
        trade.payee!==saved.payee ||
        (trade.state==='paid'&&trade.payoutSignature!==signature))
       throw Error('LAP_FEE_PAYOUT_TRADE_IDENTITY_CHANGED')
-    verified+=BigInt(trade.feeLamports)
-    if(trade.state!=='paid')replaceAtomic(feeFilePath,{
+    return trade
+  })
+  const total=trades.reduce((s,t)=>s+BigInt(t.feeLamports),0n)
+  if(total.toString()!==saved.feeLamports)
+    throw Error('LAP_FEE_PAYOUT_TOTAL_MISMATCH')
+  if(saved.state!=='paid')replaceAtomic(file,{
+    ...saved,state:'paid',signature,paidAt:new Date().toISOString(),
+  })
+  // Crash-safe resume: once payout confirmation is durable, unfinished per-swap
+  // marks may be repaired without a second transaction or second fee.
+  for(const trade of trades){
+    if(trade.state!=='paid')replaceAtomic(feeFile(trade.swapSignature),{
       ...trade,state:'paid',payoutSignature:signature,paidAt:new Date().toISOString(),
     })
   }
-  if(verified.toString()!==saved.feeLamports)
-    throw Error('LAP_FEE_PAYOUT_TOTAL_MISMATCH')
 }
