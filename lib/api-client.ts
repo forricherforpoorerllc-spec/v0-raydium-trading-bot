@@ -141,15 +141,25 @@ export async function closeAndBurnSession(sessionId: string) {
   })
 }
 
-export async function walletPreflight(privateKey: string, requiredSol: number) {
+export async function walletPreflight(
+  privateKey: string,
+  funding: number | { solToDistribute: number; walletCount: number; distributeTokens?: boolean },
+) {
   return apiFetch<{
     address: string
     balanceSol: number
     requiredSol: number
     sufficient: boolean
+    distributionBudget?: {
+      requestedLamports: number
+      feeLamports: number
+      txFeeBufferLamports: number
+      tokenAtaReserveLamports: number
+      requiredLamports: number
+    }
   }>('/api/wallet/preflight', {
     method: 'POST',
-    body: JSON.stringify({ privateKey, requiredSol }),
+    body: JSON.stringify({ privateKey, ...(typeof funding === 'number' ? { requiredSol: funding } : funding) }),
   })
 }
 
