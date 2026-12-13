@@ -101,6 +101,9 @@ export async function prepareStandaloneJupiterOrder(
   const query = new URLSearchParams({
     inputMint, outputMint, amount: input.toString(), taker,
     slippageBps: String(slippageBps),
+    // Node web3.js v1 in this bot only supports Solana transaction v0.
+    // Explicitly pin the API output, even when Jupiter changes defaults.
+    maxSupportedTransactionVersion: '0',
   });
   if (request.excludeRouters) query.set('excludeRouters',request.excludeRouters);
   // Jupiter V2 supports an upstream priority-fee cap. Keep our independent
