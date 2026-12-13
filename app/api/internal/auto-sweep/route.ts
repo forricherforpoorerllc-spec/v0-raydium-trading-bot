@@ -18,6 +18,7 @@ import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 import { acquireRecoveryPidFence } from '@/src/recoveryFence'
+import { assertRecoveryPersistentMount } from '@/lib/recovery-storage'
 import { readRecoveryWindow, recoveryWindowDue, userRecoveredSession } from '@/lib/recovery-window'
 import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
@@ -185,6 +186,10 @@ export async function POST(req: NextRequest) {
       process.env.RECOVERY_CUSTODY_TRANSFERS_ENABLED !== 'true') {
     return NextResponse.json({ ok: false, error: 'Auto-sweep disabled pending operator authorization' }, { status: 503 })
   }
+
+  // Refuse any money-bearing operation on an ephemeral container filesystem.
+  try { assertRecoveryPersistentMount() }
+  catch { return NextResponse.json({ok:false,error:'RECOVERY_PERSISTENT_DISK_NOT_READY'},{status:503}) }
 
   // ── Sweep all users ──────────────────────────────────────────────────────
   const startedAt = new Date().toISOString()
