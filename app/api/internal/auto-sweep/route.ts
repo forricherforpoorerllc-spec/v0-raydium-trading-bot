@@ -191,6 +191,7 @@ export async function POST(req: NextRequest) {
   let totalSweptLamports = 0
   let walletsSwept = 0
   let walletsSkipped = 0
+  let walletsFailed = 0
   let usersProcessed = 0
   const allTxs: string[] = []
 
@@ -266,7 +267,7 @@ export async function POST(req: NextRequest) {
           }),
         )
         const exactFee = await getExactFee(transferTx, keypair.publicKey, connection)
-        if (exactFee === null) { walletsSkipped++; return }
+        if (exactFee === null) throw Error('RESIDUAL_CUSTODY_FEE_UNVERIFIED')
 
         const sendLamports = balance - exactFee
         if (sendLamports < MIN_NET_LAMPORTS) {
@@ -313,7 +314,7 @@ export async function POST(req: NextRequest) {
         walletsSwept++
         if (allTxs.length < 500) allTxs.push(sig)
       } catch {
-        walletsSkipped++
+        walletsFailed++
       } finally {
         // Journal state still retains any unresolved transaction signatures.
         if(releaseRecovery)releaseRecovery()
@@ -325,21 +326,22 @@ export async function POST(req: NextRequest) {
 
   const totalSweptSol = parseFloat((totalSweptLamports / LAMPORTS_PER_SOL).toFixed(6))
   console.log(
-    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} recoveredSol=${totalSweptSol} to segregated custody`
+    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} failed=${walletsFailed} recoveredSol=${totalSweptSol} to segregated custody`
   )
 
   return NextResponse.json({
-    ok: true,
+    ok: walletsFailed === 0,
     data: {
       startedAt,
       completedAt: new Date().toISOString(),
       usersProcessed,
       walletsSwept,
       walletsSkipped,
+      walletsFailed,
       totalSweptSol,
       destination: 'segregated customer residual custody',
       txCount: allTxs.length,
       txs: allTxs.slice(0, 50),
     },
-  })
+  }, { status: walletsFailed === 0 ? 200 : 503 })
 }
