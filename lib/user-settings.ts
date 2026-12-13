@@ -7,6 +7,7 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
+import { validateSettingsRecord } from './settings-validation'
 
 // Persistent dir — set USER_SETTINGS_DIR=/data/users when the app data lives
 // on a mounted volume (Render disk, Hetzner volume, Oracle block volume, etc.)
@@ -46,7 +47,7 @@ export function saveUserSettings(userId: string, settings: Record<string, string
  * User settings override .env for overlapping keys.
  */
 export function buildSubprocessEnv(userId: string): Record<string, string> {
-  const userSettings = loadUserSettings(userId)
+  const userSettings = validateSettingsRecord(loadUserSettings(userId))
   const env: Record<string, string | undefined> = {
     ...process.env as Record<string, string | undefined>,
     ...userSettings,
