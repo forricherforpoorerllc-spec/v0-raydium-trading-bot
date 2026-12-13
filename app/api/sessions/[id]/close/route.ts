@@ -107,7 +107,7 @@ export async function POST(
         const emptyAccounts = await requireEmptyCustodyTokenInventory(conn,kp.publicKey)
         for (const acc of emptyAccounts) {
           const tx = new Transaction().add(createCloseAccountInstruction(
-            acc.address,admin.publicKey,kp.publicKey,[],acc.programId,
+            acc.address,kp.publicKey,kp.publicKey,[],acc.programId,
           ))
           const signature = await submitCustodyTransfer(conn,tx,admin,[kp],{sessionId:id})
           txs.push(signature)
