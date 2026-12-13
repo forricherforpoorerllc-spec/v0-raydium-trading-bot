@@ -218,22 +218,20 @@ export async function collectSpotTradeFee(
     // An unknown transfer cannot be safely recreated, even after timeout.
     return resolveOriginal(file,old,conn,deps);
   }
-  // Finality verification is read-only and cannot send funds.
-  // Do not strand a never-submitted fee reservation when a stale RPC reports
-  // an unfinalized or mismatched swap. The signed swap's own durable trade
-  // journal remains authoritative while its outcome is investigated.
-  const statusFn=deps.getSwapStatus??conn.getSignatureStatuses.bind(conn);
-  const statuses=await statusFn([settled.swapSignature],{
-    searchTransactionHistory:true,
-  });
-  const status=statuses.value[0];
-  if(!status||status.confirmationStatus!=='finalized'||
-     status.err!==null||status.slot!==settled.swapSlot)
-    throw Error('SPOT_FEE_SWAP_FINALITY_NOT_VERIFIED');
-  // Reservation still precedes ALL fee signing/broadcast; after reservation
-  // every ambiguous outcome remains durable and must be reconciled.
+  // Reservation precedes ALL signing; crash after reserving is fail-closed.
   reserve(file,expected);
   try{
+    // Never charge against a fabricated, unfinalized or mismatched trade
+    // receipt. Reserve first so an RPC outage does not silently drop a fee
+    // from a real, previously finalized trade.
+    const statusFn=deps.getSwapStatus??conn.getSignatureStatuses.bind(conn);
+    const statuses=await statusFn([settled.swapSignature],{
+      searchTransactionHistory:true,
+    });
+    const status=statuses.value[0];
+    if(!status||status.confirmationStatus!=='finalized'||
+       status.err!==null||status.slot!==settled.swapSlot)
+      throw Error('SPOT_FEE_SWAP_FINALITY_NOT_VERIFIED');
     const balanceFn=deps.getSolBalance??conn.getBalance.bind(conn);
     const balance=BigInt(await balanceFn(signer.publicKey,'finalized'));
     if(balance<BigInt(expected.feeLamports)+FEE_NETWORK_RESERVE_LAMPORTS)
