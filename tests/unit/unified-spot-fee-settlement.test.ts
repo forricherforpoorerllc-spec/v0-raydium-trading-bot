@@ -69,8 +69,8 @@ describe('single authorized fee settlement boundary',()=>{
     await expect(executeApprovedUnifiedSpotPlan(
       plan('buy'),signer,rpc,
       {approvedFeeBps:100 as any,sessionId:'authorized'},
-{executeForward,collectFee,assertNoPendingFee:jest.fn(),reconcilePendingFee:jest.fn()}
-        as unknown as UnifiedSpotRouterDeps,
+({executeForward,collectFee,assertNoPendingFee:jest.fn(),
+        reconcilePendingFee:jest.fn()} as unknown as UnifiedSpotRouterDeps),
     )).rejects.toThrow('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
     expect(executeForward).not.toHaveBeenCalled();
     expect(collectFee).not.toHaveBeenCalled();
@@ -83,8 +83,8 @@ describe('single authorized fee settlement boundary',()=>{
     });
     await expect(executeApprovedUnifiedSpotPlan(
       trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
-{executeForward,collectFee,assertNoPendingFee:jest.fn(),reconcilePendingFee:jest.fn()}
-        as unknown as UnifiedSpotRouterDeps,
+({executeForward,collectFee,assertNoPendingFee:jest.fn(),
+        reconcilePendingFee:jest.fn()} as unknown as UnifiedSpotRouterDeps),
     )).rejects.toThrow('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION');
     expect(executeForward).toHaveBeenCalledTimes(1);
     expect(collectFee).toHaveBeenCalledTimes(1);
