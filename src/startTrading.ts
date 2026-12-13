@@ -188,9 +188,9 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
     const sessionId=process.env.BOT_SESSION_ID||'standalone';
 
     // Every real BUY and SELL now uses the SAME Jupiter/direct-DEX route,
-    // Jito transport when requested, and finalized 50-bps fee settlement.
+    // Jito transport when requested, and durable 50-bps per-swap accrual.
     // This includes ordinary wallet loops, Jito buys/sells and Sell All.
-    // Never report a swap as successful until the separate fee is verified.
+    // Never report a swap as settled until its accrual is durably recorded.
     const settled=await executeApprovedUnifiedSpotOrder(
       request,raydiumSwap.keypair,raydiumSwap.connection,
       {approvedFeeBps:50,sessionId,settlementMode:'lap'},{},
@@ -528,7 +528,7 @@ export const routedJitoBuyPhase = async (
       if(!ready.length)continue;
 
       // The router owns route selection, signed Jupiter Build policies,
-      // grouped Jito delivery, finalized swap receipts AND 0.5% transfers.
+      // grouped Jito delivery, finalized swap receipts AND 0.5% accruals.
       // A single unknown receipt halts subsequent groups, never retries.
       const byOwner=new Map(ready.map(item=>[item.request.owner,item]));
       const reportVerified=(trades:Awaited<ReturnType<
@@ -557,7 +557,7 @@ export const routedJitoBuyPhase = async (
       }catch(error){
         // Preserve successful, fully fee-settled child receipts in the feed
         // even when another member of the same atomic bundle has an
-        // unsettled fee. Never label the unsettled member as successful.
+        // unrecorded accrual. Never label the unrecorded member as complete.
         const verified=(error as {jitoVerifiedTrades?:unknown})?.jitoVerifiedTrades;
         if(Array.isArray(verified)&&verified.length){
           reportVerified(verified);
