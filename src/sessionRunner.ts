@@ -266,9 +266,7 @@ async function main(): Promise<void> {
   ];
   requireResolvedForwardWallets(affectedWalletAddresses,sessionDir);
 
-  // Do not advertise running until both signature journals and the durable
-  // per-wallet forwarded-transaction locks have passed.
-  emitEvent('status', { status: 'running' });
+  // Startup is not ready until wallet keys have also been validated.
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
   const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
     WalletWithNumber.fromPrivateKey(decrypt(w.privateKey), w.number ?? 1)
@@ -279,6 +277,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // This is the authoritative child-ready event. Never emit it merely
+  // because the operating system successfully started the process.
+  emitEvent('status', { status: 'running' });
   try {
     await dynamicTrade(
       adminWallet,
