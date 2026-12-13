@@ -11,11 +11,13 @@ describe('auto-sweep: account preservation and authorized eligibility', () => {
   let dir: string
   const priorSecret = process.env.CRON_SECRET
   const priorEnabled = process.env.AUTO_SWEEP_ENABLED
+  const priorDryRun = process.env.DRY_RUN
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-eligibility-'))
     process.env.CRON_SECRET = 'audit-secret-only'
     delete process.env.AUTO_SWEEP_ENABLED
+    process.env.DRY_RUN = 'false'
   })
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -23,6 +25,8 @@ describe('auto-sweep: account preservation and authorized eligibility', () => {
     else process.env.CRON_SECRET = priorSecret
     if (priorEnabled === undefined) delete process.env.AUTO_SWEEP_ENABLED
     else process.env.AUTO_SWEEP_ENABLED = priorEnabled
+    if (priorDryRun === undefined) delete process.env.DRY_RUN
+    else process.env.DRY_RUN = priorDryRun
   })
 
   it('default-disabled route does not even begin reading RPC state', async () => {
