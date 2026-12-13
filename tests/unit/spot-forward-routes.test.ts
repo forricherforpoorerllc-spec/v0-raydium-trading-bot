@@ -43,6 +43,20 @@ describe('forward spot three-way selector',()=>{
       q('jupiter-build','97000','5000',sell)],{nowMs:NOW});
     expect(r.venue).toBe('jupiter-build'); // 92k vs 88k vs 65k.
   });
+  test('fee-adjusted route score deducts the 0.5% platform fee on sells',()=>{
+    const r=chooseForwardSpotRoute(sell,[
+      q('jupiter-build','1000000','5000',sell),
+    ],{nowMs:NOW});
+    expect(r.venue).toBe('jupiter-build');
+    // 1,000,000 proceeds - 5,000 network - 5,000 platform = 990,000.
+    expect(r.score).toBe('990000');
+  });
+  test('buy score accounts for 0.5% on SOL input without charging it',()=>{
+    const r=chooseForwardSpotRoute(buy,[
+      q('jupiter-build','100000','5000',buy),
+    ],{nowMs:NOW});
+    expect(r.score).toBe('99009');
+  });
   test('No route fails before signing',()=>{
     expect(()=>chooseForwardSpotRoute(buy,[],{nowMs:NOW}))
       .toThrow('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE');
