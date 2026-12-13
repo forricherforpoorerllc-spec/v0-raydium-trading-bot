@@ -158,9 +158,11 @@ export async function prepareUnifiedSpotPlan(
     const platformFee=BigInt(quoteSpotTradeFee(request.direction,
       request.direction==='buy'?request.inputAmountBaseUnits:
         candidate.quote.expectedOutputBaseUnits).feeLamports);
+    // Buy execution can also create associated token accounts; match the
+    // existing Jupiter native-buy overhead ceiling (9M lamports).
     const preflightReserve=tipWithTxFee+30000n+(
       request.direction==='buy'?
-        BigInt(request.inputAmountBaseUnits)+platformFee:0n);
+        BigInt(request.inputAmountBaseUnits)+platformFee+9000000n:0n);
     const ownerBalance=await conn.getBalance(new PublicKey(request.owner),'confirmed');
     if(!Number.isSafeInteger(ownerBalance)||ownerBalance<0||
        BigInt(ownerBalance)<preflightReserve)
