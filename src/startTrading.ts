@@ -15,7 +15,6 @@ import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
 import * as path from 'path';
-import { prepareForwardSpotPlan, executeForwardSpotPlan } from './authorizedSpotForward';
 
 // ── Swap retry / backoff ───────────────────────────────────────────────────
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
@@ -635,44 +634,29 @@ export const sellAllTokens = async () => {
     let balance = await swap.getTokenBalance(tokenAddress);
     for (let attempts = 0; balance > 0.001 && attempts < 8; attempts++) {
       let signature:string|undefined;
-      let forwardPlan:Awaited<ReturnType<typeof prepareForwardSpotPlan>>|null=null;
-
-      if (persistentSession) {
-        // The exact token units come from finalized token accounts. Never
-        // convert the rounded display balance into a signed Jupiter amount.
+      if(!swapConfig.DRY_RUN){
+        if(!persistentSession)
+          throw Error('UNIFIED_SPOT_PERSISTENT_SESSION_DIR_REQUIRED');
+        // Raw SPL units are mandatory: display balances can lose precision.
         const exactUnits=await finalizedTokenUnits(swap,owner);
-        if(exactUnits>0n) {
-          try {
-            forwardPlan=await prepareForwardSpotPlan({
-              owner,tokenMint:tokenAddress,direction:'sell',
-              inputAmountBaseUnits:exactUnits.toString(),
-            },swap.connection);
-          } catch(error) {
-            const message=error instanceof Error?error.message:String(error);
-            // No candidate, no signature, no transmission: direct DEX can
-            // still be used, but errors after selecting a route must not fall back.
-            if (!message.includes('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'))
-              throw error;
-          }
-        }
-      }
-      if(forwardPlan) {
-        const result=await executeForwardSpotPlan(
-          forwardPlan,swap.keypair,swap.connection,
-          process.env.BOT_SESSION_ID || 'standalone');
+        if(exactUnits<=0n)break;
+        const tokenDecimals=await swap.getTokenDecimals(tokenAddress);
+        const result=await executeUnifiedSpotOrder({
+          owner,tokenMint:tokenAddress,direction:'sell',
+          inputAmountBaseUnits:exactUnits.toString(),tokenDecimals,
+        },swap.keypair,swap.connection,process.env.BOT_SESSION_ID||'standalone');
         signature=result.receipt.signature;
-        console.log(chalk.green('Sell All: finalized '+result.plan.selection.venue+
-          ' '+result.plan.selection.router+' signature '+signature));
-      } else {
-        if(!directPool) {
+        console.log(chalk.green('Sell All: unified finalized '+
+          result.plan.selectedVenue+' signature '+signature));
+      }else{
+        // Offline simulation remains a direct in-memory balance operation.
+        if(!directPool){
           directPool=await getPoolInfoForToken(tokenAddress);
-          if(!directPool)
-            throw Error('Sell All: no validated executable route; wallet funds remain available for recovery');
+          if(!directPool)throw Error('DRY_RUN_POOL_UNAVAILABLE');
         }
         signature=await swap.swap(
           'sell',balance,tokenAddress,directPool.poolInfo,directPool.poolType,
-          swapConfig.SLIPPAGE_PERCENT/100,
-        );
+          swapConfig.SLIPPAGE_PERCENT/100);
       }
       if(!signature)throw Error('Sell All: no verified finalized transaction signature');
       let next=balance;
