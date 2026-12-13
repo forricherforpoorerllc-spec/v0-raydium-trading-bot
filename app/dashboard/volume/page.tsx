@@ -536,11 +536,11 @@ function VolumeBotPageInner() {
     setCloseLoading(true)
     try {
       await api.closeAndBurnSession(activeSession.id)
-      toast("Session closed — tokens burned, SOL recovered", "success")
+      toast("Empty token accounts closed; SOL recovered and wallet keys archived", "success")
       setCloseConfirm(false)
       setActiveSession(null)
       setView("setup")
-    } catch (e: any) { toast(e.message || "Close & burn failed", "error") }
+    } catch (e: any) { toast(e.message || "Close & recover failed", "error") }
     setCloseLoading(false)
   }
   const loadWallets = useCallback(async () => {
@@ -1517,12 +1517,12 @@ function VolumeBotPageInner() {
                   onClick={() => setCloseConfirm(true)}
                   className="text-xs text-destructive border border-destructive/20 rounded-md px-3 py-1.5 hover:bg-destructive/10 transition-colors self-start"
                 >
-                  Close Session &amp; Burn Tokens
+                  Close Session &amp; Recover Funds
                 </button>
               ) : (
                 <div className="flex items-center gap-2 p-2.5 rounded-md bg-destructive/10 border border-destructive/20">
                   <AlertCircle className="w-3.5 h-3.5 text-destructive shrink-0" />
-                  <p className="text-xs text-destructive flex-1">Burns all token accounts and sweeps SOL. Irreversible.</p>
+                  <p className="text-xs text-destructive flex-1">Only empty token accounts can close. Recover all remaining tokens first; SOL returns to admin and wallet recovery keys are archived.</p>
                   <button
                     onClick={handleCloseAndBurn}
                     disabled={closeLoading}
