@@ -272,7 +272,7 @@ export default function DashboardOverview() {
   const totalLaps = sessions.reduce((a, s) => a + s.lap, 0)
   const runningCount = sessions.filter(s => s.status === 'running').length
   const pausedCount = sessions.filter(s => s.status === 'paused').length
-  const activeSessions = sessions.filter(s => s.status === 'running' || s.status === 'paused' || s.status === 'error')
+  const activeSessions = sessions.filter(s => s.status === 'starting' || s.status === 'running' || s.status === 'paused' || s.status === 'stopping' || s.status === 'error')
   const histSessions = sessions.filter(s => s.status !== 'running' && s.status !== 'paused' && s.status !== 'error')
 
   const sessionAction = useCallback(async (fn: () => Promise<any>, id: string) => {
