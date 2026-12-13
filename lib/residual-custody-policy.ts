@@ -2,7 +2,7 @@
  * Moving customer assets for safekeeping is not platform fee collection.
  */
 import { PublicKey } from '@solana/web3.js'
-export const RESIDUAL_CUSTODY_POLICY_VERSION = 'residual-custody-48h-v1' as const
+export const RESIDUAL_CUSTODY_POLICY_VERSION = 'residual-custody-48h-v2' as const
 export type CustodyConsent = {
   version: typeof RESIDUAL_CUSTODY_POLICY_VERSION
   acceptedAt: string
