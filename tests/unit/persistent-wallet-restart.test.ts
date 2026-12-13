@@ -66,6 +66,11 @@ describe('durable session generation and encrypted wallet key backups',()=>{
     expect(()=>backupWalletsVerified([row])).toThrow('INJECTED_RECOVERY_DIRECTORY_FSYNC_EIO');
   });
   test('initial session generation fsyncs keys before success response',async()=>{
+    // Test the independent fsync and key-backup behavior without fabricating
+    // a real OS-mounted production disk inside Jest. Runtime mount policy has
+    // its own strict acceptance tests; no live process bypasses it.
+    jest.spyOn(require('../../lib/recovery-storage'),'assertRecoveryPersistentMount')
+      .mockImplementation(()=>{});
     const {getSessionManager}=require('../../lib/session-manager');
     const original=fs.fsyncSync;
     let syncCount=0;
@@ -92,6 +97,11 @@ describe('durable session generation and encrypted wallet key backups',()=>{
     expect(syncCount).toBeGreaterThanOrEqual(4);
   },15000);
   test('refuses successful session creation if first encrypted file directory fsync fails',async()=>{
+    // Test the independent fsync and key-backup behavior without fabricating
+    // a real OS-mounted production disk inside Jest. Runtime mount policy has
+    // its own strict acceptance tests; no live process bypasses it.
+    jest.spyOn(require('../../lib/recovery-storage'),'assertRecoveryPersistentMount')
+      .mockImplementation(()=>{});
     const {getSessionManager}=require('../../lib/session-manager');
     const original=fs.fsyncSync;
     jest.spyOn(require('fs'),'fsyncSync').mockImplementation((fd:number)=>{
