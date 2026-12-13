@@ -16,6 +16,7 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
   let dir:string;
   const session='crash_fault_synthetic';
   const previous=process.env.CUSTODY_JOURNAL_DIR;
+  const previousDryRun=process.env.DRY_RUN;
   let payer:Keypair,tx:Transaction,conn:any;
   const makeTx=()=>{
     const next=new Transaction().add(SystemProgram.transfer({
@@ -29,6 +30,8 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
     jest.restoreAllMocks();
     dir=fs.mkdtempSync(path.join(os.tmpdir(),'custody-crash-'));
     process.env.CUSTODY_JOURNAL_DIR=dir;
+    // RPC broadcasts are Jest mocks; this exercises the real signer path.
+    process.env.DRY_RUN='false';
     payer=Keypair.generate();
     tx=makeTx();
     conn={
@@ -54,6 +57,8 @@ describe('custody crash boundaries and durable settlement journal (no broadcast)
     fs.rmSync(dir,{recursive:true,force:true});
     if(previous===undefined)delete process.env.CUSTODY_JOURNAL_DIR;
     else process.env.CUSTODY_JOURNAL_DIR=previous;
+    if(previousDryRun===undefined)delete process.env.DRY_RUN;
+    else process.env.DRY_RUN=previousDryRun;
   });
 
   test('initial journal create and settlement rename fsync both file and containing directory',async()=>{
