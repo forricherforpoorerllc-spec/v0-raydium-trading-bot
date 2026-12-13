@@ -11,6 +11,7 @@ import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState, selectVerifiedDexTokenMetadata } from './pool-keys';
 import { resolveInitialTradingPool } from './tradingPoolStartup';
 import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
+import { withTradingErrorContext } from './transactionErrorPropagation';
 import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
@@ -109,9 +110,15 @@ export async function waitForTradingSettlement(): Promise<void> {
   const failures = failedTradingTasks;
   failedTradingTasks = [];
   if (failures.length > 0) {
-    const first = failures[0];
-    const detail = first instanceof Error ? first.message : String(first);
-    throw new Error(`Trading handoff failed: ${failures.length} tasks rejected; original error: ${detail}`);
+    // An unresolved fee after a finalized swap takes priority over ordinary
+    // unrelated task errors. Keep its receipt intact for reconciliation.
+    const first = failures.find((error: unknown) =>
+      error !== null && typeof error === 'object' &&
+      (error as { feeSettlementStatus?: unknown }).feeSettlementStatus === 'unresolved',
+    ) ?? failures[0];
+    throw withTradingErrorContext(
+      `Trading handoff failed: ${failures.length} tasks rejected`, first,
+    );
   }
 }
 
