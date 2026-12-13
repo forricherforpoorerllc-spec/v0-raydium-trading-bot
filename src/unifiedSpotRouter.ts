@@ -383,36 +383,48 @@ export async function executeApprovedUnifiedSpotPlan(
     await assertApprovedBuyHasFeeReserve(plan,signer,conn);
     const receipt=await executeUnifiedSpotPlan(
       plan,signer,conn,deps,sessionJournalId);
-    const paid:SpotFeeRecord=await (deps.collectFee??collectSpotTradeFee)({
-      owner,direction:plan.request.direction,
-      swapSignature:receipt.signature,swapSlot:receipt.slot,
-      inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
-      netSolDeltaLamports:receipt.netSolDeltaLamports,
-      networkFeeLamports:receipt.feeLamports,
-    },signer,conn,feeApproval.sessionId,50);
-    // A settlement is complete only if the finalized custody proof belongs
-    // to THIS exact trade, owner, fee destination and 50bps notional. Do not
-    // accept an unrelated or underpaid fee record as proof of collection.
-    const grossSol=plan.request.direction==='buy'?
-      plan.request.inputAmountBaseUnits:
-      grossSpotSellProceedsFromReceipt(
-        receipt.netSolDeltaLamports,String(receipt.feeLamports));
-    const exactFee=quoteSpotTradeFee(plan.request.direction,grossSol).feeLamports;
-    const feeRecipient=new PublicKey(swapConfig.PLATFORM_FEE_WALLET).toBase58();
-    if(paid.state!=='verified'||
-       typeof paid.feeSignature!=='string'||!paid.feeSignature.trim()||
-       paid.swapSignature!==receipt.signature||
-       paid.owner!==owner||
-       paid.direction!==plan.request.direction||
-       paid.swapSlot!==receipt.slot||
-       paid.sessionId!==feeApproval.sessionId||
-       paid.feeLamports!==exactFee||
-       paid.recipient!==feeRecipient)
-      throw Error('UNIFIED_SPOT_PLATFORM_FEE_PROOF_MISMATCH_FOR_'+receipt.signature);
-    return {receipt,platformFee:{
-      rateBps:50,feeLamports:paid.feeLamports,
-      signature:paid.feeSignature,recipient:paid.recipient,
-    }};
+    // A finalized trade must remain identifiable even if fee settlement
+    // fails. Preserve its original signature/receipt on the raised error.
+    try {
+      const paid:SpotFeeRecord=await (deps.collectFee??collectSpotTradeFee)({
+        owner,direction:plan.request.direction,
+        swapSignature:receipt.signature,swapSlot:receipt.slot,
+        inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
+        netSolDeltaLamports:receipt.netSolDeltaLamports,
+        networkFeeLamports:receipt.feeLamports,
+      },signer,conn,feeApproval.sessionId,50);
+      // A settlement is complete only if the finalized custody proof belongs
+      // to THIS exact trade, owner, fee destination and 50bps notional. Do not
+      // accept an unrelated or underpaid fee record as proof of collection.
+      const grossSol=plan.request.direction==='buy'?
+        plan.request.inputAmountBaseUnits:
+        grossSpotSellProceedsFromReceipt(
+          receipt.netSolDeltaLamports,String(receipt.feeLamports));
+      const exactFee=quoteSpotTradeFee(plan.request.direction,grossSol).feeLamports;
+      const feeRecipient=new PublicKey(swapConfig.PLATFORM_FEE_WALLET).toBase58();
+      if(paid.state!=='verified'||
+         typeof paid.feeSignature!=='string'||!paid.feeSignature.trim()||
+         paid.swapSignature!==receipt.signature||
+         paid.owner!==owner||
+         paid.direction!==plan.request.direction||
+         paid.swapSlot!==receipt.slot||
+         paid.sessionId!==feeApproval.sessionId||
+         paid.feeLamports!==exactFee||
+         paid.recipient!==feeRecipient)
+        throw Error('UNIFIED_SPOT_PLATFORM_FEE_PROOF_MISMATCH_FOR_'+receipt.signature);
+      return {receipt,platformFee:{
+        rateBps:50,feeLamports:paid.feeLamports,
+        signature:paid.feeSignature,recipient:paid.recipient,
+      }};
+    } catch (error) {
+      const unsettled=error instanceof Error?error:new Error(String(error));
+      const detailed=unsettled as Error & {
+        swapReceipt:UnifiedSpotResult;feeSettlementStatus:'unresolved';
+      };
+      detailed.swapReceipt=receipt;
+      detailed.feeSettlementStatus='unresolved';
+      throw detailed;
+    }
   }finally{
     // No successful double settlement in this process. A crash or unknown
     // outcome remains guarded by durable fee/custody journals on restart.
