@@ -13,6 +13,7 @@ import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
+import { recordUserRecoveryCompleted } from '@/lib/recovery-window'
 
 export const maxDuration = 300
 
@@ -156,6 +157,8 @@ export async function POST(
         }))
         txs.push(await submitCustodyTransfer(conn,tx,admin,[],{sessionId:id}))
       }
+      // Signed receipts are finalized; prevent unattended recollection.
+      recordUserRecoveryCompleted(id,process.env.SESSION_DIR || path.join(process.cwd(),'sessions'))
       return NextResponse.json({ok:true,data:{
         amount:amountNet/LAMPORTS_PER_SOL,txCount:txs.length,txs:txs.slice(0,50),
         sourceWallets:wallets.length,includesArchived:true,
