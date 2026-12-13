@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   if (!configured) return NextResponse.json({ ok: true, enabled, configured, status: null }, { headers })
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(process.env.SESSION_DIR!, '.recovery-monitor', 'status.json'), 'utf8'))
-    const countKeys = ['due', 'authorizedDue', 'authorizedFunded', 'checked', 'funded', 'empty', 'unknown']
+    const countKeys = ['due', 'authorizedDue', 'authorizedFunded', 'checked', 'funded', 'empty', 'unknown', 'interruptionsReconciled', 'interruptionsBlocked']
     const report = raw.report && countKeys.every(k => Number.isSafeInteger(raw.report[k]) && raw.report[k] >= 0)
       ? Object.fromEntries(countKeys.map(k => [k, raw.report[k]])) : null
     const stamp = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null
