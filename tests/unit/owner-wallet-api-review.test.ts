@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import {Keypair} from '@solana/web3.js'
+import {recordRecoveryWindow} from '../../lib/recovery-window'
 import {NextRequest,NextResponse} from 'next/server'
 import {GET} from '../../app/api/admin/wallets/route'
 import {requireAdminToken} from '../../lib/admin-auth'
@@ -57,6 +58,7 @@ describe('owner-only wallet review API',()=>{
       archivedWallets:[{address:wallet,
         archivedAt:new Date(Date.now()-72*3600_000).toISOString()}],
     }))
+    recordRecoveryWindow(sessionId,'completed',dir,new Date(Date.now()-72*3600_000))
     const response=await GET(request())
     expect(response.status).toBe(200)
     expect(response.headers.get('Cache-Control')).toBe('no-store')
