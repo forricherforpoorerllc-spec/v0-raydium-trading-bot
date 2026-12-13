@@ -72,7 +72,7 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
   });
   test.each(['buy','sell'] as const)(
     '%s opt-in Jito binds Jupiter Build quote, cost and execution transport',
-    async direction=>{
+    async (direction)=>{
       const candidate=build(direction);
       const prepareForward=jest.fn();
       const prepareJitoBuild=jest.fn(async()=>candidate);
@@ -82,8 +82,7 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
         tokenDeltaBaseUnits:'1234567',netSolDeltaLamports:'-1005000',
         explorerUrl:'https://solscan.io/tx/receipt',
       }));
-      const deps=({prepareForward,prepareJitoBuild,executeJitoBuild}
-        as unknown as UnifiedSpotRouterDeps);
+      const deps=({prepareForward,prepareJitoBuild,executeJitoBuild} as unknown as UnifiedSpotRouterDeps);
       const plan=await prepareUnifiedSpotPlan(request(direction),conn,deps,'jito');
       expect(plan.kind).toBe('jito-build');
       expect(plan.estimatedNetworkFeeLamports).toBe('20000');
