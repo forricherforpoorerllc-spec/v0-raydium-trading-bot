@@ -33,6 +33,7 @@ describe('Real launch API mint-only UUID idempotency — mock network, no broadc
  let tmp:string
  const admin=Keypair.generate()
  const id='4fc63767-a2f8-4297-9109-107ec8bb1d91'
+ const previousDryRun=process.env.DRY_RUN
  const body={
   mode:'raydium',requestId:id,createPool:false,
   name:'Crash-Safe Mint QA',symbol:'CSM',totalSupply:1000,decimals:6,
@@ -48,12 +49,16 @@ describe('Real launch API mint-only UUID idempotency — mock network, no broadc
   process.env.SESSION_DIR=tmp
   process.env.SESSION_ENCRYPTION_KEY='c'.repeat(64)
   process.env.PINATA_JWT='TEST_CREDENTIAL_NOT_USED'
+  // All live launch providers and custody submitters are mocked in this test.
+  process.env.DRY_RUN='false'
   getConnection.mockReturnValue({
    getBalance:jest.fn(async()=>10_000_000_000),
    getMinimumBalanceForRentExemption:jest.fn(async()=>1_000_000),
   })
  })
  afterEach(()=>{
+  if(previousDryRun===undefined)delete process.env.DRY_RUN
+  else process.env.DRY_RUN=previousDryRun
   delete process.env.PINATA_JWT
   delete process.env.SESSION_ENCRYPTION_KEY
   delete process.env.SESSION_DIR
