@@ -79,7 +79,8 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
       const executeJitoBuild=jest.fn(async()=>({
         venue:'jupiter-build',router:'metis',direction,
         signature:'receipt',slot:100,feeLamports:5000,
-        tokenDeltaBaseUnits:'1234567',netSolDeltaLamports:'-1005000',
+        tokenDeltaBaseUnits:direction==='buy'?'1234567':'-1000000',
+        netSolDeltaLamports:direction==='buy'?'-1005000':'1234567',
         explorerUrl:'https://solscan.io/tx/receipt',
       }));
       const deps=({prepareForward,prepareJitoBuild,executeJitoBuild} as unknown as UnifiedSpotRouterDeps);
