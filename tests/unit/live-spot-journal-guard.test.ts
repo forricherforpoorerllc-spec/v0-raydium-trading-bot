@@ -1,5 +1,4 @@
 import * as fs from 'fs'
-import * as os from 'os'
 import * as path from 'path'
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from '../../src/liveSpotJournalGuard'
 
@@ -11,7 +10,8 @@ describe('pre-funded Jito/router persistent journal gate',()=>{
   const old=new Map<string,string|undefined>()
   let root:string
   beforeEach(()=>{
-    root=fs.mkdtempSync(path.join(os.tmpdir(),'router-qa-'))
+    // Must be absolute and non-ephemeral to exercise the production gate.
+    root=fs.mkdtempSync(path.join(process.cwd(),'router-qa-'))
     for(const k of KEYS){old.set(k,process.env[k]);delete process.env[k]}
   })
   afterEach(()=>{
