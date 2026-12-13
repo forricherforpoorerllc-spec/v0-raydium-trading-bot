@@ -8,10 +8,7 @@ import * as path from 'path';
 import * as os from 'os';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {decimalToUnits} from './standaloneSpotPreview';
-import {executeUnderForwardWalletLock} from './authorizedSpotForward';
 import {prepareUnifiedSpotPlan,executeUnifiedSpotPlan,UnifiedSpotPlan} from './unifiedSpotRouter';
-import {prepareForwardBuild,executeForwardJupiter} from './spotForwardAdapters';
-import {swapConfig} from './swapConfig';
 import type {ForwardJupiterReceipt} from './spotForwardAdapters';
 import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
 import type {DirectFallbackReceipt} from './authorizedDirectFallback';
@@ -94,53 +91,23 @@ export async function runAuthorizedOneShotSpotTrade(
     process.env.TRADE_JOURNAL_DIR||=
       path.join(os.homedir(),'.solbot-authorized-trade-journal');
   };
-  // Explicit single-owner Jupiter Build -> Jito transport. The same
-  // preflight, message inspection, signature, durable journal and finalized
-  // token/SOL receipt policies are used by normal Jupiter execution.
-  if(request.delivery==='jito'){
-    const jitoTip=swapConfig.JITO_TIP_LAMPORTS;
-    if(!Number.isSafeInteger(jitoTip)||jitoTip<1000||jitoTip>5000000)
-      throw Error('SPOT_JITO_TIP_OUT_OF_SAFE_RANGE');
-    const forwardIntent={
-      owner:intent.owner,direction:intent.direction,
-      inputMint:intent.direction==='buy'?
-        'So11111111111111111111111111111111111111112':intent.tokenMint,
-      outputMint:intent.direction==='buy'?
-        intent.tokenMint:'So11111111111111111111111111111111111111112',
-      inputAmountBaseUnits:intent.inputAmountBaseUnits,
-    };
-    let build=await prepareForwardBuild(forwardIntent,conn);
-    const approveBuild=async()=>{
-      if(build.venue!=='jupiter-build'||build.router!=='metis')
-        throw Error('SPOT_JITO_REQUIRES_METIS_BUILD');
+  // The same router and approved candidate are used for EVERY independently
+  // authorized standard-delivery buy or sell. No separate exchange-specific
+  // CLI dispatch, no post-signing fallback and no second transaction.
+  const delivery=request.delivery??'standard';
+  let plan=await prepareUnifiedSpotPlan({...intent,tokenDecimals:decimals},conn,{},delivery);
+  const approvePlan=async(p:UnifiedSpotPlan):Promise<boolean>=>{
+    if(p.kind==='jito-build'){
       return request.approve({
         selectedVenue:'jupiter-build',selectedRouter:'metis',
         comparedBoth:false,comparedVenues:1,
         amount:request.amount,direction:request.direction,
-        estimatedOutputBaseUnits:build.quote.expectedOutputBaseUnits,
-        estimatedRouteFeeLamports:(
-          BigInt(build.quote.estimatedNativeFeeLamports)+BigInt(jitoTip)).toString(),
-        jitoTipLamports:jitoTip.toString(),
+        estimatedOutputBaseUnits:p.estimatedOutputBaseUnits,
+        estimatedRouteFeeLamports:p.estimatedNetworkFeeLamports,
+        jitoTipLamports:String(p.tipLamports),
         submissionTransport:'jito',executableQuoteAvailable:true,
       });
-    };
-    if(!await approveBuild())return null;
-    if(Date.now()-build.checkedAt>9500){
-      build=await prepareForwardBuild(forwardIntent,conn);
-      if(!await approveBuild())return null;
     }
-    if(process.env.DRY_RUN==='true')
-      throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
-    initializePersistentJournals();
-    const result=await executeUnderForwardWalletLock(intent.owner,async()=>
-      executeForwardJupiter(build,signer,conn,undefined,'jito'));
-    return result;
-  }
-  // The same router and approved candidate are used for EVERY independently
-  // authorized standard-delivery buy or sell. No separate exchange-specific
-  // CLI dispatch, no post-signing fallback and no second transaction.
-  let plan=await prepareUnifiedSpotPlan({...intent,tokenDecimals:decimals},conn);
-  const approvePlan=async(p:UnifiedSpotPlan):Promise<boolean>=>{
     if(p.kind==='executable-quote'){
       return request.approve({
         selectedVenue:p.forward.selection.venue,
@@ -171,7 +138,7 @@ export async function runAuthorizedOneShotSpotTrade(
   };
   if(!await approvePlan(plan))return null;
   if(Date.now()-plan.checkedAt>9500){
-    plan=await prepareUnifiedSpotPlan({...intent,tokenDecimals:decimals},conn);
+    plan=await prepareUnifiedSpotPlan({...intent,tokenDecimals:decimals},conn,{},delivery);
     // A renewed route is never silently substituted for the user's approval.
     if(!await approvePlan(plan))return null;
   }
