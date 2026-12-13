@@ -56,8 +56,30 @@ export async function reconcileAtomicCustodyOperation(
   deps:AtomicCustodySplitDeps={},
 ):Promise<AtomicCustodySplitReceipt>{
   const entry=matchingJournal(plan,sessionId,operationId);
+  // The custody signature may already be finalized while the RPC's
+  // parsed-transaction index is briefly behind. Retry ONLY read-only lookups.
+  // No new signature, fee transfer or bundle is ever submitted here.
+  const read=deps.read??connection.getParsedTransaction.bind(connection);
+  let parsed:Awaited<ReturnType<Connection['getParsedTransaction']>>=null;
+  let lastReadError:unknown;
+  for(let attempt=0;attempt<4;attempt++){
+    try{
+      parsed=await read(entry.signature,{
+        commitment:'finalized',maxSupportedTransactionVersion:0,
+      });
+      if(parsed)break;
+    }catch(error){
+      lastReadError=error;
+    }
+    if(attempt<3)await new Promise<void>(resolve=>
+      setTimeout(resolve,150*(attempt+1)));
+  }
+  if(!parsed){
+    if(lastReadError)throw Error('ATOMIC_SPLIT_READ_ONLY_RECONCILIATION_UNAVAILABLE');
+    throw Error('ATOMIC_SPLIT_ORIGINAL_RECEIPT_NOT_INDEXED');
+  }
   const receipt=await verifyAtomicCustodySplit(
-    connection,plan,entry.signature,deps,
+    connection,plan,entry.signature,{...deps,read:async()=>parsed},
   );
   // A successful read validates both destination transfers atomically.
   if(entry.state!=='confirmed'){
