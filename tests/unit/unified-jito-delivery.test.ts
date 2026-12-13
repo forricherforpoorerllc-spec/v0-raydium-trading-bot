@@ -5,7 +5,7 @@ import {Connection,Keypair} from '@solana/web3.js';
 import {swapConfig} from '../../src/swapConfig';
 import {
   prepareUnifiedSpotPlan,executeUnifiedSpotPlan,
-  UnifiedSpotRouterDeps,
+  executeApprovedUnifiedSpotOrder,UnifiedSpotRouterDeps,
 } from '../../src/unifiedSpotRouter';
 import type {ForwardJupiterCandidate} from '../../src/spotForwardAdapters';
 import type {ForwardSpotPlan} from '../../src/authorizedSpotForward';
@@ -95,6 +95,41 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
       expect(executeJitoBuild).toHaveBeenCalledTimes(1);
       expect(executeJitoBuild).toHaveBeenCalledWith(
         candidate,signer,conn,'session1','jito');
+    },
+  );
+  test.each(['buy','sell'] as const)(
+    '%s full backend Jito facade settles a validated swap and the 50bps fee',
+    async direction=>{
+      const candidate=build(direction);
+      const prepareJitoBuild=jest.fn(async()=>candidate);
+      const executeJitoBuild=jest.fn(async()=>({
+        venue:'jupiter-build',router:'metis',direction,
+        signature:'mock-finalized-jito',slot:100,feeLamports:5000,
+        tokenDeltaBaseUnits:direction==='buy'?'1234567':'-1000000',
+        netSolDeltaLamports:direction==='buy'?'-1005000':'1234567',
+        explorerUrl:'https://solscan.io/tx/mock-finalized-jito',
+      }));
+      const collectFee=jest.fn(async()=>({
+        state:'verified' as const,
+        feeSignature:'mock-finalized-fee',
+        recipient:'fee-recipient',feeLamports:'5000',
+      }));
+      const deps=({
+        prepareJitoBuild,executeJitoBuild,collectFee,
+        reconcilePendingFee:jest.fn(async()=>undefined),
+        assertNoPendingFee:jest.fn(),
+      } as unknown as UnifiedSpotRouterDeps);
+      const result=await executeApprovedUnifiedSpotOrder(
+        request(direction),signer,conn,
+        {approvedFeeBps:50,sessionId:'manual_jito'},deps,'jito');
+      expect(result.plan.kind).toBe('jito-build');
+      expect(result.receipt.direction).toBe(direction);
+      expect(result.platformFee.signature).toBe('mock-finalized-fee');
+      expect(prepareJitoBuild).toHaveBeenCalledTimes(1);
+      expect(executeJitoBuild).toHaveBeenCalledTimes(1);
+      expect(executeJitoBuild).toHaveBeenCalledWith(
+        candidate,signer,conn,'manual_jito','jito');
+      expect(collectFee).toHaveBeenCalledTimes(1);
     },
   );
   test.each(['buy','sell'] as const)(
