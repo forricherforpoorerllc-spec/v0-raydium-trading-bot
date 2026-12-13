@@ -14,7 +14,7 @@ import type {
 import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
-import { recordRecoveryWindow, clearRecoveryWindow } from './recovery-window'
+import { recordRecoveryWindow, clearRecoveryWindow, clearUserRecoveryCompleted } from './recovery-window'
 import { issueCustodyConsent } from './residual-custody-policy'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
@@ -619,6 +619,7 @@ class SessionManager {
       // A deliberate new run replaces any earlier terminal inactivity clock.
       // The PID fence and status continue to forbid recovery while trading.
       clearRecoveryWindow(live.id, getSessionDir())
+      clearUserRecoveryCompleted(live.id, getSessionDir())
       this.interruptedSessionIds.delete(live.id)
       live.status = 'starting'
       live.tradingFlag.value = true
