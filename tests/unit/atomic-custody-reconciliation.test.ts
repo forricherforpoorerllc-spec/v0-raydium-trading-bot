@@ -150,14 +150,17 @@ describe('original-signature atomic payment recovery after restart',()=>{
       .rejects.toThrow('ATOMIC_SPLIT_WRONG_TRANSFER_DETAILS');
     expect(listCustodyJournal(session)[0].state).toBe('unknown');
   });
-  test('a second signed transfer under the same operation ID is rejected',async()=>{
-    seed('payout-1006');
-    seed('payout-1006');
-    const p=plan(),rpc={getParsedTransaction:jest.fn(),
+  test('a second signed transfer with the same operation ID is blocked BEFORE send',async()=>{
+    const first=seed('payout-1006');
+    expect(()=>seed('payout-1006'))
+      .toThrow('CUSTODY_ATOMIC_OPERATION_ALREADY_PREPARED');
+    // The first signature remains independently recoverable.
+    const rpc={getParsedTransaction:jest.fn(async()=>parsed(first.signature,first.p)),
       sendRawTransaction:jest.fn()} as unknown as Connection;
-    await expect(reconcileAtomicCustodyOperation(rpc,p,session,'payout-1006'))
-      .rejects.toThrow('ATOMIC_SPLIT_DUPLICATE_OPERATION_SIGNATURES');
-    expect(rpc.getParsedTransaction).not.toHaveBeenCalled();
+    const proof=await reconcileAtomicCustodyOperation(
+      rpc,first.p,session,'payout-1006');
+    expect(proof.signature).toBe(first.signature);
+    expect(listCustodyJournal(session)).toHaveLength(1);
     expect(rpc.sendRawTransaction).not.toHaveBeenCalled();
   });
   test('terminal failure cannot be reinterpreted as a successful payment',async()=>{
