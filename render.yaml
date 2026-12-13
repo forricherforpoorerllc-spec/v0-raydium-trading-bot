@@ -47,18 +47,21 @@ services:
       mountPath: /data
       sizeGB: 1
 
+  # Template only: do not apply as a new web service to the existing deployment.
   - type: cron
-    name: raydium-pump-auto-sweep
+    name: raydium-pump-recovery-review
     runtime: node
-    schedule: "0 3 */2 * *"  # every other day at 03:00 UTC
-    buildCommand: npm install && npm run build
+    schedule: "10 * * * *"  # hourly UTC, checks actual 48-hour archival threshold
+    buildCommand: echo "No build required for read-only review"
     startCommand: >-
-      curl -s -X POST
+      curl -sS --max-time 285 -X POST
       -H "Authorization: Bearer $CRON_SECRET"
       -H "Content-Type: application/json"
-      https://raydium-pump.onrender.com/api/internal/auto-sweep
+      "$RECOVERY_SERVICE_URL/api/internal/recovery-review"
       | node -e "process.stdin.resume();let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{const r=JSON.parse(d);console.log(JSON.stringify(r,null,2));if(!r.ok)process.exit(1)})"
     envVars:
+      - key: RECOVERY_SERVICE_URL
+        sync: false # set to verified service URL, without trailing slash
       - key: CRON_SECRET
         fromService:
           name: raydium-pump
