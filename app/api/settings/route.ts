@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
 import { loadUserSettings, saveUserSettings } from '@/lib/user-settings'
+import { validateSettingValue, validateSettingsRecord } from '@/lib/settings-validation'
 
 // Allowed settings keys (whitelist)
 const ALLOWED_KEYS = [
@@ -51,20 +52,26 @@ export async function PUT(req: NextRequest) {
 
   try {
     const body = await req.json()
-    const current = loadUserSettings(userId)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ ok: false, error: 'Settings object required' }, { status: 400 })
+    }
+    const next = { ...loadUserSettings(userId) }
 
-    // Only update allowed keys
+    // Preserve the existing key allowlist, but fail loudly on malformed
+    // provided values instead of silently persisting NaN/negative durations.
     for (const [key, value] of Object.entries(body)) {
-      if (ALLOWED_KEYS.includes(key) && typeof value === 'string') {
-        // Sanitize: strip newlines and control characters
-        const safe = value.replace(/[\r\n\0]/g, '').trim()
-        current[key] = safe
+      if (!ALLOWED_KEYS.includes(key)) continue
+      if (typeof value !== 'string') {
+        return NextResponse.json({ ok: false, error: key + ' must be a string' }, { status: 400 })
       }
+      next[key] = validateSettingValue(key, value)
     }
 
-    saveUserSettings(userId, current)
+    saveUserSettings(userId, validateSettingsRecord(next))
     return NextResponse.json({ ok: true })
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+    return NextResponse.json({ ok: false, error: err?.message || 'Settings update failed' }, {
+      status: err instanceof RangeError ? 400 : 500,
+    })
   }
 }
