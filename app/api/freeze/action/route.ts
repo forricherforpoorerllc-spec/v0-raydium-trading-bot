@@ -194,7 +194,11 @@ export async function POST(req: NextRequest) {
       data: { frozen, thawed, skipped, failed,receipts,
         partial:failed.length>0,receiptSession:journalSession },
     },{status:failed.length>0?409:200})
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+  } catch {
+    // RPC/provider diagnostics may contain endpoint URLs with secret query
+    // parameters. Never echo those internals to a browser or dashboard.
+    return NextResponse.json({
+      ok:false,error:'Freeze/thaw operation could not be verified. Check original custody signatures before retrying.',
+    },{status:503,headers:{'Cache-Control':'no-store'}})
   }
 }
