@@ -1,9 +1,8 @@
-/** Owner console GET contract: read-only 48h review, never transaction authorization. */
+/** Owner console GET contract: read-only 12h archived wallet review, never transaction authorization. */
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import {Keypair} from '@solana/web3.js'
-import {recordRecoveryWindow} from '../../lib/recovery-window'
 import {NextRequest,NextResponse} from 'next/server'
 import {GET} from '../../app/api/admin/wallets/route'
 import {requireAdminToken} from '../../lib/admin-auth'
@@ -52,13 +51,12 @@ describe('owner-only wallet review API',()=>{
     expect(inventory).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
   })
-  test('verified archived wallet is due for review but has NO payee authorization',async()=>{
+  test('archived wallet is due for 12h owner review independent of session closure',async()=>{
     fs.writeFileSync(path.join(dir,sessionId+'_session.json'),JSON.stringify({
       userId:user,admin:{address:admin},wallets:[],holderWallets:[],
       archivedWallets:[{address:wallet,
         archivedAt:new Date(Date.now()-72*3600_000).toISOString()}],
     }))
-    recordRecoveryWindow(sessionId,'completed',dir,new Date(Date.now()-72*3600_000))
     const response=await GET(request())
     expect(response.status).toBe(200)
     expect(response.headers.get('Cache-Control')).toBe('no-store')
