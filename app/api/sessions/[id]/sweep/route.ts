@@ -7,6 +7,7 @@ import { decryptKey } from '@/lib/crypto'
 import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
 import { getSessionManager } from '@/lib/session-manager'
+import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { recordFeeCollection } from '@/lib/analytics'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
@@ -63,6 +64,10 @@ export async function POST(
   }
   try {
     return await mgr.withCustodyLock(id,async () => {
+      const releaseArchivedRecovery=acquireArchivedRecoveryFence(
+        process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),id)
+      try {
+
       if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(id)) throw new Error('Invalid session ID')
       const sessionFile = path.join(process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),
         id.endsWith('_session.json') ? id : id+'_session.json')
@@ -163,6 +168,7 @@ export async function POST(
         amount:amountNet/LAMPORTS_PER_SOL,txCount:txs.length,txs:txs.slice(0,50),
         sourceWallets:wallets.length,includesArchived:true,
       }})
+      } finally { releaseArchivedRecovery() }
     })
   } catch (e: any) {
     const message = e instanceof Error ? e.message : String(e)
