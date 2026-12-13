@@ -860,18 +860,13 @@ function VolumeBotPageInner() {
               </button>
             ))}
           </div>
-          {/* Required SOL hint */}
+          {/* Real funding requirement includes fee and per-wallet reserves.
+              Never imply that a guessed +0.01 SOL buffer passes preflight. */}
           {tokenCard && (
             <div className="flex items-center gap-1.5 text-xs mb-2 px-2.5 py-1.5 rounded-md bg-secondary/40 border border-border w-fit">
-              <span className="text-muted-foreground">Fund this wallet with at least</span>
-              <span className="font-mono font-semibold text-foreground">{(Math.max(0, (parseFloat(solAmount) || 1) + 0.01)).toFixed(2)} SOL</span>
-              <span className="text-muted-foreground">to start</span>
+              <span className="text-muted-foreground">Exact funding required is checked before start, including fees and wallet reserves.</span>
               {adminKeyMode === "generate" && genBalance !== null && (
-                genBalance >= (parseFloat(solAmount) || 1) + 0.01
-                  ? <span className="text-buy font-medium">· funded ✓</span>
-                  : genBalance > 0
-                    ? <span className="text-amber-400 font-medium">· needs more</span>
-                    : null
+                <span className="font-mono font-semibold text-foreground">Current: {genBalance.toFixed(4)} SOL</span>
               )}
             </div>
           )}
