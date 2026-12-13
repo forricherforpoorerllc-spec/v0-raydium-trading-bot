@@ -167,6 +167,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
 
+  // The scheduled endpoint must obey the same global no-broadcast
+  // contract as user-initiated custody routes. A cron secret is not
+  // permission to spend funds while DRY_RUN is enabled.
+  if(process.env.DRY_RUN==='true')
+    return NextResponse.json({
+      ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED',
+    },{status:409})
   // Protect existing accounts against unreviewed scheduled sweeps.
   if (process.env.AUTO_SWEEP_ENABLED !== 'true') {
     return NextResponse.json({ ok: false, error: 'Auto-sweep disabled pending operator authorization' }, { status: 503 })
