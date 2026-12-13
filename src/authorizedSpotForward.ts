@@ -223,6 +223,38 @@ export async function executeUnderForwardWalletLock<T>(
   }
 }
 
+/**
+ * Grouped Jito dispatch must acquire the SAME persistent wallet-wide locks
+ * as individual Jupiter/Raydium swaps, not merely an in-memory Set.
+ *
+ * If acquiring one lock fails, release the locks already acquired because
+ * nothing has yet been submitted. After an attempted bundle, ANY ambiguous
+ * outcome retains ALL group locks for explicit original-signature recovery.
+ */
+export async function executeUnderForwardWalletGroupLocks<T>(
+  owners:string[],perform:()=>Promise<T>,
+):Promise<T>{
+  if(!Array.isArray(owners)||owners.length<1||owners.length>4||
+     new Set(owners).size!==owners.length)
+    throw Error('FORWARD_WALLET_GROUP_INVALID');
+  requireResolvedForwardWallets(owners,process.env.SESSION_DIR||'');
+  const unlocks:Array<()=>void>=[];
+  try{
+    for(const owner of owners)unlocks.push(acquireWalletLock(owner));
+  }catch(error){
+    for(const unlock of unlocks.reverse())unlock();
+    throw error;
+  }
+  let settled=false;
+  try{
+    const result=await perform();
+    settled=true;
+    return result;
+  }finally{
+    if(settled)for(const unlock of unlocks.reverse())unlock();
+  }
+}
+
 export async function executeForwardSpotPlan(
   plan:ForwardSpotPlan,signer:Keypair,conn:Connection,
   sessionJournalId?:string,
