@@ -48,10 +48,13 @@ export async function GET(req: NextRequest) {
 // in the recovery code they previously saved (e.g. after clearing cookies or
 // switching browsers).
 export async function POST(req: NextRequest) {
-  let body: { uid?: string } = {}
-  try { body = await req.json() } catch { /* empty */ }
+  let body: unknown = {}
+  try { body = await req.json() } catch { /* missing body is invalid below */ }
+  if(!body || typeof body!=='object'||Array.isArray(body))
+    return NextResponse.json({ok:false,error:'Invalid recovery request'},{status:400})
 
-  const candidate = (typeof body.uid === 'string' ? body.uid : '').trim().toLowerCase()
+  const supplied=(body as {uid?:unknown}).uid
+  const candidate = (typeof supplied === 'string' ? supplied : '').trim().toLowerCase()
   // uid is exactly 32 hex chars (16 random bytes — see lib/user.ts generateUserId)
   if (!UID_RE.test(candidate)) {
     return NextResponse.json({ ok: false, error: 'Invalid recovery code format' }, { status: 400 })
