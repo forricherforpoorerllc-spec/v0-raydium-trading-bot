@@ -112,6 +112,28 @@ export function prepareCustodyJournal(
   // transaction signature, and never submit if journal persistence fails.
   writeDurable(file, JSON.stringify(entry), 'wx');
   syncJournalDirectory(file);
+  // Atomic two-recipient custody operations require a durable, UNIQUE
+  // operation identity before network submission. The hard link is an
+  // exclusive, same-filesystem claim of the ORIGINAL signed journal record;
+  // concurrent processes cannot each claim the same operation purpose.
+  // Standard custody transfers and other journal purposes are unchanged.
+  if (purpose && /^atomic_[0-9a-f]{40}$/.test(purpose)) {
+    const operationFile = path.join(journalDir(), safeSessionId(sessionId) +
+      '__' + purpose + '.operation');
+    try {
+      fs.linkSync(file, operationFile);
+      syncJournalDirectory(operationFile);
+    } catch (error: any) {
+      // The newly prepared signature was never sent. An existing operation
+      // may already be on-chain, so NEVER submit a replacement transaction.
+      // Keep the existing operation link untouched.
+      if (error?.code === 'EEXIST') {
+        try { fs.unlinkSync(file); syncJournalDirectory(file); } catch {}
+        throw Error('CUSTODY_ATOMIC_OPERATION_ALREADY_PREPARED');
+      }
+      throw Error('CUSTODY_ATOMIC_OPERATION_RESERVATION_UNAVAILABLE');
+    }
+  }
   return entry;
 }
 
