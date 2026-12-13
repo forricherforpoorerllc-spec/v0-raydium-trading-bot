@@ -8,6 +8,7 @@ import {Connection,PublicKey} from '@solana/web3.js';
 import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token';
 import {assessOwnerRecoveryReview} from './owner-recovery-review';
 import { verifiedCustodyConsent } from './residual-custody-policy';
+import { userRecoveredSession } from './recovery-window';
 
 /**
  * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
@@ -24,6 +25,8 @@ export function getEligibleSweepDestination(
   const pidFile = path.join(sessionDir, record.sessionId + '.pid')
   const interrupted = path.join(sessionDir, record.sessionId + '.interrupted')
   if (fs.existsSync(pidFile) || fs.existsSync(interrupted) || !fs.existsSync(file)) return null
+  // A completed manual sweep satisfies the trader's recovery obligation.
+  try { if (userRecoveredSession(record.sessionId,sessionDir)) return null } catch { return null }
   let session: any
   try { session = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
   if (!session || session.userId !== record.userId) return null
