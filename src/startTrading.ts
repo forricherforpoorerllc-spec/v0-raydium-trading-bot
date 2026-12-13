@@ -16,6 +16,7 @@ import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
 import * as path from 'path';
+import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
 
 // ── Swap retry / backoff ───────────────────────────────────────────────────
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
@@ -167,18 +168,9 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
   // No automatic re-quote or different signed transaction after uncertainty.
   // The legacy direct adapter below is used only for DRY_RUN simulation.
   if(!swapConfig.DRY_RUN){
-    const sessionDir=swapConfig.SESSION_DIR;
-    if(!path.isAbsolute(sessionDir)||sessionDir.startsWith('/tmp')||
-       sessionDir.startsWith('/var/tmp')||sessionDir.includes('..'))
-      throw Error('UNIFIED_SPOT_PERSISTENT_SESSION_DIR_REQUIRED');
-    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||=
-      path.join(sessionDir,'.authorized-spot-journal');
-    process.env.SPOT_TRADE_FEE_JOURNAL_DIR||=
-      path.join(sessionDir,'.spot-trade-fees');
-    process.env.CUSTODY_JOURNAL_DIR||=
-      path.join(sessionDir,'.custody-journal');
-    process.env.TRADE_JOURNAL_DIR||=
-      path.join(sessionDir,'.trade-journal');
+    // Uniform durable journal locations for regular sells, Sell All, and
+    // Jito delivery. Do not silently trade without fee/custody records.
+    configureLiveSpotJournals(swapConfig.SESSION_DIR);
     const tokenDecimals=direction==='buy'?9:
       await raydiumSwap.getTokenDecimals(tokenAddress);
     const inputAmountBaseUnits=toSwapBaseUnits(amount,tokenDecimals).toString();
@@ -633,16 +625,7 @@ export const sellAllTokens = async () => {
     !sessionDir.startsWith('/tmp') && !sessionDir.startsWith('/var/tmp') &&
     !sessionDir.includes('..');
   if(persistentSession){
-    // All native-swap and 50-bps custody journals must share persistent
-    // storage, including after process restarts and Jito uncertainties.
-    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR ||=
-      path.join(sessionDir,'.authorized-spot-journal');
-    process.env.SPOT_TRADE_FEE_JOURNAL_DIR ||=
-      path.join(sessionDir,'.spot-trade-fees');
-    process.env.CUSTODY_JOURNAL_DIR ||=
-      path.join(sessionDir,'.custody-journal');
-    process.env.TRADE_JOURNAL_DIR ||=
-      path.join(sessionDir,'.trade-journal');
+    configureLiveSpotJournals(sessionDir);
   }
 
   // Finality-checked raw SPL balances, not rounded JavaScript display
@@ -803,6 +786,11 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   // per-wallet DRY_RUN swap adapter. Never treat it as a nonbroadcast test.
   if (swapConfig.DRY_RUN && swapConfig.JITO_ENABLED) {
     throw new Error('Jito bundle simulation is not offline-safe; disable JITO_ENABLED for DRY_RUN');
+  }
+  // Crucially, check all journal paths and fsync capability BEFORE a legacy
+  // Jito bundled BUY is broadcast, not only when its later sell is attempted.
+  if (!swapConfig.DRY_RUN) {
+    verifyWritableLiveSpotJournals(swapConfig.SESSION_DIR);
   }
   loadTradingConfig();
 
