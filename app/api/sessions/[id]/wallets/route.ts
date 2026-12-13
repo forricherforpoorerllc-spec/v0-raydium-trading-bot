@@ -24,10 +24,12 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { planExactSolDistribution } from '@/src/rotationFunding'
+import {settleAccruedLapFeeOnReturn} from '@/src/lapFeeCustodyPayout'
+import {acquireArchivedRecoveryFence} from '@/src/recoveryFence'
 import { calculateDistributionBudget, requestedSolToLamports, WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS } from '@/lib/distribution-budget'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
+const PLATFORM_FEE_BPS = 0 // no fee on redistribution; 0.5% accrues per finalized trade
 const TX_FEE_BUFFER = WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS // existing collection reserve
 const DIST_JITTER_PERCENT = 25
 const RECOVERY_BATCH = 10   // wallets processed concurrently; safe for all RPC tiers
@@ -149,6 +151,8 @@ export async function POST(
 
   try {
     return await mgr2.withCustodyLock(id, async () => {
+    const releaseArchive=acquireArchivedRecoveryFence(getSessionDir(),id)
+    try {
     const session = loadSessionFile(id)
     const connection = await getConnectionWithFallback()
     const trades = await reconcileTradeJournal(connection, id)
@@ -458,6 +462,20 @@ export async function POST(
         if (remaining.totalAmount !== 0n) throw new Error('Confirmed transfers did not empty the session token holdings')
         // An RPC failure must never be interpreted as an empty wallet.
         const balance = await connection.getBalance(walletKeypair.publicKey, 'confirmed')
+        // An explicit wallet collection uses the identical two-recipient
+        // atomic 50-bps fee return as the normal trading lap. The original
+        // signed custody signature is reconciled, never blindly retried.
+        const split=await settleAccruedLapFeeOnReturn(
+          connection,id,walletKeypair,adminKeypair,
+          Math.max(0,balance-TX_FEE_BUFFER))
+        if(split){
+          txs.push(split.signature)
+          totalCollectedLamports+=Number(split.administratorLamports)
+          const after=await connection.getBalance(walletKeypair.publicKey,'confirmed')
+          if(after>TX_FEE_BUFFER)
+            throw Error('LAP_FEE_MANUAL_COLLECTION_RESIDUAL_UNVERIFIED')
+          continue
+        }
         const sendLamports = balance - TX_FEE_BUFFER
         if (sendLamports > 0) {
           const transfer = new Transaction().add(SystemProgram.transfer({
@@ -488,6 +506,7 @@ export async function POST(
       return NextResponse.json({ok:false,error:'Incomplete wallet recovery: token/SOL receipts or balances unresolved',data:responseData},{status:409})
     }
     return NextResponse.json({ok:true,data:responseData})
+    } finally {releaseArchive()}
     })
   } catch (err: any) {
     const message = err instanceof Error ? err.message : String(err)
