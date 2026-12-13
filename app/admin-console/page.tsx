@@ -112,6 +112,32 @@ export default function AdminConsolePage() {
 function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void }) {
   const headers = { 'x-owner-token': token }
 
+  const [monitor, setMonitor] = useState<null | {
+    enabled: boolean; configured: boolean;
+    status: null | { state: string; lastSuccessAt: string | null; stale: boolean; report: null | Record<string, number> }
+  }>(null)
+  const [monitorError, setMonitorError] = useState(false)
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout>
+    let controller: AbortController
+    const load = async () => {
+      controller = new AbortController()
+      try {
+        const res = await fetch('/api/admin/recovery-status', {
+          headers: { 'x-owner-token': token }, cache: 'no-store', signal: controller.signal,
+        })
+        if (res.status === 401) { if (alive) onLogout(); return }
+        const json = await res.json()
+        if (!res.ok || !json.ok) throw Error('Recovery monitor unavailable')
+        if (alive) { setMonitor(json); setMonitorError(false) }
+      } catch { if (alive) setMonitorError(true) }
+      finally { if (alive) timer = setTimeout(load, 60000) }
+    }
+    void load()
+    return () => { alive = false; clearTimeout(timer); controller?.abort() }
+  }, [token])
+
   // ── Users list ────────────────────────────────────────────────────────────
   const [users, setUsers] = useState<UserRow[]>([])
   const [usersLoading, setUsersLoading] = useState(false)
@@ -292,6 +318,22 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
         {/* Main panel */}
         <main className="flex-1 flex flex-col min-w-0">
+          <div className="px-4 py-3 border-b border-white/10 text-xs space-y-1" aria-live="polite">
+            <div className="font-semibold text-white/80">Automatic recovery inspection</div>
+            {monitorError ? <div className="text-red-300">Status unavailable — check service logs.</div> :
+              !monitor ? <div className="text-white/50">Loading status…</div> :
+              !monitor.enabled || !monitor.configured ? <div className="text-amber-300">Scheduler not enabled or configured.</div> :
+              !monitor.status ? <div className="text-white/50">Waiting for first completed inspection.</div> :
+              <>
+                <div className={monitor.status.stale || monitor.status.state === 'failed' || monitor.status.state === 'incomplete' ? 'text-amber-300' : 'text-emerald-400'}>
+                  {monitor.status.state}{monitor.status.stale ? ' · inspection overdue' : ''}
+                  {monitor.status.lastSuccessAt ? ' · last success: ' + new Date(monitor.status.lastSuccessAt).toLocaleString() : ''}
+                </div>
+                {monitor.status.report && <div className="text-white/60">
+                  Due: {monitor.status.report.due} · Checked: {monitor.status.report.checked} · Assets or rent: {monitor.status.report.funded} · Empty: {monitor.status.report.empty} · Unknown: {monitor.status.report.unknown}
+                </div>}
+              </>}
+          </div>
           {!selectedUser ? (
             <div className="flex-1 flex items-center justify-center text-white/20 text-xs">
               Select a user to inspect owner recovery records
