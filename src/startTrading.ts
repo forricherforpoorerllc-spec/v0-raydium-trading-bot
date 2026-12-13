@@ -192,16 +192,31 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
     // Jito transport when requested, and durable 50-bps per-swap accrual.
     // This includes ordinary wallet loops, Jito buys/sells and Sell All.
     // Never report a swap as settled until its accrual is durably recorded.
-    const settled=await executeApprovedUnifiedSpotOrder(
-      request,raydiumSwap.keypair,raydiumSwap.connection,
-      {approvedFeeBps:50,sessionId,settlementMode:'lap'},{},
-      swapConfig.JITO_ENABLED?'jito':'standard',
-    );
-    console.log(chalk.cyan('Unified '+direction+': Wallet '+walletNumber+
-      ' via '+settled.plan.selectedVenue+
-      ' swap '+settled.receipt.signature+
-      ' | '+describeLapFee(settled.platformFee)));
-    return settled.receipt.signature;
+    try{
+      const settled=await executeApprovedUnifiedSpotOrder(
+        request,raydiumSwap.keypair,raydiumSwap.connection,
+        {approvedFeeBps:50,sessionId,settlementMode:'lap'},{},
+        swapConfig.JITO_ENABLED?'jito':'standard',
+      );
+      console.log(chalk.cyan('Unified '+direction+': Wallet '+walletNumber+
+        ' via '+settled.plan.selectedVenue+
+        ' swap '+settled.receipt.signature+
+        ' | '+describeLapFee(settled.platformFee)));
+      return settled.receipt.signature;
+    }catch(error){
+      const code=error instanceof Error?error.message:'';
+      // These errors are strictly PRE-SIGN budget checks. That wallet simply
+      // stops opening buys or sells; other wallets keep their normal laps.
+      // Any unclear, post-send or unfinalized outcome still halts and
+      // reconciles; never dismiss a signed failure as a threshold hit.
+      if(code==='UNIFIED_SPOT_APPROVED_BUY_FEE_RESERVE_INSUFFICIENT'||
+         code==='UNIFIED_SPOT_LAP_SELL_NETWORK_SOL_INSUFFICIENT'){
+        console.log(chalk.yellow('Wallet '+walletNumber+
+          ' — fee-protected SOL threshold reached; no trade submitted.'));
+        return null;
+      }
+      throw error;
+    }
   }
   // ── Pool discovery (cached after first successful lookup) ───────────────────
   if (!poolInfoCache) {
@@ -578,6 +593,19 @@ export const routedJitoBuyPhase = async (
           {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone',settlementMode:'lap'},
         );
       }catch(error){
+        const code=error instanceof Error?error.message:'';
+        const signed=(error as {jitoGroupSwapSignatures?:unknown})
+          ?.jitoGroupSwapSignatures;
+        // This Jito group was rejected BEFORE any signature could be sent:
+        // skip the underfunded group, without interrupting all other wallets.
+        // Never skip an ambiguous signed bundle or partial fee settlement.
+        if(!Array.isArray(signed)&&(
+          code==='UNIFIED_SPOT_APPROVED_BUY_FEE_RESERVE_INSUFFICIENT' ||
+          code==='UNIFIED_SPOT_JITO_TIP_AND_TRADE_SOL_UNFUNDED')){
+          console.log(chalk.yellow(
+            '[JITO] Pre-sign fee-protected threshold reached; group skipped.'));
+          continue;
+        }
         // Preserve successful, fully fee-settled child receipts in the feed
         // even when another member of the same atomic bundle has an
         // unrecorded accrual. Never label the unrecorded member as complete.
