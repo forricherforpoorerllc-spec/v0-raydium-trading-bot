@@ -47,9 +47,9 @@ describe('atomic two-recipient custody payout',()=>{
     );
     expect(administrator.fromPubkey.toBase58()).toBe(owner.publicKey.toBase58());
     expect(administrator.toPubkey.toBase58()).toBe(admin.publicKey.toBase58());
-    expect(administrator.lamports).toBe(498000000);
+    expect(String(administrator.lamports)).toBe('498000000');
     expect(fee.toPubkey.toBase58()).toBe(platform.publicKey.toBase58());
-    expect(fee.lamports).toBe(2000000);
+    expect(String(fee.lamports)).toBe('2000000');
   });
   test('never silently waive, round, or redirect an accrued fee',()=>{
     const p=make();
@@ -119,6 +119,22 @@ describe('atomic two-recipient custody payout',()=>{
       rpc,p.transaction,admin,[owner],
       {sessionId:'authorized',purpose:'atomic_wallet_payout'},
     );
+  });
+  test('rejects mutated recipient or amount before submitting funds',async()=>{
+    const p=make();
+    p.transaction.instructions[1]=p.transaction.instructions[0];
+    const send=jest.fn(async()=>signature);
+    const rpc={getParsedTransaction:jest.fn()} as unknown as Connection;
+    await expect(submitAtomicCustodySplit(rpc,p,admin,owner,{},
+      {submit:send as any})).rejects.toThrow('ATOMIC_SPLIT_TRANSACTION_MUTATED');
+    expect(send).not.toHaveBeenCalled();
+  });
+  test('a different transaction fee payer cannot impersonate the approved admin',async()=>{
+    const p=make(),r:any=result(p);
+    r.transaction.message.accountKeys[0].pubkey=Keypair.generate().publicKey;
+    const rpc={getParsedTransaction:jest.fn(async()=>r)} as unknown as Connection;
+    await expect(verifyAtomicCustodySplit(rpc,p,signature))
+      .rejects.toThrow('ATOMIC_SPLIT_FEE_PAYER_MISMATCH');
   });
   test('uncertain original custody submission is NOT resent',async()=>{
     const p=make(),send=jest.fn(async()=>{
