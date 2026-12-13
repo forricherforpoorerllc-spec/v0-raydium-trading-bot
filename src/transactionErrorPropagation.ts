@@ -45,6 +45,17 @@ export function withTradingErrorContext(context: string, original: unknown): Set
     if (typeof source.feeTransferSignature === 'string') {
       result.feeTransferSignature = source.feeTransferSignature
     }
+    if (Array.isArray(source.jitoGroupSwapSignatures) &&
+        source.jitoGroupSwapSignatures.length <= 4 &&
+        source.jitoGroupSwapSignatures.every((v: unknown) =>
+          typeof v === 'string' && v.length <= 100)) {
+      result.jitoGroupSwapSignatures = [...source.jitoGroupSwapSignatures]
+    }
+    if (Number.isSafeInteger(source.jitoGroupFailureCount) &&
+        (source.jitoGroupFailureCount as number) >= 1 &&
+        (source.jitoGroupFailureCount as number) <= 4) {
+      result.jitoGroupFailureCount = source.jitoGroupFailureCount as number
+    }
   }
   return result
 }
