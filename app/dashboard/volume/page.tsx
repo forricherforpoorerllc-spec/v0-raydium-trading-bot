@@ -377,10 +377,16 @@ function VolumeBotPageInner() {
       setGenPrivkey(priv)
       effectiveKey = priv
     }
-    const requiredSol = Math.max(0, (parseFloat(solAmount) || 1) + 0.01)
+    const requestedSol = parseFloat(solAmount) || 1
     setPreflightLoading(true)
     try {
-      const preflight = await api.walletPreflight(effectiveKey, requiredSol)
+      // The server applies the same allocation fee and wallet funding reserves
+      // as the actual distribution endpoint; no fixed +0.01 SOL estimate.
+      const preflight = await api.walletPreflight(effectiveKey, {
+        solToDistribute: requestedSol,
+        walletCount,
+        distributeTokens: false,
+      })
       setPreflightResult(preflight.data)
       if (!preflight.data.sufficient) {
         setStartError(`Insufficient admin SOL: ${preflight.data.balanceSol.toFixed(4)} SOL — needs ${preflight.data.requiredSol.toFixed(4)} SOL. Fund the wallet and try again.`)
