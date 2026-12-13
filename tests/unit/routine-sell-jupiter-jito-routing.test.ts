@@ -38,7 +38,7 @@ describe('all ordinary buys and sells use the approved unified Jupiter router',(
     for(const key of [
       'BOT_SESSION_ID','ADMIN_WALLET_PRIVATE_KEY','WALLET_PRIVATE_KEY_1',
       'TOKEN_ADDRESS','JUPITER_SPOT_PERSISTENT_JOURNAL_DIR',
-      'SPOT_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR',
+      'SPOT_TRADE_FEE_JOURNAL_DIR','LAP_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR',
     ]){saved.set(key,process.env[key]);delete process.env[key]}
     process.env.ADMIN_WALLET_PRIVATE_KEY=bs58.encode(signer.secretKey)
     process.env.WALLET_PRIVATE_KEY_1=bs58.encode(Keypair.generate().secretKey)
@@ -83,7 +83,7 @@ describe('all ordinary buys and sells use the approved unified Jupiter router',(
     expect(approved.mock.calls[0][1]).toBe(signer)
     expect(approved.mock.calls[0][2]).toBe(swap.connection)
     expect(approved.mock.calls[0][3]).toEqual({
-      approvedFeeBps:50,sessionId:'unit_test_volume_sell',
+      approvedFeeBps:50,sessionId:'unit_test_volume_sell',settlementMode:'lap',
     })
     expect(approved.mock.calls[0][5]).toBe('standard')
     expect(regular).not.toHaveBeenCalled()
@@ -144,7 +144,7 @@ describe('all ordinary buys and sells use the approved unified Jupiter router',(
       inputAmountBaseUnits:'200000000',tokenDecimals:9,
     })
     expect(approved.mock.calls[0][3]).toEqual({
-      approvedFeeBps:50,sessionId:'unit_test_volume_sell',
+      approvedFeeBps:50,sessionId:'unit_test_volume_sell',settlementMode:'lap',
     })
     expect(approved.mock.calls[0][5]).toBe('standard')
     expect(regular).not.toHaveBeenCalled()
