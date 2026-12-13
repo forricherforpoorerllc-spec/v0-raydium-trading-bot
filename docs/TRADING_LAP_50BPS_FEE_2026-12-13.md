@@ -14,6 +14,25 @@ A failed/unfinalized swap, wallet funding or redistribution, automatic archived-
 
 The original atomic custody journal gives an operation ID and immutable original signed transaction. On an RPC timeout or restart the bot reads/reconciles THAT original signature, never signs a replacement payment. It does not resume the next lap with unresolved fee obligations. Actual confirmed payments, not quotes or uncollected accruals, count toward owner analytics.
 
+## Single wallet balance and automatic buying threshold
+
+The dashboard continues to show exactly one `wallet.balance` SOL number. The
+existing wallet-balance API reports on-chain SOL **minus accrued unpaid 0.5%
+trade fees** (never less than zero). It does not add any extra balance columns,
+fee badges, prepayment requests, or trading controls.
+
+For BUY planning in every ordinary volume/maker/holder lap and grouped Jito buy
+phase, the bot uses that same fee-net balance minus its normal network/ATA
+allowance and the *new* purchase's 50bps fee. If the budget falls below the
+minimum economically executable buy, only that wallet skips further buys.
+Existing sells remain enabled when their normal on-chain network costs can be
+funded without consuming accrued fees; unverified or unfunded fees remain
+durable liabilities. The unified trade router rechecks amounts before signing.
+
+This is fee protection, not an extra deposit: it never moves funds merely to
+hold a reserve, never takes a second 1.5% funding fee, and never labels accrued
+fees as platform revenue until their real receipt is verified.
+
 ## Manual sweep, Close, and archived wallet fallback
 
 Trader manual Sweep and Close also settle any outstanding 0.5% obligation atomically when returning SOL. They do not add another fee based on recovered capital.
