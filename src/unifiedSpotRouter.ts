@@ -114,6 +114,7 @@ function noRoute(error:unknown):boolean{
 export async function prepareUnifiedSpotPlan(
   raw:UnifiedSpotRequest,conn:Connection,deps:UnifiedSpotRouterDeps={},
   delivery:UnifiedSpotDelivery='standard',
+  separateJitoTipPayer?:PublicKey,
 ):Promise<UnifiedSpotPlan>{
   if(!raw || (raw.direction!=='buy'&&raw.direction!=='sell') ||
      !Number.isSafeInteger(raw.tokenDecimals) ||
@@ -164,7 +165,9 @@ export async function prepareUnifiedSpotPlan(
         candidate.quote.expectedOutputBaseUnits).feeLamports);
     // Buy execution can also create associated token accounts; match the
     // existing Jupiter native-buy overhead ceiling (9M lamports).
-    const preflightReserve=tipWithTxFee+30000n+(
+    const ownerPaysTip=!separateJitoTipPayer ||
+      separateJitoTipPayer.toBase58()===request.owner;
+    const preflightReserve=(ownerPaysTip?tipWithTxFee:0n)+30000n+(
       request.direction==='buy'?
         BigInt(request.inputAmountBaseUnits)+platformFee+9000000n:0n);
     const ownerBalance=await conn.getBalance(new PublicKey(request.owner),'confirmed');
@@ -343,6 +346,7 @@ export type AuthorizedUnifiedFeeReceipt={
  */
 async function assertApprovedBuyHasFeeReserve(
   plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
+  separateJitoTipPayer=false,
 ):Promise<void>{
   if(plan.request.direction!=='buy')return;
   const input=BigInt(plan.request.inputAmountBaseUnits);
@@ -352,7 +356,7 @@ async function assertApprovedBuyHasFeeReserve(
     quoteSpotTradeFee('buy',plan.request.inputAmountBaseUnits).feeLamports))
     throw Error('UNIFIED_SPOT_APPROVED_BUY_FEE_INVALID');
   const separateFeeTransferAndSwapReserve=16000000n;
-  const jitoTipAndNetwork=plan.kind==='jito-build'?
+  const jitoTipAndNetwork=plan.kind==='jito-build'&&!separateJitoTipPayer?
     BigInt(plan.tipLamports)+5000n:0n;
   const required=input+fee+separateFeeTransferAndSwapReserve+jitoTipAndNetwork;
   const balance=await conn.getBalance(signer.publicKey,'finalized');
@@ -541,7 +545,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
     // All route decisions, router/METIS identity checks, tip reserve and
     // spend commitments are made through the established unified router.
     const plans=await Promise.all(legs.map(({request})=>
-      prepareUnifiedSpotPlan(request,conn,deps,'jito')));
+      prepareUnifiedSpotPlan(request,conn,deps,'jito',adminTipPayer.publicKey)));
     for(let i=0;i<plans.length;i++){
       const plan=plans[i],leg=legs[i];
       if(plan.kind!=='jito-build'||plan.request.owner!==leg.request.owner||
@@ -550,8 +554,16 @@ export async function executeApprovedUnifiedJitoBuyBundle(
       await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
         leg.request.owner,conn);
       (deps.assertNoPendingFee??assertNoPendingSpotFees)(leg.request.owner);
-      await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn);
+      await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn,true);
     }
+
+    // The grouped Jito tip is paid ONCE by the original admin wallet,
+    // never implicitly charged to each child. Verify before signing.
+    const tipReserve=BigInt(swapConfig.JITO_TIP_LAMPORTS)+5000n;
+    const adminBalance=await conn.getBalance(adminTipPayer.publicKey,'confirmed');
+    if(!Number.isSafeInteger(adminBalance)||adminBalance<0||
+       BigInt(adminBalance)<tipReserve)
+      throw Error('UNIFIED_JITO_BUY_GROUP_ADMIN_TIP_UNFUNDED');
 
     // Same persistent cross-process wallet locks as single-venue swaps.
     // An unresolved result leaves every member of the atomic group locked.
