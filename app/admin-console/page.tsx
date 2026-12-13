@@ -445,7 +445,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           </td>
                           <td className="px-4 py-2 text-[11px]">
                             {w.ownerRecoveryReview?.status === 'review_due' ? (
-                              <span className="text-amber-400">12h archived wallet · auto-recovery due</span>
+                              <span className="text-amber-400">12h archived wallet review due</span>
                             ) : w.ownerRecoveryReview?.status === 'under_12_hours' ? (
                               <span className="text-white/50">Review after {new Date(w.ownerRecoveryReview.reviewDueAt!).toLocaleString()}</span>
                             ) : w.ownerRecoveryReview?.status === 'archival_date_unverified' ? (
