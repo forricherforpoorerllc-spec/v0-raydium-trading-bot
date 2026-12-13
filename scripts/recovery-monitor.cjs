@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 
-const HOUR = 3600000
+const REVIEW_INTERVAL = 15 * 60 * 1000
 const RETRY = 300000
 const COUNTS = ['due', 'authorizedDue', 'authorizedFunded', 'checked', 'funded', 'empty', 'unknown', 'interruptionsReconciled', 'interruptionsBlocked']
 
@@ -131,7 +131,7 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
       } catch { log.error('[recovery-monitor] Cannot persist review status') }
       log.error('[recovery-monitor] Review failed; retry scheduled')
     } finally {
-      schedule(success ? HOUR : RETRY)
+      schedule(success ? REVIEW_INTERVAL : RETRY)
     }
   }
   // Wait briefly for Next to bind. A startup or transient RPC failure is retried.
