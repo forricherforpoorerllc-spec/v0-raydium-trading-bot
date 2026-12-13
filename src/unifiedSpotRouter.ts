@@ -84,7 +84,19 @@ export async function prepareUnifiedSpotPlan(
        candidate.intent.direction!==intent.direction||
        candidate.intent.inputMint!==intent.inputMint||
        candidate.intent.outputMint!==intent.outputMint||
-       candidate.intent.inputAmountBaseUnits!==intent.inputAmountBaseUnits)
+       candidate.intent.inputAmountBaseUnits!==intent.inputAmountBaseUnits||
+       candidate.quote.venue!=='jupiter-build'||
+       candidate.quote.router!=='metis'||
+       candidate.quote.inputMint!==intent.inputMint||
+       candidate.quote.outputMint!==intent.outputMint||
+       candidate.quote.inputAmountBaseUnits!==intent.inputAmountBaseUnits||
+       !/^[1-9][0-9]*$/.test(candidate.quote.expectedOutputBaseUnits)||
+       !/^(0|[1-9][0-9]*)$/.test(candidate.quote.estimatedNativeFeeLamports)||
+       !Number.isSafeInteger(candidate.checkedAt)||
+       !Number.isSafeInteger(candidate.quote.observedAtMs)||
+       Math.abs(candidate.checkedAt-candidate.quote.observedAtMs)>12000||
+       Date.now()-candidate.checkedAt>9500||
+       candidate.checkedAt>Date.now()+500)
       throw Error('UNIFIED_SPOT_JITO_CANDIDATE_IDENTITY_MISMATCH');
     const tip=swapConfig.JITO_TIP_LAMPORTS;
     if(!Number.isSafeInteger(tip)||tip<1000||tip>5000000)
@@ -149,7 +161,15 @@ export async function executeUnifiedSpotPlan(
        c.intent.direction!==plan.request.direction||
        c.intent.inputAmountBaseUnits!==plan.request.inputAmountBaseUnits||
        c.intent.inputMint!==(plan.request.direction==='buy'?SOL:plan.request.tokenMint)||
-       c.intent.outputMint!==(plan.request.direction==='buy'?plan.request.tokenMint:SOL))
+       c.intent.outputMint!==(plan.request.direction==='buy'?plan.request.tokenMint:SOL)||
+       c.quote.inputMint!==c.intent.inputMint||
+       c.quote.outputMint!==c.intent.outputMint||
+       c.quote.inputAmountBaseUnits!==c.intent.inputAmountBaseUnits||
+       c.quote.venue!==c.venue||c.quote.router!==c.router||
+       plan.estimatedOutputBaseUnits!==c.quote.expectedOutputBaseUnits||
+       plan.estimatedNetworkFeeLamports!==(
+         BigInt(c.quote.estimatedNativeFeeLamports)+BigInt(plan.tipLamports)+5000n
+       ).toString())
       throw Error('UNIFIED_SPOT_JITO_DISPATCH_IDENTITY_MISMATCH');
     if(Date.now()-plan.checkedAt>9500||Date.now()-c.checkedAt>9500)
       throw Error('UNIFIED_SPOT_JITO_QUOTE_EXPIRED_REAUTHORIZE');
