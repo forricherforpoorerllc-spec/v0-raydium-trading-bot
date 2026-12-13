@@ -86,19 +86,25 @@ export async function GET(
     return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
   }
 
-  const balances = await mgr.getWalletBalances(id)
-
-  if (!balances.length) {
-    return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+  // An RPC failure must not masquerade as a zero balance or produce an
+  // HTML 500 that breaks the dashboard's JSON-only API client.
+  try {
+    const balances = await mgr.getWalletBalances(id)
+    if (!balances.length) {
+      return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+    }
+    return NextResponse.json({
+      ok: true,
+      data: balances.map((wallet) => ({
+        ...wallet,
+        balance: wallet.sol,
+      })),
+    },{headers:{'Cache-Control':'no-store'}})
+  } catch {
+    return NextResponse.json({
+      ok:false,error:'Wallet balances could not be verified. Retry the RPC check.',
+    },{status:503,headers:{'Cache-Control':'no-store'}})
   }
-
-  return NextResponse.json({
-    ok: true,
-    data: balances.map((wallet) => ({
-      ...wallet,
-      balance: wallet.sol,
-    })),
-  })
 }
 
 // POST /api/sessions/:id/wallets — distribute SOL to wallets or collect back
