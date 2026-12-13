@@ -25,9 +25,13 @@ let beforeDry:string|undefined;
 let originalDry:boolean;
 function parsed(amount:number,source=owner.publicKey.toBase58(),feeSig=feeSignature){
   return {slot:101,meta:{err:null},transaction:{signatures:[feeSig],
-    message:{instructions:[{program:'system',parsed:{type:'transfer',info:{
-      source,destination:receiver,lamports:amount,
-    }}}]}}};
+    message:{
+      accountKeys:[{pubkey:owner.publicKey,signer:true,writable:true}],
+      instructions:[{program:'system',parsed:{type:'transfer',info:{
+        source,destination:receiver,lamports:amount,
+      }}}],
+    }}};
+
 }
 function deps(amount=5000000){
   return {
@@ -125,6 +129,33 @@ describe('one platform fee receipt for one independently approved swap',()=>{
   });
   test('wrong destination amount cannot be marked collected',async()=>{
     const d=deps(50);
+    await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
+      .rejects.toThrow('SPOT_FEE_FINALIZED_TRANSFER_DETAILS_UNVERIFIED');
+    expect(d.submit).toHaveBeenCalledTimes(1);
+  });
+  test('extra instructions cannot masquerade as the platform fee transfer',async()=>{
+    const d=deps();
+    d.readFeeTx.mockImplementation(async()=>{
+      const tx=parsed(5000000);
+      tx.transaction.message.instructions.push({
+        program:'system',parsed:{type:'transfer',info:{
+          source:owner.publicKey.toBase58(),
+          destination:Keypair.generate().publicKey.toBase58(),lamports:1,
+        }},
+      });
+      return tx;
+    });
+    await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
+      .rejects.toThrow('SPOT_FEE_FINALIZED_TRANSFER_DETAILS_UNVERIFIED');
+    expect(d.submit).toHaveBeenCalledTimes(1);
+  });
+  test('fee transfer must have the expected wallet as signed fee payer',async()=>{
+    const d=deps();
+    d.readFeeTx.mockImplementation(async()=>{
+      const tx=parsed(5000000);
+      tx.transaction.message.accountKeys[0].pubkey=Keypair.generate().publicKey;
+      return tx;
+    });
     await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
       .rejects.toThrow('SPOT_FEE_FINALIZED_TRANSFER_DETAILS_UNVERIFIED');
     expect(d.submit).toHaveBeenCalledTimes(1);
