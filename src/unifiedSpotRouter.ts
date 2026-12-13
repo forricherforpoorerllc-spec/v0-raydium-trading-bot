@@ -28,6 +28,8 @@ import {swapConfig} from './swapConfig';
 import {sendJitoBundle} from './jito';
 import {quoteSpotTradeFee,grossSpotSellProceedsFromReceipt} from './spotTradeFeePolicy';
 import {collectSpotTradeFee,assertNoPendingSpotFees,reconcilePendingSpotFeesForOwner,SpotFeeRecord} from './spotTradeFeeCollector';
+import {accrueFinalizedLapTradeFee,sumOutstandingLapFees} from './lapTradeFeeLedger';
+export type ApprovedFeeContext={approvedFeeBps:50;sessionId:string;settlementMode?:'immediate'|'lap'};
 
 export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
 export type UnifiedSpotDelivery='standard'|'jito';
@@ -332,9 +334,11 @@ export async function executeUnifiedSpotOrder(
   return {plan,receipt};
 }
 
-export type AuthorizedUnifiedFeeReceipt={
-  rateBps:50;feeLamports:string;signature:string;recipient:string;
-};
+export type AuthorizedUnifiedFeeReceipt=
+  |{rateBps:50;feeLamports:string;recipient:string;
+     state:'paid';signature:string}
+  |{rateBps:50;feeLamports:string;recipient:string;
+     state:'accrued';swapSignature:string};
 
 /**
  * The swap and its platform fee are separate finalized transactions.
@@ -346,7 +350,7 @@ export type AuthorizedUnifiedFeeReceipt={
  */
 async function assertApprovedBuyHasFeeReserve(
   plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
-  separateJitoTipPayer=false,
+  separateJitoTipPayer=false, feeApproval?:ApprovedFeeContext,
 ):Promise<void>{
   if(plan.request.direction!=='buy')return;
   const input=BigInt(plan.request.inputAmountBaseUnits);
@@ -358,7 +362,12 @@ async function assertApprovedBuyHasFeeReserve(
   const separateFeeTransferAndSwapReserve=16000000n;
   const jitoTipAndNetwork=plan.kind==='jito-build'&&!separateJitoTipPayer?
     BigInt(plan.tipLamports)+5000n:0n;
-  const required=input+fee+separateFeeTransferAndSwapReserve+jitoTipAndNetwork;
+  // Lap fees from preceding finalized buys/sells remain in the wallet until
+  // its atomic collection. Reserve the FULL outstanding amount, not just the
+  // latest fee, so trading cannot accidentally spend the platform's accrual.
+  const existingDue=feeApproval?.settlementMode==='lap'
+    ? sumOutstandingLapFees(feeApproval.sessionId,plan.request.owner):0n;
+  const required=input+fee+existingDue+separateFeeTransferAndSwapReserve+jitoTipAndNetwork;
   const balance=await conn.getBalance(signer.publicKey,'finalized');
   if(!Number.isSafeInteger(balance)||balance<0)
     throw Error('UNIFIED_SPOT_APPROVED_BUY_BALANCE_UNVERIFIED');
@@ -377,10 +386,27 @@ async function assertApprovedBuyHasFeeReserve(
  */
 async function settleApprovedUnifiedReceipt(
   plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
-  feeApproval:{approvedFeeBps:50;sessionId:string},
+  feeApproval:ApprovedFeeContext,
   deps:UnifiedSpotRouterDeps,receipt:UnifiedSpotResult,
 ):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
   const owner=plan.request.owner;
+  // Lap mode records one durable obligation for each finalized swap.
+  // Actual 0.5% payment joins the lap's wallet→admin SOL return atomically;
+  // no extra per-swap transfer or trade interruption is introduced.
+  if(feeApproval.settlementMode==='lap'){
+    const accrued=await accrueFinalizedLapTradeFee({
+      owner,direction:plan.request.direction,
+      swapSignature:receipt.signature,swapSlot:receipt.slot,
+      inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
+      netSolDeltaLamports:receipt.netSolDeltaLamports,
+      networkFeeLamports:receipt.feeLamports,
+    },conn,feeApproval.sessionId);
+    return {receipt,platformFee:{
+      rateBps:50,feeLamports:accrued.feeLamports,
+      recipient:accrued.payee,state:'accrued',
+      swapSignature:accrued.swapSignature,
+    }};
+  }
     // A finalized trade must remain identifiable even if fee settlement
     // fails. Preserve its original signature/receipt on the raised error.
     try {
@@ -412,7 +438,7 @@ async function settleApprovedUnifiedReceipt(
         throw Error('UNIFIED_SPOT_PLATFORM_FEE_PROOF_MISMATCH_FOR_'+receipt.signature);
       return {receipt,platformFee:{
         rateBps:50,feeLamports:paid.feeLamports,
-        signature:paid.feeSignature,recipient:paid.recipient,
+        signature:paid.feeSignature,recipient:paid.recipient,state:'paid',
       }};
     } catch (error) {
       const unsettled=error instanceof Error?error:new Error(String(error));
@@ -427,7 +453,7 @@ async function settleApprovedUnifiedReceipt(
 
 export async function executeApprovedUnifiedSpotPlan(
   plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
-  feeApproval:{approvedFeeBps:50;sessionId:string},
+  feeApproval:ApprovedFeeContext,
   deps:UnifiedSpotRouterDeps={},sessionJournalId?:string,
 ):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
   if(feeApproval?.approvedFeeBps!==50)
@@ -442,7 +468,7 @@ export async function executeApprovedUnifiedSpotPlan(
     await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
       owner,conn);
     (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
-    await assertApprovedBuyHasFeeReserve(plan,signer,conn);
+    await assertApprovedBuyHasFeeReserve(plan,signer,conn,false,feeApproval);
     const receipt=await executeUnifiedSpotPlan(
       plan,signer,conn,deps,sessionJournalId);
     return await settleApprovedUnifiedReceipt(plan,signer,conn,feeApproval,deps,receipt);
@@ -463,7 +489,7 @@ export async function executeApprovedUnifiedSpotPlan(
  */
 export async function executeApprovedUnifiedSpotOrder(
   request:UnifiedSpotRequest,signer:Keypair,conn:Connection,
-  feeApproval:{approvedFeeBps:50;sessionId:string},
+  feeApproval:ApprovedFeeContext,
   deps:UnifiedSpotRouterDeps={},
   delivery:UnifiedSpotDelivery='standard',
 ):Promise<{
@@ -515,7 +541,7 @@ export interface ApprovedJitoBuyGroupResult {
 
 export async function executeApprovedUnifiedJitoBuyBundle(
   legs:ApprovedJitoBuyLeg[],conn:Connection,adminTipPayer:Keypair,
-  feeApproval:{approvedFeeBps:50;sessionId:string},
+  feeApproval:ApprovedFeeContext,
   deps:ApprovedJitoBuyGroupDeps={},
 ):Promise<ApprovedJitoBuyGroupResult>{
   if(!Array.isArray(legs)||legs.length<1||legs.length>4)
@@ -554,7 +580,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
       await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
         leg.request.owner,conn);
       (deps.assertNoPendingFee??assertNoPendingSpotFees)(leg.request.owner);
-      await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn,true);
+      await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn,true,feeApproval);
     }
 
     // The grouped Jito tip is paid ONCE by the original admin wallet,
