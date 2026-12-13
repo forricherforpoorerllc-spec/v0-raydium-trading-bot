@@ -7,6 +7,7 @@ import {accrueFinalizedLapTradeFee,sumOutstandingLapFees,readLapFeePayout,prepar
 import {settleArchivedLapFeeOnRecovery} from '../../src/archivedLapFeePayout'
 import {planAtomicCustodySplit} from '../../src/atomicCustodySplit'
 import {atomicCustodyPurpose} from '../../src/atomicCustodyReconciliation'
+import {readCustodyIntent} from '../../lib/residual-custody-ledger'
 import {swapConfig} from '../../src/swapConfig'
 jest.mock('../../src/custodySettlement',()=>({submitCustodyTransfer:jest.fn()}))
 jest.mock('../../src/custodyJournal',()=>({
@@ -93,6 +94,12 @@ describe('12-hour archived wallet: unpaid 50bps and customer residual paid atomi
     expect(markCustodyJournal).toHaveBeenCalledWith(
       payoutSignature,'confirmed','Archived 12h lap fee and custody verified',sessionId)
     expect(sumOutstandingLapFees(sessionId,retired.publicKey.toBase58())).toBe(0n)
+    const customer=readCustodyIntent(sessionId,retired.publicKey.toBase58())
+    expect(customer).toMatchObject({
+      accounting:'customer_funds_held',state:'confirmed',
+      custodyPayee:custody.toBase58(),signature:payoutSignature,
+      lamports:998995000,
+    })
   })
   test('paid original fee is not collected again on later residual dust sweep',async()=>{
     await settleArchivedLapFeeOnRecovery(rpc as Connection,sessionId,retired,custody,1_000_000_000)
@@ -132,6 +139,7 @@ describe('12-hour archived wallet: unpaid 50bps and customer residual paid atomi
     expect(submit).not.toHaveBeenCalled()
     expect(markCustodyJournal).toHaveBeenCalledTimes(1)
     expect(readLapFeePayout(sessionId,retired.publicKey.toBase58())?.state).toBe('paid')
+    expect(readCustodyIntent(sessionId,retired.publicKey.toBase58())?.signature).toBe(payoutSignature)
   })
   test('insufficient SOL does not silently waive earned fees',async()=>{
     await expect(settleArchivedLapFeeOnRecovery(
