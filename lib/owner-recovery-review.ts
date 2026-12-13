@@ -1,99 +1,78 @@
-/** Session-ended residual recovery eligibility. Archived trading-lap wallets
- * are not an indication that the session has ended or the user is absent.
+/** Review retired trading wallets twelve hours after their own archival.
+ * A lap archive is final for that wallet, irrespective of later laps.
+ * Review alone never transfers funds; payee eligibility is a separate check.
  */
-import * as fs from 'fs'
-import * as path from 'path'
-import { readRecoveryWindow, recoveryWindowDue, RECOVERY_WINDOW_MS } from './recovery-window'
-
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+export const ARCHIVED_WALLET_RECOVERY_MS = 12 * 60 * 60 * 1000
 export type RecoveryReviewStatus =
   | 'not_applicable'
   | 'active_or_interrupted'
   | 'not_archived'
   | 'archival_date_unverified'
-  | 'under_48_hours'
+  | 'under_12_hours'
   | 'review_due'
-
 export interface OwnerRecoveryReview {
   status: RecoveryReviewStatus
-  /** Legacy alias: this is the SESSION recovery window, not a lap archive. */
   archivedAt: string | null
-  sessionEndedAt: string | null
+  /** Legacy response field; no session-end clock is used for archived wallets. */
+  sessionEndedAt: null
   reviewDueAt: string | null
   reviewDue: boolean
-  /** Review timing alone never establishes a transfer entitlement. */
   automaticPayeeTransferAuthorized: false
 }
-
 export interface OwnerRecoveryRecord {
   sessionId: string
   userId: string
   role: string
   publicKey: string
 }
-
 function result(
   status: RecoveryReviewStatus,
-  sessionEndedAt: string | null = null,
+  archivedAt: string | null = null,
   reviewDueAt: string | null = null,
 ): OwnerRecoveryReview {
   return {
-    status,
-    archivedAt: sessionEndedAt, sessionEndedAt, reviewDueAt,
+    status, archivedAt, reviewDueAt, sessionEndedAt: null,
     reviewDue: status === 'review_due',
     automaticPayeeTransferAuthorized: false,
   }
 }
-
-/** Checks a verified session termination marker, not wallet age or lap rotation.
- * A current-lap wallet, archived wallet or retained holder is eligible only
- * after the entire trading session has stopped and 48 hours have elapsed.
- */
 export function assessOwnerRecoveryReview(
   record: OwnerRecoveryRecord,
   now = Date.now(),
-  sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
+  sessionDir = process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),
 ): OwnerRecoveryReview {
-  if (record.role !== 'trading' && record.role !== 'admin') return result('not_applicable')
+  if (record.role !== 'trading') return result('not_applicable')
   if (!/^[A-Za-z0-9_.-]{1,128}$/.test(record.sessionId) ||
       !record.userId || !record.publicKey || !Number.isFinite(now))
     return result('archival_date_unverified')
-
-  const base = path.join(sessionDir, record.sessionId)
-  if (fs.existsSync(base + '.pid') || fs.existsSync(base + '.interrupted'))
-    return result('active_or_interrupted')
-
+  const base = path.join(sessionDir,record.sessionId)
+  // An interrupted trading engine or partial rotation may still hold keys
+  // and unresolved receipts. A live PID by itself is NOT a blocker for a
+  // *previously archived* wallet once its rotation is fully committed.
+  if (fs.existsSync(base+'.interrupted')) return result('active_or_interrupted')
   let session: any
-  try { session = JSON.parse(fs.readFileSync(base + '_session.json','utf8')) }
-  catch { return result('archival_date_unverified') }
-
-  if (!session || session.userId !== record.userId || !session.admin?.address)
+  try {session=JSON.parse(fs.readFileSync(base+'_session.json','utf8'))}
+  catch{return result('archival_date_unverified')}
+  if (!session || session.userId!==record.userId || !session.admin?.address ||
+      session.admin.address===record.publicKey)
     return result('archival_date_unverified')
-  const generatedAdmin = record.role === 'admin' &&
-    session.admin.address === record.publicKey &&
-    session.admin.generatedForSession === true
-  if (record.role === 'admin' && !generatedAdmin)
-    return result('not_applicable')
-  if (record.role === 'trading' && session.admin.address === record.publicKey)
+  if ((session.rotation?.stage && session.rotation.stage!=='complete') ||
+      (Array.isArray(session.wallets) && session.wallets.some((w:any)=>w?.address===record.publicKey)) ||
+      (Array.isArray(session.holderWallets) && session.holderWallets.some((w:any)=>w?.address===record.publicKey)))
+    return result('active_or_interrupted')
+  if (!Array.isArray(session.archivedWallets)) return result('not_archived')
+  const archived=session.archivedWallets.find((w:any)=>w?.address===record.publicKey)
+  if(!archived)return result('not_archived')
+  const stamp=archived.archivedAt
+  if(typeof stamp!=='string' || !/^\d{4}-\d{2}-\d{2}T/.test(stamp))
     return result('archival_date_unverified')
-
-  const inventory = [
-    ...(Array.isArray(session.wallets) ? session.wallets : []),
-    ...(Array.isArray(session.archivedWallets) ? session.archivedWallets : []),
-    ...(Array.isArray(session.holderWallets) ? session.holderWallets : []),
-  ]
-  if (!generatedAdmin && !inventory.some((w: any) => w?.address === record.publicKey))
-    return result('not_archived')
-
-  let window
-  try { window = readRecoveryWindow(record.sessionId,sessionDir) }
-  catch { return result('archival_date_unverified') }
-  if (!window) return result('archival_date_unverified')
-  if (window.reason !== 'completed') return result('active_or_interrupted')
-  const start = Date.parse(window.startedAt)
-  if (!Number.isFinite(start) || start > now || start < 0)
-    return result('archival_date_unverified')
-  const dueAt = new Date(start + RECOVERY_WINDOW_MS).toISOString()
-  return recoveryWindowDue(window,now)
-    ? result('review_due', window.startedAt, dueAt)
-    : result('under_48_hours', window.startedAt, dueAt)
+  const ms=Date.parse(stamp)
+  if(!Number.isFinite(ms)||ms<0||ms>now)return result('archival_date_unverified')
+  const iso=new Date(ms).toISOString()
+  const dueAt=new Date(ms+ARCHIVED_WALLET_RECOVERY_MS).toISOString()
+  return now-ms>=ARCHIVED_WALLET_RECOVERY_MS
+    ? result('review_due',iso,dueAt)
+    : result('under_12_hours',iso,dueAt)
 }
