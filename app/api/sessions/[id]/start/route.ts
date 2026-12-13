@@ -31,7 +31,9 @@ export async function POST(
     if (!ok) {
       return NextResponse.json({ ok: false, error: 'Cannot start session' }, { status: 400 })
     }
-    return NextResponse.json({ ok: true })
+    // 202 acknowledges a spawned worker request, NOT a ready trading worker.
+    // A verified running event follows only after wallet and journal checks.
+    return NextResponse.json({ ok: true, data: { status: 'starting', ready: false } }, { status: 202 })
   } catch (e: any) {
     if (e instanceof SessionLimitError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: 429 })
