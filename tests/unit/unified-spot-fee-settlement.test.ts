@@ -213,11 +213,17 @@ describe('single authorized fee settlement boundary',()=>{
     const collectFee=jest.fn(async()=>{
       throw Error('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION_SWAP_dummy-trade-sig');
     });
-    await expect(executeApprovedUnifiedSpotPlan(
+    const failure=await executeApprovedUnifiedSpotPlan(
       trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
 ({executeForward,collectFee,assertNoPendingFee:jest.fn(),
         reconcilePendingFee:jest.fn()} as unknown as UnifiedSpotRouterDeps),
-    )).rejects.toThrow('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION');
+    ).then(()=>null,(e:unknown)=>e);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({
+      message:expect.stringContaining('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION'),
+      feeSettlementStatus:'unresolved',
+      swapReceipt:{signature:receipt('sell').signature,slot:123,direction:'sell'},
+    });
     expect(executeForward).toHaveBeenCalledTimes(1);
     expect(collectFee).toHaveBeenCalledTimes(1);
   });
