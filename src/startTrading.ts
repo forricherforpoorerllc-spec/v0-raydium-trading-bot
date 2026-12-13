@@ -670,7 +670,7 @@ export const sellAllTokens = async () => {
         signature=result.receipt.signature;
         console.log(chalk.green('Sell All: unified finalized '+
           result.plan.selectedVenue+' signature '+signature+
-          ' | 0.5% fee verified '+result.platformFee.signature));
+          ' | '+describeLapFee(result.platformFee)));
       }else{
         // Offline simulation remains a direct in-memory balance operation.
         if(!directPool){
