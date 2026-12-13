@@ -38,6 +38,27 @@ describe('start route acknowledges only an accepted child startup', () => {
     expect(manager().startSession).not.toHaveBeenCalled()
   })
 
+  test.each([
+    {checkpoint:1.5},
+    {checkpoint:-1},
+    {checkpoint:'3'},
+    {checkpoint:1e16},
+    {checkpoint:1000001},
+    null,
+    ['unexpected'],
+  ])('rejects malformed resume checkpoint %# before touching worker',async body=>{
+    const request=new NextRequest('https://example.com/api/sessions/owned-session/start',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body),
+    });
+    const response=await POST(request,{
+      params:Promise.resolve({id:'owned-session'}),
+    });
+    expect(response.status).toBe(400);
+    expect(manager().startSession).not.toHaveBeenCalled();
+  });
+
   test('does not acknowledge a rejected start as ready', async () => {
     manager.mockReturnValue({
       checkOwnership: () => true,
