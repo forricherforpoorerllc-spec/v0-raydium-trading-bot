@@ -326,8 +326,12 @@ function VolumeBotPageInner() {
           const d = event.data as any
           setActiveSession((s) => s ? { ...s, status: d.status } : s)
         } else if (event.kind === "error") {
-          const d = event.data as { message?: string }
-          toast(d.message || "Trading session encountered an error", "error")
+          const d = event.data as { message?: string; feeSettlementStatus?: string }
+          // Only expose the verified fee-recovery message through the existing
+          // toast. Do not surface arbitrary backend exception text in the UI.
+          if (d.feeSettlementStatus === "unresolved") {
+            toast(d.message || "Trade fee settlement requires reconciliation", "error")
+          }
         }
       } catch { /* ignore */ }
     }
