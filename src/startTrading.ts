@@ -18,6 +18,7 @@ import { chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
 import * as path from 'path';
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
+import {getLapBuyBudgetSol} from './lapFeeBalance';
 
 const describeLapFee=(fee:AuthorizedUnifiedFeeReceipt):string=>
   fee.state==='accrued'
@@ -277,6 +278,19 @@ export const getTokenBalance = async (raydiumSwap: RaydiumSwap, mintAddress: str
   return raydiumSwap.getTokenBalance(mintAddress);
 };
 
+// All ordinary / maker / holder / Jito grouped BUY phases use this same
+// fee-net buying budget. SELL phases remain enabled to release SOL, but are
+// guarded at the unified router against consuming accrued fee liquidity.
+const minimumBuySol=0.00001;
+const buyBudgetForWallet=async(swap:RaydiumSwap):Promise<number>=>{
+  if(swapConfig.DRY_RUN)
+    return Math.max(0,(await swap.getBalance())-swapConfig.RENT_EXEMPT_SWAP_FEE);
+  return getLapBuyBudgetSol(
+    swap.connection,swap.keypair.publicKey,
+    process.env.BOT_SESSION_ID||'standalone',
+  );
+};
+
 const getRandomAmount = (minPercentage: number, maxPercentage: number, baseAmount: number) => {
   const minAmount = baseAmount * (minPercentage / 100);
   const maxAmount = baseAmount * (maxPercentage / 100);
@@ -330,14 +344,15 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
           continue;
         }
 
-        const solBalance = await raydiumSwap.getBalance();
-        if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
+        const buyBudget = await buyBudgetForWallet(raydiumSwap);
+        if (buyBudget < minimumBuySol) {
           const remaining = lapBuyMs - (Date.now() - startTime);
           if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
-          console.log(chalk.yellow(`Wallet ${walletNumber} — SOL at floor (${solBalance.toFixed(6)}), skipping buys this phase`));
+          console.log(chalk.yellow(`Wallet ${walletNumber} — SOL at floor (${buyBudget.toFixed(6)}), skipping buys this phase`));
           break;
         }
-        const buyAmount = getRandomAmount(swapConfig.minPercentage, swapConfig.maxPercentage, solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE);
+        const buyAmount = Math.min(buyBudget,getRandomAmount(swapConfig.minPercentage, swapConfig.maxPercentage, buyBudget));
+        if(buyAmount<minimumBuySol)break;
         const buyTxHash = await performSwap(raydiumSwap, 'buy', buyAmount, walletNumber);
 
         if (buyTxHash) {
@@ -349,12 +364,13 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         await new Promise(resolve => setTimeout(resolve, swapConfig.loopInterval / 2));
 
-        const solBalanceSecond = await raydiumSwap.getBalance();
-        if (solBalanceSecond <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
-          console.log(chalk.yellow(`Wallet ${walletNumber} — SOL at floor (${solBalanceSecond.toFixed(6)}), skipping second buy`));
+        const secondBudget = await buyBudgetForWallet(raydiumSwap);
+        if (secondBudget < minimumBuySol) {
+          console.log(chalk.yellow(`Wallet ${walletNumber} — SOL at floor (${secondBudget.toFixed(6)}), skipping second buy`));
           break;
         }
-        const buyAmountSecond = getRandomAmount(swapConfig.minPercentage, swapConfig.maxPercentage, solBalanceSecond - swapConfig.RENT_EXEMPT_SWAP_FEE);
+        const buyAmountSecond = Math.min(secondBudget,getRandomAmount(swapConfig.minPercentage, swapConfig.maxPercentage, secondBudget));
+        if(buyAmountSecond<minimumBuySol)break;
         const buyTxHashSecond = await performSwap(raydiumSwap, 'buy', buyAmountSecond, walletNumber);
 
         if (buyTxHashSecond) {
@@ -498,12 +514,11 @@ export const routedJitoBuyPhase = async (
     for (const group of chunkArray(eligible, 4)) {
       if (!globalTradingFlag.value || Date.now() >= deadline) break;
       const attempts = await Promise.allSettled(group.map(async ({ swap, number }) => {
-        const solBalance = await swap.getBalance();
-        if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) return null;
-        const amount = getRandomAmount(
-          swapConfig.minPercentage, swapConfig.maxPercentage,
-          solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE,
-        );
+        const buyBudget=await buyBudgetForWallet(swap);
+        if(buyBudget<minimumBuySol)return null;
+        const amount=Math.min(buyBudget,getRandomAmount(
+          swapConfig.minPercentage,swapConfig.maxPercentage,buyBudget));
+        if(amount<minimumBuySol)return null;
         const request = {
           owner:swap.keypair.publicKey.toBase58(),
           tokenMint:tokenAddress,
