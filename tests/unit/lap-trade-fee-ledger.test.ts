@@ -83,7 +83,7 @@ describe('0.5% per-finalized-swap fee settled once on lap wallet return',()=>{
     const submit=submitOrReconcileAtomicCustodyOperation as jest.Mock
     submit.mockImplementation(async(_conn:any,plan:any)=>{
       expect(plan.transaction.instructions).toHaveLength(2)
-      const transfers=plan.transaction.instructions.map(SystemInstruction.decodeTransfer)
+      const transfers=plan.transaction.instructions.map(instruction=>SystemInstruction.decodeTransfer(instruction))
       expect(transfers[0].toPubkey.toBase58()).toBe(admin.publicKey.toBase58())
       expect(transfers[1].toPubkey.toBase58()).toBe(payee)
       expect(String(transfers[0].lamports)).toBe('498509975')
