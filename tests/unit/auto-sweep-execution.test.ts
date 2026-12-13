@@ -71,7 +71,7 @@ describe('actual auto-sweep POST with synthetic records, no network broadcast', 
       userId: 'synthetic-user',
       admin: { address: admin.publicKey.toBase58() },
       wallets: [{ address: active.publicKey.toBase58() }],
-      archivedWallets: [{ address: retired.publicKey.toBase58() }],
+      archivedWallets: [{ address: retired.publicKey.toBase58(), archivedAt: '2025-01-02T00:00:00Z' }],
       holderWallets: [{ address: holder.publicKey.toBase58() }],
     }))
     readRecords.mockReturnValue([
