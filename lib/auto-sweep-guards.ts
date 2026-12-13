@@ -19,7 +19,7 @@ export function getEligibleSweepDestination(
   record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string },
   sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
 ): PublicKey | null {
-  if (record.role !== 'trading' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
+  if (!['trading','admin'].includes(record.role) || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
   const file = path.join(sessionDir, record.sessionId + '_session.json')
   const pidFile = path.join(sessionDir, record.sessionId + '.pid')
   const interrupted = path.join(sessionDir, record.sessionId + '.interrupted')
@@ -28,11 +28,16 @@ export function getEligibleSweepDestination(
   try { session = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
   if (!session || session.userId !== record.userId) return null
   const admin = session.admin?.address
-  if (!admin || admin === record.publicKey) return null
+  if (!admin) return null
+  const generatedAdmin = record.role === 'admin' &&
+    admin === record.publicKey && session.admin.generatedForSession === true
+  if (record.role === 'admin' && !generatedAdmin) return null
+  if (record.role === 'trading' && admin === record.publicKey) return null
+  if (session.rotation?.stage && session.rotation.stage !== 'complete') return null
   const archived = Array.isArray(session.archivedWallets) ? session.archivedWallets : []
   const active = Array.isArray(session.wallets) ? session.wallets : []
   const holders = Array.isArray(session.holderWallets) ? session.holderWallets : []
-  if (![...archived,...active,...holders].some((w: any) => w?.address === record.publicKey)) return null
+  if (!generatedAdmin && ![...archived,...active,...holders].some((w: any) => w?.address === record.publicKey)) return null
   // No lap archive time can start the recovery window. The application records
   // a separate durable stop/completion timestamp when the trading worker exits.
   const review=assessOwnerRecoveryReview(record,Date.now(),sessionDir)
