@@ -9,7 +9,7 @@ import { getUserId } from '@/lib/user'
 import { getSessionManager } from '@/lib/session-manager'
 import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
-import { recordFeeCollection } from '@/lib/analytics'
+import { settleAccruedLapFeeOnReturn } from '@/src/lapFeeCustodyPayout'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
@@ -108,6 +108,14 @@ export async function POST(
           // Check again in case balances changed after the preflight snapshot.
           await requireEmptyCustodyTokenInventory(conn,kp.publicKey)
           const balance = await conn.getBalance(kp.publicKey,'confirmed')
+          const split=await settleAccruedLapFeeOnReturn(conn,id,kp,admin,balance)
+          if(split){
+            txs.push(split.signature)
+            solRecoveredLamports+=Number(split.administratorLamports)
+            if((await conn.getBalance(kp.publicKey,'confirmed'))!==0)
+              throw Error('LAP_FEE_MANUAL_SWEEP_ATOMIC_RESIDUAL')
+            continue
+          }
           if (balance === 0) continue
           const probe = new Transaction().add(SystemProgram.transfer({
             fromPubkey:kp.publicKey,toPubkey:admin.publicKey,lamports:balance,
@@ -139,20 +147,9 @@ export async function POST(
           txs,
         }},{status:409})
       }
-      const feeBps = Number(process.env.PLATFORM_FEE_BPS || 150)
-      if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 10000) throw new Error('Invalid platform fee')
-      const feeLamports = Math.floor(solRecoveredLamports*feeBps/10000)
-      if (feeLamports > 0) {
-        const feeDest = new PublicKey(process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
-        const tx = new Transaction().add(SystemProgram.transfer({
-          fromPubkey:admin.publicKey,toPubkey:feeDest,lamports:feeLamports,
-        }))
-        const sig = await submitCustodyTransfer(conn,tx,admin,[],{sessionId:id})
-        txs.push(sig)
-        recordFeeCollection({sessionId:id,adminBalanceLamports:solRecoveredLamports,
-          feeLamports,walletCount:wallets.length,txHash:sig})
-      }
-      const amountNet = solRecoveredLamports - feeLamports
+      // The administrator received NET proceeds from any verified 0.5%
+      // atomic lap payouts. No additional distribution/recovery surcharge.
+      const amountNet = solRecoveredLamports
       if (!target.equals(admin.publicKey) && amountNet > 0) {
         const balance = await conn.getBalance(admin.publicKey,'confirmed')
         const reserve = 50_000
