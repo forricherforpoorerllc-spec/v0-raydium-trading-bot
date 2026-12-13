@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto')
 
 const HOUR = 3600000
 const RETRY = 300000
-const COUNTS = ['due', 'checked', 'funded', 'empty', 'unknown']
+const COUNTS = ['due', 'authorizedDue', 'authorizedFunded', 'checked', 'funded', 'empty', 'unknown']
 
 function statusPath(env = process.env) {
   if (!env.SESSION_DIR || !path.isAbsolute(env.SESSION_DIR)) throw Error('SESSION_DIR must be an absolute path')
@@ -48,6 +48,8 @@ function normalizeReport(value) {
       value.checked !== value.funded + value.empty ||
       value.checked + value.unknown > value.due) throw Error('INVALID_REVIEW_RESPONSE')
   if (value.ok && (value.checked !== value.due || value.unknown !== 0)) throw Error('INCOMPLETE_REVIEW')
+  if (value.authorizedDue > value.due || value.authorizedFunded > value.funded ||
+      value.authorizedFunded > value.authorizedDue) throw Error('INCONSISTENT_RECOVERY_AUTHORIZATION')
   return Object.fromEntries([['ok', value.ok], ...COUNTS.map(k => [k, value[k]]), ['transfers', 0]])
 }
 
@@ -86,11 +88,37 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
         })
         const report = normalizeReport(await response.json())
         success = response.ok && report.ok
+        let sweep = null
+        // Only opt-in custodial sessions can be routed to the settlement API.
+        if (success && report.authorizedFunded > 0 &&
+            env.AUTO_SWEEP_ENABLED === 'true' &&
+            env.RECOVERY_CUSTODY_TRANSFERS_ENABLED === 'true' &&
+            env.DRY_RUN !== 'true') {
+          const sweepResponse = await fetcher(
+            'http://127.0.0.1:' + parsedPort + '/api/internal/auto-sweep', {
+              method: 'POST', headers: { authorization: 'Bearer ' + secret },
+              signal: controller.signal, redirect: 'error',
+            })
+          const payload = await sweepResponse.json()
+          const data = payload && payload.data
+          if (!data || !Number.isSafeInteger(data.walletsSwept) ||
+              !Number.isSafeInteger(data.walletsFailed) ||
+              !Number.isSafeInteger(data.txCount) ||
+              !Number.isFinite(data.totalSweptSol) ||
+              data.walletsSwept < 0 || data.walletsFailed < 0 ||
+              data.txCount < 0 || data.totalSweptSol < 0)
+            throw Error('INVALID_CUSTODY_SWEEP_RESULT')
+          sweep = {
+            walletsSwept: data.walletsSwept, walletsFailed: data.walletsFailed,
+            txCount: data.txCount, totalSweptSol: data.totalSweptSol,
+          }
+          success = sweepResponse.ok && payload.ok === true && sweep.walletsFailed === 0
+        }
         writeStatus(file, {
           state: success ? 'complete' : 'incomplete',
           startedAt, finishedAt: new Date().toISOString(),
           lastSuccessAt: success ? new Date().toISOString() : previous?.lastSuccessAt || null,
-          report,
+          report, sweep,
         })
       } finally { clearTimeout(timeout); controller = undefined }
       log.info('[recovery-monitor] ' + (success ? 'Review complete' : 'Review incomplete'))
