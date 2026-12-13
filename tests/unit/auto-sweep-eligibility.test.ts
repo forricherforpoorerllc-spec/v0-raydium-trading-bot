@@ -52,7 +52,7 @@ describe('auto-sweep: account preservation and authorized eligibility', () => {
     fs.writeFileSync(path.join(dir, sessionId + '_session.json'), JSON.stringify({
       userId, admin: { address: admin },
       wallets: [{ address: active }],
-      archivedWallets: [{ address: retired }],
+      archivedWallets: [{ address: retired, archivedAt: '2025-12-01T00:00:00Z' }],
       holderWallets: [{ address: holder }],
     }))
     const record = (role: string, publicKey: string) => ({
@@ -64,7 +64,14 @@ describe('auto-sweep: account preservation and authorized eligibility', () => {
     expect(getEligibleSweepDestination(record('trading', holder), dir)).toBeNull()
     expect(getEligibleSweepDestination(record('trading', unrelated), dir)).toBeNull()
     expect(getEligibleSweepDestination({ ...record('trading', retired), userId: 'another-user' }, dir)).toBeNull()
-    expect(getEligibleSweepDestination({ ...record('trading', retired), createdAt: new Date().toISOString() }, dir)).toBeNull()
+    // Wallet creation time is not the archival clock.
+    expect(getEligibleSweepDestination({ ...record('trading', retired), createdAt: new Date().toISOString() }, dir)?.toBase58()).toBe(admin)
+    fs.writeFileSync(path.join(dir,sessionId+'_session.json'),JSON.stringify({
+      userId,admin:{address:admin},wallets:[{address:active}],
+      holderWallets:[{address:holder}],
+      archivedWallets:[{address:retired,archivedAt:new Date().toISOString()}],
+    }))
+    expect(getEligibleSweepDestination(record('trading',retired),dir)).toBeNull()
     fs.writeFileSync(path.join(dir, sessionId + '.pid'), '1234')
     expect(getEligibleSweepDestination(record('trading', retired), dir)).toBeNull()
   })
