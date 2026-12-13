@@ -15,6 +15,7 @@ describe('idempotent custody operation (no network broadcast)',()=>{
   const admin=Keypair.generate(),owner=Keypair.generate(),platform=Keypair.generate();
   const sessionId='idempotent_custody_test',operationId='user-authorized-payout-1';
   const previousDir=process.env.CUSTODY_JOURNAL_DIR;
+  const previousDryRun=process.env.DRY_RUN;
   let dir:string;
   const make=()=>planAtomicCustodySplit({
     source:owner.publicKey,administrator:admin.publicKey,platform:platform.publicKey,
@@ -67,11 +68,15 @@ describe('idempotent custody operation (no network broadcast)',()=>{
   beforeEach(()=>{
     dir=fs.mkdtempSync(path.join(os.tmpdir(),'atomic-payout-once-'));
     process.env.CUSTODY_JOURNAL_DIR=dir;
+    // All signed sends are intercepted by this test's mock Connection.
+    process.env.DRY_RUN='false';
   });
   afterEach(()=>{
     fs.rmSync(dir,{force:true,recursive:true});
     if(previousDir===undefined)delete process.env.CUSTODY_JOURNAL_DIR;
     else process.env.CUSTODY_JOURNAL_DIR=previousDir;
+    if(previousDryRun===undefined)delete process.env.DRY_RUN;
+    else process.env.DRY_RUN=previousDryRun;
   });
   test('same approved operation returns same verified signature after restart, only one send',async()=>{
     const {conn,raw}=rpc();
