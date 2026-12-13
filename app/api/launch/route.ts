@@ -402,7 +402,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Invalid JSON body' }, { status: 400 })
   }
 
+  if(!body || typeof body!=='object'||Array.isArray(body))
+    return NextResponse.json({ok:false,error:'Invalid launch request'},{status:400})
+
   const { mode, adminPrivateKey, name, symbol, dryRun = false } = body
+  // The server-level dry-run gate is authoritative. A browser cannot opt out
+  // by sending dryRun:false while the deployment explicitly forbids spends.
+  if(process.env.DRY_RUN==='true' && dryRun!==true)
+    return NextResponse.json({
+      ok:false,error:'DRY_RUN_LIVE_LAUNCH_DISABLED: request a preview explicitly',
+    },{status:409})
 
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
