@@ -162,7 +162,7 @@ const validateTokenAddress = async (tokenAddress: string): Promise<boolean> => {
   return tokenName.length > 0;
 };
 
-const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', amount: number, walletNumber: number): Promise<string | null> => {
+export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', amount: number, walletNumber: number): Promise<string | null> => {
   // Every REAL ordinary buy and sell enters the same route/execute boundary.
   // No automatic re-quote or different signed transaction after uncertainty.
   // The legacy direct adapter below is used only for DRY_RUN simulation.
@@ -173,16 +173,44 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
       throw Error('UNIFIED_SPOT_PERSISTENT_SESSION_DIR_REQUIRED');
     process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||=
       path.join(sessionDir,'.authorized-spot-journal');
+    process.env.SPOT_TRADE_FEE_JOURNAL_DIR||=
+      path.join(sessionDir,'.spot-trade-fees');
+    process.env.CUSTODY_JOURNAL_DIR||=
+      path.join(sessionDir,'.custody-journal');
     process.env.TRADE_JOURNAL_DIR||=
       path.join(sessionDir,'.trade-journal');
     const tokenDecimals=direction==='buy'?9:
       await raydiumSwap.getTokenDecimals(tokenAddress);
     const inputAmountBaseUnits=toSwapBaseUnits(amount,tokenDecimals).toString();
-    const executed=await executeUnifiedSpotOrder({
+    const request={
       owner:raydiumSwap.keypair.publicKey.toBase58(),
       tokenMint:tokenAddress,direction,inputAmountBaseUnits,tokenDecimals,
-    },raydiumSwap.keypair,raydiumSwap.connection,
-    process.env.BOT_SESSION_ID||'standalone');
+    };
+    const sessionId=process.env.BOT_SESSION_ID||'standalone';
+
+    // Every routine SELL (regular and Jito-enabled) must use the same
+    // route, exact receipt and approved 50-bps fee settlement as Sell All.
+    // Do not emit a successful sale until both swap and fee are finalized.
+    // The Jito-enabled worker selects independent Jupiter Build delivery,
+    // without falling back to a second send after ambiguous bundle outcomes.
+    if(direction==='sell'){
+      const settled=await executeApprovedUnifiedSpotOrder(
+        request,raydiumSwap.keypair,raydiumSwap.connection,
+        {approvedFeeBps:50,sessionId},{},
+        swapConfig.JITO_ENABLED?'jito':'standard',
+      );
+      console.log(chalk.cyan('Unified sell: Wallet '+walletNumber+
+        ' via '+settled.plan.selectedVenue+
+        ' swap '+settled.receipt.signature+
+        ' | verified 0.5% fee '+settled.platformFee.signature));
+      return settled.receipt.signature;
+    }
+
+    // The existing BUY execution path is not changed by this sell-router
+    // integration. Jito bundled buys remain separately constructed.
+    const executed=await executeUnifiedSpotOrder(
+      request,raydiumSwap.keypair,raydiumSwap.connection,sessionId,
+    );
     console.log(chalk.cyan('Unified swap: Wallet '+walletNumber+' '+direction+
       ' via '+executed.plan.selectedVenue+' signature '+executed.receipt.signature));
     return executed.receipt.signature;
