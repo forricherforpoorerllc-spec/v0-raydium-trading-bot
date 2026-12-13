@@ -766,12 +766,11 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
 
   console.log(chalk.cyan(`Token: ${tokenName} (${tokenSymbol})`));
 
-  // Read-only venue readiness: never spend admin SOL merely to discover a pool.
-  // Both Jito and direct trading use the same verified pool state; real trades
-  // only begin in their explicitly selected execution path after this check.
-  if(swapConfig.DRY_RUN||swapConfig.JITO_ENABLED){
-    // Bundle transaction builders still need an on-chain-verified pool;
-    // simulated sessions retain their original synthetic pool behavior.
+  // Dry-run retains its synthetic/direct pool validation. Every live
+  // purchase or sale (including Jito) instead prepares a fresh executable
+  // quote inside the unified Jupiter router. Requiring a legacy direct pool
+  // here would incorrectly reject tokens that Jupiter can already route.
+  if(swapConfig.DRY_RUN){
     poolInfoCache = await resolveInitialTradingPool({
       tokenMint: tokenAddress,
       dryRun: swapConfig.DRY_RUN,
