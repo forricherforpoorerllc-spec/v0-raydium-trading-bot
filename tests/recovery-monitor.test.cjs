@@ -6,7 +6,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { normalizeReport, statusPath, readStatus, writeStatus, startRecoveryMonitor } = require('../scripts/recovery-monitor.cjs')
 
-const report = { ok: true, due: 2, authorizedDue: 1, authorizedFunded: 1, checked: 2, funded: 1, empty: 1, unknown: 0, transfers: 0 }
+const report = { ok: true, due: 2, authorizedDue: 1, authorizedFunded: 1, checked: 2, funded: 1, empty: 1, unknown: 0, interruptionsReconciled: 0, interruptionsBlocked: 0, transfers: 0 }
 test('accepts complete aggregate results without retaining extraneous data', () => {
   assert.deepEqual(normalizeReport({ ...report, secret: 'discard' }), report)
 })
