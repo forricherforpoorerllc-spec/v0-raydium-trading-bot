@@ -9,7 +9,7 @@
  * settlement path journals the signed transaction before network submission.
  */
 import {
-  Connection,Keypair,PublicKey,SystemProgram,Transaction,
+  Connection,Keypair,PublicKey,SystemInstruction,SystemProgram,Transaction,
 } from '@solana/web3.js';
 import {submitCustodyTransfer,CustodyTransferOptions} from './custodySettlement';
 
@@ -74,6 +74,27 @@ export function planAtomicCustodySplit(input:AtomicCustodySplitInput):AtomicCust
     transaction,
   };
 }
+/** Before signing, ensure the transaction still matches the approved split. */
+function assertUnmodifiedSplit(plan:AtomicCustodySplitPlan):void{
+  const tx=plan.transaction;
+  if(tx.instructions.length!==2||
+     BigInt(plan.administratorLamports)+BigInt(plan.platformLamports)!==
+       BigInt(plan.totalLamports))
+    throw Error('ATOMIC_SPLIT_TRANSACTION_MUTATED');
+  const destinations=[plan.administrator,plan.platform];
+  const amounts=[plan.administratorLamports,plan.platformLamports];
+  for(let i=0;i<2;i++){
+    try{
+      const decoded=SystemInstruction.decodeTransfer(tx.instructions[i]);
+      if(!decoded.fromPubkey.equals(plan.source)||
+         !decoded.toPubkey.equals(destinations[i])||
+         String(decoded.lamports)!==amounts[i])
+        throw Error('ATOMIC_SPLIT_TRANSACTION_MUTATED');
+    }catch{
+      throw Error('ATOMIC_SPLIT_TRANSACTION_MUTATED');
+    }
+  }
+}
 /**
  * Independently verify the ORIGINAL signed transaction at finality.
  * A finalized signature alone does not establish that the platform was paid.
@@ -90,6 +111,8 @@ export async function verifyAtomicCustodySplit(
      !Number.isSafeInteger(result.slot)||result.slot<1)
     throw Error('ATOMIC_SPLIT_FINALIZED_RECEIPT_UNVERIFIED');
   const keys=result.transaction.message.accountKeys;
+  if(!keys[0]?.signer||!keys[0]?.pubkey.equals(plan.administrator))
+    throw Error('ATOMIC_SPLIT_FEE_PAYER_MISMATCH');
   const hasSourceSignature=keys.some(k=>k.signer&&k.pubkey.equals(plan.source));
   if(!hasSourceSignature||result.transaction.message.instructions.length!==2)
     throw Error('ATOMIC_SPLIT_SIGNER_OR_INSTRUCTION_MISMATCH');
@@ -129,6 +152,7 @@ export async function submitAtomicCustodySplit(
   if(!administratorFeePayer.publicKey.equals(plan.administrator)||
      !sourceSigner.publicKey.equals(plan.source))
     throw Error('ATOMIC_SPLIT_SIGNER_MISMATCH');
+  assertUnmodifiedSplit(plan);
   const signature=await (deps.submit??submitCustodyTransfer)(
     connection,plan.transaction,administratorFeePayer,[sourceSigner],options);
   return verifyAtomicCustodySplit(connection,plan,signature,deps);
