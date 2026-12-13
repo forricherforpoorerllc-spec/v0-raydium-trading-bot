@@ -385,7 +385,13 @@ async function assertApprovedLapSellHasNetworkSol(
   plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
   approval:ApprovedFeeContext,
 ):Promise<void>{
-  if(approval.settlementMode!=='lap'||plan.request.direction!=='sell')return;
+  if(plan.request.direction!=='sell')return;
+  // Explicit Sell All operates on the SAME live session wallets but keeps the
+  // existing immediate fee receipt for its own sales. Do not let its network
+  // costs consume fees previously accrued by the running trading lap.
+  const isLiveSession=!!process.env.BOT_SESSION_ID &&
+    process.env.BOT_SESSION_ID===approval.sessionId;
+  if(approval.settlementMode!=='lap'&&!isLiveSession)return;
   const existingDue=sumOutstandingLapFees(approval.sessionId,plan.request.owner);
   const estimate=plan.estimatedNetworkFeeLamports===null?
     100000n:BigInt(plan.estimatedNetworkFeeLamports);
