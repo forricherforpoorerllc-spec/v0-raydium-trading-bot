@@ -1,5 +1,10 @@
 import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
-import {executeApprovedUnifiedSpotOrder,executeApprovedUnifiedJitoBuyBundle} from './unifiedSpotRouter';
+import {executeApprovedUnifiedSpotOrder,executeApprovedUnifiedJitoBuyBundle,
+  AuthorizedUnifiedFeeReceipt} from './unifiedSpotRouter';
+const describeLapFee=(fee:AuthorizedUnifiedFeeReceipt):string=>
+  fee.state==='accrued'
+    ?'0.5% accrued ('+fee.feeLamports+' lamports; atomic payout at lap collection)'
+    :'0.5% paid '+fee.signature;
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
@@ -186,13 +191,13 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
     // Never report a swap as successful until the separate fee is verified.
     const settled=await executeApprovedUnifiedSpotOrder(
       request,raydiumSwap.keypair,raydiumSwap.connection,
-      {approvedFeeBps:50,sessionId},{},
+      {approvedFeeBps:50,sessionId,settlementMode:'lap'},{},
       swapConfig.JITO_ENABLED?'jito':'standard',
     );
     console.log(chalk.cyan('Unified '+direction+': Wallet '+walletNumber+
       ' via '+settled.plan.selectedVenue+
       ' swap '+settled.receipt.signature+
-      ' | verified 0.5% fee '+settled.platformFee.signature));
+      ' | '+describeLapFee(settled.platformFee)));
     return settled.receipt.signature;
   }
   // ── Pool discovery (cached after first successful lookup) ───────────────────
@@ -536,7 +541,7 @@ export const routedJitoBuyPhase = async (
         console.log(chalk.green(
           '[JITO] Wallet '+item.number+' unified grouped buy '+item.amount.toFixed(6)+
           ' SOL: '+trade.receipt.signature+
-          ' | verified 0.5% fee '+trade.platformFee.signature,
+          ' | '+describeLapFee(trade.platformFee),
         ));
       }
       };
@@ -545,7 +550,7 @@ export const routedJitoBuyPhase = async (
         settled=await executeApprovedUnifiedJitoBuyBundle(
           ready.map(({request,signer})=>({request,signer})),
           connection,adminKeypair,
-          {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone'},
+          {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone',settlementMode:'lap'},
         );
       }catch(error){
         // Preserve successful, fully fee-settled child receipts in the feed
