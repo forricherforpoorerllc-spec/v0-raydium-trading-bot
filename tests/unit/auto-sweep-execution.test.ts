@@ -3,7 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import bs58 from 'bs58'
 import {Keypair, SystemProgram} from '@solana/web3.js'
-import {recordRecoveryWindow} from '@/lib/recovery-window'
+import {recordRecoveryWindow,recordUserRecoveryCompleted} from '@/lib/recovery-window'
 import {issueCustodyConsent} from '@/lib/residual-custody-policy'
 
 jest.mock('@/lib/wallet-recovery',()=>({listRecoveryUsers:jest.fn(),readRecoveryFile:jest.fn()}))
@@ -37,9 +37,9 @@ describe('no-network automatic sweep of ENDED sessions only',()=>{
   const records=readRecoveryFile as jest.Mock
   const rpc=getConnectionWithFallback as jest.Mock
   const submit=submitCustodyTransfer as jest.Mock
-  function setupWindow(hours:number|null,hasConsent=true) {
+  function setupWindow(hours:number|null,hasConsent=true,generatedAdmin=true) {
     fs.writeFileSync(path.join(dir,id+'_session.json'),JSON.stringify({
-      userId:'test-user',admin:{address:admin.publicKey.toBase58()},
+      userId:'test-user',admin:{address:admin.publicKey.toBase58(),generatedForSession:generatedAdmin},
       wallets:[{address:current.publicKey.toBase58()}],
       archivedWallets:[{address:old.publicKey.toBase58(),archivedAt:'2024-01-01T00:00:00Z'}],
       holderWallets:[{address:holder.publicKey.toBase58()}],
@@ -93,12 +93,12 @@ describe('no-network automatic sweep of ENDED sessions only',()=>{
     const response=await POST(request)
     expect(response.status).toBe(200)
     const result=await response.json()
-    expect(result.data.walletsSwept).toBe(3)
+    expect(result.data.walletsSwept).toBe(4)
     expect(result.data.walletsFailed).toBe(0)
     expect(result.data.destination).toBe('segregated customer residual custody')
-    expect(submit).toHaveBeenCalledTimes(3)
+    expect(submit).toHaveBeenCalledTimes(4)
     const sources=submit.mock.calls.map(args=>args[2].publicKey.toBase58())
-    expect(new Set(sources)).toEqual(new Set([old,current,holder].map(k=>k.publicKey.toBase58())))
+    expect(new Set(sources)).toEqual(new Set([admin,old,current,holder].map(k=>k.publicKey.toBase58())))
     for(const call of submit.mock.calls){
       expect(call[1].instructions[0].programId.equals(SystemProgram.programId)).toBe(true)
       expect(call[1].instructions[0].keys[1].pubkey.toBase58()).toBe(payee.publicKey.toBase58())
@@ -114,6 +114,22 @@ describe('no-network automatic sweep of ENDED sessions only',()=>{
     expect((await response.json()).data.walletsSwept).toBe(0)
     expect(submit).not.toHaveBeenCalled()
     expect(fs.readFileSync(pid,'utf8')).toBe('1234')
+  })
+  test('imported admin is excluded even when unattended trading wallets are recovered',async()=>{
+    setupWindow(49,true,false)
+    const response=await POST(request)
+    expect(response.status).toBe(200)
+    const data=await response.json()
+    expect(data.data.walletsSwept).toBe(3)
+    expect(submit.mock.calls.map(args=>args[2].publicKey.toBase58())).not.toContain(admin.publicKey.toBase58())
+  })
+  test('successful trader-initiated recovery suppresses all unattended transfers',async()=>{
+    setupWindow(49)
+    recordUserRecoveryCompleted(id,dir)
+    const response=await POST(request)
+    expect(response.status).toBe(200)
+    expect((await response.json()).data.walletsSwept).toBe(0)
+    expect(submit).not.toHaveBeenCalled()
   })
   test('session without consent is never swept automatically',async()=>{
     setupWindow(72,false)
