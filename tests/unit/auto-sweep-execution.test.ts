@@ -38,9 +38,10 @@ describe('actual auto-sweep POST with synthetic records, no network broadcast', 
     secret: process.env.CRON_SECRET,
     enabled: process.env.AUTO_SWEEP_ENABLED,
     session: process.env.SESSION_DIR,
+    dry: process.env.DRY_RUN,
   }
   const reset = (name: keyof typeof old, value: string | undefined) => {
-    const key = { secret: 'CRON_SECRET', enabled: 'AUTO_SWEEP_ENABLED', session: 'SESSION_DIR' }[name]
+    const key = { secret: 'CRON_SECRET', enabled: 'AUTO_SWEEP_ENABLED', session: 'SESSION_DIR', dry: 'DRY_RUN' }[name]
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
@@ -50,6 +51,7 @@ describe('actual auto-sweep POST with synthetic records, no network broadcast', 
     process.env.SESSION_DIR = dir
     process.env.CRON_SECRET = 'synthetic-secret'
     process.env.AUTO_SWEEP_ENABLED = 'true'
+    process.env.DRY_RUN = 'false'
     recovery.mockReturnValue(['synthetic-user'])
     submit.mockResolvedValue('OFFLINE_RECEIPT_CONFIRMED')
   })
@@ -58,6 +60,7 @@ describe('actual auto-sweep POST with synthetic records, no network broadcast', 
     reset('secret', old.secret)
     reset('enabled', old.enabled)
     reset('session', old.session)
+    reset('dry', old.dry)
   })
 
   function setup(positiveTokens = false, closureAccounts = false) {
@@ -97,6 +100,15 @@ describe('actual auto-sweep POST with synthetic records, no network broadcast', 
     rpcFactory.mockResolvedValue(connection)
     return { admin, retired, active, holder, connection, tokenQueries: () => tokenQueries }
   }
+
+  it('never starts RPC or recovery under DRY_RUN even when cron is enabled',async()=>{
+    process.env.DRY_RUN='true'
+    const response=await POST(body)
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
+    expect(rpcFactory).not.toHaveBeenCalled()
+    expect(submit).not.toHaveBeenCalled()
+  })
 
   it('sends recovered SOL only from archived wallet to its own admin', async () => {
     const { admin, retired, connection } = setup()
