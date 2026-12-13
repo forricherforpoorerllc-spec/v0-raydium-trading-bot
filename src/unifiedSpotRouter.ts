@@ -10,6 +10,7 @@
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
+  executeUnderForwardWalletGroupLocks,
   ForwardSpotPlan,ForwardSpotResult,
 } from './authorizedSpotForward';
 import {
@@ -499,6 +500,7 @@ export interface ApprovedJitoBuyGroupDeps extends UnifiedSpotRouterDeps {
   markGroupUnknown?: typeof markForwardJitoBuildUnknown
   finalizeGroupBuild?: typeof finalizeForwardJitoBuild
   submitGroupBundle?: typeof sendJitoBundle
+  withGroupWalletLocks?: typeof executeUnderForwardWalletGroupLocks
 }
 
 export interface ApprovedJitoBuyGroupResult {
@@ -551,6 +553,10 @@ export async function executeApprovedUnifiedJitoBuyBundle(
       await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn);
     }
 
+    // Same persistent cross-process wallet locks as single-venue swaps.
+    // An unresolved result leaves every member of the atomic group locked.
+    return await (deps.withGroupWalletLocks??executeUnderForwardWalletGroupLocks)(
+      owners,async()=>{
     // Prepare the exact signed transaction bytes and simulate each leg,
     // without contacting the Jito block engine or any alternative sender.
     const signed=await Promise.all(legs.map(async (leg,i)=>{
@@ -625,6 +631,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
       return r.value;
     });
     return {bundleId:result.bundleId,trades};
+      });
   }finally{
     // The persistent wallet/fee journals remain authoritative after restart.
     for(const owner of owners)approvedSettlementOwners.delete(owner);
