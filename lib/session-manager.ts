@@ -14,6 +14,7 @@ import type {
 import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
+import { issueCustodyConsent } from './residual-custody-policy'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
 type Listener = (event: SessionEvent) => void
@@ -375,6 +376,7 @@ class SessionManager {
     adminPrivateKey?: string
     tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string }>
     solToDistribute: number
+    residualCustodyAccepted?: boolean
     poolInfo: PoolInfo
     userId: string
   }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
@@ -447,8 +449,12 @@ class SessionManager {
     const fileName = `${safeName}_${timestamp}_${entropy}_session.json`
     const sessionId = fileName.replace('_session.json', '')
 
+    const recoveryCustodyConsent = params.residualCustodyAccepted
+      ? issueCustodyConsent(true, now)
+      : null
     const sessionData = {
       userId: params.userId,
+      recoveryCustodyConsent,
       admin: {
         number: 0,
         address: adminKeypair.publicKey.toBase58(),
