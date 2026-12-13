@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {Connection,PublicKey} from '@solana/web3.js';
 import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token';
+import {assessOwnerRecoveryReview} from './owner-recovery-review';
 
 /**
  * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
@@ -32,8 +33,13 @@ export function getEligibleSweepDestination(
   if (!archived.some((w: any) => w.address === record.publicKey)) return null
   if (active.some((w: any) => w.address === record.publicKey)) return null
   if (holders.some((w: any) => w.address === record.publicKey)) return null
-  const createdTime = new Date(record.createdAt).getTime()
-  if (!Number.isFinite(createdTime) || Date.now() - createdTime < 48 * 60 * 60 * 1000) return null
+  // The abandoned-wallet review clock starts at the durable archive
+  // checkpoint, not the wallet creation date. A wallet can be years old
+  // while still actively held by the session; age never implies forfeiture.
+  const review=assessOwnerRecoveryReview(record,Date.now(),sessionDir)
+  if(!review.reviewDue)return null
+  // This returns the ORIGINAL session admin only. It grants no platform
+  // ownership or automatic payee-wallet transfer authority.
   try { return new PublicKey(admin) } catch { return null }
 }
 
