@@ -56,6 +56,8 @@ export function assessOwnerRecoveryReview(
   try {session=JSON.parse(fs.readFileSync(base+'_session.json','utf8'))}
   catch{return result('archival_date_unverified')}
   if (!session || session.userId!==record.userId || !session.admin?.address ||
+      !Array.isArray(session.wallets) || !Array.isArray(session.holderWallets) ||
+      !Array.isArray(session.archivedWallets) ||
       session.admin.address===record.publicKey)
     return result('archival_date_unverified')
   if ((session.rotation?.stage && session.rotation.stage!=='complete') ||
