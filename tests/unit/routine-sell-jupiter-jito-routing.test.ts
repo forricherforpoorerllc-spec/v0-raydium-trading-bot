@@ -1,7 +1,7 @@
 /**
- * Actual ordinary bot sell entrypoint, independent from Sell All.
- * All network-facing venue dispatch is mocked: no signing or RPC broadcast.
- * Both normal swapLoop and Jito sellPhase invoke performSwap(..., 'sell').
+ * Existing volume/maker/holder engine: every real buy AND sell must use
+ * the same approved unified Jupiter/Jito 50-bps settlement entrypoint.
+ * All external venue dispatch is mocked. No signing or network broadcast.
  */
 import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
@@ -32,7 +32,7 @@ function fakeSwap() {
   } as unknown as RaydiumSwap
 }
 
-describe('all ordinary sells use the existing approved Jupiter router',()=>{
+describe('all ordinary buys and sells use the approved unified Jupiter router',()=>{
   beforeEach(()=>{
     jest.clearAllMocks()
     for(const key of [
@@ -135,10 +135,55 @@ describe('all ordinary sells use the existing approved Jupiter router',()=>{
     expect(regular).not.toHaveBeenCalled()
   })
 
-  test('existing normal buy path is left unchanged by the sell-router patch',async()=>{
+  test('standard BUY also pays the verified 50-bps fee through the same router',async()=>{
     const swap=fakeSwap()
-    await expect(performSwap(swap,'buy',0.2,1)).resolves.toBe('buy-receipt')
-    expect(regular).toHaveBeenCalledTimes(1)
+    await expect(performSwap(swap,'buy',0.2,1)).resolves.toBe('verified-swap-signature')
+    expect(approved).toHaveBeenCalledTimes(1)
+    expect(approved.mock.calls[0][0]).toEqual({
+      owner:signer.publicKey.toBase58(),tokenMint:mint,direction:'buy',
+      inputAmountBaseUnits:'200000000',tokenDecimals:9,
+    })
+    expect(approved.mock.calls[0][3]).toEqual({
+      approvedFeeBps:50,sessionId:'unit_test_volume_sell',
+    })
+    expect(approved.mock.calls[0][5]).toBe('standard')
+    expect(regular).not.toHaveBeenCalled()
+    expect(swap.swap).not.toHaveBeenCalled()
+  })
+
+  test('Jito BUY goes to the unified Jupiter Build Jito delivery with the fee',async()=>{
+    swapConfig.JITO_ENABLED=true
+    const swap=fakeSwap()
+    await expect(performSwap(swap,'buy',0.05,1)).resolves.toBe('verified-swap-signature')
+    expect(approved).toHaveBeenCalledTimes(1)
+    expect(approved.mock.calls[0][0].direction).toBe('buy')
+    expect(approved.mock.calls[0][0].inputAmountBaseUnits).toBe('50000000')
+    expect(approved.mock.calls[0][3].approvedFeeBps).toBe(50)
+    expect(approved.mock.calls[0][5]).toBe('jito')
+    expect(regular).not.toHaveBeenCalled()
+    expect(swap.swap).not.toHaveBeenCalled()
+  })
+
+  test('Jito BUY cannot create a second signed trade when swap or fee is unresolved',async()=>{
+    swapConfig.JITO_ENABLED=true
+    const unresolved=Object.assign(new Error('FEE_UNRESOLVED_DO_NOT_RESUBMIT'),{
+      feeSettlementStatus:'unresolved',swapReceipt:{signature:'original-jito-buy-swap',slot:777},
+    })
+    approved.mockRejectedValue(unresolved)
+    const swap=fakeSwap()
+    await expect(performSwap(swap,'buy',0.1,1)).rejects.toBe(unresolved)
+    expect(approved).toHaveBeenCalledTimes(1)
+    expect(regular).not.toHaveBeenCalled()
+    expect(swap.swap).not.toHaveBeenCalled()
+  })
+
+  test('Jito BUY also rejects an ephemeral journal without signing or broadcast',async()=>{
+    swapConfig.JITO_ENABLED=true
+    swapConfig.SESSION_DIR='/tmp/jito-not-persistent'
+    const swap=fakeSwap()
+    await expect(performSwap(swap,'buy',0.1,1))
+      .rejects.toThrow('UNIFIED_SPOT_PERSISTENT_SESSION_DIR_REQUIRED')
     expect(approved).not.toHaveBeenCalled()
+    expect(regular).not.toHaveBeenCalled()
   })
 })
