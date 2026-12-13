@@ -442,7 +442,7 @@ function VolumeBotPageInner() {
         symbol: tokenCard.symbol,
         tokenAddress: tokenCard.address,
         strategy,
-        status: "running",
+        status: "starting", // worker readiness arrives via SSE or session polling
         walletCount,
         lap: 0,
         buys: 0,
