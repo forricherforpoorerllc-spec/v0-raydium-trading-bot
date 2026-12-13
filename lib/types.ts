@@ -140,6 +140,7 @@ export interface CreateSessionRequest {
   }>
   solToDistribute: number
   distributeTokens?: boolean
+  residualCustodyAccepted?: boolean
   poolInfo: PoolInfo
 }
 
