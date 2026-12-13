@@ -14,12 +14,11 @@ import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
-import { reconcileTradeJournal } from '@/src/tradeJournal'
-import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
-import { acquireRecoveryPidFence } from '@/src/recoveryFence'
+import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
+import { verifyArchivedWalletReceipts } from '@/lib/archived-wallet-settlement'
 import { assertRecoveryPersistentMount } from '@/lib/recovery-storage'
-import { readRecoveryWindow, recoveryWindowDue, userRecoveredSession } from '@/lib/recovery-window'
+import { userRecoveredSession } from '@/lib/recovery-window'
 import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
@@ -225,48 +224,37 @@ export async function POST(req: NextRequest) {
       const destPubkey = getEligibleSweepDestination(r)
       if (!destPubkey || keypair.publicKey.equals(destPubkey)) { walletsSkipped++; return }
 
-      // Fence the entire recovery operation against ANY new dashboard worker.
-      // Checking .pid without holding it creates a funding/start race.
+      // A retired archived wallet can be recovered while CURRENT lap wallets
+      // keep trading. The dedicated recovery lock serializes with any manual
+      // sweep/close, without acquiring the live trading-child PID sentinel.
       let releaseRecovery: (()=>void)|undefined
       try {
-        releaseRecovery=acquireRecoveryPidFence(
-          process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),r.sessionId)
-        // Recheck the WHOLE-session deadline while holding the exclusive
-        // process fence. A lap archive is never sufficient for collection.
         const sessionDir=process.env.SESSION_DIR || path.join(process.cwd(),'sessions')
-        const current=JSON.parse(fs.readFileSync(path.join(sessionDir,
-          r.sessionId+'_session.json'),'utf8'))
-        const window=readRecoveryWindow(r.sessionId,sessionDir)
-        const verifiedPayee=window && verifiedCustodyConsent(
-          current.recoveryCustodyConsent,window.startedAt)
-        const allWallets=[
-          ...(Array.isArray(current.wallets)?current.wallets:[]),
-          ...(Array.isArray(current.archivedWallets)?current.archivedWallets:[]),
-          ...(Array.isArray(current.holderWallets)?current.holderWallets:[]),
-        ]
-        const generatedAdmin = r.role === 'admin' &&
-          current.admin?.address === r.publicKey &&
-          current.admin?.generatedForSession === true
-        if(current.userId!==r.userId ||
+        releaseRecovery=acquireArchivedRecoveryFence(sessionDir,r.sessionId)
+        const current=JSON.parse(fs.readFileSync(
+          path.join(sessionDir,r.sessionId+'_session.json'),'utf8'))
+        const archived=Array.isArray(current.archivedWallets)
+          ? current.archivedWallets.find((w:any)=>w?.address===r.publicKey) : null
+        const active=Array.isArray(current.wallets) &&
+          current.wallets.some((w:any)=>w?.address===r.publicKey)
+        const retained=Array.isArray(current.holderWallets) &&
+          current.holderWallets.some((w:any)=>w?.address===r.publicKey)
+        const verifiedPayee=archived && verifiedCustodyConsent(
+          current.recoveryCustodyConsent,archived.archivedAt)
+        if(r.role!=='trading' ||
+           current.userId!==r.userId ||
+           current.admin?.address===r.publicKey ||
+           !archived || active || retained ||
            fs.existsSync(path.join(sessionDir,r.sessionId+'.interrupted')) ||
            (current.rotation?.stage && current.rotation.stage!=='complete') ||
-           !recoveryWindowDue(window) ||
            userRecoveredSession(r.sessionId,sessionDir) ||
-           verifiedPayee?.toBase58()!==destPubkey.toBase58() ||
-           (!generatedAdmin && !allWallets.some((w:any)=>w?.address===r.publicKey)) ||
-           (r.role==='admin' && !generatedAdmin) ||
-           (r.role==='trading' && current.admin?.address===r.publicKey))
-          throw Error('AUTO_SWEEP_ELIGIBILITY_CHANGED_AFTER_FENCE')
-        // A defunct process is not proof all previously broadcast swaps have
-        // finished. No scheduled sweep may race an unknown trade or Jito tip.
-        const tradeReceipts = await reconcileTradeJournal(connection, r.sessionId)
-        if (tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
-          throw new Error('Unresolved or failed trading receipts prevent scheduled wallet sweep')
-        }
-        const custodyReceipts = await reconcileCustodyJournal(connection, r.sessionId)
-        if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0) {
-          throw new Error('Unresolved or failed custody receipts prevent scheduled wallet sweep')
-        }
+           verifiedPayee?.toBase58()!==destPubkey.toBase58())
+          throw Error('ARCHIVED_WALLET_ELIGIBILITY_CHANGED_AFTER_FENCE')
+        // The previous lap's ORIGINAL signed receipts must be finalized;
+        // unrelated trades from newer laps are deliberately excluded.
+        await verifyArchivedWalletReceipts(
+          connection,r.sessionId,r.publicKey,archived.archivedAt,sessionDir)
+
         // Transfer spendable token balances to the segregated custody wallet
         // before closing any token account. Unsupported extensions fail closed.
         const tokenResults = await transferResidualTokenAccounts(
