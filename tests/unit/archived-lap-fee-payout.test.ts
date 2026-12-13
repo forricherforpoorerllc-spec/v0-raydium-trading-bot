@@ -84,7 +84,7 @@ describe('12-hour archived wallet: unpaid 50bps and customer residual paid atomi
     expect(submit).toHaveBeenCalledTimes(1)
     expect(submitted.signer.publicKey.toBase58()).toBe(retired.publicKey.toBase58())
     expect(submitted.tx.instructions).toHaveLength(2)
-    const [first,second]=submitted.tx.instructions.map(SystemInstruction.decodeTransfer)
+    const [first,second]=submitted.tx.instructions.map(instruction=>SystemInstruction.decodeTransfer(instruction))
     expect(first.fromPubkey.toBase58()).toBe(retired.publicKey.toBase58())
     expect(first.toPubkey.toBase58()).toBe(custody.toBase58())
     expect(String(first.lamports)).toBe('998995000')
