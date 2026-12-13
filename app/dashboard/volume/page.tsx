@@ -194,7 +194,7 @@ function VolumeBotPageInner() {
     setGenBalanceLoading(true)
     api.walletPreflight(genPrivkey, 0)
       .then((res) => setGenBalance(res.data?.balanceSol ?? 0))
-      .catch(() => setGenBalance(0))
+      .catch(() => setGenBalance(null))
       .finally(() => setGenBalanceLoading(false))
   }
   useEffect(() => {
@@ -915,7 +915,13 @@ function VolumeBotPageInner() {
                           <button type="button" onClick={refreshGenBalance}
                             className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Refresh</button>
                         </>
-                      ) : null}
+                      ) : (
+                        <>
+                          <span className="text-xs text-amber-400">Balance unavailable — retry RPC check</span>
+                          <button type="button" onClick={refreshGenBalance}
+                            className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Retry</button>
+                        </>
+                      )}
                     </div>
                   </div>
                   {/* Private key */}
