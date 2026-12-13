@@ -52,6 +52,17 @@ describe('identity recovery before money-moving API access', () => {
     const response = await POST(request(uid, signUserCookie(other)))
     expect(response.status).toBe(409)
   })
+  it.each([null,[],17,true])('rejects malformed JSON recovery body %p',async payload=>{
+    const req=new NextRequest('https://example.com/api/recover',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload),
+    });
+    const response=await POST(req);
+    expect(response.status).toBe(400);
+    expect((await response.json()).ok).toBe(false);
+  });
+
   it('rejects unrecognized codes', async () => {
     const response = await POST(request(other))
     expect(response.status).toBe(404)
