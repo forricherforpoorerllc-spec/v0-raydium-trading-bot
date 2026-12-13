@@ -9,6 +9,7 @@ import * as path from 'path'
 const JOURNAL_SUBDIRS = {
   JUPITER_SPOT_PERSISTENT_JOURNAL_DIR: '.authorized-spot-journal',
   SPOT_TRADE_FEE_JOURNAL_DIR: '.spot-trade-fees',
+  LAP_TRADE_FEE_JOURNAL_DIR: '.lap-trade-fees',
   CUSTODY_JOURNAL_DIR: '.custody-journal',
   TRADE_JOURNAL_DIR: '.trade-journal',
 } as const
