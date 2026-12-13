@@ -381,6 +381,7 @@ class SessionManager {
     tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string }>
     solToDistribute: number
     residualCustodyAccepted?: boolean
+    adminWalletGeneratedForSession?: boolean
     poolInfo: PoolInfo
     userId: string
   }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
@@ -461,6 +462,7 @@ class SessionManager {
       recoveryCustodyConsent,
       admin: {
         number: 0,
+        generatedForSession: params.adminKeyMode === 'generate' || params.adminWalletGeneratedForSession === true,
         address: adminKeypair.publicKey.toBase58(),
         privateKey: encryptKey(bs58.encode(adminKeypair.secretKey)),
       },
