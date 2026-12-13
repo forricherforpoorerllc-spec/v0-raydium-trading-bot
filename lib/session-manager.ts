@@ -960,7 +960,16 @@ class SessionManager {
     })
 
     // Readiness is the child's post-reconciliation BOT_EVENT, not OS spawn.
+    let childReady = false
+    let readinessTimedOut = false
     const startupTimeout = setTimeout(() => {
+      if (childReady) return
+      readinessTimedOut = true
+      this.events.emit(live.id, {
+        kind: 'error',
+        data: { message: 'SESSION_CHILD_READINESS_TIMEOUT: startup checks did not complete within 45 seconds', sessionId: live.id },
+        ts: Date.now(),
+      })
       try { proc.kill('SIGKILL') } catch { /* already exited */ }
     }, 45_000)
     proc.on('exit', () => clearTimeout(startupTimeout))
@@ -1021,6 +1030,7 @@ class SessionManager {
         try {
           const ev = JSON.parse(line.slice('BOT_EVENT:'.length))
           if (ev.kind === 'status' && ev.data?.status === 'running') {
+            childReady = true
             clearTimeout(startupTimeout)
           }
           this.applyBotEvent(live, ev)
@@ -1038,12 +1048,16 @@ class SessionManager {
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName,proc.pid)
       if (live.status === 'starting' || live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
-        if (code !== 0) {
+        if (code !== 0 || !childReady || readinessTimedOut) {
           this.markInterrupted(live.id)
-          // Non-zero or signal exit — session crashed, surface error state to UI
+          // A zero exit without the authoritative readiness acknowledgment
+          // cannot be interpreted as a completed funded session.
+          const reason = !childReady
+            ? (readinessTimedOut ? 'Worker readiness timed out' : 'Worker exited before readiness confirmation')
+            : `Trading process exited unexpectedly (code ${code})`
           this.events.emit(live.id, {
             kind: 'error',
-            data: { message: `Trading process exited unexpectedly (code ${code}). Restart the session to resume.`, sessionId: live.id },
+            data: { message: reason + '. Reconcile session journals and balances before resuming.', sessionId: live.id },
             ts: Date.now(),
           })
           live.status = 'error'
