@@ -4,33 +4,7 @@ import { getUserId } from '@/lib/user'
 import { loadUserSettings, saveUserSettings } from '@/lib/user-settings'
 import { validateSettingValue, validateSettingsRecord } from '@/lib/settings-validation'
 
-// Allowed settings keys (whitelist)
-const ALLOWED_KEYS = [
-  // Alerts
-  'ALERT_WEBHOOK_URL', 'ALERT_TYPES',
-
-  // Timing + trading ranges
-  'buyDuration', 'sellDuration', 'loopInterval',
-  'minPercentage', 'maxPercentage', 'minSellPercentage', 'maxSellPercentage',
-
-  // Advanced sections
-  'DIST_JITTER_PERCENT', 'LAP_DURATION_JITTER_PERCENT',
-  'DUST_HOLDER_PERCENT', 'DUST_RETAIN_PERCENT',
-  'poolSearchMaxRetries', 'poolSearchRetryInterval',
-  'COLD_WALLET_ADDRESS', 'COLD_WALLET_MIN_KEEP_SOL', 'COLD_WALLET_SWEEP_EVERY_N_LAPS',
-
-  // Simulation price (used in dry-run only, operator enables dry-run via .env)
-  'SIM_TOKEN_PRICE_SOL',
-
-  // Log verbosity only — not log path (path traversal risk)
-  'LOG_LEVEL',
-
-  // Additional runtime settings used by UI
-  'BOT_MEMO', 'SLIPPAGE_PERCENT', 'maxLamports', 'maxRetries',
-  'RENT_EXEMPT_FEE', 'TOKEN_TRANSFER_THRESHOLD',
-  'MIN_POOL_LIQUIDITY_SOL',
-  'PUMPSWAP_PRIORITY_FEE_SOL',
-]
+import { ALLOWED_KEYS } from '@/lib/allowed-user-settings'
 
 // GET /api/settings — read current user settings
 export async function GET(req: NextRequest) {
