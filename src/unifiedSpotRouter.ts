@@ -22,6 +22,7 @@ import {
   ForwardJupiterCandidate,ForwardSpotIntent,ForwardJupiterReceipt,
 } from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
+import {quoteSpotTradeFee} from './spotTradeFeePolicy';
 
 export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
 export type UnifiedSpotDelivery='standard'|'jito';
@@ -29,15 +30,18 @@ export type UnifiedSpotPlan=
   |{kind:'jito-build';request:UnifiedSpotRequest;
      candidate:ForwardJupiterCandidate;selectedVenue:'jupiter-build';
      comparedVenues:1;estimatedOutputBaseUnits:string;
-     estimatedNetworkFeeLamports:string;checkedAt:number;tipLamports:number}
+     estimatedNetworkFeeLamports:string;estimatedPlatformFeeLamports:string;
+     checkedAt:number;tipLamports:number}
   |{kind:'executable-quote';request:UnifiedSpotRequest;
      forward:ForwardSpotPlan;selectedVenue:ForwardSpotPlan['selection']['venue'];
      comparedVenues:number;estimatedOutputBaseUnits:string;
-     estimatedNetworkFeeLamports:string;checkedAt:number}
+     estimatedNetworkFeeLamports:string;estimatedPlatformFeeLamports:string;
+     checkedAt:number}
   |{kind:'direct-fallback';request:UnifiedSpotRequest;
      direct:DirectFallbackPlan;selectedVenue:DirectFallbackPlan['venue'];
      comparedVenues:0;estimatedOutputBaseUnits:null;
-     estimatedNetworkFeeLamports:null;checkedAt:number};
+     estimatedNetworkFeeLamports:null;estimatedPlatformFeeLamports:string|null;
+     checkedAt:number};
 
 export type UnifiedSpotResult=ForwardSpotResult['receipt']|DirectFallbackReceipt|ForwardJupiterReceipt;
 export interface UnifiedSpotRouterDeps{
@@ -148,6 +152,9 @@ export async function prepareUnifiedSpotPlan(
       estimatedNetworkFeeLamports:(
         BigInt(candidate.quote.estimatedNativeFeeLamports)+tipWithTxFee
       ).toString(),
+      estimatedPlatformFeeLamports:quoteSpotTradeFee(request.direction,
+        request.direction==='buy'?request.inputAmountBaseUnits:
+          candidate.quote.expectedOutputBaseUnits).feeLamports,
       checkedAt:candidate.checkedAt,tipLamports:tip};
   }
   try{
@@ -160,6 +167,9 @@ export async function prepareUnifiedSpotPlan(
       comparedVenues:forward.selection.comparedCount,
       estimatedOutputBaseUnits:forward.selectedQuote.expectedOutputBaseUnits,
       estimatedNetworkFeeLamports:forward.selectedQuote.estimatedNativeFeeLamports,
+      estimatedPlatformFeeLamports:quoteSpotTradeFee(request.direction,
+        request.direction==='buy'?request.inputAmountBaseUnits:
+          forward.selectedQuote.expectedOutputBaseUnits).feeLamports,
       checkedAt:forward.checkedAt,
     };
   }catch(error){
@@ -179,6 +189,9 @@ export async function prepareUnifiedSpotPlan(
     kind:'direct-fallback',request,direct,
     selectedVenue:direct.venue,comparedVenues:0,
     estimatedOutputBaseUnits:null,estimatedNetworkFeeLamports:null,
+    // Sell fallback has no executable output quote: never claim its fee is paid.
+    estimatedPlatformFeeLamports:request.direction==='buy'?
+      quoteSpotTradeFee('buy',request.inputAmountBaseUnits).feeLamports:null,
     checkedAt:direct.checkedAt,
   };
 }
@@ -207,6 +220,10 @@ export async function executeUnifiedSpotPlan(
        c.quote.inputAmountBaseUnits!==c.intent.inputAmountBaseUnits||
        c.quote.venue!==c.venue||c.quote.router!==c.router||
        plan.estimatedOutputBaseUnits!==c.quote.expectedOutputBaseUnits||
+       plan.estimatedPlatformFeeLamports!==quoteSpotTradeFee(
+         plan.request.direction,plan.request.direction==='buy'?
+           plan.request.inputAmountBaseUnits:c.quote.expectedOutputBaseUnits,
+       ).feeLamports||
        plan.estimatedNetworkFeeLamports!==(
          BigInt(c.quote.estimatedNativeFeeLamports)+BigInt(plan.tipLamports)+5000n
        ).toString())
@@ -223,6 +240,11 @@ export async function executeUnifiedSpotPlan(
   }
   if(plan.kind==='executable-quote'){
     checkedForwardQuote(plan.forward,plan.request);
+    if(plan.estimatedPlatformFeeLamports!==quoteSpotTradeFee(
+         plan.request.direction,plan.request.direction==='buy'?
+           plan.request.inputAmountBaseUnits:plan.forward.selectedQuote.expectedOutputBaseUnits,
+       ).feeLamports)
+      throw Error('UNIFIED_SPOT_PLATFORM_FEE_QUOTE_CHANGED');
     if(plan.selectedVenue!==plan.forward.selection.venue||
        plan.request.direction!==plan.forward.request.direction||
        plan.request.owner!==plan.forward.request.owner||
@@ -234,6 +256,10 @@ export async function executeUnifiedSpotPlan(
     return result.receipt;
   }
   if(plan.kind==='direct-fallback'){
+    if(plan.estimatedPlatformFeeLamports!==(
+         plan.request.direction==='buy'?
+           quoteSpotTradeFee('buy',plan.request.inputAmountBaseUnits).feeLamports:null))
+      throw Error('UNIFIED_SPOT_PLATFORM_FEE_QUOTE_CHANGED');
     if(plan.selectedVenue!==plan.direct.venue||
        plan.request.direction!==plan.direct.direction||
        plan.request.owner!==plan.direct.owner||
