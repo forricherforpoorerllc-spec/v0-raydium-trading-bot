@@ -24,10 +24,11 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { planExactSolDistribution } from '@/src/rotationFunding'
-import { calculateDistributionBudget, requestedSolToLamports } from '@/lib/distribution-budget'
+import { calculateDistributionBudget, requestedSolToLamports, WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS } from '@/lib/distribution-budget'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
+const TX_FEE_BUFFER = WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS // existing collection reserve
 const DIST_JITTER_PERCENT = 25
 const RECOVERY_BATCH = 10   // wallets processed concurrently; safe for all RPC tiers
 
