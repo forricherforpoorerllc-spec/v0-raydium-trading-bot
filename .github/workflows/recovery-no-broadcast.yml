@@ -32,6 +32,6 @@ jobs:
       - name: Recovery monitor standalone tests
         run: npm run test:recovery-monitor
       - name: Wallet lifecycle and custody tests
-        run: npx jest --config jest.config.js --runInBand --testPathPattern='(owner-recovery-review|auto-sweep-eligibility|auto-sweep-execution|residual-custody-lifecycle|scheduled-recovery-review|owner-wallet-api-review|interrupted-recovery)'
+        run: npx jest --config jest.config.js --runInBand --testPathPattern='(owner-recovery-review|auto-sweep-eligibility|auto-sweep-execution|residual-custody-lifecycle|scheduled-recovery-review|owner-wallet-api-review|interrupted-recovery|archived-wallet-settlement)'
       - name: TypeScript verification
         run: npx tsc --noEmit
