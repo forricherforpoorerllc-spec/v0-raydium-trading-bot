@@ -78,8 +78,8 @@ export async function GET(req: NextRequest) {
           tokenBalance,
           tokenBaseUnits: tokenUnits.toString(),
           balanceVerified: true,
-          // The 48-hour clock begins at verified archive time, not when the
-          // wallet was originally generated. This grants no transfer rights.
+          // Each retired wallet is reviewed 12 hours after archival, not
+          // when originally generated. Eligibility alone does not authorize transfer.
           ownerRecoveryReview: assessOwnerRecoveryReview(r),
           // No private keys or recovery secrets are returned in this API.
         }
