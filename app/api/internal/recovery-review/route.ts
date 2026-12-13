@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { PublicKey } from '@solana/web3.js'
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token'
-import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
+import { readPublicRecoveryInventory } from '@/lib/wallet-recovery'
 import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
 import { getConnectionWithFallback } from '@/lib/rpc'
 
@@ -22,10 +22,8 @@ export async function POST(req: NextRequest) {
   const counts = { due: 0, checked: 0, funded: 0, empty: 0, unknown: 0 }
   try {
     const due = new Set<string>()
-    for (const user of listRecoveryUsers()) {
-      for (const record of readRecoveryFile(user)) {
-        if (assessOwnerRecoveryReview(record, now).reviewDue) due.add(record.publicKey)
-      }
+    for (const record of readPublicRecoveryInventory()) {
+      if (assessOwnerRecoveryReview(record, now).reviewDue) due.add(record.publicKey)
     }
     counts.due = due.size
     if (due.size > 0) {
