@@ -23,6 +23,9 @@ describe('no-broadcast deployment readiness',()=>{
       JUPITER_SPOT_EXECUTION_ENABLED:'false',
       SESSION_ENCRYPTION_KEY:crypto.randomBytes(32).toString('hex'),
       SESSION_AUTH_SECRET:crypto.randomBytes(32).toString('hex'),
+      OWNER_TOKEN:crypto.randomBytes(32).toString('hex'),
+      OWNER_CONSOLE_PATH:'console_'+crypto.randomBytes(12).toString('hex'),
+      USER_SETTINGS_DIR:path.join(root,'users'),
       SESSION_DIR:path.join(root,'sessions'),
       RECOVERY_DIR:path.join(root,'recovery'),
       RPC_URL:'https://rpc.solana.example.net'.replace('example.net','valid-provider.invalid'),
@@ -55,10 +58,15 @@ describe('no-broadcast deployment readiness',()=>{
       .toHaveLength(4);
     expect(fs.existsSync(path.join(root,'sessions','.custody-journal')))
       .toBe(true);
+    expect(fs.existsSync(path.join(root,'users'))).toBe(true);
     expect(result.raw).not.toContain('write-fsync-probe');
   });
   test.each([
     ['missing auth secret',{SESSION_AUTH_SECRET:undefined},'SESSION_AUTH_SECRET'],
+    ['missing owner token',{OWNER_TOKEN:undefined},'OWNER_TOKEN'],
+    ['missing owner console path',{OWNER_CONSOLE_PATH:undefined},'OWNER_CONSOLE_PATH'],
+    ['missing settings storage',{USER_SETTINGS_DIR:undefined},'USER_SETTINGS_DIR'],
+    ['ephemeral settings path',{USER_SETTINGS_DIR:'/tmp/unsafe-settings'},'USER_SETTINGS_DIR'],
     ['missing encryption',{SESSION_ENCRYPTION_KEY:undefined},'SESSION_ENCRYPTION_KEY'],
     ['missing recovery directory',{RECOVERY_DIR:undefined},'RECOVERY_DIR'],
     ['relative session path',{SESSION_DIR:'./sessions'},'SESSION_DIR'],
