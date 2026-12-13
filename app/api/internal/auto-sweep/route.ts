@@ -13,6 +13,7 @@ import {
 import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { listOutstandingLapFees,readLapFeePayout } from '@/src/lapTradeFeeLedger'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
@@ -255,6 +256,13 @@ export async function POST(req: NextRequest) {
         await verifyArchivedWalletReceipts(
           connection,r.sessionId,r.publicKey,archived.archivedAt,sessionDir)
 
+        // Outstanding 50-bps charges must not silently disappear into
+        // residual-custody principal. Keep the wallet intact for atomic
+        // liability settlement; do not classify customer balances as fees.
+        const owed=listOutstandingLapFees(r.sessionId,r.publicKey)
+        const payout=readLapFeePayout(r.sessionId,r.publicKey)
+        if(owed.length || payout?.state==='prepared')
+          throw Error('LAP_TRADE_FEE_RECOVERY_SETTLEMENT_REQUIRED')
         // Transfer spendable token balances to the segregated custody wallet
         // before closing any token account. Unsupported extensions fail closed.
         const tokenResults = await transferResidualTokenAccounts(
