@@ -65,6 +65,40 @@ export async function prepareUnifiedSpotPlan(
      raw.tokenDecimals<0 || raw.tokenDecimals>18)
     throw Error('UNIFIED_SPOT_INVALID_INTENT');
   const request={...raw};
+  if(delivery!=='standard'&&delivery!=='jito')
+    throw Error('UNIFIED_SPOT_INVALID_DELIVERY');
+  if(delivery==='jito'){
+    // An explicit Jito request uses the funded-tested Jupiter Build signer.
+    // No exchange-specific order can silently substitute another market.
+    const SOL='So11111111111111111111111111111111111111112';
+    const intent:ForwardSpotIntent={
+      owner:request.owner,
+      inputMint:request.direction==='buy'?SOL:request.tokenMint,
+      outputMint:request.direction==='buy'?request.tokenMint:SOL,
+      inputAmountBaseUnits:request.inputAmountBaseUnits,
+      direction:request.direction,
+    };
+    const candidate=await (deps.prepareJitoBuild??prepareForwardBuild)(intent,conn);
+    if(candidate.venue!=='jupiter-build'||candidate.router!=='metis'||
+       candidate.intent.owner!==intent.owner||
+       candidate.intent.direction!==intent.direction||
+       candidate.intent.inputMint!==intent.inputMint||
+       candidate.intent.outputMint!==intent.outputMint||
+       candidate.intent.inputAmountBaseUnits!==intent.inputAmountBaseUnits)
+      throw Error('UNIFIED_SPOT_JITO_CANDIDATE_IDENTITY_MISMATCH');
+    const tip=swapConfig.JITO_TIP_LAMPORTS;
+    if(!Number.isSafeInteger(tip)||tip<1000||tip>5000000)
+      throw Error('UNIFIED_SPOT_JITO_TIP_OUT_OF_RANGE');
+    // Includes both the bundle tip and the separate tip transaction fee.
+    const tipWithTxFee=BigInt(tip)+5000n;
+    return {kind:'jito-build',request,candidate,
+      selectedVenue:'jupiter-build',comparedVenues:1,
+      estimatedOutputBaseUnits:candidate.quote.expectedOutputBaseUnits,
+      estimatedNetworkFeeLamports:(
+        BigInt(candidate.quote.estimatedNativeFeeLamports)+tipWithTxFee
+      ).toString(),
+      checkedAt:candidate.checkedAt,tipLamports:tip};
+  }
   try{
     const forward=await (deps.prepareForward??prepareForwardSpotPlan)(
       request,conn);
@@ -107,6 +141,26 @@ export async function executeUnifiedSpotPlan(
 ):Promise<UnifiedSpotResult>{
   if(!plan||signer.publicKey.toBase58()!==plan.request.owner)
     throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
+  if(plan.kind==='jito-build'){
+    const c=plan.candidate;
+    const SOL='So11111111111111111111111111111111111111112';
+    if(plan.selectedVenue!=='jupiter-build'||c.venue!=='jupiter-build'||
+       c.router!=='metis'||c.intent.owner!==plan.request.owner||
+       c.intent.direction!==plan.request.direction||
+       c.intent.inputAmountBaseUnits!==plan.request.inputAmountBaseUnits||
+       c.intent.inputMint!==(plan.request.direction==='buy'?SOL:plan.request.tokenMint)||
+       c.intent.outputMint!==(plan.request.direction==='buy'?plan.request.tokenMint:SOL))
+      throw Error('UNIFIED_SPOT_JITO_DISPATCH_IDENTITY_MISMATCH');
+    if(Date.now()-plan.checkedAt>9500||Date.now()-c.checkedAt>9500)
+      throw Error('UNIFIED_SPOT_JITO_QUOTE_EXPIRED_REAUTHORIZE');
+    if(swapConfig.JITO_TIP_LAMPORTS!==plan.tipLamports)
+      throw Error('UNIFIED_SPOT_JITO_TIP_CHANGED_REAUTHORIZE');
+    if(process.env.DRY_RUN==='true')
+      throw Error('UNIFIED_SPOT_JITO_DISABLED_IN_DRY_RUN');
+    return executeUnderForwardWalletLock(plan.request.owner,async()=>
+      (deps.executeJitoBuild??executeForwardJupiter)(
+        c,signer,conn,sessionJournalId,'jito'));
+  }
   if(plan.kind==='executable-quote'){
     if(plan.selectedVenue!==plan.forward.selection.venue||
        plan.request.direction!==plan.forward.request.direction||
