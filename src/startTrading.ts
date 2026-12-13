@@ -18,7 +18,7 @@ import { chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
 import * as path from 'path';
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
-import {getLapBuyBudgetSol} from './lapFeeBalance';
+import {getLapBuyBudgetSol,getLapWalletSpendableSol} from './lapFeeBalance';
 
 const describeLapFee=(fee:AuthorizedUnifiedFeeReceipt):string=>
   fee.state==='accrued'
@@ -282,6 +282,14 @@ export const getTokenBalance = async (raydiumSwap: RaydiumSwap, mintAddress: str
 // fee-net buying budget. SELL phases remain enabled to release SOL, but are
 // guarded at the unified router against consuming accrued fee liquidity.
 const minimumBuySol=0.00001;
+const displayedSolForWallet=async(swap:RaydiumSwap):Promise<number>=>{
+  if(swapConfig.DRY_RUN)return swap.getBalance();
+  return getLapWalletSpendableSol(
+    swap.connection,swap.keypair.publicKey,
+    process.env.BOT_SESSION_ID||'standalone',
+  );
+};
+
 const buyBudgetForWallet=async(swap:RaydiumSwap):Promise<number>=>{
   if(swapConfig.DRY_RUN)
     return Math.max(0,(await swap.getBalance())-swapConfig.RENT_EXEMPT_SWAP_FEE);
@@ -394,7 +402,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
           const sellAmount = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalance);
           const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
           if (sellTxHash) {
-            const solBalance = await raydiumSwap.getBalance();
+            const solBalance = await displayedSolForWallet(raydiumSwap);
             _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
             console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
             console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
@@ -407,7 +415,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
             const sellAmountSecond = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalanceSecond);
             const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
             if (sellTxHashSecond) {
-              const solBalanceSecond = await raydiumSwap.getBalance();
+              const solBalanceSecond = await displayedSolForWallet(raydiumSwap);
               _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
               console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
               console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
@@ -453,7 +461,7 @@ const sellPhase = async (
       const sellAmount = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalance);
       const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
       if (sellTxHash) {
-        const solBalance = await raydiumSwap.getBalance();
+        const solBalance = await displayedSolForWallet(raydiumSwap);
         _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
         console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
         console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
@@ -464,7 +472,7 @@ const sellPhase = async (
         const sellAmountSecond = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalanceSecond);
         const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
         if (sellTxHashSecond) {
-          const solBalanceSecond = await raydiumSwap.getBalance();
+          const solBalanceSecond = await displayedSolForWallet(raydiumSwap);
           _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
           console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
           console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
