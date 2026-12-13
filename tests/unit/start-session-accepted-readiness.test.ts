@@ -16,7 +16,7 @@ describe('start route acknowledges only an accepted child startup', () => {
     jest.clearAllMocks()
     manager.mockReturnValue({
       checkOwnership: (id: string, userId: string) => id === 'owned-session' && userId === 'valid-owner',
-      startSession: async () => true,
+      startSession: jest.fn(async () => true),
     })
   })
 
@@ -41,7 +41,7 @@ describe('start route acknowledges only an accepted child startup', () => {
   test('does not acknowledge a rejected start as ready', async () => {
     manager.mockReturnValue({
       checkOwnership: () => true,
-      startSession: async () => false,
+      startSession: jest.fn(async () => false),
     })
     const response = await invoke('owned-session')
     expect(response.status).toBe(400)
