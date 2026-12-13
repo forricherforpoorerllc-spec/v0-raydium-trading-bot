@@ -236,7 +236,7 @@ function VolumeBotPageInner() {
     api.listSessions().then((res) => {
       if (!alive) return
       const sessions: SessionSummary[] = res.data || []
-      const active = sessions.find((s) => s.status === "running" || s.status === "paused")
+      const active = sessions.find((s) => s.status === "starting" || s.status === "running" || s.status === "paused")
       if (active) {
         setActiveSession(active)
         setView("cockpit")
@@ -1061,6 +1061,7 @@ function VolumeBotPageInner() {
   // ── Cockpit (State B) ────────────────────────────────────────────────────────
   const [chartTab, setChartTab] = useState<"chart" | "trades">("chart")
 
+  const isStarting = activeSession?.status === "starting"
   const isRunning = activeSession?.status === "running"
   const isPaused = activeSession?.status === "paused"
   const tokenSymbol = activeSession?.symbol || "—"
@@ -1083,7 +1084,7 @@ function VolumeBotPageInner() {
       {/* Header */}
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${isRunning ? "bg-buy animate-pulse" : isPaused ? "bg-yellow-400" : "bg-muted-foreground"}`} />
+          <div className={`w-2 h-2 rounded-full ${isRunning ? "bg-buy animate-pulse" : isStarting ? "bg-yellow-400 animate-pulse" : isPaused ? "bg-yellow-400" : "bg-muted-foreground"}`} />
           <span className="text-base font-semibold">{tokenName}</span>
           <span className="text-sm text-muted-foreground font-mono">{tokenSymbol}</span>
           <span className={`text-sm px-1.5 py-0.5 rounded border font-medium ${
@@ -1108,6 +1109,12 @@ function VolumeBotPageInner() {
           </button>
         </div>
       </div>
+
+      {isStarting && (
+        <div role="status" className="rounded-lg border border-yellow-400/30 bg-yellow-400/10 px-3 py-2 text-sm text-yellow-400">
+          Worker starting — verifying wallet inventory and transaction journals. Trading is not yet confirmed ready.
+        </div>
+      )}
 
       {/* Graduation banner */}
       {graduated && (
@@ -1358,7 +1365,7 @@ function VolumeBotPageInner() {
                   {actionLoading === "resume" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />} Resume
                 </button>
               ) : null}
-              <button onClick={handleStop} disabled={actionLoading !== null || (!isRunning && !isPaused)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
+              <button onClick={handleStop} disabled={actionLoading !== null || (!isStarting && !isRunning && !isPaused)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
                 {actionLoading === "stop" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />} Stop
               </button>
               {!sellAllConfirm ? (
@@ -1385,11 +1392,11 @@ function VolumeBotPageInner() {
 
           {/* Distribute / Collect */}
           <div className="flex gap-2">
-            <button onClick={handleDistribute} disabled={distributeLoading} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
+            <button onClick={handleDistribute} disabled={distributeLoading || isStarting || isRunning || isPaused} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
               {distributeLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Droplets className="w-3.5 h-3.5 text-primary" />}
               Distribute SOL
             </button>
-            <button onClick={handleCollect} disabled={collectLoading} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
+            <button onClick={handleCollect} disabled={collectLoading || isStarting || isRunning || isPaused} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
               {collectLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5 text-primary" />}
               Collect SOL
             </button>
