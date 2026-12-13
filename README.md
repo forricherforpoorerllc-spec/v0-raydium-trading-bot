@@ -1,6 +1,6 @@
 # v0-raydium-trading-bot
 
-> **Development repair branch — not production-ready.** For an exact implementation inventory, QA evidence, unfinished integration, and release acceptance gates, see [Release handoff — December 13, 2026](docs/RELEASE_HANDOFF_2026-12-13.md). The draft PR must not be merged or deployed without the owner's explicit approval. The active market-volume/holder strategies were not changed by the latest custody and release-preflight work.
+> **Development branch — full source audit underway, NOT production-ready.** Read [Full control-plane/API/source audit — December 13, 2026](docs/CONTROL_PLANE_FULL_CODE_AUDIT_2026-12-13.md) for verified code repairs, current QA, and remaining controls. The [earlier handoff](docs/RELEASE_HANDOFF_2026-12-13.md) was premature and is superseded by this audit. The draft PR must remain unmerged and undeployed without the owner's explicit approval. Strategy parameters have not been changed.
 
 
 This is a [Next.js](https://nextjs.org) project bootstrapped with [v0](https://v0.app).
