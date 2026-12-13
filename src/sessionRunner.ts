@@ -329,6 +329,10 @@ async function main(): Promise<void> {
       feeSettlementStatus:'unresolved',
       ...(swapSignature?{swapSignature}:{}),
       ...(swapSlot?{swapSlot}:{}),
+      ...(Array.isArray(err?.jitoGroupSwapSignatures) &&
+         err.jitoGroupSwapSignatures.length<=4 &&
+         err.jitoGroupSwapSignatures.every((s:unknown)=>typeof s==='string'&&s.length<=100)
+         ?{jitoGroupSwapSignatures:err.jitoGroupSwapSignatures}:{}),
     }:{message:err instanceof Error?err.message:String(err)});
     emitEvent('status', { status: 'error' });
     process.exit(1);
