@@ -413,6 +413,7 @@ function VolumeBotPageInner() {
         adminKeyMode: "import",
         adminPrivateKey: effectiveKey,
         residualCustodyAccepted: recoveryTermsAccepted,
+        adminWalletGeneratedForSession: adminKeyMode === 'generate',
         solToDistribute: parseFloat(solAmount) || 1,
         poolInfo: {
           poolId: tokenCard.poolId,
