@@ -82,8 +82,8 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
         tokenDeltaBaseUnits:'1234567',netSolDeltaLamports:'-1005000',
         explorerUrl:'https://solscan.io/tx/receipt',
       }));
-      const deps={prepareForward,prepareJitoBuild,executeJitoBuild}
-        as unknown as UnifiedSpotRouterDeps;
+      const deps=({prepareForward,prepareJitoBuild,executeJitoBuild}
+        as unknown as UnifiedSpotRouterDeps);
       const plan=await prepareUnifiedSpotPlan(request(direction),conn,deps,'jito');
       expect(plan.kind).toBe('jito-build');
       expect(plan.estimatedNetworkFeeLamports).toBe('20000');
