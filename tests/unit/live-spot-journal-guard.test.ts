@@ -4,6 +4,7 @@ import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from '../..
 
 const KEYS=[
   'JUPITER_SPOT_PERSISTENT_JOURNAL_DIR','SPOT_TRADE_FEE_JOURNAL_DIR',
+  'LAP_TRADE_FEE_JOURNAL_DIR',
   'CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR',
 ]
 describe('pre-funded Jito/router persistent journal gate',()=>{
@@ -31,7 +32,7 @@ describe('pre-funded Jito/router persistent journal gate',()=>{
     expect(()=>configureLiveSpotJournals('./sessions')).toThrow('PERSISTENT_SESSION_DIR')
     expect(()=>configureLiveSpotJournals('/tmp/sessions')).toThrow('PERSISTENT_SESSION_DIR')
   })
-  test('writes and fsyncs all four journals without changing trading state',()=>{
+  test('writes and fsyncs all five journals without changing trading state',()=>{
     // A real temporary filesystem proves I/O mechanics, not persistence of
     // a production Render mount. Use explicit paths with separate root.
     const dir=path.join(root,'sessions')
