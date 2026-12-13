@@ -328,6 +328,36 @@ export async function executeUnifiedSpotOrder(
 export type AuthorizedUnifiedFeeReceipt={
   rateBps:50;feeLamports:string;signature:string;recipient:string;
 };
+
+/**
+ * The swap and its platform fee are separate finalized transactions.
+ * A bought token cannot fund a later SOL fee: reject BUY orders whose
+ * pre-swap SOL balance cannot pay input + the full approved 50bps fee +
+ * a conservative 16M-lamport token-account/network reserve. Jito mode
+ * also reserves the bundle tip and its network fee. No signing or
+ * broadcasting occurs in this preflight.
+ */
+async function assertApprovedBuyHasFeeReserve(
+  plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
+):Promise<void>{
+  if(plan.request.direction!=='buy')return;
+  const input=BigInt(plan.request.inputAmountBaseUnits);
+  const fee=plan.estimatedPlatformFeeLamports===null?0n:
+    BigInt(plan.estimatedPlatformFeeLamports);
+  if(input<=0n||fee<=0n||fee!==BigInt(
+    quoteSpotTradeFee('buy',plan.request.inputAmountBaseUnits).feeLamports))
+    throw Error('UNIFIED_SPOT_APPROVED_BUY_FEE_INVALID');
+  const separateFeeTransferAndSwapReserve=16000000n;
+  const jitoTipAndNetwork=plan.kind==='jito-build'?
+    BigInt(plan.tipLamports)+5000n:0n;
+  const required=input+fee+separateFeeTransferAndSwapReserve+jitoTipAndNetwork;
+  const balance=await conn.getBalance(signer.publicKey,'finalized');
+  if(!Number.isSafeInteger(balance)||balance<0)
+    throw Error('UNIFIED_SPOT_APPROVED_BUY_BALANCE_UNVERIFIED');
+  if(BigInt(balance)<required)
+    throw Error('UNIFIED_SPOT_APPROVED_BUY_FEE_RESERVE_INSUFFICIENT');
+}
+
 /**
  * One owner-authorized settlement boundary for both directions and every
  * verified supported venue. A swap receipt is NEVER reported as fee-paid
@@ -350,6 +380,7 @@ export async function executeApprovedUnifiedSpotPlan(
     await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
       owner,conn);
     (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
+    await assertApprovedBuyHasFeeReserve(plan,signer,conn);
     const receipt=await executeUnifiedSpotPlan(
       plan,signer,conn,deps,sessionJournalId);
     const paid:SpotFeeRecord=await (deps.collectFee??collectSpotTradeFee)({
