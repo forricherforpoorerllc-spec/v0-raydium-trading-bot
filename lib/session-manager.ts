@@ -626,79 +626,78 @@ class SessionManager {
     })
   }
 
-  // Pause trading
+  // Pause is an acknowledgement of a real signal to a live child, not
+  // merely an in-memory status update.
   async pauseSession(sessionId: string): Promise<boolean> {
-    const live = this.ensureLive(sessionId)
-    if (!live) return false
-
-    return this.withSessionLock(live.fileName, async () => {
-      if (live.status === 'paused') return true
-      if (live.status === 'starting') throw new Error('SESSION_STARTING_NOT_READY: wait for the worker readiness event')
-
-      const proc = this.processes.get(live.fileName)
-      if (live.status === 'completed' && !proc?.pid) {
-        return true
+    const live=this.ensureLive(sessionId)
+    if(!live)return false
+    return this.withSessionLock(live.fileName,async()=>{
+      if(live.status==='starting')
+        throw Error('SESSION_STARTING_NOT_READY: wait for child readiness')
+      const proc=this.processes.get(live.fileName)
+      if(live.status==='paused'&&proc?.pid)return true
+      if(live.status!=='running'||!proc?.pid){
+        if(live.status==='running'||live.status==='paused'){
+          this.markInterrupted(live.id)
+          live.status='error'
+        }
+        throw Error('SESSION_PAUSE_REQUIRES_LIVE_CHILD')
       }
-
-      live.status = 'paused'
-      live.pauseFlag.value = true
-
-      // Signal the subprocess to pause
-      if (proc?.pid) {
-        try { process.kill(proc.pid, 'SIGUSR1') } catch { /* process may have already exited */ }
+      try{process.kill(proc.pid,'SIGUSR1')}
+      catch{
+        this.markInterrupted(live.id)
+        live.status='error'
+        live.tradingFlag.value=false
+        throw Error('SESSION_PAUSE_SIGNAL_FAILED')
       }
-
-      this.events.emit(sessionId, {
-        kind: 'status',
-        data: { status: 'paused', sessionId },
-        ts: Date.now(),
+      live.status='paused'
+      live.pauseFlag.value=true
+      this.events.emit(sessionId,{
+        kind:'status',data:{status:'paused',sessionId},ts:Date.now(),
       })
       return true
     })
   }
 
-  // Resume from pause
-  async resumeSession(sessionId: string): Promise<boolean> {
-    const live = this.ensureLive(sessionId)
-    if (!live) return false
-
-    return this.withSessionLock(live.fileName, async () => {
-      if (this.interruptedSessionIds.has(live.id) ||
-          fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted'))) {
-        throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
+  // Resume only the same verified live child. Never spawn a new subprocess
+  // under a resume request; restarting custody requires an explicit start
+  // after settlement reconciliation.
+  async resumeSession(sessionId: string):Promise<boolean>{
+    const live=this.ensureLive(sessionId)
+    if(!live)return false
+    return this.withSessionLock(live.fileName,async()=>{
+      if(this.interruptedSessionIds.has(live.id)||
+         fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted')))
+        throw Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION')
+      if(live.status==='error')
+        throw Error('SESSION_RESTART_REQUIRES_RECONCILIATION')
+      const proc=this.processes.get(live.fileName)
+      if(live.status==='starting'||live.status==='running'){
+        if(proc?.pid)return true
+        this.markInterrupted(live.id)
+        live.status='error'
+        throw Error('SESSION_LIVE_CHILD_MISSING')
       }
-      if (live.status === 'error') {
-        throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
+      if(live.status==='stopping')return false
+      if(live.status!=='paused')throw Error('SESSION_RESUME_REQUIRES_PAUSED_CHILD')
+      if(!proc?.pid){
+        this.markInterrupted(live.id)
+        live.status='error'
+        throw Error('SESSION_RESUME_CHILD_MISSING')
       }
-      if (live.status === 'running' || live.status === 'starting') return true
-      if (live.status === 'stopping') return false
-
-      live.status = 'starting'
-      live.pauseFlag.value = false
-      live.tradingFlag.value = true
-      this.interruptedSessionIds.delete(live.id)
-
-      // Signal the subprocess to resume, or respawn if it died
-      const proc = this.processes.get(live.fileName)
-      if (proc?.pid) {
-        try { process.kill(proc.pid, 'SIGUSR2') } catch { /* process may have already exited */ }
-      } else {
-        // A stale or unknown PID may still own the wallet.
-        if (fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
-          throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
-        }
-        try { this.spawnTrading(live) } catch(error) {
-          live.status='error'
-          live.tradingFlag.value=false
-          this.events.emit(sessionId,{kind:'status',data:{status:'error',sessionId},ts:Date.now()})
-          throw error
-        }
+      try{process.kill(proc.pid,'SIGUSR2')}
+      catch{
+        this.markInterrupted(live.id)
+        live.status='error'
+        live.tradingFlag.value=false
+        throw Error('SESSION_RESUME_SIGNAL_FAILED')
       }
-
-      this.events.emit(sessionId, {
-        kind: 'status',
-        data: { status: 'starting', sessionId },
-        ts: Date.now(),
+      // Child SIGUSR2 handler emits authoritative "running" shortly after.
+      live.status='starting'
+      live.pauseFlag.value=false
+      live.tradingFlag.value=true
+      this.events.emit(sessionId,{
+        kind:'status',data:{status:'starting',sessionId},ts:Date.now(),
       })
       return true
     })
@@ -725,9 +724,11 @@ class SessionManager {
         try {
           process.kill(proc.pid, 'SIGTERM')
         } catch {
+          this.markInterrupted(live.id)
           live.status = 'error'
           this.events.emit(sessionId, { kind: 'error', data: { message: 'Failed to signal bot; verify balances and recover wallets manually', sessionId }, ts: Date.now() })
           this.events.emit(sessionId, { kind: 'status', data: { status: 'error', sessionId }, ts: Date.now() })
+          throw Error('SESSION_STOP_SIGNAL_FAILED')
         }
       } else {
         // An absent process does NOT prove funds were collected.
@@ -742,6 +743,7 @@ class SessionManager {
           data: { status: 'error', sessionId },
           ts: Date.now(),
         })
+        throw Error('SESSION_STOP_CHILD_MISSING')
       }
       return true
     })
