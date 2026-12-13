@@ -327,7 +327,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
               <div className="flex-1">
                 <p className="text-sm font-semibold mb-1">Close &amp; Recover Funds</p>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Runs <span className="font-mono text-foreground">closeTokenAccountsAndSendBalance()</span> — burns remaining tokens, closes SPL accounts (reclaims rent ~0.002 SOL each), sweeps all SOL to admin.
+                  Requires zero token balances; closes empty token accounts, reclaims any available rent, returns SOL to admin, and archives wallet recovery keys. No tokens are burned.
                 </p>
                 {closeError && <p className="text-sm text-destructive mb-2">{closeError}</p>}
                 <button
