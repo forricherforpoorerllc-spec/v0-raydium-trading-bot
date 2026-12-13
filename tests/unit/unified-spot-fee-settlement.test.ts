@@ -133,7 +133,9 @@ describe('single authorized fee settlement boundary',()=>{
 
   test('underfunded approved BUY is rejected before trade or fee submission',async()=>{
     const trade=plan('buy');
-    const executeForward=jest.fn(),collectFee=jest.fn();
+    const executeForward=jest.fn(async()=>({plan:trade.forward,receipt:receipt('buy')}));
+    const collectFee=jest.fn(async()=>({state:'verified' as const,
+      feeSignature:'fee-finalized',feeLamports:'5000',recipient:'recipient'}));
     const deps={executeForward,collectFee,assertNoPendingFee:jest.fn(),
       reconcilePendingFee:jest.fn(async()=>undefined),
     } as unknown as UnifiedSpotRouterDeps;
