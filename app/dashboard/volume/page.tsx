@@ -478,8 +478,10 @@ function VolumeBotPageInner() {
     setActionLoading("resume")
     try {
       await api.resumeSession(activeSession.id)
-      setActiveSession((s) => s ? { ...s, status: "running" } : s)
-      toast("Session resumed", "success")
+      // Resume is pending until the child emits its authoritative running
+      // event. The API deliberately returns 'starting' after SIGUSR2.
+      setActiveSession((s) => s ? { ...s, status: "starting" } : s)
+      toast("Resume requested — awaiting verified worker readiness", "success")
     } catch (e: any) { toast(e.message || "Failed to resume session", "error") }
     setActionLoading(null)
   }
