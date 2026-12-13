@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto')
 
 const HOUR = 3600000
 const RETRY = 300000
-const COUNTS = ['due', 'authorizedDue', 'authorizedFunded', 'checked', 'funded', 'empty', 'unknown']
+const COUNTS = ['due', 'authorizedDue', 'authorizedFunded', 'checked', 'funded', 'empty', 'unknown', 'interruptionsReconciled', 'interruptionsBlocked']
 
 function statusPath(env = process.env) {
   if (!env.SESSION_DIR || !path.isAbsolute(env.SESSION_DIR)) throw Error('SESSION_DIR must be an absolute path')
