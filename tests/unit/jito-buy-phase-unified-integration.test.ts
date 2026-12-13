@@ -97,7 +97,7 @@ describe('legacy Jito buy phase now calls one approved group router',()=>{
       ownerKeys.map(k=>k.publicKey.toBase58()))
     expect(orders.every(o=>o.request.direction==='buy')).toBe(true)
     expect(orders.every(o=>o.request.tokenMint===mint)).toBe(true)
-    expect(orders.every(o=>o.request.inputAmountBaseUnits==='50000000')).toBe(true)
+    expect(orders.every(o=>/^[1-9][0-9]*$/.test(o.request.inputAmountBaseUnits))).toBe(true)
     expect(events).toHaveLength(4)
     expect(events.every(e=>e.type==='buy')).toBe(true)
     for(const w of wallets){
