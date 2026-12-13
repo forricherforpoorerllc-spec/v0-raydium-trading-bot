@@ -458,7 +458,7 @@ const sellPhase = async (
 // Preserve wallet staggering, buy phase duration, jitter, and up-to-four
 // independently signed swaps per ATOMIC Jito bundle. The admin wallet pays
 // ONE tip per bundle (not a tip charged to each child wallet).
-const routedJitoBuyPhase = async (
+export const routedJitoBuyPhase = async (
   walletInstances: Array<{ swap: RaydiumSwap; number: number }>,
   adminKeypair: Keypair,
   globalTradingFlag: { value: boolean }
