@@ -138,7 +138,8 @@ describe('unified Jito grouped BUY, original admin tip and 50bps on each leg',()
 
   test('underfunded wallet prevents the WHOLE bundle before signing',async()=>{
     const h=harness()
-    getBalance.mockResolvedValue(10_000_000)
+    // Pass initial Jupiter quote check but fail the stricter 16M fee/rent gate.
+    getBalance.mockResolvedValue(12_000_000)
     await expect(executeApprovedUnifiedJitoBuyBundle(
       plans,conn,admin,{approvedFeeBps:50,sessionId:'test_group'},h.deps,
     )).rejects.toThrow('UNIFIED_SPOT_APPROVED_BUY_FEE_RESERVE_INSUFFICIENT')
