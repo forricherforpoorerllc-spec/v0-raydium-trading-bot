@@ -1,4 +1,5 @@
-import RaydiumSwap from './RaydiumSwap';
+import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
+import {executeUnifiedSpotOrder} from './unifiedSpotRouter';
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
@@ -156,6 +157,30 @@ const validateTokenAddress = async (tokenAddress: string): Promise<boolean> => {
 };
 
 const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', amount: number, walletNumber: number): Promise<string | null> => {
+  // Every REAL ordinary buy and sell enters the same route/execute boundary.
+  // No automatic re-quote or different signed transaction after uncertainty.
+  // The legacy direct adapter below is used only for DRY_RUN simulation.
+  if(!swapConfig.DRY_RUN){
+    const sessionDir=swapConfig.SESSION_DIR;
+    if(!path.isAbsolute(sessionDir)||sessionDir.startsWith('/tmp')||
+       sessionDir.startsWith('/var/tmp')||sessionDir.includes('..'))
+      throw Error('UNIFIED_SPOT_PERSISTENT_SESSION_DIR_REQUIRED');
+    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||=
+      path.join(sessionDir,'.authorized-spot-journal');
+    process.env.TRADE_JOURNAL_DIR||=
+      path.join(sessionDir,'.trade-journal');
+    const tokenDecimals=direction==='buy'?9:
+      await raydiumSwap.getTokenDecimals(tokenAddress);
+    const inputAmountBaseUnits=toSwapBaseUnits(amount,tokenDecimals).toString();
+    const executed=await executeUnifiedSpotOrder({
+      owner:raydiumSwap.keypair.publicKey.toBase58(),
+      tokenMint:tokenAddress,direction,inputAmountBaseUnits,tokenDecimals,
+    },raydiumSwap.keypair,raydiumSwap.connection,
+    process.env.BOT_SESSION_ID||'standalone');
+    console.log(chalk.cyan('Unified swap: Wallet '+walletNumber+' '+direction+
+      ' via '+executed.plan.selectedVenue+' signature '+executed.receipt.signature));
+    return executed.receipt.signature;
+  }
   // ── Pool discovery (cached after first successful lookup) ───────────────────
   if (!poolInfoCache) {
     // DRY_RUN: skip real pool discovery — swap() intercepts before touching pool info
@@ -773,15 +798,24 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   // Read-only venue readiness: never spend admin SOL merely to discover a pool.
   // Both Jito and direct trading use the same verified pool state; real trades
   // only begin in their explicitly selected execution path after this check.
-  poolInfoCache = await resolveInitialTradingPool({
-    tokenMint: tokenAddress,
-    dryRun: swapConfig.DRY_RUN,
-    maxRetries: swapConfig.poolSearchMaxRetries,
-    retryIntervalMs: swapConfig.poolSearchRetryInterval,
-    lookup: getPoolInfoForToken,
-  });
+  if(swapConfig.DRY_RUN||swapConfig.JITO_ENABLED){
+    // Bundle transaction builders still need an on-chain-verified pool;
+    // simulated sessions retain their original synthetic pool behavior.
+    poolInfoCache = await resolveInitialTradingPool({
+      tokenMint: tokenAddress,
+      dryRun: swapConfig.DRY_RUN,
+      maxRetries: swapConfig.poolSearchMaxRetries,
+      retryIntervalMs: swapConfig.poolSearchRetryInterval,
+      lookup: getPoolInfoForToken,
+    });
+    console.log(chalk.green(`Read-only venue ready: ${poolInfoCache.poolType} (${poolInfoCache.poolId})`));
+  }else{
+    // Standard execution quotes Jupiter and direct DEX candidates itself.
+    // Do not insist on an already-known direct pool before quoting Jupiter.
+    poolInfoCache=null;
+    console.log(chalk.cyan('Unified spot engine ready: route discovered for each buy/sell'));
+  }
   poolInfoReady = true;
-  console.log(chalk.green(`Read-only venue ready: ${poolInfoCache.poolType} (${poolInfoCache.poolId})`));
 
   if (swapConfig.JITO_ENABLED) {
     // Jito mode: verified buys are bundled in groups of up to four; sells stay direct.
