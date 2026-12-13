@@ -23,7 +23,7 @@ import {
 } from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
 import {quoteSpotTradeFee} from './spotTradeFeePolicy';
-import {collectSpotTradeFee,assertNoPendingSpotFees,SpotFeeRecord} from './spotTradeFeeCollector';
+import {collectSpotTradeFee,assertNoPendingSpotFees,reconcilePendingSpotFeesForOwner,SpotFeeRecord} from './spotTradeFeeCollector';
 
 export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
 export type UnifiedSpotDelivery='standard'|'jito';
@@ -54,6 +54,7 @@ export interface UnifiedSpotRouterDeps{
   executeJitoBuild?:typeof executeForwardJupiter;
   collectFee?:typeof collectSpotTradeFee;
   assertNoPendingFee?:typeof assertNoPendingSpotFees;
+  reconcilePendingFee?:typeof reconcilePendingSpotFeesForOwner;
 }
 
 const SOL_MINT='So11111111111111111111111111111111111111112';
@@ -317,6 +318,8 @@ export async function executeApprovedUnifiedSpotPlan(
 ):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
   if(feeApproval?.approvedFeeBps!==50)
     throw Error('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
+  await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
+    plan.request.owner,conn);
   (deps.assertNoPendingFee??assertNoPendingSpotFees)(plan.request.owner);
   const receipt=await executeUnifiedSpotPlan(
     plan,signer,conn,deps,sessionJournalId);
