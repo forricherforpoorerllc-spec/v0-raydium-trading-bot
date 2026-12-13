@@ -14,6 +14,8 @@ import type {
 import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
+import {lapWalletDisplaySol} from '../src/lapFeeBalance'
+import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
@@ -846,7 +848,13 @@ class SessionManager {
           address: w.address,
           number: w.number,
           role: w.role,
-          sol: lamports / LAMPORTS_PER_SOL,
+          // One dashboard balance, already net of the unpaid 0.5% trade
+          // charges. No second balance, owed-fee badge, or new UI field.
+          sol: process.env.DRY_RUN==='true'
+            ? lamports / LAMPORTS_PER_SOL
+            : lapWalletDisplaySol(
+                lamports,sumOutstandingLapFees(sessionId,w.address)),
+
           tokens,
           tokenSymbol: detail.symbol,
           txCount: 0,
