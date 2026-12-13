@@ -234,9 +234,11 @@ export async function executeUnifiedSpotPlan(
       throw Error('UNIFIED_SPOT_JITO_TIP_CHANGED_REAUTHORIZE');
     if(process.env.DRY_RUN==='true')
       throw Error('UNIFIED_SPOT_JITO_DISABLED_IN_DRY_RUN');
-    return executeUnderForwardWalletLock(plan.request.owner,async()=>
+    const receipt=await executeUnderForwardWalletLock(plan.request.owner,async()=>
       (deps.executeJitoBuild??executeForwardJupiter)(
         c,signer,conn,sessionJournalId,'jito'));
+    validateFinalizedUnifiedReceipt(receipt,plan);
+    return receipt;
   }
   if(plan.kind==='executable-quote'){
     checkedForwardQuote(plan.forward,plan.request);
@@ -253,6 +255,7 @@ export async function executeUnifiedSpotPlan(
       throw Error('UNIFIED_SPOT_FORWARD_IDENTITY_MISMATCH');
     const result=await (deps.executeForward??executeForwardSpotPlan)(
       plan.forward,signer,conn,sessionJournalId);
+    validateFinalizedUnifiedReceipt(result.receipt,plan);
     return result.receipt;
   }
   if(plan.kind==='direct-fallback'){
@@ -267,8 +270,10 @@ export async function executeUnifiedSpotPlan(
        plan.request.inputAmountBaseUnits!==plan.direct.inputAmountBaseUnits||
        plan.request.tokenDecimals!==plan.direct.tokenDecimals)
       throw Error('UNIFIED_SPOT_DIRECT_IDENTITY_MISMATCH');
-    return (deps.executeDirect??executeAuthorizedDirectFallback)(
+    const receipt=await (deps.executeDirect??executeAuthorizedDirectFallback)(
       plan.direct,signer,conn);
+    validateFinalizedUnifiedReceipt(receipt,plan);
+    return receipt;
   }
   throw Error('UNIFIED_SPOT_UNKNOWN_PLAN');
 }
@@ -291,6 +296,5 @@ export async function executeUnifiedSpotOrder(
   const plan=await prepareUnifiedSpotPlan(request,conn,deps,delivery);
   const receipt=await executeUnifiedSpotPlan(
     plan,signer,conn,deps,sessionJournalId);
-  validateFinalizedUnifiedReceipt(receipt,plan);
   return {plan,receipt};
 }
