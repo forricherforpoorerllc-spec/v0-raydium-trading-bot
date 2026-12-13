@@ -1,10 +1,12 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import {Connection,Keypair,SystemInstruction} from '@solana/web3.js'
-import {accrueFinalizedLapTradeFee,sumOutstandingLapFees,readLapFeePayout}
+import {Connection,Keypair,PublicKey,SystemInstruction} from '@solana/web3.js'
+import {accrueFinalizedLapTradeFee,sumOutstandingLapFees,readLapFeePayout,prepareLapFeePayout}
   from '../../src/lapTradeFeeLedger'
 import {settleArchivedLapFeeOnRecovery} from '../../src/archivedLapFeePayout'
+import {planAtomicCustodySplit} from '../../src/atomicCustodySplit'
+import {atomicCustodyPurpose} from '../../src/atomicCustodyReconciliation'
 import {swapConfig} from '../../src/swapConfig'
 jest.mock('../../src/custodySettlement',()=>({submitCustodyTransfer:jest.fn()}))
 jest.mock('../../src/custodyJournal',()=>({
@@ -99,17 +101,37 @@ describe('12-hour archived wallet: unpaid 50bps and customer residual paid atomi
       rpc as Connection,sessionId,retired,custody,20_000)).toBeNull()
     expect(submit).toHaveBeenCalledTimes(previousCalls)
   })
-  test('prior signed recovery claim is reconciled, never sent again',async()=>{
-    const first=await settleArchivedLapFeeOnRecovery(
-      rpc as Connection,sessionId,retired,custody,1_000_000_000)
-    const intent=readLapFeePayout(sessionId,retired.publicKey.toBase58())!
-    // Simulate crash after first signature: payout intent and source tx remain,
-    // but cached fee record is still available to reconcile from its journal.
-    expect(intent.state).toBe('paid')
-    expect(first?.signature).toBe(payoutSignature)
-    expect(await settleArchivedLapFeeOnRecovery(
-      rpc as Connection,sessionId,retired,custody,0)).toBeNull()
-    expect(submit).toHaveBeenCalledTimes(1)
+  test('a prepared original signed claim is reconciled without a replacement broadcast',async()=>{
+    // Create the durable fee intent, then emulate a process crash after the
+    // original signed custody transaction was persisted but before it was
+    // confirmed or marked paid.
+    const intent=prepareLapFeePayout({
+      sessionId,wallet:retired.publicKey.toBase58(),
+      administrator:custody.toBase58(),payee:feeWallet,
+      recoverableLamports:'999995000',
+    })
+    const plan=planAtomicCustodySplit({
+      source:retired.publicKey,administrator:custody,
+      platform:new PublicKey(feeWallet),
+      recoverableLamports:intent.recoverableLamports,
+      accruedFeeLamports:intent.feeLamports,
+    })
+    submitted={tx:plan.transaction,signer:retired,options:{
+      purpose:atomicCustodyPurpose(sessionId,intent.operationId),
+    }}
+    existing.mockReturnValue({
+      state:'unknown',signature:payoutSignature,
+      purpose:atomicCustodyPurpose(sessionId,intent.operationId),
+    })
+    const result=await settleArchivedLapFeeOnRecovery(
+      rpc as Connection,sessionId,retired,custody,0)
+    expect(result).toMatchObject({
+      signature:payoutSignature,custodyLamports:998995000,
+      feeLamports:1000000,
+    })
+    expect(submit).not.toHaveBeenCalled()
+    expect(markCustodyJournal).toHaveBeenCalledTimes(1)
+    expect(readLapFeePayout(sessionId,retired.publicKey.toBase58())?.state).toBe('paid')
   })
   test('insufficient SOL does not silently waive earned fees',async()=>{
     await expect(settleArchivedLapFeeOnRecovery(
