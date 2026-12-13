@@ -363,7 +363,7 @@ function VolumeBotPageInner() {
   // Start session
   const handleStart = async () => {
     if (!tokenCard) return
-    if (!recoveryTermsAccepted) { setStartError("Accept the 48-hour archived-wallet custody terms to continue."); return }
+    if (!recoveryTermsAccepted) { setStartError("Accept the 12-hour archived-wallet recovery terms to continue."); return }
     if (adminKeyMode === "import" && !adminPrivKey.trim()) {
       setStartError("Enter admin wallet private key or choose Generate")
       return
