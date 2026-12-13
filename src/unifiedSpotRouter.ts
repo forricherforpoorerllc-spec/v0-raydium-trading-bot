@@ -49,7 +49,46 @@ export interface UnifiedSpotRouterDeps{
   executeJitoBuild?:typeof executeForwardJupiter;
 }
 
+const SOL_MINT='So11111111111111111111111111111111111111112';
 const NO_EXECUTABLE_ROUTE='FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE';
+function checkedForwardQuote(plan:ForwardSpotPlan,request:UnifiedSpotRequest):void{
+  const q=plan.selectedQuote;
+  const inputMint=request.direction==='buy'?SOL_MINT:request.tokenMint;
+  const outputMint=request.direction==='buy'?request.tokenMint:SOL_MINT;
+  if(!q||plan.selection.venue!==q.venue||
+     plan.selection.router!==q.router||
+     plan.candidate.venue!==q.venue||
+     q.inputMint!==inputMint||q.outputMint!==outputMint||
+     q.inputAmountBaseUnits!==request.inputAmountBaseUnits||
+     plan.request.owner!==request.owner||
+     plan.request.tokenMint!==request.tokenMint||
+     plan.request.direction!==request.direction||
+     plan.request.inputAmountBaseUnits!==request.inputAmountBaseUnits||
+     !/^[1-9][0-9]*$/.test(q.expectedOutputBaseUnits)||
+     !/^(0|[1-9][0-9]*)$/.test(q.estimatedNativeFeeLamports)||
+     !Number.isSafeInteger(q.observedAtMs)||
+     !Number.isSafeInteger(plan.checkedAt)||
+     q.observedAtMs>plan.checkedAt+500||
+     plan.checkedAt-q.observedAtMs>12000)
+    throw Error('UNIFIED_SPOT_FORWARD_QUOTE_IDENTITY_MISMATCH');
+}
+function validateFinalizedUnifiedReceipt(
+  receipt:UnifiedSpotResult,plan:UnifiedSpotPlan,
+):void{
+  if(!receipt||receipt.direction!==plan.request.direction||
+     receipt.venue!==plan.selectedVenue||
+     typeof receipt.signature!=='string'||!receipt.signature.trim()||
+     !Number.isSafeInteger(receipt.slot)||receipt.slot<=0||
+     !Number.isSafeInteger(receipt.feeLamports)||receipt.feeLamports<0||
+     !/^-?[0-9]+$/.test(receipt.tokenDeltaBaseUnits)||
+     !/^-?[0-9]+$/.test(receipt.netSolDeltaLamports))
+    throw Error('UNIFIED_SPOT_RECEIPT_IDENTITY_MISMATCH');
+  const token=BigInt(receipt.tokenDeltaBaseUnits);
+  const sol=BigInt(receipt.netSolDeltaLamports);
+  if(plan.request.direction==='buy'&&(token<=0n||sol>=0n)||
+     plan.request.direction==='sell'&&(token>=0n||sol<=0n))
+    throw Error('UNIFIED_SPOT_RECEIPT_DIRECTION_OR_BALANCES_MISMATCH');
+}
 function noRoute(error:unknown):boolean{
   return error instanceof Error &&
     error.message.startsWith(NO_EXECUTABLE_ROUTE);
@@ -114,6 +153,7 @@ export async function prepareUnifiedSpotPlan(
   try{
     const forward=await (deps.prepareForward??prepareForwardSpotPlan)(
       request,conn);
+    checkedForwardQuote(forward,request);
     return {
       kind:'executable-quote',request,forward,
       selectedVenue:forward.selection.venue,
@@ -182,6 +222,7 @@ export async function executeUnifiedSpotPlan(
         c,signer,conn,sessionJournalId,'jito'));
   }
   if(plan.kind==='executable-quote'){
+    checkedForwardQuote(plan.forward,plan.request);
     if(plan.selectedVenue!==plan.forward.selection.venue||
        plan.request.direction!==plan.forward.request.direction||
        plan.request.owner!==plan.forward.request.owner||
@@ -224,9 +265,6 @@ export async function executeUnifiedSpotOrder(
   const plan=await prepareUnifiedSpotPlan(request,conn,deps,delivery);
   const receipt=await executeUnifiedSpotPlan(
     plan,signer,conn,deps,sessionJournalId);
-  if(!receipt.signature||!Number.isSafeInteger(receipt.slot)||
-     receipt.slot<=0||!Number.isSafeInteger(receipt.feeLamports)||
-     receipt.feeLamports<0)
-    throw Error('UNIFIED_SPOT_UNVERIFIED_FINAL_RECEIPT');
+  validateFinalizedUnifiedReceipt(receipt,plan);
   return {plan,receipt};
 }
