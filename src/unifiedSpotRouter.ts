@@ -59,6 +59,10 @@ export interface UnifiedSpotRouterDeps{
 
 const SOL_MINT='So11111111111111111111111111111111111111112';
 const NO_EXECUTABLE_ROUTE='FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE';
+// Held from preflight until fee settlement. The venue adapters use their own
+// separate signing locks; this prevents overlapping approved trades/fees from
+// one wallet within the same process, including across Jito and RPC modes.
+const approvedSettlementOwners=new Set<string>();
 function checkedForwardQuote(plan:ForwardSpotPlan,request:UnifiedSpotRequest):void{
   const q=plan.selectedQuote;
   const inputMint=request.direction==='buy'?SOL_MINT:request.tokenMint;
@@ -251,6 +255,11 @@ export async function executeUnifiedSpotPlan(
            plan.request.inputAmountBaseUnits:plan.forward.selectedQuote.expectedOutputBaseUnits,
        ).feeLamports)
       throw Error('UNIFIED_SPOT_PLATFORM_FEE_QUOTE_CHANGED');
+    if(plan.estimatedOutputBaseUnits!==plan.forward.selectedQuote.expectedOutputBaseUnits||
+       plan.estimatedNetworkFeeLamports!==plan.forward.selectedQuote.estimatedNativeFeeLamports||
+       plan.comparedVenues!==plan.forward.selection.comparedCount||
+       plan.checkedAt!==plan.forward.checkedAt)
+      throw Error('UNIFIED_SPOT_FORWARD_APPROVED_QUOTE_CHANGED');
     if(plan.selectedVenue!==plan.forward.selection.venue||
        plan.request.direction!==plan.forward.request.direction||
        plan.request.owner!==plan.forward.request.owner||
@@ -318,22 +327,34 @@ export async function executeApprovedUnifiedSpotPlan(
 ):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
   if(feeApproval?.approvedFeeBps!==50)
     throw Error('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
-  await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
-    plan.request.owner,conn);
-  (deps.assertNoPendingFee??assertNoPendingSpotFees)(plan.request.owner);
-  const receipt=await executeUnifiedSpotPlan(
-    plan,signer,conn,deps,sessionJournalId);
-  const paid:SpotFeeRecord=await (deps.collectFee??collectSpotTradeFee)({
-    owner:plan.request.owner,direction:plan.request.direction,
-    swapSignature:receipt.signature,swapSlot:receipt.slot,
-    inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
-    netSolDeltaLamports:receipt.netSolDeltaLamports,
-    networkFeeLamports:receipt.feeLamports,
-  },signer,conn,feeApproval.sessionId,50);
-  if(paid.state!=='verified'||!paid.feeSignature)
-    throw Error('UNIFIED_SPOT_PLATFORM_FEE_UNRESOLVED_FOR_'+receipt.signature);
-  return {receipt,platformFee:{
-    rateBps:50,feeLamports:paid.feeLamports,
-    signature:paid.feeSignature,recipient:paid.recipient,
-  }};
+  if(!plan||signer.publicKey.toBase58()!==plan.request.owner)
+    throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
+  const owner=plan.request.owner;
+  if(approvedSettlementOwners.has(owner))
+    throw Error('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
+  approvedSettlementOwners.add(owner);
+  try{
+    await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
+      owner,conn);
+    (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
+    const receipt=await executeUnifiedSpotPlan(
+      plan,signer,conn,deps,sessionJournalId);
+    const paid:SpotFeeRecord=await (deps.collectFee??collectSpotTradeFee)({
+      owner,direction:plan.request.direction,
+      swapSignature:receipt.signature,swapSlot:receipt.slot,
+      inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
+      netSolDeltaLamports:receipt.netSolDeltaLamports,
+      networkFeeLamports:receipt.feeLamports,
+    },signer,conn,feeApproval.sessionId,50);
+    if(paid.state!=='verified'||!paid.feeSignature)
+      throw Error('UNIFIED_SPOT_PLATFORM_FEE_UNRESOLVED_FOR_'+receipt.signature);
+    return {receipt,platformFee:{
+      rateBps:50,feeLamports:paid.feeLamports,
+      signature:paid.feeSignature,recipient:paid.recipient,
+    }};
+  }finally{
+    // No successful double settlement in this process. A crash or unknown
+    // outcome remains guarded by durable fee/custody journals on restart.
+    approvedSettlementOwners.delete(owner);
+  }
 }
