@@ -64,3 +64,35 @@ export function recoveryWindowDue(window: RecoveryWindow | null, now=Date.now())
   const began=Date.parse(window.startedAt)
   return began<=now && now-began>=RECOVERY_WINDOW_MS
 }
+
+/** A completed trader-initiated sweep wins over the unattended path.
+ * Never auto-collect their generated admin wallet after successful recovery.
+ */
+export function userRecoveredSession(sessionId: string, directory?: string): boolean {
+  const file=location(sessionId,directory).replace(/\.recovery-window\.json$/,'.user-recovered.json')
+  try {
+    const data=JSON.parse(fs.readFileSync(file,'utf8'))
+    if(data?.version!==1 || data.sessionId!==sessionId ||
+       !Number.isFinite(Date.parse(data.completedAt)) ||
+       data.source!=='trader_manual_sweep')throw Error('INVALID_USER_RECOVERY_MARKER')
+    return true
+  }catch(error:any){if(error.code==='ENOENT')return false;throw error}
+}
+export function recordUserRecoveryCompleted(sessionId: string, directory?: string):void {
+  const file=location(sessionId,directory).replace(/\.recovery-window\.json$/,'.user-recovered.json')
+  if (userRecoveredSession(sessionId,directory)) return
+  fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700})
+  const fd=fs.openSync(file,'wx',0o600)
+  try {
+    fs.writeFileSync(fd,JSON.stringify({
+      version:1,sessionId,source:'trader_manual_sweep',completedAt:new Date().toISOString(),
+    }))
+    fs.fsyncSync(fd)
+  } finally {fs.closeSync(fd)}
+  fsyncDir(file)
+}
+export function clearUserRecoveryCompleted(sessionId: string, directory?: string):void {
+  const file=location(sessionId,directory).replace(/\.recovery-window\.json$/,'.user-recovered.json')
+  try {fs.unlinkSync(file);fsyncDir(file)}
+  catch(error:any){if(error.code!=='ENOENT')throw error}
+}
