@@ -58,7 +58,7 @@ function harness(){
     status:'landed' as const,bundleId:'one-atomic-bundle',
     signatures:plans.slice(0,transactions.length).map(x=>'signature_'+x.request.owner),
   }))
-  const collect=jest.fn(async (swap:any, _signer:Keypair, _conn:Connection,sessionId:string)=>({
+  const collect=jest.fn(async (swap:any, _signer:Keypair, _conn:Connection,sessionId:string,_feeBps:number)=>({
     state:'verified' as const,owner:swap.owner,direction:'buy' as const,
     swapSignature:swap.swapSignature,swapSlot:swap.swapSlot,
     sessionId,feeLamports:'5000',
