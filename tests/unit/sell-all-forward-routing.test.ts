@@ -7,11 +7,12 @@ import bs58 from 'bs58';
 import {Keypair} from '@solana/web3.js';
 import RaydiumSwap from '../../src/RaydiumSwap';
 import {getPoolInfoForToken} from '../../src/pool-keys';
-import {executeUnifiedSpotOrder} from '../../src/unifiedSpotRouter';
+import {executeApprovedUnifiedSpotOrder} from '../../src/unifiedSpotRouter';
 import {sellAllTokens} from '../../src/startTrading';
 import {swapConfig} from '../../src/swapConfig';
 jest.mock('../../src/unifiedSpotRouter',()=>({
   executeUnifiedSpotOrder:jest.fn(),
+  executeApprovedUnifiedSpotOrder:jest.fn(),
 }));
 jest.mock('../../src/pool-keys',()=>{
   const original=jest.requireActual('../../src/pool-keys');
@@ -19,17 +20,18 @@ jest.mock('../../src/pool-keys',()=>{
 });
 const token=Keypair.generate().publicKey.toBase58();
 const admin=Keypair.generate(),child=Keypair.generate();
-const exec=executeUnifiedSpotOrder as jest.Mock;
+const exec=executeApprovedUnifiedSpotOrder as jest.Mock;
 const pool=getPoolInfoForToken as jest.Mock;
 const fakePlan:any={selectedVenue:'jupiter-build'};
 describe('Sell All actual entrypoint uses funded spot adapters without unsafe fallback',()=>{
   const previous=new Map<string,string|undefined>();
-  let existingDir:string,existingDry:boolean;
+  let existingDir:string,existingDry:boolean,existingJito:boolean;
   beforeEach(()=>{
     jest.restoreAllMocks();
     exec.mockReset();pool.mockReset();
     for(const name of ['ADMIN_WALLET_PRIVATE_KEY','WALLET_PRIVATE_KEY_1','TOKEN_ADDRESS',
-      'BOT_SESSION_ID','JUPITER_SPOT_PERSISTENT_JOURNAL_DIR']){
+      'BOT_SESSION_ID','JUPITER_SPOT_PERSISTENT_JOURNAL_DIR',
+      'SPOT_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR']){
       previous.set(name,process.env[name]);
       delete process.env[name];
     }
@@ -39,8 +41,10 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
     process.env.BOT_SESSION_ID='unit_test_explicit_sell_all';
     existingDir=swapConfig.SESSION_DIR;
     existingDry=swapConfig.DRY_RUN;
+    existingJito=swapConfig.JITO_ENABLED;
     swapConfig.SESSION_DIR='/data/sessions';
     swapConfig.DRY_RUN=false;
+    swapConfig.JITO_ENABLED=false;
     // A raw 0.5 token balance (6 decimal places) is supplied by RPC.
     jest.spyOn(RaydiumSwap.prototype,'getTokenBalance').mockImplementation(
       async function(this:RaydiumSwap){
@@ -69,11 +73,15 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
       });
     jest.spyOn(RaydiumSwap.prototype,'swap').mockResolvedValue('direct_only_sig');
     jest.spyOn(RaydiumSwap.prototype,'getTokenDecimals').mockResolvedValue(6);
-    exec.mockResolvedValue({plan:fakePlan,receipt:{signature:'jupiter_verified_sig'}});
+    exec.mockResolvedValue({
+      plan:fakePlan,receipt:{signature:'jupiter_verified_sig'},
+      platformFee:{rateBps:50,feeLamports:'100',signature:'verified_fee_sig',recipient:'fee_wallet'},
+    });
   });
   afterEach(()=>{
     swapConfig.SESSION_DIR=existingDir;
     swapConfig.DRY_RUN=existingDry;
+    swapConfig.JITO_ENABLED=existingJito;
     for(const [name,value] of previous) {
       if(value===undefined)delete process.env[name];
       else process.env[name]=value;
@@ -89,9 +97,27 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
       inputAmountBaseUnits:'500000',tokenDecimals:6,
     });
     expect(exec.mock.calls[0][1].publicKey.toBase58()).toBe(admin.publicKey.toBase58());
-    expect(exec.mock.calls[0][3]).toBe('unit_test_explicit_sell_all');
+    expect(exec.mock.calls[0][3]).toEqual({
+      approvedFeeBps:50,sessionId:'unit_test_explicit_sell_all',
+    });
+    expect(exec.mock.calls[0][5]).toBe('standard');
+    expect(process.env.SPOT_TRADE_FEE_JOURNAL_DIR).toBe('/data/sessions/.spot-trade-fees');
+    expect(process.env.CUSTODY_JOURNAL_DIR).toBe('/data/sessions/.custody-journal');
     expect(RaydiumSwap.prototype.swap).not.toHaveBeenCalled();
     expect(pool).not.toHaveBeenCalled();
+  });
+  test('Sell All chooses opt-in Jito delivery for an expressly requested sell',async()=>{
+    swapConfig.JITO_ENABLED=true;
+    await sellAllTokens();
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec.mock.calls[0][0].direction).toBe('sell');
+    expect(exec.mock.calls[0][5]).toBe('jito');
+  });
+  test('unknown fee payment stops the Sell All workflow without fallback or repeat trade',async()=>{
+    exec.mockRejectedValue(Error('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION_SWAP_original'));
+    await expect(sellAllTokens()).rejects.toThrow('NO_RESUBMISSION');
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(RaydiumSwap.prototype.swap).not.toHaveBeenCalled();
   });
   test('router handles no-quote outcomes; Sell All does not bypass it',async()=>{
     exec.mockRejectedValue(Error('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'));
