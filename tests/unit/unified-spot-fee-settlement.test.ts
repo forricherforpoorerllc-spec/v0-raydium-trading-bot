@@ -64,6 +64,42 @@ describe('single authorized fee settlement boundary',()=>{
       },signer,rpc,'authorized',50);
     },
   );
+  test('two approved orders for same wallet cannot overlap swap or fee settlement',async()=>{
+    const trade=plan('buy'),r=receipt('buy');
+    let signalFeeEntered:()=>void=()=>{};
+    const feeEntered=new Promise<void>(resolve=>{signalFeeEntered=resolve;});
+    let releaseFee:()=>void=()=>{};
+    const feeGate=new Promise<void>(resolve=>{releaseFee=resolve;});
+    const executeForward=jest.fn(async()=>({plan:trade.forward,receipt:r}));
+    const collectFee=jest.fn(async()=>{
+      signalFeeEntered();
+      await feeGate;
+      return {state:'verified' as const,feeSignature:'one-fee-signature',
+        recipient:'fee-wallet',feeLamports:'5000'};
+    });
+    const deps={
+      executeForward,collectFee,
+      assertNoPendingFee:jest.fn(),
+      reconcilePendingFee:jest.fn(async()=>undefined),
+    } as unknown as UnifiedSpotRouterDeps;
+    const first=executeApprovedUnifiedSpotPlan(
+      trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},deps);
+    await feeEntered;
+    await expect(executeApprovedUnifiedSpotPlan(
+      plan('sell'),signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},deps))
+      .rejects.toThrow('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
+    expect(executeForward).toHaveBeenCalledTimes(1);
+    expect(collectFee).toHaveBeenCalledTimes(1);
+    releaseFee();
+    await expect(first).resolves.toMatchObject({
+      platformFee:{signature:'one-fee-signature',rateBps:50},
+    });
+    // The lock is released after the original payment finishes.
+    await expect(executeApprovedUnifiedSpotPlan(
+      plan('buy'),signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},deps))
+      .resolves.toMatchObject({platformFee:{signature:'one-fee-signature'}});
+    expect(executeForward).toHaveBeenCalledTimes(2);
+  });
   test('unapproved fees prevent trade execution',async()=>{
     const executeForward=jest.fn(),collectFee=jest.fn();
     await expect(executeApprovedUnifiedSpotPlan(
