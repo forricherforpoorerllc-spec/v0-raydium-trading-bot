@@ -29,8 +29,11 @@ const wallets=ownerKeys.map((key,i)=>{
 })
 
 describe('legacy Jito buy phase now calls one approved group router',()=>{
-  const priorEnv=process.env.TOKEN_ADDRESS
-  const priorSession=process.env.BOT_SESSION_ID
+  const envKeys=[
+    'TOKEN_ADDRESS','BOT_SESSION_ID','ADMIN_WALLET_PRIVATE_KEY',
+    ...ownerKeys.map((_,i)=>'WALLET_PRIVATE_KEY_'+(i+1)),
+  ]
+  const originalEnv=new Map<string,string|undefined>()
   const old={
     buyDuration:swapConfig.buyDuration,
     loopInterval:swapConfig.loopInterval,
@@ -43,8 +46,13 @@ describe('legacy Jito buy phase now calls one approved group router',()=>{
     jest.restoreAllMocks()
     group.mockReset()
     events=[]
+    for(const key of envKeys)originalEnv.set(key,process.env[key])
     process.env.TOKEN_ADDRESS=mint
     process.env.BOT_SESSION_ID='funded_jito_group_test'
+    process.env.ADMIN_WALLET_PRIVATE_KEY=bs58.encode(admin.secretKey)
+    for(let i=0;i<ownerKeys.length;i++){
+      process.env['WALLET_PRIVATE_KEY_'+(i+1)]=bs58.encode(ownerKeys[i].secretKey)
+    }
     swapConfig.buyDuration=5000
     swapConfig.loopInterval=1
     swapConfig.LAP_DURATION_JITTER_PERCENT=0
@@ -69,10 +77,11 @@ describe('legacy Jito buy phase now calls one approved group router',()=>{
     swapConfig.maxPercentage=old.max
     swapConfig.DRY_RUN=old.dry
     swapConfig.JITO_ENABLED=old.jito
-    if(priorEnv===undefined)delete process.env.TOKEN_ADDRESS
-    else process.env.TOKEN_ADDRESS=priorEnv
-    if(priorSession===undefined)delete process.env.BOT_SESSION_ID
-    else process.env.BOT_SESSION_ID=priorSession
+    for(const [key,value] of originalEnv){
+      if(value===undefined)delete process.env[key]
+      else process.env[key]=value
+    }
+    originalEnv.clear()
   })
 
   test('four children are signed by unified router, ONE admin tip, four fee-verified events',async()=>{
