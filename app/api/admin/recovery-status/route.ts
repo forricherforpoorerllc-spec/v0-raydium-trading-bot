@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     const state = ['running', 'complete', 'incomplete', 'failed'].includes(raw.state) ? raw.state : 'unknown'
     return NextResponse.json({ ok: true, enabled, configured, status: {
       state, startedAt: stamp(raw.startedAt), finishedAt: stamp(raw.finishedAt), lastSuccessAt,
-      stale: !lastSuccessAt || Date.now() - Date.parse(lastSuccessAt) > 75 * 60 * 1000,
+      stale: !lastSuccessAt || Date.now() - Date.parse(lastSuccessAt) > 40 * 60 * 1000,
       report,
       sweep: raw.sweep && ['walletsSwept','walletsFailed','txCount','totalSweptSol'].every(k=>Number.isFinite(raw.sweep[k]) && raw.sweep[k]>=0)
         ? {walletsSwept:raw.sweep.walletsSwept,walletsFailed:raw.sweep.walletsFailed,
