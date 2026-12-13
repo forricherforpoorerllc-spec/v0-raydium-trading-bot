@@ -373,7 +373,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
               {inventoryError && <div role="alert" className="px-4 py-2 text-xs text-red-300 bg-red-500/10 border-b border-red-500/20">{inventoryError}</div>}
               <div className="px-4 py-2 text-xs text-white/50 border-b border-white/10">
-                The 48-hour flag starts at verified archival time. It opens an owner review; it does not transfer custody or turn a customer's balance into platform revenue. Platform fees require separate confirmed entitlement.
+                The recovery window starts when the whole trading session ends, never during trading laps. Completed manual sweeps are excluded. Authorized residual funds are separately accounted as customer custody, not platform fees.
               </div>
               {/* Wallet table */}
               <div className="flex-1 overflow-y-auto">
@@ -453,7 +453,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                             ) : w.ownerRecoveryReview?.status === 'active_or_interrupted' ? (
                               <span className="text-yellow-400">Active / interrupted — protected</span>
                             ) : w.ownerRecoveryReview?.status === 'not_applicable' ? (
-                              <span className="text-white/30">Trader session administrator (not reviewable)</span>
+                              <span className="text-white/30">Imported session-admin wallet (not eligible)</span>
                             ) : (
                               <span className="text-white/30">Not archived for review</span>
                             )}
