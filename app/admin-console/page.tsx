@@ -374,7 +374,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           </td>
                           <td className="px-4 py-2">
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${w.role === 'admin' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/10 text-blue-400'}`}>
-                              {w.role}
+                              {w.role === 'admin' ? 'Session admin' : 'Trading'}
                             </span>
                           </td>
                           <td className="px-4 py-2">
@@ -407,6 +407,8 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                               <span className="text-orange-300">Archive time unverified</span>
                             ) : w.ownerRecoveryReview?.status === 'active_or_interrupted' ? (
                               <span className="text-yellow-400">Active / interrupted — protected</span>
+                            ) : w.ownerRecoveryReview?.status === 'not_applicable' ? (
+                              <span className="text-white/30">Session administrator (not reviewable)</span>
                             ) : (
                               <span className="text-white/30">Not archived for review</span>
                             )}
