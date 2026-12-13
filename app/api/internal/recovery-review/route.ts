@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { timingSafeEqual } from 'node:crypto'
+import { PublicKey } from '@solana/web3.js'
+import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token'
+import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
+import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
+import { getConnectionWithFallback } from '@/lib/rpc'
+
+export const runtime = 'nodejs'
+export const maxDuration = 300
+
+// Read-only inventory. No keys returned, signed transactions, or payments.
+export async function POST(req: NextRequest) {
+  const secret = process.env.CRON_SECRET?.trim()
+  if (!secret) return NextResponse.json({ ok: false, error: 'Recovery review is not configured' }, { status: 503 })
+  const expected = Buffer.from('Bearer ' + secret)
+  const actual = Buffer.from(req.headers.get('authorization') || '')
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
+  }
+  const now = Date.now()
+  const counts = { due: 0, checked: 0, funded: 0, empty: 0, unknown: 0 }
+  try {
+    const due = new Set<string>()
+    for (const user of listRecoveryUsers()) {
+      for (const record of readRecoveryFile(user)) {
+        if (assessOwnerRecoveryReview(record, now).reviewDue) due.add(record.publicKey)
+      }
+    }
+    counts.due = due.size
+    if (due.size > 0) {
+      const connection = await getConnectionWithFallback()
+      const addresses = [...due]
+      for (let i = 0; i < addresses.length; i += 4) {
+        if (Date.now() - now > 240_000) {
+          counts.unknown += addresses.length - i
+          break
+        }
+        await Promise.all(addresses.slice(i, i + 4).map(async address => {
+          try {
+            const owner = new PublicKey(address)
+            const [sol, classic, token2022] = await Promise.all([
+              connection.getBalance(owner, 'confirmed'),
+              connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }, 'confirmed'),
+              connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }, 'confirmed'),
+            ])
+            // Even zero-token accounts may contain recoverable rent.
+            if (sol > 0 || classic.value.length > 0 || token2022.value.length > 0) counts.funded++
+            else counts.empty++
+            counts.checked++
+          } catch { counts.unknown++ }
+        }))
+      }
+    }
+    const ok = counts.unknown === 0 && counts.checked === counts.due
+    return NextResponse.json({ ok, checkedAt: new Date(now).toISOString(), ...counts, transfers: 0 }, { status: ok ? 200 : 503 })
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Recovery inventory incomplete', ...counts, transfers: 0 }, { status: 503 })
+  }
+}
