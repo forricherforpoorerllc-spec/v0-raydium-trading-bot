@@ -5,18 +5,18 @@
  * is divided across trading wallets. Gets the math right before any real money moves.
  *
  * Constants from the codebase:
- *   PLATFORM_FEE_BPS = 150      (1.5%)
+ *   PLATFORM_FEE_BPS = 0         (no funding charge; separate 50bps trade fee)
  *   DIST_JITTER_PERCENT = 25    (+/- 25% per wallet)
  *   TX_FEE_BUFFER = 10_000      (lamports per wallet reserved for tx fees)
  *   LAMPORTS_PER_SOL = 1e9
  */
 
-const PLATFORM_FEE_BPS = 150
+const PLATFORM_FEE_BPS = 0
 const DIST_JITTER_PERCENT = 25
 const TX_FEE_BUFFER = 10_000
 const LAMPORTS_PER_SOL = 1e9
 // Platform fee wallet from swapConfig
-const PLATFORM_FEE_WALLET = '3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ'
+const PLATFORM_FEE_WALLET = '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 
 // ── Pure helpers (mirror lib/utils or swapConfig logic) ──────────────────────
 
@@ -44,13 +44,13 @@ function buildDistribution(totalLamports: number, walletCount: number): number[]
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('Platform fee calculations', () => {
-  test('1.5% fee on 1 SOL (1e9 lamports) = 15,000,000 lamports', () => {
-    expect(calcPlatformFee(LAMPORTS_PER_SOL)).toBe(15_000_000)
+  test('no platform fee is taken from 1 SOL wallet funding', () => {
+    expect(calcPlatformFee(LAMPORTS_PER_SOL)).toBe(0)
   })
 
-  test('1.5% fee is correctly 150 BPS', () => {
-    // 150 / 10000 = 0.015 = 1.5%
-    expect(PLATFORM_FEE_BPS / 10000).toBeCloseTo(0.015)
+  test('funding charge is disabled (0 BPS)', () => {
+    // Trading fees accrue separately at 50 BPS per finalized swap
+    expect(PLATFORM_FEE_BPS / 10000).toBe(0)
   })
 
   test('fee scales linearly with input', () => {
@@ -63,8 +63,8 @@ describe('Platform fee calculations', () => {
     expect(calcPlatformFee(0)).toBe(0)
   })
 
-  test('fee on 100,000,000 lamports (0.1 SOL) = 1,500,000 lamports', () => {
-    expect(calcPlatformFee(100_000_000)).toBe(1_500_000)
+  test('fee on 100,000,000 lamports (0.1 SOL) = 0 lamports', () => {
+    expect(calcPlatformFee(100_000_000)).toBe(0)
   })
 
   test('distributable amount accounts for fee AND tx fee buffers', () => {
@@ -72,12 +72,12 @@ describe('Platform fee calculations', () => {
     const wallets = 10
     const distributable = calcDistributable(adminBalance, wallets)
 
-    const expectedFee = 15_000_000
+    const expectedFee = 0
     const expectedBuffer = TX_FEE_BUFFER * (wallets + 1) // 110,000
 
     expect(distributable).toBe(adminBalance - expectedFee - expectedBuffer)
-    expect(distributable).toBe(1_000_000_000 - 15_000_000 - 110_000)
-    expect(distributable).toBe(984_890_000)
+    expect(distributable).toBe(1_000_000_000 - 0 - 110_000)
+    expect(distributable).toBe(999_890_000)
   })
 
   test('distributable is 0 or negative when admin balance is too low', () => {
@@ -94,7 +94,7 @@ describe('Platform fee wallet address', () => {
   })
 
   test('fee wallet is exactly the documented address', () => {
-    expect(PLATFORM_FEE_WALLET).toBe('3GTGuLuYLdKApqdSDFMKm5xJqbXFzHEZsjBtYf1avXQQ')
+    expect(PLATFORM_FEE_WALLET).toBe('5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
   })
 })
 
