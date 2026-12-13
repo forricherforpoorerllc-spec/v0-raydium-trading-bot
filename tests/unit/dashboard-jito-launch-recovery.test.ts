@@ -47,12 +47,15 @@ describe('dashboard -> Pump create -> Jito -> receipt recovery (NO BROADCAST)',(
  const oldEnv={
    SESSION_DIR:process.env.SESSION_DIR,
    SESSION_ENCRYPTION_KEY:process.env.SESSION_ENCRYPTION_KEY,
+   DRY_RUN:process.env.DRY_RUN,
  }
  beforeEach(()=>{
   jest.clearAllMocks()
   dir=fs.mkdtempSync(path.join(os.tmpdir(),'dashboard-jito-no-broadcast-'))
   process.env.SESSION_DIR=dir
   process.env.SESSION_ENCRYPTION_KEY='8'.repeat(64)
+  // This suite mocks every network mutation: explicit simulated live request.
+  process.env.DRY_RUN='false'
   getConnection.mockReturnValue({
    getBalance:jest.fn(async()=>10_000_000_000),
    getLatestBlockhash:jest.fn(async()=>({blockhash:Keypair.generate().publicKey.toBase58()})),
@@ -65,6 +68,16 @@ describe('dashboard -> Pump create -> Jito -> receipt recovery (NO BROADCAST)',(
   }
   fs.rmSync(dir,{recursive:true,force:true})
  })
+ test('server DRY_RUN denies a browser that tries dryRun:false without any send',async()=>{
+  process.env.DRY_RUN='true'
+  const response=await POST(req(body))
+  expect(response.status).toBe(409)
+  expect((await response.json()).error).toContain('DRY_RUN_LIVE_LAUNCH_DISABLED')
+  expect(getConnection).not.toHaveBeenCalled()
+  expect(sendJitoBundle).not.toHaveBeenCalled()
+  expect(submitCustodyTransfer).not.toHaveBeenCalled()
+ })
+
  test('rejects an existing mint in mint-only mode before any wallet backup or broadcast',async()=>{
   const res=await POST(req({...body,mode:'raydium',
    existingMintAddress:Keypair.generate().publicKey.toBase58(),createPool:false}))
