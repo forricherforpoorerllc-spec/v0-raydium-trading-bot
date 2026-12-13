@@ -22,7 +22,7 @@ import {
   ForwardJupiterCandidate,ForwardSpotIntent,ForwardJupiterReceipt,
 } from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
-import {quoteSpotTradeFee} from './spotTradeFeePolicy';
+import {quoteSpotTradeFee,grossSpotSellProceedsFromReceipt} from './spotTradeFeePolicy';
 import {collectSpotTradeFee,assertNoPendingSpotFees,reconcilePendingSpotFeesForOwner,SpotFeeRecord} from './spotTradeFeeCollector';
 
 export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
@@ -390,8 +390,25 @@ export async function executeApprovedUnifiedSpotPlan(
       netSolDeltaLamports:receipt.netSolDeltaLamports,
       networkFeeLamports:receipt.feeLamports,
     },signer,conn,feeApproval.sessionId,50);
-    if(paid.state!=='verified'||!paid.feeSignature)
-      throw Error('UNIFIED_SPOT_PLATFORM_FEE_UNRESOLVED_FOR_'+receipt.signature);
+    // A settlement is complete only if the finalized custody proof belongs
+    // to THIS exact trade, owner, fee destination and 50bps notional. Do not
+    // accept an unrelated or underpaid fee record as proof of collection.
+    const grossSol=plan.request.direction==='buy'?
+      plan.request.inputAmountBaseUnits:
+      grossSpotSellProceedsFromReceipt(
+        receipt.netSolDeltaLamports,String(receipt.feeLamports));
+    const exactFee=quoteSpotTradeFee(plan.request.direction,grossSol).feeLamports;
+    const feeRecipient=new PublicKey(swapConfig.PLATFORM_FEE_WALLET).toBase58();
+    if(paid.state!=='verified'||
+       typeof paid.feeSignature!=='string'||!paid.feeSignature.trim()||
+       paid.swapSignature!==receipt.signature||
+       paid.owner!==owner||
+       paid.direction!==plan.request.direction||
+       paid.swapSlot!==receipt.slot||
+       paid.sessionId!==feeApproval.sessionId||
+       paid.feeLamports!==exactFee||
+       paid.recipient!==feeRecipient)
+      throw Error('UNIFIED_SPOT_PLATFORM_FEE_PROOF_MISMATCH_FOR_'+receipt.signature);
     return {receipt,platformFee:{
       rateBps:50,feeLamports:paid.feeLamports,
       signature:paid.feeSignature,recipient:paid.recipient,
