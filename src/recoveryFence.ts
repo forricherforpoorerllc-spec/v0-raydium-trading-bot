@@ -51,3 +51,35 @@ export function acquireRecoveryPidFence(directory: string, sessionId: string): (
     released = true;
   };
 }
+
+/** Separate mutex for archived-wallet recovery and trader-initiated sweeps.
+ * Unlike a live trading-child PID sentinel, this does NOT block safe recovery
+ * of a wallet retired from previous laps. The final ROTATION and receipt checks
+ * must still run inside this fence.
+ */
+export function acquireArchivedRecoveryFence(directory:string,sessionId:string):()=>void {
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId) ||
+      sessionId==='.' || sessionId==='..')
+    throw Error('ARCHIVE_RECOVERY_INVALID_SESSION')
+  fs.mkdirSync(directory,{recursive:true,mode:0o700})
+  const filename=path.join(directory,sessionId+'.archive-recovery.lock')
+  const owner='archive-recovery:'+process.pid+':'+randomBytes(16).toString('hex')+'\n'
+  let fd:number
+  try{fd=fs.openSync(filename,'wx',0o600)}
+  catch(error:any){
+    if(error?.code==='EEXIST')throw Error('ARCHIVE_RECOVERY_ALREADY_RUNNING')
+    throw error
+  }
+  try{fs.writeFileSync(fd,owner);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+  const sync=()=>{
+    const dfd=fs.openSync(directory,'r')
+    try{fs.fsyncSync(dfd)}finally{fs.closeSync(dfd)}
+  }
+  sync()
+  return ()=>{
+    if(fs.readFileSync(filename,'utf8')!==owner)
+      throw Error('ARCHIVE_RECOVERY_FENCE_OWNERSHIP_CHANGED')
+    fs.unlinkSync(filename)
+    sync()
+  }
+}
