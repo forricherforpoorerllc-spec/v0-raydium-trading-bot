@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import bs58 from 'bs58';
 import {Connection,Keypair} from '@solana/web3.js';
-import {collectSpotTradeFee,reconcileSpotTradeFee,assertNoPendingSpotFees} from '../../src/spotTradeFeeCollector';
+import {collectSpotTradeFee,reconcileSpotTradeFee,assertNoPendingSpotFees,reconcilePendingSpotFeesForOwner} from '../../src/spotTradeFeeCollector';
 import {swapConfig} from '../../src/swapConfig';
 import {listCustodyJournal} from '../../src/custodyJournal';
 
@@ -103,6 +103,23 @@ describe('one platform fee receipt for one independently approved swap',()=>{
     const result=await reconcileSpotTradeFee(swapSignature,rpc,d as any);
     expect(result.state).toBe('verified');
     expect(result.feeSignature).toBe(feeSignature);
+    expect(()=>assertNoPendingSpotFees(owner.publicKey.toBase58())).not.toThrow();
+    expect(d.submit).toHaveBeenCalledTimes(1);
+  });
+  test('pending preflight automatically recovers only the original fee signature',async()=>{
+    const d=deps();
+    d.readFeeTx.mockImplementation(async()=>null);
+    await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
+      .rejects.toThrow('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION');
+    const crypto=require('crypto');
+    (listCustodyJournal as jest.Mock).mockReturnValue([{
+      signature:feeSignature,purpose:'spotfee_'+crypto.createHash('sha256')
+        .update(swapSignature).digest('hex').slice(0,32),
+      payer:owner.publicKey.toBase58(),
+    }]);
+    d.readFeeTx.mockImplementation(async()=>parsed(5000000));
+    await expect(reconcilePendingSpotFeesForOwner(
+      owner.publicKey.toBase58(),rpc,d as any)).resolves.toBeUndefined();
     expect(()=>assertNoPendingSpotFees(owner.publicKey.toBase58())).not.toThrow();
     expect(d.submit).toHaveBeenCalledTimes(1);
   });
