@@ -334,11 +334,11 @@ export async function executeUnifiedSpotOrder(
   return {plan,receipt};
 }
 
-export type AuthorizedUnifiedFeeReceipt=
-  |{rateBps:50;feeLamports:string;recipient:string;
-     state:'paid';signature:string}
-  |{rateBps:50;feeLamports:string;recipient:string;
-     state:'accrued';swapSignature:string};
+export type AuthorizedUnifiedFeeReceipt={
+  rateBps:50;feeLamports:string;recipient:string;signature:string;
+  /** An accrued fee has NO on-chain fee signature until atomic lap return. */
+  state?:'accrued';swapSignature?:string;
+};
 
 /**
  * The swap and its platform fee are separate finalized transactions.
@@ -403,7 +403,7 @@ async function settleApprovedUnifiedReceipt(
     },conn,feeApproval.sessionId);
     return {receipt,platformFee:{
       rateBps:50,feeLamports:accrued.feeLamports,
-      recipient:accrued.payee,state:'accrued',
+      recipient:accrued.payee,state:'accrued',signature:'',
       swapSignature:accrued.swapSignature,
     }};
   }
@@ -438,7 +438,7 @@ async function settleApprovedUnifiedReceipt(
         throw Error('UNIFIED_SPOT_PLATFORM_FEE_PROOF_MISMATCH_FOR_'+receipt.signature);
       return {receipt,platformFee:{
         rateBps:50,feeLamports:paid.feeLamports,
-        signature:paid.feeSignature,recipient:paid.recipient,state:'paid',
+        signature:paid.feeSignature,recipient:paid.recipient,
       }};
     } catch (error) {
       const unsettled=error instanceof Error?error:new Error(String(error));
