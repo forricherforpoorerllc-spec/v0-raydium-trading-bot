@@ -53,7 +53,7 @@ export function assessOwnerRecoveryReview(
   now = Date.now(),
   sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
 ): OwnerRecoveryReview {
-  if (record.role !== 'trading') return result('not_applicable')
+  if (record.role !== 'trading' && record.role !== 'admin') return result('not_applicable')
   if (!/^[A-Za-z0-9_.-]{1,128}$/.test(record.sessionId) ||
       !record.userId || !record.publicKey || !Number.isFinite(now))
     return result('archival_date_unverified')
@@ -66,8 +66,14 @@ export function assessOwnerRecoveryReview(
   try { session = JSON.parse(fs.readFileSync(base + '_session.json','utf8')) }
   catch { return result('archival_date_unverified') }
 
-  if (!session || session.userId !== record.userId ||
-      !session.admin?.address || session.admin.address === record.publicKey)
+  if (!session || session.userId !== record.userId || !session.admin?.address)
+    return result('archival_date_unverified')
+  const generatedAdmin = record.role === 'admin' &&
+    session.admin.address === record.publicKey &&
+    session.admin.generatedForSession === true
+  if (record.role === 'admin' && !generatedAdmin)
+    return result('not_applicable')
+  if (record.role === 'trading' && session.admin.address === record.publicKey)
     return result('archival_date_unverified')
 
   const inventory = [
@@ -75,7 +81,7 @@ export function assessOwnerRecoveryReview(
     ...(Array.isArray(session.archivedWallets) ? session.archivedWallets : []),
     ...(Array.isArray(session.holderWallets) ? session.holderWallets : []),
   ]
-  if (!inventory.some((w: any) => w?.address === record.publicKey))
+  if (!generatedAdmin && !inventory.some((w: any) => w?.address === record.publicKey))
     return result('not_archived')
 
   let window
