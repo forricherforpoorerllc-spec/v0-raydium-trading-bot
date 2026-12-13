@@ -7,6 +7,8 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
+import { randomBytes } from 'crypto'
+import { ALLOWED_USER_SETTING_KEYS } from './allowed-user-settings'
 import { validateSettingsRecord } from './settings-validation'
 
 // Persistent dir — set USER_SETTINGS_DIR=/data/users when the app data lives
@@ -16,7 +18,10 @@ function getDataDir(): string {
 }
 
 function sanitizeId(userId: string): string {
-  return userId.replace(/[^a-zA-Z0-9]/g, '')
+  if (typeof userId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
+    throw new Error('Invalid user settings identity')
+  }
+  return userId
 }
 
 function settingsPath(userId: string): string {
@@ -27,16 +32,36 @@ function settingsPath(userId: string): string {
 export function loadUserSettings(userId: string): Record<string, string> {
   const p = settingsPath(userId)
   if (!fs.existsSync(p)) return {}
-  try { return JSON.parse(fs.readFileSync(p, 'utf-8')) } catch { return {} }
+  // A damaged or truncated settings record is NOT equivalent to defaults.
+  // Using defaults silently can change the behavior of a recovered session.
+  const decoded: unknown = JSON.parse(fs.readFileSync(p, 'utf-8'))
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+    throw new Error('USER_SETTINGS_CORRUPT_RECORD')
+  }
+  return validateSettingsRecord(decoded as Record<string, string>)
 }
 
 /** Save a user's settings to disk. */
 export function saveUserSettings(userId: string, settings: Record<string, string>): void {
+  const checked=validateSettingsRecord(settings)
   const dir = getDataDir()
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const p = settingsPath(userId)
-  fs.writeFileSync(p, JSON.stringify(settings, null, 2))
-  try { fs.chmodSync(p, 0o600) } catch { /* best-effort */ }
+  const tmp = p + '.' + process.pid + '.' + randomBytes(5).toString('hex') + '.tmp'
+  let fd: number | null = null
+  try {
+    fd=fs.openSync(tmp,'wx',0o600)
+    fs.writeFileSync(fd, JSON.stringify(checked,null,2), 'utf8')
+    fs.fsyncSync(fd)
+    fs.closeSync(fd)
+    fd=null
+    fs.renameSync(tmp,p)
+    const dirFd=fs.openSync(dir,'r')
+    try { fs.fsyncSync(dirFd) } finally { fs.closeSync(dirFd) }
+  } finally {
+    if(fd!==null)fs.closeSync(fd)
+    try { fs.unlinkSync(tmp) } catch { /* renamed or interrupted before create */ }
+  }
 }
 
 /**
@@ -47,10 +72,17 @@ export function saveUserSettings(userId: string, settings: Record<string, string
  * User settings override .env for overlapping keys.
  */
 export function buildSubprocessEnv(userId: string): Record<string, string> {
-  const userSettings = validateSettingsRecord(loadUserSettings(userId))
+  const userSettings = loadUserSettings(userId)
+  // Persistent settings are operator-untrusted data. Only the exact keys
+  // allowed through the user settings API may enter a child process.
+  // Never override server-controlled RPC, auth, custody, fee destination,
+  // encryption, NODE_ENV, DRY_RUN, or signing keys from an on-disk record.
+  const overrides=Object.fromEntries(
+    Object.entries(userSettings).filter(([key])=>ALLOWED_USER_SETTING_KEYS.has(key)),
+  )
   const env: Record<string, string | undefined> = {
     ...process.env as Record<string, string | undefined>,
-    ...userSettings,
+    ...overrides,
   }
 
   delete env.NODE_OPTIONS
