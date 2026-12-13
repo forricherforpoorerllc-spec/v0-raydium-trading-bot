@@ -1053,7 +1053,7 @@ function VolumeBotPageInner() {
           <input type="checkbox" checked={recoveryTermsAccepted}
             onChange={e => setRecoveryTermsAccepted(e.target.checked)}
             className="mt-0.5 accent-primary" />
-          <span>I authorize remaining balances in archived trading wallets to move to a separately accounted platform custody wallet after 48 hours. They remain mine to claim; I must save my wallet keys.</span>
+          <span>I authorize remaining balances from session trading wallets and any session-generated admin wallet to move to a separately accounted recovery wallet 48 hours after the trading session ends. Funds remain mine to claim. Imported admin wallets are excluded; I must save my keys.</span>
         </label>
         {/* Start button */}
         <button
