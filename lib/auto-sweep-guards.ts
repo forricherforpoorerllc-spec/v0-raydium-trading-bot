@@ -12,7 +12,8 @@ import { verifiedCustodyConsent } from './residual-custody-policy';
 /**
  * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
  * generations (including admin and active wallets), not only abandoned ones.
- * Do not drain a wallet without a matching archived session record.
+ * Do not transfer from any wallet unless its ENTIRE session has ended, the
+ * 48-hour recovery window has elapsed, and the custody terms were accepted.
  */
 export function getEligibleSweepDestination(
   record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string },
@@ -31,18 +32,14 @@ export function getEligibleSweepDestination(
   const archived = Array.isArray(session.archivedWallets) ? session.archivedWallets : []
   const active = Array.isArray(session.wallets) ? session.wallets : []
   const holders = Array.isArray(session.holderWallets) ? session.holderWallets : []
-  if (!archived.some((w: any) => w.address === record.publicKey)) return null
-  if (active.some((w: any) => w.address === record.publicKey)) return null
-  if (holders.some((w: any) => w.address === record.publicKey)) return null
-  // The abandoned-wallet review clock starts at the durable archive
-  // checkpoint, not the wallet creation date. A wallet can be years old
-  // while still actively held by the session; age never implies forfeiture.
+  if (![...archived,...active,...holders].some((w: any) => w?.address === record.publicKey)) return null
+  // No lap archive time can start the recovery window. The application records
+  // a separate durable stop/completion timestamp when the trading worker exits.
   const review=assessOwnerRecoveryReview(record,Date.now(),sessionDir)
   if(!review.reviewDue)return null
-  // Customer authorization is bound to the original archived session and
-  // a separately designated custody wallet. Preexisting sessions fail closed.
-  const archivedWallet=archived.find((w:any)=>w.address===record.publicKey)
-  return verifiedCustodyConsent(session.recoveryCustodyConsent, archivedWallet?.archivedAt)
+  // The payee is a separate customer-custody wallet. Existing sessions without
+  // signed-off session terms cannot be inferred to have opted in.
+  return verifiedCustodyConsent(session.recoveryCustodyConsent,review.sessionEndedAt || '')
 }
 
 /**
