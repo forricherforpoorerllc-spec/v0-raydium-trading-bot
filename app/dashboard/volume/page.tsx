@@ -325,6 +325,9 @@ function VolumeBotPageInner() {
         } else if (event.kind === "status") {
           const d = event.data as any
           setActiveSession((s) => s ? { ...s, status: d.status } : s)
+        } else if (event.kind === "error") {
+          const d = event.data as { message?: string }
+          toast(d.message || "Trading session encountered an error", "error")
         }
       } catch { /* ignore */ }
     }
