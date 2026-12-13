@@ -1,7 +1,7 @@
 /**
  * Pure fee arithmetic for separately authorized spot transactions.
  *
- * Funding allocation fee (PLATFORM_FEE_BPS=150) is a DIFFERENT charge.
+ * Funding and wallet rotation are not billable trading transactions.
  * This module does not broadcast transfers, collect funds or treat a quote
  * as proof of settlement. A swap fee is paid only when a matching transfer
  * is verified in the finalized on-chain execution record.
