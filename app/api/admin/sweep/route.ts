@@ -21,9 +21,17 @@ export const maxDuration = 300
 export async function POST(req: NextRequest) {
   const authErr = requireAdminToken(req)
   if (authErr) return authErr
+  if (process.env.DRY_RUN === 'true') {
+    return NextResponse.json({
+      ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED',
+    },{status:409})
+  }
   let body: {userId?:string;sessionId?:string;publicKeys?:string[];destination?:string}
   try {body = await req.json()} catch {
     return NextResponse.json({ok:false,error:'Invalid JSON body'},{status:400})
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ok:false,error:'Invalid recovery request'},{status:400})
   }
   const safeId = body.userId
   const sessionId = body.sessionId
