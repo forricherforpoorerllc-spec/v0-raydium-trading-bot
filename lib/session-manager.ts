@@ -15,6 +15,7 @@ import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
 import { recordRecoveryWindow, clearRecoveryWindow, clearUserRecoveryCompleted } from './recovery-window'
+import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
@@ -392,6 +393,9 @@ class SessionManager {
     }
     const dir = getSessionDir()
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+
+    // Session keys must survive a worker restart before any wallet is funded.
+    if (process.env.NODE_ENV === 'production') assertRecoveryPersistentMount()
 
     // Admin wallet
     let adminKeypair: Keypair
