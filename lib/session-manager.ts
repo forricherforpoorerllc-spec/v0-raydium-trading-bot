@@ -128,7 +128,7 @@ class SessionManager {
     const perUser: Record<string, number> = {}
     let global = 0
     for (const live of this.sessions.values()) {
-      if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
+      if (live.status === 'starting' || live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
         global++
         perUser[live.userId] = (perUser[live.userId] || 0) + 1
       }
@@ -139,7 +139,7 @@ class SessionManager {
   private countActive(userId?: string): number {
     let n = 0
     for (const live of this.sessions.values()) {
-      if (live.status !== 'running' && live.status !== 'paused' && live.status !== 'stopping') continue
+      if (live.status !== 'starting' && live.status !== 'running' && live.status !== 'paused' && live.status !== 'stopping') continue
       if (userId && live.userId !== userId) continue
       n++
     }
@@ -551,7 +551,7 @@ class SessionManager {
     return this.withSessionLock(live.fileName, async () => {
       const child = this.processes.get(live.fileName)
       const pidPath = path.join(getSessionDir(), live.id + '.pid')
-      if (['running', 'paused', 'stopping'].includes(live.status) ||
+      if (['starting', 'running', 'paused', 'stopping'].includes(live.status) ||
           Boolean(child?.pid) || fs.existsSync(pidPath)) {
         throw new Error('CUSTODY_SESSION_ACTIVE: stop trading and verify the child has exited before moving funds')
       }
@@ -565,7 +565,7 @@ class SessionManager {
     const live = this.findLive(sessionId)
     if (!live) return
     const proc = this.processes.get(live.fileName)
-    if (proc?.pid || ['running','paused','stopping'].includes(live.status)) {
+    if (proc?.pid || ['starting','running','paused','stopping'].includes(live.status)) {
       throw new Error('CUSTODY_SESSION_ACTIVE: cannot retire an active session')
     }
     this.sessions.delete(live.fileName)
@@ -586,7 +586,7 @@ class SessionManager {
       if (live.status === 'error') {
         throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
       }
-      if (live.status === 'running') return true
+      if (live.status === 'running' || live.status === 'starting') return true
       if (this.processes.get(live.fileName)?.pid ||
           fs.existsSync(path.join(getSessionDir(),live.id+'.pid'))) {
         throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
@@ -605,13 +605,13 @@ class SessionManager {
       }
 
       this.interruptedSessionIds.delete(live.id)
-      live.status = 'running'
+      live.status = 'starting'
       live.tradingFlag.value = true
       live.pauseFlag.value = false
 
       this.events.emit(sessionId, {
         kind: 'status',
-        data: { status: 'running', sessionId },
+        data: { status: 'starting', sessionId },
         ts: Date.now(),
       })
 
@@ -633,6 +633,7 @@ class SessionManager {
 
     return this.withSessionLock(live.fileName, async () => {
       if (live.status === 'paused') return true
+      if (live.status === 'starting') throw new Error('SESSION_STARTING_NOT_READY: wait for the worker readiness event')
 
       const proc = this.processes.get(live.fileName)
       if (live.status === 'completed' && !proc?.pid) {
@@ -669,10 +670,10 @@ class SessionManager {
       if (live.status === 'error') {
         throw new Error('SESSION_RESTART_REQUIRES_RECONCILIATION: previous trading outcome was not proven safe; reconcile signatures and balances before restarting')
       }
-      if (live.status === 'running') return true
+      if (live.status === 'running' || live.status === 'starting') return true
       if (live.status === 'stopping') return false
 
-      live.status = 'running'
+      live.status = 'starting'
       live.pauseFlag.value = false
       live.tradingFlag.value = true
       this.interruptedSessionIds.delete(live.id)
@@ -696,7 +697,7 @@ class SessionManager {
 
       this.events.emit(sessionId, {
         kind: 'status',
-        data: { status: 'running', sessionId },
+        data: { status: 'starting', sessionId },
         ts: Date.now(),
       })
       return true
@@ -971,7 +972,7 @@ class SessionManager {
       this.markInterrupted(live.id)
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName,proc.pid)
-      if (live.status === 'running' || live.status === 'paused') {
+      if (live.status === 'starting' || live.status === 'running' || live.status === 'paused') {
         const errMsg = err.message.includes('ENOENT')
           ? 'Trading engine not found — run: npm install (in root and src/ directories).'
           : `Failed to start trading process: ${err.message}`
@@ -1036,7 +1037,7 @@ class SessionManager {
     proc.on('exit', (code) => {
       this.processes.delete(live.fileName)
       this.removePidFile(live.fileName,proc.pid)
-      if (live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
+      if (live.status === 'starting' || live.status === 'running' || live.status === 'paused' || live.status === 'stopping') {
         if (code !== 0) {
           this.markInterrupted(live.id)
           // Non-zero or signal exit — session crashed, surface error state to UI
