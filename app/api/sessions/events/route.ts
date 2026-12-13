@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { getSessionManager } from '@/lib/session-manager'
 import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
+import { isOwnedSessionEvent } from '@/lib/session-event-authorization'
 
 // GET /api/sessions/events — SSE stream for all session events
 export async function GET(req: NextRequest) {
@@ -14,11 +15,16 @@ export async function GET(req: NextRequest) {
     return new Response('User identity required', { status: 401 })
   }
 
+  const mgr = getSessionManager()
+  // Reject unauthorized scoped subscriptions with an explicit HTTP response;
+  // do not open a 200 stream that simply closes after connection.
+  if (sessionId && !mgr.checkOwnership(sessionId, userId)) {
+    return new Response('Session not found', { status: 404 })
+  }
+
   const encoder = new TextEncoder()
   const stream = new ReadableStream({
     start(controller) {
-      const mgr = getSessionManager()
-
       const send = (event: any) => {
         try {
           const payload = `data: ${JSON.stringify(event)}\n\n`
@@ -28,9 +34,10 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // Always filter by ownership
-      const filteredSend = (event: any) => {
-        if (event.sessionId && !mgr.checkOwnership(event.sessionId, userId)) return
+      // The canonical worker ID is event.data.sessionId (not event.sessionId).
+      // Drop every event with missing or non-owned provenance, even in GLOBAL.
+      const filteredSend = (event: unknown) => {
+        if (!isOwnedSessionEvent(event, userId, (id, owner) => mgr.checkOwnership(id, owner), sessionId)) return
         send(event)
       }
 
@@ -43,14 +50,8 @@ export async function GET(req: NextRequest) {
         }
       }, 15000)
 
-      // Subscribe — specific session checks ownership first
-      if (sessionId && !mgr.checkOwnership(sessionId, userId)) {
-        clearInterval(heartbeat)
-        controller.close()
-        return
-      }
       const unsubscribe = sessionId
-        ? mgr.events.on(sessionId, send)
+        ? mgr.events.on(sessionId, filteredSend)
         : mgr.events.onAll(filteredSend)
 
       // Cleanup when client disconnects
