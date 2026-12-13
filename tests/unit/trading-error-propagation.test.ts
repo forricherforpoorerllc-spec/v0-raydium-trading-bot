@@ -34,4 +34,22 @@ describe('wallet-drain error context preserves original settlement identity', ()
     expect(JSON.stringify(err)).not.toContain('NEVER_PROPAGATE_THIS')
     expect(err.swapSignature).toBe('signature-a')
   })
+  it('preserves a four-wallet original-signature set without leaking signer credentials', () => {
+    const signatures = ['swap-one','swap-two','swap-three','swap-four']
+    const original = Object.assign(new Error('bundle fee unresolved'), {
+      feeSettlementStatus: 'unresolved' as const,
+      swapReceipt: { signature: signatures[1], slot: 100 },
+      jitoGroupSwapSignatures: signatures,
+      jitoGroupFailureCount: 1,
+      privateKey: 'DO_NOT_EXPOSE_BUNDLE_KEY',
+    })
+    const wrapped = withTradingErrorContext('wallet task interrupted', original)
+    const again = withTradingErrorContext('session failed', wrapped)
+    expect(again.feeSettlementStatus).toBe('unresolved')
+    expect(again.swapReceipt?.signature).toBe(signatures[1])
+    expect(again.jitoGroupSwapSignatures).toEqual(signatures)
+    expect(again.jitoGroupFailureCount).toBe(1)
+    expect(JSON.stringify(again)).not.toContain('DO_NOT_EXPOSE_BUNDLE_KEY')
+  })
+
 })
