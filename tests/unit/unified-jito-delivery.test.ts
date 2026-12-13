@@ -41,8 +41,18 @@ const build=(direction:'buy'|'sell'):ForwardJupiterCandidate=>{
 };
 describe('unified backend Jito transport is opt-in and quote-bound',()=>{
   const originalTip=swapConfig.JITO_TIP_LAMPORTS;
-  beforeEach(()=>{swapConfig.JITO_TIP_LAMPORTS=10000;});
-  afterAll(()=>{swapConfig.JITO_TIP_LAMPORTS=originalTip;});
+  const originalDryRun=process.env.DRY_RUN;
+  // Execution is a mocked dependency, so this checks dispatch while
+  // no real transaction can be signed or sent by this test suite.
+  beforeEach(()=>{
+    swapConfig.JITO_TIP_LAMPORTS=10000;
+    process.env.DRY_RUN='false';
+  });
+  afterAll(()=>{
+    swapConfig.JITO_TIP_LAMPORTS=originalTip;
+    if(originalDryRun===undefined)delete process.env.DRY_RUN;
+    else process.env.DRY_RUN=originalDryRun;
+  });
   test('normal routing never consults Jito Build when delivery was not requested',async()=>{
     const candidate=build('buy');
     const forward={request:request('buy'),
