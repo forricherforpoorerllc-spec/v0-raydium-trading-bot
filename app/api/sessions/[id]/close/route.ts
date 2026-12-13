@@ -8,6 +8,7 @@ import { decryptKey } from '@/lib/crypto'
 import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
 import { getSessionManager } from '@/lib/session-manager'
+import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { recordFeeCollection } from '@/lib/analytics'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
@@ -54,6 +55,10 @@ export async function POST(
 
   try {
     return await mgr.withCustodyLock(id, async () => {
+      const releaseArchivedRecovery=acquireArchivedRecoveryFence(
+        process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),id)
+      try {
+
       const filePath = sessionPathFor(id)
       const session = JSON.parse(fs.readFileSync(filePath,'utf8'))
       if (session.userId && session.userId !== userId) {
@@ -174,6 +179,7 @@ export async function POST(
         txCount:txs.length,txs:txs.slice(0,50),
         encryptedRecoveryArchive:true,
       }})
+      } finally { releaseArchivedRecovery() }
     })
   } catch (error: any) {
     const message = error instanceof Error ? error.message : String(error)
