@@ -10,6 +10,11 @@ import {
 } from '../../src/startTrading'
 import type RaydiumSwap from '../../src/RaydiumSwap'
 
+// This suite tests Jito group orchestration; the exact fee-net budget and
+// threshold math are independently tested by lap-fee-balance.test.ts.
+jest.mock('../../src/lapFeeBalance',()=>({
+  getLapBuyBudgetSol:jest.fn(async()=>0.15),
+}))
 jest.mock('../../src/unifiedSpotRouter',()=>({
   executeApprovedUnifiedSpotOrder:jest.fn(),
   executeApprovedUnifiedJitoBuyBundle:jest.fn(),
@@ -89,7 +94,7 @@ describe('legacy Jito buy phase now calls one approved group router',()=>{
     group.mockImplementation(async (orders:any[], _conn:any, payer:any, feeApproval:any)=>{
       expect(orders).toHaveLength(4)
       expect(payer).toBe(admin)
-      expect(feeApproval).toEqual({approvedFeeBps:50,sessionId:'funded_jito_group_test'})
+      expect(feeApproval).toEqual({approvedFeeBps:50,sessionId:'funded_jito_group_test',settlementMode:'lap'})
       tradingFlag.value=false
       return {bundleId:'one_group_with_one_tip',trades:orders.map((entry:any,i:number)=>({
         owner:entry.request.owner,
