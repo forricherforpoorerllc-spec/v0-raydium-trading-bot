@@ -305,7 +305,23 @@ async function main(): Promise<void> {
     emitEvent('status', { status: 'completed' });
     process.exit(0);
   } catch (err: any) {
-    emitEvent('error', { message: err.message });
+    // A finalized swap can precede an unresolved separate 50bps fee
+    // transfer. Preserve its on-chain identity in the EXISTING dashboard
+    // event channel, rather than reporting only an opaque worker error.
+    const feeUnresolved=err?.feeSettlementStatus==='unresolved';
+    const originalSwap=feeUnresolved?err?.swapReceipt:undefined;
+    const swapSignature=typeof originalSwap?.signature==='string'?
+      originalSwap.signature:undefined;
+    const swapSlot=Number.isSafeInteger(originalSwap?.slot)?
+      originalSwap.slot:undefined;
+    emitEvent('error',feeUnresolved?{
+      message:'Trade finalized but the 0.5% transaction fee is unresolved. '+
+        'Reconcile the original signatures before further activity.'+
+        (swapSignature?' Swap: '+swapSignature:''),
+      feeSettlementStatus:'unresolved',
+      ...(swapSignature?{swapSignature}:{}),
+      ...(swapSlot?{swapSlot}:{}),
+    }:{message:err instanceof Error?err.message:String(err)});
     emitEvent('status', { status: 'error' });
     process.exit(1);
   }
