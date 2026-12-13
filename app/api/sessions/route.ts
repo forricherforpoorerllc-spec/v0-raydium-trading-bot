@@ -26,6 +26,30 @@ export async function POST(req: NextRequest) {
   const userId = getUserId(req)!
   try {
     const body: CreateSessionRequest = await req.json()
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ok:false,error:'Session request must be an object'},{status:400})
+    }
+    if (typeof body.tokenAddress !== 'string' ||
+        typeof body.tokenName !== 'string' ||
+        !body.tokenAddress.trim() || !body.tokenName.trim()) {
+      return NextResponse.json({ok:false,
+        error:'tokenAddress and tokenName must be nonempty strings'},{status:400})
+    }
+    if (body.strategy!==undefined &&
+        !['INCREASE_MAKERS_VOLUME','INCREASE_VOLUME_ONLY','INCREASE_HOLDERS']
+          .includes(body.strategy)) {
+      return NextResponse.json({ok:false,error:'Unsupported session strategy'},{status:400})
+    }
+    if (body.adminKeyMode!==undefined &&
+        body.adminKeyMode!=='generate' && body.adminKeyMode!=='import') {
+      return NextResponse.json({ok:false,error:'Invalid wallet key mode'},{status:400})
+    }
+    if (body.solToDistribute!==undefined &&
+        (typeof body.solToDistribute!=='number' ||
+         !Number.isFinite(body.solToDistribute) ||
+         body.solToDistribute<0)) {
+      return NextResponse.json({ok:false,error:'Invalid SOL funding amount'},{status:400})
+    }
 
     if (!body.tokenAddress || !body.tokenName) {
       return NextResponse.json({ ok: false, error: 'tokenAddress and tokenName required' }, { status: 400 })
@@ -33,7 +57,7 @@ export async function POST(req: NextRequest) {
 
     // Validate wallet count up-front so users don't silently get fewer wallets than requested
     if (body.walletCount !== undefined) {
-      if (!Number.isFinite(body.walletCount) || body.walletCount < 1 || body.walletCount > 100) {
+      if (!Number.isSafeInteger(body.walletCount) || body.walletCount < 1 || body.walletCount > 100) {
         return NextResponse.json(
           { ok: false, error: 'walletCount must be between 1 and 100' },
           { status: 400 }
@@ -42,7 +66,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.adminKeyMode === 'import') {
-      if (!body.adminPrivateKey?.trim()) {
+      if (typeof body.adminPrivateKey!=='string' || !body.adminPrivateKey.trim()) {
         return NextResponse.json({ ok: false, error: 'adminPrivateKey required for import mode' }, { status: 400 })
       }
       try {
