@@ -101,7 +101,7 @@ describe('real wallet distribution logic with mocked RPC and signed receipts',()
       dry:swapConfig.DRY_RUN,feeWallet:swapConfig.PLATFORM_FEE_WALLET,
       feeBps:swapConfig.PLATFORM_FEE_BPS,jitter:swapConfig.DIST_JITTER_PERCENT,
     };
-    swapConfig.DRY_RUN=false;swapConfig.PLATFORM_FEE_BPS=150;
+    swapConfig.DRY_RUN=false;swapConfig.PLATFORM_FEE_BPS=0;
     swapConfig.DIST_JITTER_PERCENT=20;
     admin=wallet(0);
     feeAddress=Keypair.generate().publicKey.toBase58();
@@ -156,12 +156,12 @@ describe('real wallet distribution logic with mocked RPC and signed receipts',()
     expect(result.successWallets).toHaveLength(count);
     expect(maxReads).toBeLessThanOrEqual(3);
     expect(maxSends).toBeLessThanOrEqual(3);
-    expect(submit).toHaveBeenCalledTimes(count+1); // final platform fee
-    expect(new Set(attempted).size).toBe(count+1);
+    expect(submit).toHaveBeenCalledTimes(count); // no funding fee; swap fees accrued separately
+    expect(new Set(attempted).size).toBe(count);
     const paid=recipients.reduce((n,w)=>n+(ledger.get(w.publicKey)??0),0);
     const fee=ledger.get(feeAddress)??0;
     expect(paid+fee).toBe(1_000_000_000);
-    expect(fee).toBe(15_000_000);
+    expect(fee).toBe(0);
     expect(ledger.get(admin.publicKey)).toBe(2_000_000_000);
     expect(recipients.every(w=>(ledger.get(w.publicKey)??0)>=2_000_000)).toBe(true);
   },20000);
@@ -181,7 +181,7 @@ describe('real wallet distribution logic with mocked RPC and signed receipts',()
     });
     await distributeSol(admin,recipients,1,connection,options());
     expect(failures).toBe(2);
-    expect(submit).toHaveBeenCalledTimes(21);
+    expect(submit).toHaveBeenCalledTimes(20);
   },10000);
 
   test('persistent RPC 429 preflight blocks ALL submissions and fees',async()=>{
@@ -229,7 +229,7 @@ describe('real wallet distribution logic with mocked RPC and signed receipts',()
     await distributeSol(admin,recipients,1,connection,options());
     expect(stale).toBeGreaterThan(0);
     expect(attempted.filter(a=>a===victim)).toHaveLength(1);
-    expect(submit).toHaveBeenCalledTimes(21);
+    expect(submit).toHaveBeenCalledTimes(20);
   },10000);
 
   test('confirmed signed receipt without credited balance blocks platform fee',async()=>{
