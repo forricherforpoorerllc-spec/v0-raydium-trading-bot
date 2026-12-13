@@ -11,6 +11,7 @@ import type {ForwardJupiterCandidate,ForwardSpotIntent} from '../../src/spotForw
 jest.mock('../../src/authorizedSpotForward',()=>({
   ...jest.requireActual('../../src/authorizedSpotForward'),
   executeUnderForwardWalletLock:jest.fn(async (_owner:string,action:()=>Promise<any>)=>action()),
+  executeUnderForwardWalletGroupLocks:jest.fn(async (_owners:string[],action:()=>Promise<any>)=>action()),
 }))
 
 const SOL='So11111111111111111111111111111111111111112'
