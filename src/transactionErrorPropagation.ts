@@ -18,6 +18,8 @@ export type SettlementProvenanceError = Error & {
   swapSlot?: number
   feeSignature?: string
   feeTransferSignature?: string
+  jitoGroupSwapSignatures?: string[]
+  jitoGroupFailureCount?: number
 }
 
 export function withTradingErrorContext(context: string, original: unknown): SettlementProvenanceError {
