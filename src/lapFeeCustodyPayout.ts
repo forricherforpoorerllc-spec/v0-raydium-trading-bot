@@ -24,14 +24,13 @@ export async function settleAccruedLapFeeOnReturn(
   const due=listOutstandingLapFees(sessionId,wallet)
   if(!saved&&!due.length)return null
   if(saved?.state==='paid'){
-    if(due.length||recoverableLamports>0)
-      throw Error('LAP_FEE_REUSE_OR_UNEXPECTED_RESIDUAL_AFTER_PAYMENT')
     if(!saved.signature)throw Error('LAP_FEE_PAID_SIGNATURE_MISSING')
-    return {
-      signature:saved.signature,slot:0,
-      administratorLamports:(BigInt(saved.recoverableLamports)-
-        BigInt(saved.feeLamports)).toString(),platformLamports:saved.feeLamports,
-    }
+    // Repair a crash after marking the combined payment confirmed but before
+    // marking every individual original swap. Never create another payout.
+    markLapFeePayoutPaid(saved,saved.signature)
+    if(recoverableLamports>0)
+      throw Error('LAP_FEE_REUSE_OR_UNEXPECTED_RESIDUAL_AFTER_PAYMENT')
+    return null
   }
   if(saved){
     const originals=new Set(saved.swapSignatures)
