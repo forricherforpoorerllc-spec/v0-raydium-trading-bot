@@ -18,7 +18,7 @@ import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 import { acquireRecoveryPidFence } from '@/src/recoveryFence'
-import { readRecoveryWindow, recoveryWindowDue } from '@/lib/recovery-window'
+import { readRecoveryWindow, recoveryWindowDue, userRecoveredSession } from '@/lib/recovery-window'
 import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
@@ -246,6 +246,7 @@ export async function POST(req: NextRequest) {
            fs.existsSync(path.join(sessionDir,r.sessionId+'.interrupted')) ||
            (current.rotation?.stage && current.rotation.stage!=='complete') ||
            !recoveryWindowDue(window) ||
+           userRecoveredSession(r.sessionId,sessionDir) ||
            verifiedPayee?.toBase58()!==destPubkey.toBase58() ||
            (!generatedAdmin && !allWallets.some((w:any)=>w?.address===r.publicKey)) ||
            (r.role==='admin' && !generatedAdmin) ||
