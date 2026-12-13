@@ -44,8 +44,8 @@ describe('single authorized fee settlement boundary',()=>{
         feeLamports:'5000',feeSignature:'fee-signature',
         recipient:'fee-recipient',swapSignature:r.signature,
       }));
-      const assertNoPendingFee=jest.fn();
-      const deps={executeForward,collectFee,assertNoPendingFee} as unknown as UnifiedSpotRouterDeps;
+      const assertNoPendingFee=jest.fn(),reconcilePendingFee=jest.fn(async()=>undefined);
+      const deps={executeForward,collectFee,assertNoPendingFee,reconcilePendingFee} as unknown as UnifiedSpotRouterDeps;
       const result=await executeApprovedUnifiedSpotPlan(
         trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
         deps,'s1');
@@ -54,6 +54,7 @@ describe('single authorized fee settlement boundary',()=>{
         signature:'fee-signature',recipient:'fee-recipient'});
       expect(executeForward).toHaveBeenCalledTimes(1);
       expect(collectFee).toHaveBeenCalledTimes(1);
+      expect(reconcilePendingFee).toHaveBeenCalledWith(signer.publicKey.toBase58(),rpc);
       expect(assertNoPendingFee).toHaveBeenCalledWith(signer.publicKey.toBase58());
       expect(collectFee).toHaveBeenCalledWith({
         owner:signer.publicKey.toBase58(),direction,
@@ -68,7 +69,7 @@ describe('single authorized fee settlement boundary',()=>{
     await expect(executeApprovedUnifiedSpotPlan(
       plan('buy'),signer,rpc,
       {approvedFeeBps:100 as any,sessionId:'authorized'},
-{executeForward,collectFee,assertNoPendingFee:jest.fn()}
+{executeForward,collectFee,assertNoPendingFee:jest.fn(),reconcilePendingFee:jest.fn()}
         as unknown as UnifiedSpotRouterDeps,
     )).rejects.toThrow('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
     expect(executeForward).not.toHaveBeenCalled();
@@ -82,7 +83,7 @@ describe('single authorized fee settlement boundary',()=>{
     });
     await expect(executeApprovedUnifiedSpotPlan(
       trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
-{executeForward,collectFee,assertNoPendingFee:jest.fn()}
+{executeForward,collectFee,assertNoPendingFee:jest.fn(),reconcilePendingFee:jest.fn()}
         as unknown as UnifiedSpotRouterDeps,
     )).rejects.toThrow('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION');
     expect(executeForward).toHaveBeenCalledTimes(1);
