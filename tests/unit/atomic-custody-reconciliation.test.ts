@@ -120,9 +120,25 @@ describe('original-signature atomic payment recovery after restart',()=>{
     const rpc={getParsedTransaction:jest.fn(async()=>null),
       sendRawTransaction:jest.fn()} as unknown as Connection;
     await expect(reconcileAtomicCustodyOperation(rpc,p,session,'payout-1004'))
-      .rejects.toThrow('ATOMIC_SPLIT_FINALIZED_RECEIPT_UNVERIFIED');
+      .rejects.toThrow('ATOMIC_SPLIT_ORIGINAL_RECEIPT_NOT_INDEXED');
     expect(listCustodyJournal(session)[0].state).toBe('unknown');
     expect(rpc.sendRawTransaction).not.toHaveBeenCalled();
+  });
+  test('transient RPC outage and delayed index resolve the same original signature',async()=>{
+    const {p,signature}=seed('payout-recovery-reads');
+    const rpc={
+      getParsedTransaction:jest.fn()
+        .mockRejectedValueOnce(Error('temporary RPC error'))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(parsed(signature,p)),
+      sendRawTransaction:jest.fn(),
+    } as unknown as Connection;
+    const result=await reconcileAtomicCustodyOperation(
+      rpc,p,session,'payout-recovery-reads');
+    expect(result.signature).toBe(signature);
+    expect(rpc.getParsedTransaction).toHaveBeenCalledTimes(3);
+    expect(rpc.sendRawTransaction).not.toHaveBeenCalled();
+    expect(listCustodyJournal(session)[0].state).toBe('confirmed');
   });
   test('wrong platform destination is NEVER recorded paid',async()=>{
     const {p,signature}=seed('payout-1005');
