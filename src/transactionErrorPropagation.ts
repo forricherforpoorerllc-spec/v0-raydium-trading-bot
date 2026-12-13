@@ -23,7 +23,9 @@ export type SettlementProvenanceError = Error & {
 export function withTradingErrorContext(context: string, original: unknown): SettlementProvenanceError {
   const causeMessage = original instanceof Error ? original.message : String(original)
   const result = new Error(context + ': ' + causeMessage) as SettlementProvenanceError
-  result.cause = original
+  // Keep the cause available to server-side diagnostics but never enumerable
+  // into event JSON, where unrelated task errors could contain credentials.
+  Object.defineProperty(result, 'cause', { value: original, enumerable: false })
 
   if (original && typeof original === 'object') {
     const source = original as Record<string, unknown>
