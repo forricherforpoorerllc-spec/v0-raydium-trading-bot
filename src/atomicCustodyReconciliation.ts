@@ -67,6 +67,7 @@ export async function reconcileAtomicCustodyOperation(
       parsed=await read(entry.signature,{
         commitment:'finalized',maxSupportedTransactionVersion:0,
       });
+      lastReadError=undefined;
       if(parsed)break;
     }catch(error){
       lastReadError=error;
