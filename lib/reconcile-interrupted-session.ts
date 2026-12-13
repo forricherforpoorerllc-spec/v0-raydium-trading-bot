@@ -65,11 +65,14 @@ export async function reconcileDueInterruptedSessions(
       if(trades.unresolved||trades.failed||custody.unresolved||custody.failed){
         result.blocked++;continue
       }
+      const latest=JSON.parse(fs.readFileSync(prefix+'_session.json','utf8'))
       if(!fs.existsSync(prefix+'.interrupted')||
          userRecoveredSession(sessionId,directory) ||
-         fs.readFileSync(prefix+'_session.json','utf8')!==JSON.stringify(session,null,2) &&
-         // Existing session serialization need not use pretty-printing.
-         JSON.parse(fs.readFileSync(prefix+'_session.json','utf8')).userId!==userId)
+         latest.userId!==userId ||
+         (latest.rotation?.stage&&latest.rotation.stage!=='complete') ||
+         JSON.stringify(latest.archivedWallets)!==JSON.stringify(archives) ||
+         JSON.stringify(latest.recoveryCustodyConsent)!==
+         JSON.stringify(session.recoveryCustodyConsent))
         throw Error('INTERRUPTED_RECOVERY_STATE_CHANGED')
       fs.unlinkSync(prefix+'.interrupted')
       const dfd=fs.openSync(directory,'r')
