@@ -116,6 +116,7 @@ export default function NewSessionPage() {
 
   // Step 3 — Wallets
   const [walletCount, setWalletCount] = useState(20)
+  const [recoveryTermsAccepted, setRecoveryTermsAccepted] = useState(false)
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminKey, setAdminKey] = useState("")
   const [adminPubkey, setAdminPubkey] = useState("")
@@ -491,6 +492,13 @@ export default function NewSessionPage() {
               </button>
             ))}
           </div>
+
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={recoveryTermsAccepted}
+            onChange={e => setRecoveryTermsAccepted(e.target.checked)}
+            className="mt-0.5 accent-primary" />
+          <span>I authorize remaining balances in archived trading wallets to move to a separately accounted platform custody wallet after 48 hours. They remain mine to claim; I must save my wallet keys.</span>
+        </label>
 
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
@@ -925,7 +933,7 @@ export default function NewSessionPage() {
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
             <button
               className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50"
-              disabled={launching}
+              disabled={launching || !recoveryTermsAccepted}
               onClick={async () => {
                 setLaunching(true)
                 setSubmitError("")
@@ -958,6 +966,7 @@ export default function NewSessionPage() {
                     tradingWallets: previewTradingWallets.length > 0 ? previewTradingWallets : undefined,
                     solToDistribute: parseFloat(solToDistribute) || 0.5,
                     distributeTokens,
+                    residualCustodyAccepted: recoveryTermsAccepted,
                     poolInfo: poolData || {
                       poolId: "",
                       poolType: "AMM",
