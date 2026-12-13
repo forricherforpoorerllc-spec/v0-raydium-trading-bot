@@ -7,12 +7,11 @@ import bs58 from 'bs58';
 import {Keypair} from '@solana/web3.js';
 import RaydiumSwap from '../../src/RaydiumSwap';
 import {getPoolInfoForToken} from '../../src/pool-keys';
-import {prepareForwardSpotPlan,executeForwardSpotPlan} from '../../src/authorizedSpotForward';
+import {executeUnifiedSpotOrder} from '../../src/unifiedSpotRouter';
 import {sellAllTokens} from '../../src/startTrading';
 import {swapConfig} from '../../src/swapConfig';
-jest.mock('../../src/authorizedSpotForward',()=>({
-  prepareForwardSpotPlan:jest.fn(),
-  executeForwardSpotPlan:jest.fn(),
+jest.mock('../../src/unifiedSpotRouter',()=>({
+  executeUnifiedSpotOrder:jest.fn(),
 }));
 jest.mock('../../src/pool-keys',()=>{
   const original=jest.requireActual('../../src/pool-keys');
@@ -20,16 +19,15 @@ jest.mock('../../src/pool-keys',()=>{
 });
 const token=Keypair.generate().publicKey.toBase58();
 const admin=Keypair.generate(),child=Keypair.generate();
-const prep=prepareForwardSpotPlan as jest.Mock;
-const exec=executeForwardSpotPlan as jest.Mock;
+const exec=executeUnifiedSpotOrder as jest.Mock;
 const pool=getPoolInfoForToken as jest.Mock;
-const fakePlan:any={selection:{venue:'jupiter-build',router:'metis'}};
+const fakePlan:any={selectedVenue:'jupiter-build'};
 describe('Sell All actual entrypoint uses funded spot adapters without unsafe fallback',()=>{
   const previous=new Map<string,string|undefined>();
   let existingDir:string,existingDry:boolean;
   beforeEach(()=>{
     jest.restoreAllMocks();
-    prep.mockReset();exec.mockReset();pool.mockReset();
+    exec.mockReset();pool.mockReset();
     for(const name of ['ADMIN_WALLET_PRIVATE_KEY','WALLET_PRIVATE_KEY_1','TOKEN_ADDRESS',
       'BOT_SESSION_ID','JUPITER_SPOT_PERSISTENT_JOURNAL_DIR']){
       previous.set(name,process.env[name]);
@@ -70,7 +68,7 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
         }}}}}]} as any;
       });
     jest.spyOn(RaydiumSwap.prototype,'swap').mockResolvedValue('direct_only_sig');
-    prep.mockResolvedValue(fakePlan);
+    jest.spyOn(RaydiumSwap.prototype,'getTokenDecimals').mockResolvedValue(6);
     exec.mockResolvedValue({plan:fakePlan,receipt:{signature:'jupiter_verified_sig'}});
   });
   afterEach(()=>{
@@ -85,31 +83,27 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
   });
   test('routes the admin exact 500000 base units through Jupiter Build and session journal',async()=>{
     await sellAllTokens();
-    expect(prep).toHaveBeenCalledTimes(1);
-    expect(prep.mock.calls[0][0]).toEqual({
-      owner:admin.publicKey.toBase58(),tokenMint:token,direction:'sell',
-      inputAmountBaseUnits:'500000',
-    });
     expect(exec).toHaveBeenCalledTimes(1);
-    expect(exec.mock.calls[0][0]).toBe(fakePlan);
+    expect(exec.mock.calls[0][0]).toEqual({
+      owner:admin.publicKey.toBase58(),tokenMint:token,direction:'sell',
+      inputAmountBaseUnits:'500000',tokenDecimals:6,
+    });
     expect(exec.mock.calls[0][1].publicKey.toBase58()).toBe(admin.publicKey.toBase58());
     expect(exec.mock.calls[0][3]).toBe('unit_test_explicit_sell_all');
     expect(RaydiumSwap.prototype.swap).not.toHaveBeenCalled();
     expect(pool).not.toHaveBeenCalled();
   });
-  test('if no executable forward quote exists, keeps validated legacy direct sale',async()=>{
-    prep.mockRejectedValue(Error('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'));
-    pool.mockResolvedValue({poolType:'AMM',poolId:'verified',poolInfo:{id:'verified'}});
-    await sellAllTokens();
-    expect(exec).not.toHaveBeenCalled();
-    expect(pool).toHaveBeenCalledTimes(1);
-    expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
+  test('router handles no-quote outcomes; Sell All does not bypass it',async()=>{
+    exec.mockRejectedValue(Error('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE'));
+    await expect(sellAllTokens()).rejects.toThrow('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE');
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(pool).not.toHaveBeenCalled();
+    expect(RaydiumSwap.prototype.swap).not.toHaveBeenCalled();
   });
   test('never claims liquidation complete if even a dust token amount remains',async()=>{
     jest.spyOn(RaydiumSwap.prototype,'getTokenBalance').mockResolvedValue(0.0005);
     await expect(sellAllTokens()).rejects.toThrow(
       'SELL_ALL_RESIDUAL_TOKEN_BASE_UNITS_UNSOLD');
-    expect(prep).not.toHaveBeenCalled();
     expect(exec).not.toHaveBeenCalled();
     expect(RaydiumSwap.prototype.swap).not.toHaveBeenCalled();
   });
@@ -120,14 +114,12 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
     jest.spyOn(proto,'getParsedTokenAccountsByOwner')
       .mockRejectedValue(Error('RPC_DOWN_NO_FINALIZED_BALANCE'));
     await expect(sellAllTokens()).rejects.toThrow('RPC_DOWN_NO_FINALIZED_BALANCE');
-    expect(prep).not.toHaveBeenCalled();
     expect(exec).not.toHaveBeenCalled();
   });
   test('DRY_RUN never requests live Jupiter quotes or signs a forwarded spot order',async()=>{
     swapConfig.DRY_RUN=true;
     pool.mockResolvedValue({poolType:'AMM',poolId:'offline',poolInfo:{}});
     await sellAllTokens();
-    expect(prep).not.toHaveBeenCalled();
     expect(exec).not.toHaveBeenCalled();
     expect(RaydiumSwap.prototype.swap).toHaveBeenCalledTimes(1);
   });
