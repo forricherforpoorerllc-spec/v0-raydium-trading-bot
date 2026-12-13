@@ -1,0 +1,87 @@
+import {Connection,Keypair} from '@solana/web3.js';
+import {executeApprovedUnifiedSpotPlan,UnifiedSpotRouterDeps,
+  UnifiedSpotPlan} from '../../src/unifiedSpotRouter';
+import type {ForwardSpotPlan} from '../../src/authorizedSpotForward';
+
+const signer=Keypair.generate(),mint=Keypair.generate().publicKey.toBase58();
+const SOL='So11111111111111111111111111111111111111112';
+const rpc={} as Connection;
+function plan(direction:'buy'|'sell'):UnifiedSpotPlan{
+  const request={owner:signer.publicKey.toBase58(),direction,tokenMint:mint,
+    inputAmountBaseUnits:'1000000',tokenDecimals:6};
+  const now=Date.now();
+  const quote={venue:'jupiter-build' as const,router:'metis' as const,
+    inputMint:direction==='buy'?SOL:mint,
+    outputMint:direction==='buy'?mint:SOL,
+    inputAmountBaseUnits:request.inputAmountBaseUnits,
+    expectedOutputBaseUnits:'100000',estimatedNativeFeeLamports:'5000',
+    observedAtMs:now};
+  const forward={request,selectedQuote:quote,checkedAt:now,quotes:[quote],
+    selection:{venue:'jupiter-build' as const,router:'metis' as const,
+      comparedCount:1,score:'99500' as const,reason:'only-executable' as const},
+    candidate:{venue:'jupiter-build'},unavailable:[],
+  } as ForwardSpotPlan;
+  return {kind:'executable-quote',request,forward,
+    selectedVenue:'jupiter-build',comparedVenues:1,
+    checkedAt:now,estimatedOutputBaseUnits:'100000',
+    estimatedNetworkFeeLamports:'5000',
+    estimatedPlatformFeeLamports:direction==='buy'?'5000':'500'};
+}
+const receipt=(direction:'buy'|'sell')=>({
+  venue:'jupiter-build' as const,router:'metis',direction,
+  signature:'dummy-trade-sig',slot:123,feeLamports:5000,
+  tokenDeltaBaseUnits:direction==='buy'?'100000':'-1000000',
+  netSolDeltaLamports:direction==='buy'?'-1005000':'100000',
+  explorerUrl:'https://solscan.io/tx/dummy-trade-sig',
+});
+describe('single authorized fee settlement boundary',()=>{
+  test.each(['buy','sell'] as const)(
+    '%s is reported complete only after verified platform transfer',async direction=>{
+      const trade=plan(direction),r=receipt(direction);
+      const executeForward=jest.fn(async()=>({plan:trade.forward,receipt:r}));
+      const collectFee=jest.fn(async()=>({
+        version:1 as const,state:'verified' as const,
+        feeLamports:'5000',feeSignature:'fee-signature',
+        recipient:'fee-recipient',swapSignature:r.signature,
+      }));
+      const deps={executeForward,collectFee} as unknown as UnifiedSpotRouterDeps;
+      const result=await executeApprovedUnifiedSpotPlan(
+        trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
+        deps,'s1');
+      expect(result.receipt.signature).toBe(r.signature);
+      expect(result.platformFee).toEqual({rateBps:50,feeLamports:'5000',
+        signature:'fee-signature',recipient:'fee-recipient'});
+      expect(executeForward).toHaveBeenCalledTimes(1);
+      expect(collectFee).toHaveBeenCalledTimes(1);
+      expect(collectFee).toHaveBeenCalledWith({
+        owner:signer.publicKey.toBase58(),direction,
+        swapSignature:r.signature,swapSlot:123,
+        inputAmountBaseUnits:'1000000',
+        netSolDeltaLamports:r.netSolDeltaLamports,networkFeeLamports:5000,
+      },signer,rpc,'authorized',50);
+    },
+  );
+  test('unapproved fees prevent trade execution',async()=>{
+    const executeForward=jest.fn(),collectFee=jest.fn();
+    await expect(executeApprovedUnifiedSpotPlan(
+      plan('buy'),signer,rpc,
+      {approvedFeeBps:100 as any,sessionId:'authorized'},
+      {executeForward,collectFee} as unknown as UnifiedSpotRouterDeps,
+    )).rejects.toThrow('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
+    expect(executeForward).not.toHaveBeenCalled();
+    expect(collectFee).not.toHaveBeenCalled();
+  });
+  test('uncertain fee stays unresolved, swap never re-sent',async()=>{
+    const trade=plan('sell');
+    const executeForward=jest.fn(async()=>({plan:trade.forward,receipt:receipt('sell')}));
+    const collectFee=jest.fn(async()=>{
+      throw Error('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION_SWAP_dummy-trade-sig');
+    });
+    await expect(executeApprovedUnifiedSpotPlan(
+      trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
+      {executeForward,collectFee} as unknown as UnifiedSpotRouterDeps,
+    )).rejects.toThrow('SPOT_FEE_UNRESOLVED_NO_RESUBMISSION');
+    expect(executeForward).toHaveBeenCalledTimes(1);
+    expect(collectFee).toHaveBeenCalledTimes(1);
+  });
+});
