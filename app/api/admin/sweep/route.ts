@@ -6,6 +6,7 @@ import { readRecoveryFile } from '@/lib/wallet-recovery'
 import { getSessionManager } from '@/lib/session-manager'
 import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { listOutstandingLapFees,readLapFeePayout } from '@/src/lapTradeFeeLedger'
 import { Keypair, PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
@@ -84,6 +85,16 @@ export async function POST(req: NextRequest) {
       }
       if (!keys.size) return NextResponse.json({ok:false,error:'No eligible session wallets found'},{status:404})
 
+      // Never bypass 0.5% obligations with a broad owner recovery transfer.
+      // These wallets must first complete their signed atomic lap return.
+      for(const address of keys.keys()){
+        const pending=listOutstandingLapFees(sessionId,address)
+        const payout=readLapFeePayout(sessionId,address)
+        if(pending.length || payout?.state==='prepared')
+          return NextResponse.json({
+            ok:false,error:'LAP_TRADE_FEE_ATOMIC_SETTLEMENT_REQUIRED',
+          },{status:409})
+      }
       const conn = await getConnectionWithFallback()
       const trades = await reconcileTradeJournal(conn,sessionId)
       if (trades.unresolved > 0 || trades.failed > 0) {
