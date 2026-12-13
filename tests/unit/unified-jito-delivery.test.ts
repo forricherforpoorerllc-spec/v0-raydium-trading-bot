@@ -17,7 +17,8 @@ jest.mock('../../src/authorizedSpotForward',()=>({
 const signer=Keypair.generate();
 const mint=Keypair.generate().publicKey.toBase58();
 const SOL='So11111111111111111111111111111111111111112';
-const conn={} as Connection;
+const getBalance=jest.fn(async()=>100000000);
+const conn={getBalance} as unknown as Connection;
 const request=(direction:'buy'|'sell')=>({
   owner:signer.publicKey.toBase58(),
   tokenMint:mint,direction,inputAmountBaseUnits:'1000000',tokenDecimals:9,
@@ -47,6 +48,7 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
   beforeEach(()=>{
     swapConfig.JITO_TIP_LAMPORTS=10000;
     process.env.DRY_RUN='false';
+    getBalance.mockReset().mockResolvedValue(100000000);
   });
   afterAll(()=>{
     swapConfig.JITO_TIP_LAMPORTS=originalTip;
@@ -95,6 +97,35 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
         candidate,signer,conn,'session1','jito');
     },
   );
+  test.each(['buy','sell'] as const)(
+    '%s refuses Jito before signing when wallet cannot fund the upfront tip',
+    async direction=>{
+      const candidate=build(direction);
+      const prepareJitoBuild=jest.fn(async()=>candidate);
+      getBalance.mockResolvedValue(10000);
+      await expect(prepareUnifiedSpotPlan(request(direction),conn,{
+        prepareJitoBuild,
+      } as unknown as UnifiedSpotRouterDeps,'jito'))
+        .rejects.toThrow('UNIFIED_SPOT_JITO_TIP_AND_TRADE_SOL_UNFUNDED');
+      expect(getBalance).toHaveBeenCalledWith(signer.publicKey,'confirmed');
+    },
+  );
+  test('Jito sell tip reserve is funded without relying on future SOL proceeds',async()=>{
+    getBalance.mockResolvedValue(50000);
+    const candidate=build('sell');
+    const plan=await prepareUnifiedSpotPlan(request('sell'),conn,{
+      prepareJitoBuild:async()=>candidate,
+    } as unknown as UnifiedSpotRouterDeps,'jito');
+    expect(plan.kind).toBe('jito-build');
+    expect(plan.request.direction).toBe('sell');
+  });
+  test('Jito buy requires SOL input plus token rent, tip and 0.5% fee reserve',async()=>{
+    getBalance.mockResolvedValue(8000000);
+    await expect(prepareUnifiedSpotPlan(request('buy'),conn,{
+      prepareJitoBuild:async()=>build('buy'),
+    } as unknown as UnifiedSpotRouterDeps,'jito'))
+      .rejects.toThrow('UNIFIED_SPOT_JITO_TIP_AND_TRADE_SOL_UNFUNDED');
+  });
   test('candidate with wrong mint quote is rejected before execution',async()=>{
     const candidate=build('buy');
     candidate.quote.outputMint=Keypair.generate().publicKey.toBase58();
