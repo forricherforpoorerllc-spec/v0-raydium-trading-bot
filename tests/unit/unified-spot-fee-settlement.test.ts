@@ -5,7 +5,8 @@ import type {ForwardSpotPlan} from '../../src/authorizedSpotForward';
 
 const signer=Keypair.generate(),mint=Keypair.generate().publicKey.toBase58();
 const SOL='So11111111111111111111111111111111111111112';
-const rpc={} as Connection;
+const getBalance=jest.fn(async()=>1_000_000_000);
+const rpc={getBalance} as unknown as Connection;
 function plan(direction:'buy'|'sell'):UnifiedSpotPlan{
   const request={owner:signer.publicKey.toBase58(),direction,tokenMint:mint,
     inputAmountBaseUnits:'1000000',tokenDecimals:6};
@@ -128,6 +129,39 @@ describe('single authorized fee settlement boundary',()=>{
       plan('buy'),signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},deps))
       .resolves.toMatchObject({platformFee:{signature:'one-fee-signature'}});
     expect(executeForward).toHaveBeenCalledTimes(2);
+  });
+
+  test('underfunded approved BUY is rejected before trade or fee submission',async()=>{
+    const trade=plan('buy');
+    const executeForward=jest.fn(),collectFee=jest.fn();
+    const deps={executeForward,collectFee,assertNoPendingFee:jest.fn(),
+      reconcilePendingFee:jest.fn(async()=>undefined),
+    } as unknown as UnifiedSpotRouterDeps;
+    getBalance.mockResolvedValueOnce(16_000_000);
+    await expect(executeApprovedUnifiedSpotPlan(
+      trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},deps,
+    )).rejects.toThrow('UNIFIED_SPOT_APPROVED_BUY_FEE_RESERVE_INSUFFICIENT');
+    expect(executeForward).not.toHaveBeenCalled();
+    expect(collectFee).not.toHaveBeenCalled();
+    await expect(executeApprovedUnifiedSpotPlan(
+      trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},deps,
+    )).resolves.toMatchObject({platformFee:{rateBps:50}});
+  });
+  test('approved SELL still settles from finalized proceeds without BUY-only reserve',async()=>{
+    const trade=plan('sell');
+    const executeForward=jest.fn(async()=>({plan:trade.forward,receipt:receipt('sell')}));
+    const collectFee=jest.fn(async()=>({state:'verified' as const,
+      feeSignature:'fee-finalized',feeLamports:'500',
+      recipient:'recipient'}));
+    getBalance.mockClear();
+    const result=await executeApprovedUnifiedSpotPlan(
+      trade,signer,rpc,{approvedFeeBps:50,sessionId:'authorized'},
+      {executeForward,collectFee,assertNoPendingFee:jest.fn(),
+        reconcilePendingFee:jest.fn(async()=>undefined),
+      } as unknown as UnifiedSpotRouterDeps,
+    );
+    expect(result.platformFee.signature).toBe('fee-finalized');
+    expect(getBalance).not.toHaveBeenCalled();
   });
   test('unapproved fees prevent trade execution',async()=>{
     const executeForward=jest.fn(),collectFee=jest.fn();
