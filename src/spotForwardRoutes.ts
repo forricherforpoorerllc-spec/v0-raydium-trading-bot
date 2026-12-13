@@ -4,6 +4,8 @@
  * A Jupiter-internal Raydium pool remains a Jupiter transaction, not a direct
  * Raydium transaction. This module NEVER signs or broadcasts.
  */
+import {quoteSpotTradeFee} from './spotTradeFeePolicy';
+
 export type ForwardVenue='raydium-direct'|'jupiter-order'|'jupiter-build';
 export type ForwardRouter='metis'|'dflow'|'jupiterz'|'okx'|'cpmm';
 export interface ForwardQuote {
@@ -52,8 +54,15 @@ export function chooseForwardSpotRoute(
     seen.add(q.venue);
     const out=amount(q.expectedOutputBaseUnits),fee=amount(q.estimatedNativeFeeLamports,true);
     if(fee>100000n)throw Error('FORWARD_SPOT_FEE_CAP');
-    const score=request.inputMint===SOL?
-      out*input/(input+fee):out>fee?out-fee:0n;
+    // Compare the expected amount actually retained after the common
+    // 0.5% platform charge and venue/network costs. Pure quote arithmetic:
+    // NOT evidence of collection or finalized balance.
+    const isBuy=request.inputMint===SOL;
+    const platformFee=BigInt(quoteSpotTradeFee(isBuy?'buy':'sell',
+      isBuy?request.inputAmountBaseUnits:q.expectedOutputBaseUnits).feeLamports);
+    const score=isBuy?
+      out*input/(input+fee+platformFee):
+      out>fee+platformFee?out-fee-platformFee:0n;
     if(score<=0n)throw Error('FORWARD_SPOT_NO_NET_VALUE');
     if(!best||score>BigInt(best.score)||
       score===BigInt(best.score)&&q.venue<best.venue){
