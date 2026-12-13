@@ -330,7 +330,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                   {monitor.status.lastSuccessAt ? ' · last success: ' + new Date(monitor.status.lastSuccessAt).toLocaleString() : ''}
                 </div>
                 {monitor.status.report && <div className="text-white/60">
-                  Due: {monitor.status.report.due} · Authorized: {monitor.status.report.authorizedDue} · Authorized funded: {monitor.status.report.authorizedFunded} · Checked: {monitor.status.report.checked} · Other assets: {monitor.status.report.funded} · Empty: {monitor.status.report.empty} · Unknown: {monitor.status.report.unknown}
+                  Due: {monitor.status.report.due} · Authorized: {monitor.status.report.authorizedDue} · Authorized funded: {monitor.status.report.authorizedFunded} · Checked: {monitor.status.report.checked} · Other assets: {monitor.status.report.funded} · Empty: {monitor.status.report.empty} · Unknown: {monitor.status.report.unknown} · Interrupted reconciled: {monitor.status.report.interruptionsReconciled} · Blocked: {monitor.status.report.interruptionsBlocked}
                 </div>}
                 {monitor.status.sweep && <div className="text-white/70">
                   Custody transfers: {monitor.status.sweep.walletsSwept} wallets · {monitor.status.sweep.totalSweptSol.toFixed(6)} SOL · {monitor.status.sweep.txCount} signatures · {monitor.status.sweep.walletsFailed} failures
