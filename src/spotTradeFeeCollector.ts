@@ -113,11 +113,18 @@ async function verifyFeeTransfer(
      tx.transaction.signatures[0]!==feeSignature||
      !Number.isSafeInteger(tx.slot)||tx.slot<record.swapSlot)
     return false;
-  const transfers=tx.transaction.message.instructions.filter(i=>
-    'parsed' in i&&i.program==='system'&&
-    (i.parsed as any)?.type==='transfer');
-  if(transfers.length!==1)return false;
-  const info=(transfers[0] as any).parsed.info;
+  // Our signed custody transaction contains exactly one native SOL transfer.
+  // Reject additional instructions or a payer who is not the intended owner;
+  // an unrelated transaction is never evidence the spot fee was collected.
+  const message=tx.transaction.message;
+  const payer=message.accountKeys[0];
+  if(!payer||!payer.signer||payer.pubkey.toBase58()!==record.owner||
+     message.instructions.length!==1)
+    return false;
+  const transfer=message.instructions[0];
+  if(!('parsed' in transfer)||transfer.program!=='system'||
+     (transfer.parsed as any)?.type!=='transfer')return false;
+  const info=(transfer.parsed as any).info;
   return info?.source===record.owner&&info?.destination===record.recipient&&
     String(info?.lamports)===record.feeLamports;
 }
