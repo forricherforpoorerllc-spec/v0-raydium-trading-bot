@@ -125,7 +125,26 @@ if(sessionDir&&path.isAbsolute(sessionDir)){
     inspectDirectory(name,env[name]||path.join(sessionDir,sub));
   }
 }
+// Render's filesystem may be writable even without a persistent disk.
+const mountRoot=env.PERSISTENT_DATA_MOUNT || (env.RENDER==='true'?'/data':'');
+let mountVisible=false;
+if(mountRoot){
+  try{
+    const root=fs.realpathSync(mountRoot);
+    const mounts=fs.readFileSync('/proc/self/mountinfo','utf8').split('\n');
+    mountVisible=path.isAbsolute(mountRoot) && root!=='/' &&
+      mounts.some(line=>line.split(' ')[4]===root);
+    check('PERSISTENT_MOUNT_VISIBLE',mountVisible,'Configured data path is not a distinct runtime mount');
+    const dirs=[sessionDir,recoveryDir,userSettingsDir,
+      ...['JUPITER_SPOT_PERSISTENT_JOURNAL_DIR','SPOT_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR'].map((k,i)=>env[k]||path.join(sessionDir,['.authorized-spot-journal','.spot-trade-fees','.custody-journal','.trade-journal'][i]))];
+    const inside=dirs.every(dir=>{
+      try{return fs.realpathSync(dir).startsWith(root+path.sep)}catch{return false}
+    });
+    check('DATA_DIRECTORIES_ON_MOUNT',inside,'One or more data directories resolve outside the configured mount');
+  }catch{check('PERSISTENT_MOUNT_VISIBLE',false,'Cannot verify configured runtime mount')}
+}
 const report={
+  runtimeMountVisible:mountRoot?mountVisible:null,
   ok:findings.every(f=>f.ok),
   checks:findings,
   // Runtime write/fsync never establishes that the deployment has a mounted,
@@ -133,7 +152,7 @@ const report={
   persistentMountIndependentlyVerified:false,
   notes:[
     'No transactions broadcast; no secrets printed.',
-    'Verify actual Render disk mounts, environment groups, restart durability, and account ownership separately.',
+    'A visible mount is not proof of restart durability; verify actual Render disk configuration and restart survival separately.',
     'No production merge/deploy is authorized by this check.',
   ],
 };
