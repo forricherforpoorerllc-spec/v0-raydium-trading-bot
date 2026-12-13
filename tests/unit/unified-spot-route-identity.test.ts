@@ -51,6 +51,8 @@ describe('unified spot intent and receipt identity',()=>{
         request(direction),signer,conn,undefined,deps);
       expect(result.receipt.direction).toBe(direction);
       expect(result.plan.selectedVenue).toBe('jupiter-build');
+      expect(result.plan.estimatedPlatformFeeLamports).toBe(
+        direction==='buy'?'5000':'625');
       expect(executeForward).toHaveBeenCalledTimes(1);
     },
   );
@@ -91,6 +93,20 @@ describe('unified spot intent and receipt identity',()=>{
     } as unknown as UnifiedSpotRouterDeps;
     await expect(executeUnifiedSpotOrder(request('sell'),signer,conn,undefined,deps))
       .rejects.toThrow('UNIFIED_SPOT_RECEIPT_DIRECTION_OR_BALANCES_MISMATCH');
+  });
+  test('altering an estimated 0.5% charge invalidates the route',async()=>{
+    const forward=quote('buy');
+    const executeForward=jest.fn();
+    const plan=await prepareUnifiedSpotPlan(request('buy'),conn,{
+      prepareForward:async()=>forward,
+    } as unknown as UnifiedSpotRouterDeps);
+    (plan as {estimatedPlatformFeeLamports:string}).estimatedPlatformFeeLamports='1';
+    const {executeUnifiedSpotPlan}=await import('../../src/unifiedSpotRouter');
+    await expect(executeUnifiedSpotPlan(plan,signer,conn,{
+      executeForward,
+    } as unknown as UnifiedSpotRouterDeps)).rejects.toThrow(
+      'UNIFIED_SPOT_PLATFORM_FEE_QUOTE_CHANGED');
+    expect(executeForward).not.toHaveBeenCalled();
   });
   test('incorrect signer never reaches route preparation',async()=>{
     const prepareForward=jest.fn();
