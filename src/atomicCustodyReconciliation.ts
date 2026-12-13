@@ -11,13 +11,15 @@
  * known after the original transfer has been signed and journaled.
  */
 import {createHash} from 'crypto';
-import {Connection} from '@solana/web3.js';
+import {Connection,Keypair} from '@solana/web3.js';
 import {
   listCustodyJournal,markCustodyJournal,CustodyJournalEntry,
+  findCustodyAtomicOperation,
 } from './custodyJournal';
 import {
   AtomicCustodySplitPlan,AtomicCustodySplitReceipt,
   AtomicCustodySplitDeps,verifyAtomicCustodySplit,
+  submitAtomicCustodySplit,
 } from './atomicCustodySplit';
 
 const SESSION=/^[A-Za-z0-9_.-]{1,128}$/;
@@ -88,4 +90,47 @@ export async function reconcileAtomicCustodyOperation(
       'Exact atomic administrator and platform split verified',sessionId);
   }
   return receipt;
+}
+
+/**
+ * Idempotent authorized custody payout entrypoint.
+ *
+ * A stable (sessionId, operationId) can produce AT MOST ONE broadcast
+ * signature across simultaneous calls, retries, and process restarts.
+ * Existing operations are only reconciled by their original signature.
+ * The underlying immutable journal claim enforces this even when two
+ * processes race between the initial read and signing.
+ */
+export async function submitOrReconcileAtomicCustodyOperation(
+  connection:Connection,plan:AtomicCustodySplitPlan,
+  administratorFeePayer:Keypair,sourceSigner:Keypair,
+  sessionId:string,operationId:string,
+  deps:AtomicCustodySplitDeps={},
+):Promise<AtomicCustodySplitReceipt>{
+  const purpose=atomicCustodyPurpose(sessionId,operationId);
+  const prior=findCustodyAtomicOperation(sessionId,purpose);
+  if(prior)return reconcileAtomicCustodyOperation(
+    connection,plan,sessionId,operationId,deps);
+  try{
+    return await submitAtomicCustodySplit(
+      connection,plan,administratorFeePayer,sourceSigner,
+      {sessionId,purpose},deps);
+  }catch(error){
+    // A second process may have acquired the immutable operation claim.
+    // Recover the FIRST signature; do not send another payment.
+    if(String((error as Error)?.message)==='CUSTODY_ATOMIC_OPERATION_ALREADY_PREPARED')
+      return reconcileAtomicCustodyOperation(
+        connection,plan,sessionId,operationId,deps);
+    // After an RPC timeout, the original transaction may have landed.
+    // A read-only receipt lookup can turn uncertainty into verified success.
+    if(findCustodyAtomicOperation(sessionId,purpose)){
+      try{
+        return await reconcileAtomicCustodyOperation(
+          connection,plan,sessionId,operationId,deps);
+      }catch{
+        // The original unknown transaction remains journaled; NEVER replace.
+      }
+    }
+    throw error;
+  }
 }
