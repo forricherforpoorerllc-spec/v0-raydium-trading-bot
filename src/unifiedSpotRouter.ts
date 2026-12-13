@@ -636,6 +636,14 @@ export async function executeApprovedUnifiedJitoBuyBundle(
       Object.defineProperty(failure,'jitoGroupFailureCount',{
         value:rejected.length,enumerable:false,
       });
+      // Preserve ONLY fully verified swap+fee pairs for telemetry. A child
+      // with an unresolved fee must not appear as a successful order.
+      Object.defineProperty(failure,'jitoVerifiedTrades',{
+        value:settled.filter((r):r is PromiseFulfilledResult<{
+          owner:string;receipt:UnifiedSpotResult;
+          platformFee:AuthorizedUnifiedFeeReceipt
+        }>=>r.status==='fulfilled').map(r=>r.value),enumerable:false,
+      });
       throw failure;
     }
     const trades=settled.map(r=>{
