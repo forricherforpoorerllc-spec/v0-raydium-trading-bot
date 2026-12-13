@@ -19,9 +19,12 @@ import {
 import type {AuthorizedSpotRequest} from './authorizedAutoSpot';
 import {
   prepareForwardBuild,executeForwardJupiter,
+  signForwardJitoBuild,reserveForwardJitoBuild,markForwardJitoBuildUnknown,
+  finalizeForwardJitoBuild,PreparedForwardJitoBuild,
   ForwardJupiterCandidate,ForwardSpotIntent,ForwardJupiterReceipt,
 } from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
+import {sendJitoBundle} from './jito';
 import {quoteSpotTradeFee,grossSpotSellProceedsFromReceipt} from './spotTradeFeePolicy';
 import {collectSpotTradeFee,assertNoPendingSpotFees,reconcilePendingSpotFeesForOwner,SpotFeeRecord} from './spotTradeFeeCollector';
 
@@ -470,4 +473,160 @@ export async function executeApprovedUnifiedSpotOrder(
   const settled=await executeApprovedUnifiedSpotPlan(
     plan,signer,conn,feeApproval,deps,feeApproval.sessionId);
   return {plan,...settled};
+}
+
+/**
+ * Atomically submit up to four independently authorized Jupiter Build buys
+ * in ONE Jito bundle with ONE admin-funded tip. This is the only group
+ * dispatch entrypoint used by the existing volume/maker/holder Jito buy phase.
+ *
+ * Exactly the same unified quote, fee preflight, wallet guard, custody
+ * receipt verification and fee collector are used by ordinary buys/sells.
+ * The Jito bundle proof establishes finality for the original signatures;
+ * each fee still requires its own finalized independent custody receipt.
+ *
+ * Unknown or partial outcomes stop the whole group and block future trades:
+ * there is NEVER a direct-DEX resend/fallback or re-signed replacement.
+ */
+export interface ApprovedJitoBuyLeg {
+  request:UnifiedSpotRequest
+  signer:Keypair
+}
+
+export interface ApprovedJitoBuyGroupDeps extends UnifiedSpotRouterDeps {
+  signGroupBuild?: typeof signForwardJitoBuild
+  reserveGroupBuild?: typeof reserveForwardJitoBuild
+  markGroupUnknown?: typeof markForwardJitoBuildUnknown
+  finalizeGroupBuild?: typeof finalizeForwardJitoBuild
+  submitGroupBundle?: typeof sendJitoBundle
+}
+
+export interface ApprovedJitoBuyGroupResult {
+  bundleId:string
+  trades:Array<{owner:string;receipt:UnifiedSpotResult;
+    platformFee:AuthorizedUnifiedFeeReceipt}>
+}
+
+export async function executeApprovedUnifiedJitoBuyBundle(
+  legs:ApprovedJitoBuyLeg[],conn:Connection,adminTipPayer:Keypair,
+  feeApproval:{approvedFeeBps:50;sessionId:string},
+  deps:ApprovedJitoBuyGroupDeps={},
+):Promise<ApprovedJitoBuyGroupResult>{
+  if(!Array.isArray(legs)||legs.length<1||legs.length>4)
+    throw Error('UNIFIED_JITO_BUY_GROUP_SIZE_INVALID');
+  if(feeApproval?.approvedFeeBps!==50||!feeApproval.sessionId)
+    throw Error('UNIFIED_JITO_BUY_EXPLICIT_50BPS_APPROVAL_REQUIRED');
+  if(swapConfig.DRY_RUN||process.env.DRY_RUN==='true')
+    throw Error('UNIFIED_JITO_BUY_GROUP_LIVE_EXECUTION_DISABLED');
+  if(!adminTipPayer?.publicKey||typeof adminTipPayer.publicKey.toBase58!=='function')
+    throw Error('UNIFIED_JITO_BUY_ADMIN_TIP_SIGNER_REQUIRED');
+
+  const owners=legs.map(({request,signer})=>{
+    if(!request||request.direction!=='buy'||
+       request.owner!==signer.publicKey.toBase58())
+      throw Error('UNIFIED_JITO_BUY_GROUP_SIGNER_OR_DIRECTION_MISMATCH');
+    return request.owner;
+  });
+  if(new Set(owners).size!==owners.length)
+    throw Error('UNIFIED_JITO_BUY_GROUP_DUPLICATE_WALLET');
+  for(const owner of owners)
+    if(approvedSettlementOwners.has(owner))
+      throw Error('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
+  for(const owner of owners)approvedSettlementOwners.add(owner);
+
+  let reserved:PreparedForwardJitoBuild[]=[];
+  try{
+    // All route decisions, router/METIS identity checks, tip reserve and
+    // spend commitments are made through the established unified router.
+    const plans=await Promise.all(legs.map(({request})=>
+      prepareUnifiedSpotPlan(request,conn,deps,'jito')));
+    for(let i=0;i<plans.length;i++){
+      const plan=plans[i],leg=legs[i];
+      if(plan.kind!=='jito-build'||plan.request.owner!==leg.request.owner||
+         plan.request.direction!=='buy')
+        throw Error('UNIFIED_JITO_BUY_GROUP_PLAN_IDENTITY_MISMATCH');
+      await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
+        leg.request.owner,conn);
+      (deps.assertNoPendingFee??assertNoPendingSpotFees)(leg.request.owner);
+      await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn);
+    }
+
+    // Prepare the exact signed transaction bytes and simulate each leg,
+    // without contacting the Jito block engine or any alternative sender.
+    const signed=await Promise.all(legs.map(async (leg,i)=>{
+      const plan=plans[i];
+      if(plan.kind!=='jito-build')throw Error('UNIFIED_JITO_BUY_GROUP_PLAN_KIND');
+      return (deps.signGroupBuild??signForwardJitoBuild)(
+        plan.candidate,leg.signer,conn);
+    }));
+
+    // Each wallet acquires a persistent signature replay lock before ANY
+    // bundle submission. If any reservation/fsync fails, no submission occurs.
+    for(const item of signed){
+      (deps.reserveGroupBuild??reserveForwardJitoBuild)(item);
+      reserved.push(item);
+    }
+
+    let result:Awaited<ReturnType<typeof sendJitoBundle>>;
+    try{
+      result=await (deps.submitGroupBundle??sendJitoBundle)(
+        signed.map(item=>item.transaction),conn,adminTipPayer,
+        undefined,feeApproval.sessionId);
+      if(result.status!=='landed'||result.signatures?.length!==signed.length||
+         signed.some((item,i)=>result.signatures[i]!==item.signature))
+        throw Error('UNIFIED_JITO_BUY_GROUP_FINALITY_OR_SIGNATURE_MISMATCH');
+    }catch(error){
+      for(const item of reserved){
+        try{(deps.markGroupUnknown??markForwardJitoBuildUnknown)(
+          item,'JITO_GROUP_OUTCOME_UNRESOLVED');}catch{}
+      }
+      // Do not reinterpret an ambiguous Jito outcome as failed-and-retryable.
+      const failure=error instanceof Error?error:new Error(String(error));
+      Object.defineProperty(failure,'jitoGroupSwapSignatures',{
+        value:signed.map(item=>item.signature),enumerable:false,
+      });
+      throw failure;
+    }
+
+    // Jito verifies same-slot landing. Each owner ALSO needs its independent
+    // exact-message/balance proof and independent 0.5% custody receipt.
+    // Attempt fee settlement for every verified leg even if another wallet
+    // fails; never quietly abandon fees on successfully finalized swaps.
+    const settled=await Promise.allSettled(signed.map(async (item,i)=>{
+      const plan=plans[i],leg=legs[i];
+      const receipt=await (deps.finalizeGroupBuild??finalizeForwardJitoBuild)(
+        item,conn);
+      if(receipt.signature!==item.signature)
+        throw Error('UNIFIED_JITO_BUY_GROUP_RECEIPT_SIGNATURE_MISMATCH');
+      validateFinalizedUnifiedReceipt(receipt,plan);
+      const verified=await settleApprovedUnifiedReceipt(
+        plan,leg.signer,conn,feeApproval,deps,receipt);
+      return {owner:leg.request.owner,...verified};
+    }));
+
+    const rejected=settled.filter(
+      (r):r is PromiseRejectedResult=>r.status==='rejected');
+    if(rejected.length){
+      const firstFeeFailure=rejected.find(r=>
+        r.reason&&typeof r.reason==='object'&&
+        (r.reason as {feeSettlementStatus?:unknown}).feeSettlementStatus==='unresolved');
+      const cause=(firstFeeFailure??rejected[0]).reason;
+      const failure=cause instanceof Error?cause:new Error(String(cause));
+      Object.defineProperty(failure,'jitoGroupSwapSignatures',{
+        value:signed.map(item=>item.signature),enumerable:false,
+      });
+      Object.defineProperty(failure,'jitoGroupFailureCount',{
+        value:rejected.length,enumerable:false,
+      });
+      throw failure;
+    }
+    const trades=settled.map(r=>{
+      if(r.status!=='fulfilled')throw Error('UNIFIED_JITO_GROUP_SETTLEMENT_MISSING');
+      return r.value;
+    });
+    return {bundleId:result.bundleId,trades};
+  }finally{
+    // The persistent wallet/fee journals remain authoritative after restart.
+    for(const owner of owners)approvedSettlementOwners.delete(owner);
+  }
 }
