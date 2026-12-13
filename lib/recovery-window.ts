@@ -96,3 +96,25 @@ export function clearUserRecoveryCompleted(sessionId: string, directory?: string
   try {fs.unlinkSync(file);fsyncDir(file)}
   catch(error:any){if(error.code!=='ENOENT')throw error}
 }
+
+/** Promote a verified, reconciled interrupted session to a terminal recovery
+ * window without resetting the original 48-hour waiting period.
+ * Caller MUST hold the exclusive session PID fence and have verified finality.
+ */
+export function finalizeInterruptedRecoveryWindow(sessionId:string,directory?:string):RecoveryWindow {
+  const prior=readRecoveryWindow(sessionId,directory)
+  if(!prior)throw Error('INTERRUPTED_RECOVERY_WINDOW_MISSING')
+  if(prior.reason==='completed')return prior
+  if(prior.reason!=='interrupted')throw Error('INTERRUPTED_RECOVERY_WINDOW_INVALID')
+  const file=location(sessionId,directory)
+  const completed:RecoveryWindow={...prior,reason:'completed'}
+  const temp=file+'.'+randomBytes(8).toString('hex')+'.tmp'
+  try {
+    const fd=fs.openSync(temp,'wx',0o600)
+    try{fs.writeFileSync(fd,JSON.stringify(completed));fs.fsyncSync(fd)}
+    finally{fs.closeSync(fd)}
+    fs.renameSync(temp,file)
+    fsyncDir(file)
+  }finally{try{fs.unlinkSync(temp)}catch{}}
+  return completed
+}
