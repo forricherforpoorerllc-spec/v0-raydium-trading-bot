@@ -1,6 +1,6 @@
 import {Connection,Keypair} from '@solana/web3.js';
-import {executeApprovedUnifiedSpotPlan,UnifiedSpotRouterDeps,
-  UnifiedSpotPlan} from '../../src/unifiedSpotRouter';
+import {executeApprovedUnifiedSpotPlan,executeApprovedUnifiedSpotOrder,
+  UnifiedSpotRouterDeps,UnifiedSpotPlan} from '../../src/unifiedSpotRouter';
 import type {ForwardSpotPlan} from '../../src/authorizedSpotForward';
 
 const signer=Keypair.generate(),mint=Keypair.generate().publicKey.toBase58();
@@ -62,6 +62,35 @@ describe('single authorized fee settlement boundary',()=>{
         inputAmountBaseUnits:'1000000',
         netSolDeltaLamports:r.netSolDeltaLamports,networkFeeLamports:5000,
       },signer,rpc,'authorized',50);
+    },
+  );
+  test.each(['buy','sell'] as const)(
+    '%s one-call backend selects an executable quote and verifies 50bps fee',
+    async direction=>{
+      const t=plan(direction);
+      if(t.kind!=='executable-quote')throw Error('EXPECTED_EXECUTABLE');
+      const r=receipt(direction);
+      const prepareForward=jest.fn(async()=>t.forward);
+      const executeForward=jest.fn(async()=>({plan:t.forward,receipt:r}));
+      const collectFee=jest.fn(async()=>({
+        state:'verified' as const,feeSignature:'confirmed-fee',
+        recipient:'configured-fee-wallet',feeLamports:'5000',
+      }));
+      const deps={prepareForward,executeForward,collectFee,
+        reconcilePendingFee:jest.fn(async()=>undefined),
+        assertNoPendingFee:jest.fn(),
+      } as unknown as UnifiedSpotRouterDeps;
+      const result=await executeApprovedUnifiedSpotOrder(
+        t.request,signer,rpc,
+        {approvedFeeBps:50,sessionId:'manual_owner'},deps,'standard');
+      expect(result.plan.selectedVenue).toBe('jupiter-build');
+      expect(result.receipt.direction).toBe(direction);
+      expect(result.platformFee).toMatchObject({
+        rateBps:50,feeLamports:'5000',signature:'confirmed-fee',
+      });
+      expect(prepareForward).toHaveBeenCalledTimes(1);
+      expect(executeForward).toHaveBeenCalledTimes(1);
+      expect(collectFee).toHaveBeenCalledTimes(1);
     },
   );
   test('two approved orders for same wallet cannot overlap swap or fee settlement',async()=>{
