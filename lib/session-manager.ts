@@ -14,7 +14,7 @@ import type {
 import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
-import { recordRecoveryWindow, clearRecoveryWindow, clearUserRecoveryCompleted } from './recovery-window'
+import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
 
@@ -162,9 +162,6 @@ class SessionManager {
     } finally { fs.closeSync(fd) }
     const dfd=fs.openSync(dir,'r')
     try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
-    // Starts the inactivity clock, but an interrupted session remains
-    // ineligible for transfer until its outstanding receipts are reconciled.
-    recordRecoveryWindow(sessionId, 'interrupted', dir)
     this.interruptedSessionIds.add(sessionId)
   }
 
@@ -620,9 +617,6 @@ class SessionManager {
         live.lap = Math.floor(checkpoint as number)
       }
 
-      // A deliberate new run replaces any earlier terminal inactivity clock.
-      // The PID fence and status continue to forbid recovery while trading.
-      clearRecoveryWindow(live.id, getSessionDir())
       clearUserRecoveryCompleted(live.id, getSessionDir())
       this.interruptedSessionIds.delete(live.id)
       live.status = 'starting'
@@ -1090,16 +1084,8 @@ class SessionManager {
             ts: Date.now(),
           })
         } else {
-          // Start the 48-hour timer only after the worker has actually exited.
-          // A lap rotation never writes this marker.
-          try {recordRecoveryWindow(live.id, 'completed', getSessionDir())}
-          catch {
-            this.markInterrupted(live.id)
-            live.status='error'
-            live.tradingFlag.value=false
-            this.events.emit(live.id,{kind:'status',data:{status:'error',sessionId:live.id},ts:Date.now()})
-            return
-          }
+          // The archived wallet's own timestamp starts its 12-hour window.
+          // Completing a whole session does not start a second timer.
           live.status = 'completed'
           live.tradingFlag.value = false
           this.events.emit(live.id, {
