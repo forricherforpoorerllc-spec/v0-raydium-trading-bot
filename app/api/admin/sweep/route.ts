@@ -4,6 +4,7 @@ import * as path from 'path'
 import { requireAdminToken } from '@/lib/admin-auth'
 import { readRecoveryFile } from '@/lib/wallet-recovery'
 import { getSessionManager } from '@/lib/session-manager'
+import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { Keypair, PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
@@ -54,6 +55,8 @@ export async function POST(req: NextRequest) {
     const mgr = getSessionManager()
     return await mgr.withCustodyLock(sessionId,async () => {
       const sessionDir = process.env.SESSION_DIR || path.join(process.cwd(),'sessions')
+      const releaseArchivedRecovery=acquireArchivedRecoveryFence(sessionDir,sessionId)
+      try {
       const sessionFile = path.join(sessionDir,sessionId.endsWith('_session.json')?sessionId:sessionId+'_session.json')
       const session = JSON.parse(fs.readFileSync(sessionFile,'utf8'))
       const recordedSafeId = String(session.userId || '').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,64)
@@ -127,6 +130,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ok:false,error:'Partial administrative sweep; reconcile unresolved wallet balances',data},{status:409})
       }
       return NextResponse.json({ok:true,data})
+      } finally { releaseArchivedRecovery() }
     })
   } catch (error: any) {
     const message=error instanceof Error?error.message:String(error)
