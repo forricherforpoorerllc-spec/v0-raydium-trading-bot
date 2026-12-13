@@ -37,6 +37,34 @@ describe('Edge middleware and Node route owner identity agree', () => {
     expect(response.status).toBe(403)
   })
 
+  test.each([
+    '/api/launch',
+    '/api/launch/upload',
+    '/api/freeze/action',
+    '/api/token2022/withdraw-fees',
+    '/api/token/close-account',
+    '/api/admin/sweep',
+    '/api/spot/order',
+  ])('rejects cross-site mutations to %s',async endpoint=>{
+    const response=await middleware(new NextRequest('https://example.com'+endpoint,{
+      method:'POST',
+      headers:{origin:'https://evil.example', 'content-type':'application/json'},
+      body:'{}',
+    }));
+    expect(response.status).toBe(403);
+  });
+  test('keeps same-origin and token-authenticated server jobs reachable',async()=>{
+    const browser=await middleware(new NextRequest('https://example.com/api/launch',{
+      method:'POST',headers:{origin:'https://example.com',
+        'content-type':'application/json'},body:'{}',
+    }));
+    expect(browser.status).not.toBe(403);
+    const cron=await middleware(new NextRequest('https://example.com/api/internal/auto-sweep',{
+      method:'POST',headers:{'content-type':'application/json'},body:'{}',
+    }));
+    expect(cron.status).not.toBe(403);
+  });
+
   test('without a stable auth secret, no unverified cookie is issued', async () => {
     delete process.env.SESSION_AUTH_SECRET
     const response = await middleware(new NextRequest('https://example.com/dashboard'))
