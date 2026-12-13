@@ -38,11 +38,19 @@ function validateSecret(value){
 }
 const sessionDir=env.SESSION_DIR||'';
 const recoveryDir=env.RECOVERY_DIR||'';
+const userSettingsDir=env.USER_SETTINGS_DIR||'';
 check('SESSION_ENCRYPTION_KEY',
   /^[0-9a-fA-F]{64}$/.test(env.SESSION_ENCRYPTION_KEY||''),
   'Must be an explicitly configured 32-byte (64 hex) encryption key');
 check('SESSION_AUTH_SECRET',validateSecret(env.SESSION_AUTH_SECRET),
   'Must be a stable, randomly generated secret with at least 32 bytes');
+check('OWNER_TOKEN',validateSecret(env.OWNER_TOKEN),
+  'Owner console requires an explicit, stable random secret of at least 32 bytes');
+check('OWNER_CONSOLE_PATH',
+  typeof env.OWNER_CONSOLE_PATH==='string' &&
+  /^[A-Za-z0-9_-]{12,64}$/.test(env.OWNER_CONSOLE_PATH) &&
+  env.OWNER_CONSOLE_PATH!=='admin-console',
+  'Owner console requires a unique path segment of 12–64 URL-safe characters');
 check('AUTH_AND_ENCRYPTION_KEY_SEPARATION',
   !!env.SESSION_AUTH_SECRET && !!env.SESSION_ENCRYPTION_KEY &&
   env.SESSION_AUTH_SECRET!==env.SESSION_ENCRYPTION_KEY,
@@ -105,6 +113,7 @@ function inspectDirectory(name,dir){
 }
 inspectDirectory('SESSION_DIR',sessionDir);
 inspectDirectory('RECOVERY_DIR',recoveryDir);
+inspectDirectory('USER_SETTINGS_DIR',userSettingsDir);
 if(sessionDir&&path.isAbsolute(sessionDir)){
   const dirs={
     JUPITER_SPOT_PERSISTENT_JOURNAL_DIR:'.authorized-spot-journal',
