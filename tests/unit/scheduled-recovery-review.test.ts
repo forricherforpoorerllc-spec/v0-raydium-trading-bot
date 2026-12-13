@@ -1,4 +1,7 @@
 import { NextRequest } from 'next/server'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { Keypair } from '@solana/web3.js'
 import { POST } from '../../app/api/internal/recovery-review/route'
 import { readPublicRecoveryInventory } from '../../lib/wallet-recovery'
@@ -18,7 +21,11 @@ const request = (token = secret) => new NextRequest('https://example.com/api/int
 
 describe('scheduled public recovery review', () => {
   const previous = process.env.CRON_SECRET
+  const previousDir=process.env.SESSION_DIR
+  let dir:string
   beforeEach(() => {
+    dir=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-review-test-'))
+    process.env.SESSION_DIR=dir
     jest.resetAllMocks()
     process.env.CRON_SECRET = secret
     inventory.mockReturnValue([record])
@@ -29,6 +36,9 @@ describe('scheduled public recovery review', () => {
     })
   })
   afterEach(() => {
+    fs.rmSync(dir,{force:true,recursive:true})
+    if(previousDir===undefined)delete process.env.SESSION_DIR
+    else process.env.SESSION_DIR=previousDir
     if (previous === undefined) delete process.env.CRON_SECRET
     else process.env.CRON_SECRET = previous
   })
