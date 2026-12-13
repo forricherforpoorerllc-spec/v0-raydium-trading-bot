@@ -1,96 +1,65 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import {assessOwnerRecoveryReview} from '../../lib/owner-recovery-review'
-
-describe('owner 48-hour read-only archived-wallet review',()=>{
-  const id='owner-review-qa'
-  const user='user-qa'
-  const admin='admin-wallet-qa'
-  const archived='archived-wallet-qa'
-  const active='active-wallet-qa'
-  let dir:string
+import { assessOwnerRecoveryReview } from '../../lib/owner-recovery-review'
+import {recordRecoveryWindow,clearRecoveryWindow} from '../../lib/recovery-window'
+describe('48-hour recovery starts after completed trading session, not a lap',()=>{
+  const id='session-recovery-qa', user='user-qa'
+  const admin='admin-wallet', retired='retired-wallet', current='current-wallet', holder='holder-wallet'
   const now=Date.parse('2026-12-13T20:00:00Z')
-  const item=(pk=archived,role='trading')=>({
-    sessionId:id,userId:user,publicKey:pk,role,
-  })
-  function write(archivedAt:unknown,extra:Record<string,unknown>={}){
+  let dir:string
+  const item=(pk=retired, role='trading')=>({sessionId:id,userId:user,role,publicKey:pk})
+  function session(archiveWhen=new Date(now-365*86400_000).toISOString()) {
     fs.writeFileSync(path.join(dir,id+'_session.json'),JSON.stringify({
-      userId:user,admin:{address:admin},
-      wallets:[{address:active}],
-      holderWallets:[],
-      archivedWallets:[{address:archived,archivedAt}],
-      ...extra,
+      userId:user,admin:{address:admin},wallets:[{address:current}],
+      holderWallets:[{address:holder}],archivedWallets:[{address:retired,archivedAt:archiveWhen}],
     }))
   }
-  beforeEach(()=>{
-    dir=fs.mkdtempSync(path.join(os.tmpdir(),'owner-review-'))
+  beforeEach(()=>{dir=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-qa-'));session()})
+  afterEach(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  test('365-day-old lap archive is NOT due while the session has no end marker',()=>{
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('archival_date_unverified')
   })
-  afterEach(()=>{
-    fs.rmSync(dir,{force:true,recursive:true})
+  test('47h since verified stop is not due even when lap archive is old',()=>{
+    const when=new Date(now-47*3600_000)
+    recordRecoveryWindow(id,'completed',dir,when)
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('under_48_hours')
   })
-  test('after verified 48h archiving, only flags for owner review (not payment)',()=>{
-    const when=new Date(now-49*3600_000).toISOString()
-    write(when)
-    const row=assessOwnerRecoveryReview(item(),now,dir)
-    expect(row).toMatchObject({
-      status:'review_due',archivedAt:when,
-      reviewDue:true,automaticPayeeTransferAuthorized:false,
-    })
-    expect(row.reviewDueAt).toBe(new Date(now-3600_000).toISOString())
+  test('49h since completed session qualifies all remaining trading, archived and holder wallets',()=>{
+    const when=new Date(now-49*3600_000)
+    recordRecoveryWindow(id,'completed',dir,when)
+    for(const pk of [retired,current,holder]) {
+      const review=assessOwnerRecoveryReview(item(pk),now,dir)
+      expect(review.status).toBe('review_due')
+      expect(review.sessionEndedAt).toBe(when.toISOString())
+      expect(review.reviewDueAt).toBe(new Date(now-3600_000).toISOString())
+      expect(review.automaticPayeeTransferAuthorized).toBe(false)
+    }
+    expect(assessOwnerRecoveryReview(item(admin,'admin'),now,dir).status).toBe('not_applicable')
+    expect(assessOwnerRecoveryReview(item('unrelated'),now,dir).status).toBe('not_archived')
   })
-  test('newly archived funds are not due even if wallet was generated years ago',()=>{
-    write(new Date(now-47*3600_000).toISOString())
-    const row=assessOwnerRecoveryReview(item(),now,dir)
-    expect(row.status).toBe('under_48_hours')
-    expect(row.reviewDue).toBe(false)
-    expect(row.automaticPayeeTransferAuthorized).toBe(false)
-  })
-  test('archived wallet at exact 48h is review due, not automatically payable',()=>{
-    write(new Date(now-48*3600_000).toISOString())
-    const row=assessOwnerRecoveryReview(item(),now,dir)
-    expect(row.status).toBe('review_due')
-    expect(row.automaticPayeeTransferAuthorized).toBe(false)
-  })
-  test('never offers review for session administrator, live or holder wallet',()=>{
-    write(new Date(now-100*3600_000).toISOString())
-    expect(assessOwnerRecoveryReview(item(admin,'admin'),now,dir).status)
-      .toBe('not_applicable')
-    expect(assessOwnerRecoveryReview(item(active),now,dir).status)
-      .toBe('active_or_interrupted')
-    expect(assessOwnerRecoveryReview(item('other-wallet'),now,dir).status)
-      .toBe('not_archived')
-    write(new Date(now-100*3600_000).toISOString(),{
-      holderWallets:[{address:archived}],
-    })
-    expect(assessOwnerRecoveryReview(item(),now,dir).status)
-      .toBe('active_or_interrupted')
-  })
-  test('PID or interruption fence blocks review at any age',()=>{
-    write(new Date(now-72*3600_000).toISOString())
-    fs.writeFileSync(path.join(dir,id+'.pid'),'1234')
-    expect(assessOwnerRecoveryReview(item(),now,dir).status)
-      .toBe('active_or_interrupted')
+  test('48h exactly qualifies, but PID or interruption prevents transfer review',()=>{
+    recordRecoveryWindow(id,'completed',dir,new Date(now-48*3600_000))
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('review_due')
+    fs.writeFileSync(path.join(dir,id+'.pid'),'123')
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('active_or_interrupted')
     fs.unlinkSync(path.join(dir,id+'.pid'))
-    fs.writeFileSync(path.join(dir,id+'.interrupted'),'{}')
-    expect(assessOwnerRecoveryReview(item(),now,dir).status)
-      .toBe('active_or_interrupted')
+    fs.writeFileSync(path.join(dir,id+'.interrupted'),'interrupted')
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('active_or_interrupted')
   })
-  test.each([undefined,null,'invalid',new Date(now+100000).toISOString()])(
-    'unverified archival timestamp %# is not eligible',
-    timestamp=>{
-      write(timestamp)
-      const row=assessOwnerRecoveryReview(item(),now,dir)
-      expect(row.status).toBe('archival_date_unverified')
-      expect(row.reviewDue).toBe(false)
-    },
-  )
-  test('corrupt session or mismatched owner fails closed',()=>{
-    fs.writeFileSync(path.join(dir,id+'_session.json'),'{broken')
-    expect(assessOwnerRecoveryReview(item(),now,dir).status)
-      .toBe('archival_date_unverified')
-    write(new Date(now-72*3600_000).toISOString(),{userId:'other-user'})
-    expect(assessOwnerRecoveryReview(item(),now,dir).status)
-      .toBe('archival_date_unverified')
+  test('interrupted marker never alone authorizes transfer after 48h',()=>{
+    recordRecoveryWindow(id,'interrupted',dir,new Date(now-72*3600_000))
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('active_or_interrupted')
+  })
+  test('restart removes previous clock; old lap archive cannot trigger transfer again',()=>{
+    recordRecoveryWindow(id,'completed',dir,new Date(now-72*3600_000))
+    expect(assessOwnerRecoveryReview(item(),now,dir).reviewDue).toBe(true)
+    clearRecoveryWindow(id,dir)
+    expect(assessOwnerRecoveryReview(item(),now,dir).reviewDue).toBe(false)
+  })
+  test('missing or corrupted session record fails closed',()=>{
+    fs.writeFileSync(path.join(dir,id+'_session.json'),'{corrupt')
+    recordRecoveryWindow(id,'completed',dir,new Date(now-100*3600_000))
+    expect(assessOwnerRecoveryReview(item(),now,dir).status).toBe('archival_date_unverified')
   })
 })
