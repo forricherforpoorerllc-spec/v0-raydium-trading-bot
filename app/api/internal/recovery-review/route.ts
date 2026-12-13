@@ -5,6 +5,7 @@ import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token'
 import { readPublicRecoveryInventory } from '@/lib/wallet-recovery'
 import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { getEligibleSweepDestination } from '@/lib/auto-sweep-guards'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -19,13 +20,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
   const now = Date.now()
-  const counts = { due: 0, checked: 0, funded: 0, empty: 0, unknown: 0 }
+  const counts = { due: 0, authorizedDue: 0, authorizedFunded: 0, checked: 0, funded: 0, empty: 0, unknown: 0 }
   try {
     const due = new Set<string>()
+    const authorized = new Set<string>()
     for (const record of readPublicRecoveryInventory()) {
-      if (assessOwnerRecoveryReview(record, now).reviewDue) due.add(record.publicKey)
+      if (assessOwnerRecoveryReview(record, now).reviewDue) {
+        due.add(record.publicKey)
+        if (getEligibleSweepDestination({ ...record, createdAt: '' })) authorized.add(record.publicKey)
+      }
     }
     counts.due = due.size
+    counts.authorizedDue = authorized.size
     if (due.size > 0) {
       const connection = await getConnectionWithFallback()
       const addresses = [...due]
@@ -43,8 +49,10 @@ export async function POST(req: NextRequest) {
               connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }, 'confirmed'),
             ])
             // Even zero-token accounts may contain recoverable rent.
-            if (sol > 0 || classic.value.length > 0 || token2022.value.length > 0) counts.funded++
-            else counts.empty++
+            if (sol > 0 || classic.value.length > 0 || token2022.value.length > 0) {
+              counts.funded++
+              if (authorized.has(address)) counts.authorizedFunded++
+            } else counts.empty++
             counts.checked++
           } catch { counts.unknown++ }
         }))
