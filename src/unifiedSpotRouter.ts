@@ -363,26 +363,16 @@ async function assertApprovedBuyHasFeeReserve(
  * verified supported venue. A swap receipt is NEVER reported as fee-paid
  * until a separate finalized fee transfer has been verified.
  */
-export async function executeApprovedUnifiedSpotPlan(
+/**
+ * Reused by single-leg and grouped Jito execution. Every swap has exactly
+ * one original signature and a separately verified 50-bps custody receipt.
+ */
+async function settleApprovedUnifiedReceipt(
   plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
   feeApproval:{approvedFeeBps:50;sessionId:string},
-  deps:UnifiedSpotRouterDeps={},sessionJournalId?:string,
+  deps:UnifiedSpotRouterDeps,receipt:UnifiedSpotResult,
 ):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
-  if(feeApproval?.approvedFeeBps!==50)
-    throw Error('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
-  if(!plan||signer.publicKey.toBase58()!==plan.request.owner)
-    throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
   const owner=plan.request.owner;
-  if(approvedSettlementOwners.has(owner))
-    throw Error('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
-  approvedSettlementOwners.add(owner);
-  try{
-    await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
-      owner,conn);
-    (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
-    await assertApprovedBuyHasFeeReserve(plan,signer,conn);
-    const receipt=await executeUnifiedSpotPlan(
-      plan,signer,conn,deps,sessionJournalId);
     // A finalized trade must remain identifiable even if fee settlement
     // fails. Preserve its original signature/receipt on the raised error.
     try {
@@ -425,6 +415,29 @@ export async function executeApprovedUnifiedSpotPlan(
       detailed.feeSettlementStatus='unresolved';
       throw detailed;
     }
+}
+
+export async function executeApprovedUnifiedSpotPlan(
+  plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
+  feeApproval:{approvedFeeBps:50;sessionId:string},
+  deps:UnifiedSpotRouterDeps={},sessionJournalId?:string,
+):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
+  if(feeApproval?.approvedFeeBps!==50)
+    throw Error('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
+  if(!plan||signer.publicKey.toBase58()!==plan.request.owner)
+    throw Error('UNIFIED_SPOT_SIGNER_MISMATCH');
+  const owner=plan.request.owner;
+  if(approvedSettlementOwners.has(owner))
+    throw Error('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
+  approvedSettlementOwners.add(owner);
+  try{
+    await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
+      owner,conn);
+    (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
+    await assertApprovedBuyHasFeeReserve(plan,signer,conn);
+    const receipt=await executeUnifiedSpotPlan(
+      plan,signer,conn,deps,sessionJournalId);
+    return await settleApprovedUnifiedReceipt(plan,signer,conn,feeApproval,deps,receipt);
   }finally{
     // No successful double settlement in this process. A crash or unknown
     // outcome remains guarded by durable fee/custody journals on restart.
