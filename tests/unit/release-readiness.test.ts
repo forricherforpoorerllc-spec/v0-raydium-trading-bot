@@ -27,7 +27,14 @@ describe('no-broadcast deployment readiness',()=>{
       OWNER_CONSOLE_PATH:'console_'+crypto.randomBytes(12).toString('hex'),
       USER_SETTINGS_DIR:path.join(root,'users'),
       SESSION_DIR:path.join(root,'sessions'),
+      // All journal fixtures must be inside this isolated synthetic root.
+      // Inherited GitHub Actions /tmp paths are intentionally rejected by the
+      // production checker and must not contaminate this positive fixture.
+      JUPITER_SPOT_PERSISTENT_JOURNAL_DIR:path.join(root,'sessions','.authorized-spot-journal'),
+      SPOT_TRADE_FEE_JOURNAL_DIR:path.join(root,'sessions','.spot-trade-fees'),
       LAP_TRADE_FEE_JOURNAL_DIR:path.join(root,'sessions','.lap-trade-fees'),
+      CUSTODY_JOURNAL_DIR:path.join(root,'sessions','.custody-journal'),
+      TRADE_JOURNAL_DIR:path.join(root,'sessions','.trade-journal'),
       RECOVERY_DIR:path.join(root,'recovery'),
       RPC_URL:'https://rpc.solana.example.net'.replace('example.net','valid-provider.invalid'),
       PLATFORM_FEE_WALLET:Keypair.generate().publicKey.toBase58(),
