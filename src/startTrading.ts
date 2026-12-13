@@ -1,5 +1,5 @@
 import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
-import {executeUnifiedSpotOrder} from './unifiedSpotRouter';
+import {executeUnifiedSpotOrder,executeApprovedUnifiedSpotOrder} from './unifiedSpotRouter';
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
@@ -597,9 +597,17 @@ export const sellAllTokens = async () => {
   const persistentSession = !swapConfig.DRY_RUN && path.isAbsolute(sessionDir) &&
     !sessionDir.startsWith('/tmp') && !sessionDir.startsWith('/var/tmp') &&
     !sessionDir.includes('..');
-  if (persistentSession && !process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR) {
-    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR =
-      path.join(sessionDir, '.authorized-spot-journal');
+  if(persistentSession){
+    // All native-swap and 50-bps custody journals must share persistent
+    // storage, including after process restarts and Jito uncertainties.
+    process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR ||=
+      path.join(sessionDir,'.authorized-spot-journal');
+    process.env.SPOT_TRADE_FEE_JOURNAL_DIR ||=
+      path.join(sessionDir,'.spot-trade-fees');
+    process.env.CUSTODY_JOURNAL_DIR ||=
+      path.join(sessionDir,'.custody-journal');
+    process.env.TRADE_JOURNAL_DIR ||=
+      path.join(sessionDir,'.trade-journal');
   }
 
   // Finality-checked raw SPL balances, not rounded JavaScript display
@@ -641,13 +649,17 @@ export const sellAllTokens = async () => {
         const exactUnits=await finalizedTokenUnits(swap,owner);
         if(exactUnits<=0n)break;
         const tokenDecimals=await swap.getTokenDecimals(tokenAddress);
-        const result=await executeUnifiedSpotOrder({
+        const result=await executeApprovedUnifiedSpotOrder({
           owner,tokenMint:tokenAddress,direction:'sell',
           inputAmountBaseUnits:exactUnits.toString(),tokenDecimals,
-        },swap.keypair,swap.connection,process.env.BOT_SESSION_ID||'standalone');
+        },swap.keypair,swap.connection,{
+          approvedFeeBps:50,
+          sessionId:process.env.BOT_SESSION_ID||'standalone',
+        },{},swapConfig.JITO_ENABLED?'jito':'standard');
         signature=result.receipt.signature;
         console.log(chalk.green('Sell All: unified finalized '+
-          result.plan.selectedVenue+' signature '+signature));
+          result.plan.selectedVenue+' signature '+signature+
+          ' | 0.5% fee verified '+result.platformFee.signature));
       }else{
         // Offline simulation remains a direct in-memory balance operation.
         if(!directPool){
