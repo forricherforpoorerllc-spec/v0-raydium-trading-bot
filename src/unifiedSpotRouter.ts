@@ -23,6 +23,7 @@ import {
 } from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
 import {quoteSpotTradeFee} from './spotTradeFeePolicy';
+import {collectSpotTradeFee,SpotFeeRecord} from './spotTradeFeeCollector';
 
 export type UnifiedSpotRequest=AuthorizedSpotRequest & {tokenDecimals:number};
 export type UnifiedSpotDelivery='standard'|'jito';
@@ -51,6 +52,7 @@ export interface UnifiedSpotRouterDeps{
   executeDirect?:typeof executeAuthorizedDirectFallback;
   prepareJitoBuild?:typeof prepareForwardBuild;
   executeJitoBuild?:typeof executeForwardJupiter;
+  collectFee?:typeof collectSpotTradeFee;
 }
 
 const SOL_MINT='So11111111111111111111111111111111111111112';
@@ -297,4 +299,36 @@ export async function executeUnifiedSpotOrder(
   const receipt=await executeUnifiedSpotPlan(
     plan,signer,conn,deps,sessionJournalId);
   return {plan,receipt};
+}
+
+export type AuthorizedUnifiedFeeReceipt={
+  rateBps:50;feeLamports:string;signature:string;recipient:string;
+};
+/**
+ * One owner-authorized settlement boundary for both directions and every
+ * verified supported venue. A swap receipt is NEVER reported as fee-paid
+ * until a separate finalized fee transfer has been verified.
+ */
+export async function executeApprovedUnifiedSpotPlan(
+  plan:UnifiedSpotPlan,signer:Keypair,conn:Connection,
+  feeApproval:{approvedFeeBps:50;sessionId:string},
+  deps:UnifiedSpotRouterDeps={},sessionJournalId?:string,
+):Promise<{receipt:UnifiedSpotResult;platformFee:AuthorizedUnifiedFeeReceipt}>{
+  if(feeApproval?.approvedFeeBps!==50)
+    throw Error('UNIFIED_SPOT_EXPLICIT_PLATFORM_FEE_APPROVAL_REQUIRED');
+  const receipt=await executeUnifiedSpotPlan(
+    plan,signer,conn,deps,sessionJournalId);
+  const paid:SpotFeeRecord=await (deps.collectFee??collectSpotTradeFee)({
+    owner:plan.request.owner,direction:plan.request.direction,
+    swapSignature:receipt.signature,swapSlot:receipt.slot,
+    inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
+    netSolDeltaLamports:receipt.netSolDeltaLamports,
+    networkFeeLamports:receipt.feeLamports,
+  },signer,conn,feeApproval.sessionId,50);
+  if(paid.state!=='verified'||!paid.feeSignature)
+    throw Error('UNIFIED_SPOT_PLATFORM_FEE_UNRESOLVED_FOR_'+receipt.signature);
+  return {receipt,platformFee:{
+    rateBps:50,feeLamports:paid.feeLamports,
+    signature:paid.feeSignature,recipient:paid.recipient,
+  }};
 }
