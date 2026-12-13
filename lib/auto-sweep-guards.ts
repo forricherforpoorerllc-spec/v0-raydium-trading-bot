@@ -30,7 +30,9 @@ export function getEligibleSweepDestination(
   try { if (userRecoveredSession(record.sessionId,sessionDir)) return null } catch { return null }
   let session: any
   try { session = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
-  if (!session || session.userId !== record.userId) return null
+  if (!session || session.userId !== record.userId ||
+      !Array.isArray(session.wallets) || !Array.isArray(session.holderWallets) ||
+      !Array.isArray(session.archivedWallets)) return null
   const admin = session.admin?.address
   if (!admin) return null
   if (admin === record.publicKey) return null
