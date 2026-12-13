@@ -1,6 +1,6 @@
 # Release handoff — unified Solana application (December 13, 2026)
 
-**Status: HANDOFF PACKAGE PREPARED; PRODUCTION NOT APPROVED.**
+**SUPERSEDED / NOT FINAL: This earlier handoff was premature. Use [the full source audit](CONTROL_PLANE_FULL_CODE_AUDIT_2026-12-13.md) until all control-plane work and acceptance checks are completed. Do not treat this document as release or handoff approval.**
 This document is the source-of-truth handoff for the *development* repair branch. Do **not** mistake a passing no-broadcast test run for complete live integration. No trading strategies have been changed as part of this handoff.
 
 ## Exact identity and evidence
