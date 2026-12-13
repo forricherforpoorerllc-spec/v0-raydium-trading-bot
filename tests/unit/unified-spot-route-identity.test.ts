@@ -106,6 +106,25 @@ describe('unified spot intent and receipt identity',()=>{
       'UNIFIED_SPOT_PLATFORM_FEE_QUOTE_CHANGED');
     expect(executeForward).not.toHaveBeenCalled();
   });
+  test('changing approved output, estimated network cost, or quote time aborts before signing',async()=>{
+    for(const altered of ['output','network','checkedAt'] as const){
+      const forward=quote('buy');
+      const selected=await prepareUnifiedSpotPlan(request('buy'),conn,{
+        prepareForward:async()=>forward,
+      } as unknown as UnifiedSpotRouterDeps);
+      if(selected.kind!=='executable-quote')throw Error('EXPECTED_QUOTED_ROUTE');
+      if(altered==='output')selected.estimatedOutputBaseUnits='1';
+      if(altered==='network')selected.estimatedNetworkFeeLamports='6000';
+      if(altered==='checkedAt')selected.checkedAt-=100;
+      const executeForward=jest.fn();
+      const {executeUnifiedSpotPlan}=await import('../../src/unifiedSpotRouter');
+      await expect(executeUnifiedSpotPlan(selected,signer,conn,{
+        executeForward,
+      } as unknown as UnifiedSpotRouterDeps)).rejects
+        .toThrow('UNIFIED_SPOT_FORWARD_APPROVED_QUOTE_CHANGED');
+      expect(executeForward).not.toHaveBeenCalled();
+    }
+  });
   test('incorrect signer never reaches route preparation',async()=>{
     const prepareForward=jest.fn();
     await expect(executeUnifiedSpotOrder(request('buy'),Keypair.generate(),conn,
