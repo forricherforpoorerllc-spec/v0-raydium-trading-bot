@@ -18,6 +18,8 @@ import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 import { acquireRecoveryPidFence } from '@/src/recoveryFence'
+import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
+import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
 
 // POST /api/internal/auto-sweep
 //
@@ -25,7 +27,8 @@ import { acquireRecoveryPidFence } from '@/src/recoveryFence'
 //   1. Close all SPL + Token-2022 token accounts → rent (~2,039,280 lamports each) returns to wallet
 //   2. Fetch updated SOL balance
 //   3. Calculate EXACT transaction fee via getFeeForMessage — no guessing
-//   4. Transfer (balance - exact_fee) to PLATFORM_FEE_WALLET — wallet lands at 0
+//   4. Transfer authorized balances to the separate residual-custody payee;
+//      never treat recovered principal as platform fee revenue.
 //
 // Auth: Bearer token in Authorization header must match CRON_SECRET env var.
 
@@ -101,7 +104,7 @@ function getFunderKeypair(): Keypair | null {
 }
 
 // ── Close all token accounts owned by keypair ────────────────────────────────
-// Rent destination is destPubkey — rent goes directly to your fee wallet.
+// Account rent returns to source, included in final accounted SOL transfer.
 // If the wallet has insufficient SOL to pay the close tx fee and a funder
 // keypair is available, the funder fronts exactly the required fee amount.
 // The funder's cost is always recovered because rent > fee by ~400x.
@@ -125,7 +128,7 @@ async function closeTokenAccounts(
       for (const acc of batch) {
         closeTx.add(createCloseAccountInstruction(
           acc.pubkey,
-          destPubkey, // Rent belongs to this session's admin, not the platform.
+          keypair.publicKey, // Source receives rent before final custody transfer.
           keypair.publicKey, [], programId,
         ))
       }
@@ -175,7 +178,8 @@ export async function POST(req: NextRequest) {
       ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED',
     },{status:409})
   // Protect existing accounts against unreviewed scheduled sweeps.
-  if (process.env.AUTO_SWEEP_ENABLED !== 'true') {
+  if (process.env.AUTO_SWEEP_ENABLED !== 'true' ||
+      process.env.RECOVERY_CUSTODY_TRANSFERS_ENABLED !== 'true') {
     return NextResponse.json({ ok: false, error: 'Auto-sweep disabled pending operator authorization' }, { status: 503 })
   }
 
@@ -222,7 +226,8 @@ export async function POST(req: NextRequest) {
         const current=JSON.parse(fs.readFileSync(path.join(
           process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),
           r.sessionId+'_session.json'),'utf8'))
-        if(current.userId!==r.userId || current.admin?.address!==destPubkey.toBase58() ||
+        if(current.userId!==r.userId ||
+           current.recoveryCustodyConsent?.payeeAddress!==destPubkey.toBase58() ||
            !Array.isArray(current.archivedWallets) ||
            !current.archivedWallets.some((w:any)=>w.address===r.publicKey) ||
            current.wallets?.some((w:any)=>w.address===r.publicKey) ||
@@ -278,7 +283,31 @@ export async function POST(req: NextRequest) {
             lamports: sendLamports,
           }),
         )
-        const sig = await submitCustodyTransfer(connection, finalTx, keypair, [], { sessionId: r.sessionId })
+        // Commit a durable intent before broadcasting. Existing original
+        // signature claims must be reconciled, never replaced blindly.
+        const operation = custodyOperationId(r.sessionId, r.publicKey)
+        const saved = readCustodyIntent(r.sessionId, r.publicKey)
+        if (saved?.state === 'confirmed') { walletsSkipped++; return }
+        if (saved && (saved.lamports !== sendLamports ||
+                      saved.custodyPayee !== destPubkey.toBase58())) {
+          throw Error('RESIDUAL_CUSTODY_EXISTING_INTENT_REQUIRES_RECONCILIATION')
+        }
+        const previouslySigned = findCustodyAtomicOperation(r.sessionId, operation)
+        if (previouslySigned) {
+          const original = listCustodyJournal(r.sessionId).find(
+            x => x.signature === previouslySigned.signature)
+          if (original?.state === 'confirmed' && saved) {
+            confirmCustodyIntent(r.sessionId, r.publicKey, original.signature)
+            walletsSkipped++
+            return
+          }
+          throw Error('RESIDUAL_CUSTODY_ORIGINAL_SIGNATURE_NOT_FINALIZED')
+        }
+        prepareCustodyIntent(r.sessionId, r.publicKey, destPubkey.toBase58(), sendLamports)
+        const sig = await submitCustodyTransfer(connection, finalTx, keypair, [], {
+          sessionId: r.sessionId, purpose: operation,
+        })
+        confirmCustodyIntent(r.sessionId, r.publicKey, sig)
 
         totalSweptLamports += sendLamports
         walletsSwept++
@@ -296,7 +325,7 @@ export async function POST(req: NextRequest) {
 
   const totalSweptSol = parseFloat((totalSweptLamports / LAMPORTS_PER_SOL).toFixed(6))
   console.log(
-    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} recoveredSol=${totalSweptSol} to session admin wallets`
+    `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} recoveredSol=${totalSweptSol} to segregated custody`
   )
 
   return NextResponse.json({
@@ -308,7 +337,7 @@ export async function POST(req: NextRequest) {
       walletsSwept,
       walletsSkipped,
       totalSweptSol,
-      destination: 'per-session admin wallet',
+      destination: 'segregated customer residual custody',
       txCount: allTxs.length,
       txs: allTxs.slice(0, 50),
     },
