@@ -34,7 +34,7 @@ describe('durable per-user settings and environment isolation',()=>{
   test('saved user settings retain values and fsync data + directory',()=>{
     const fsync=fs.fsyncSync;
     let files=0,dirs=0;
-    jest.spyOn(fs,'fsyncSync').mockImplementation(fd=>{
+    jest.spyOn(require('fs'),'fsyncSync').mockImplementation(fd=>{
       if(fs.fstatSync(fd).isDirectory())dirs++;else files++;
       return fsync(fd);
     });
@@ -48,7 +48,7 @@ describe('durable per-user settings and environment isolation',()=>{
   test('fsync error does not overwrite last valid settings record',()=>{
     saveUserSettings(user,{loopInterval:'8000'});
     const fsync=fs.fsyncSync;
-    jest.spyOn(fs,'fsyncSync').mockImplementation(fd=>{
+    jest.spyOn(require('fs'),'fsyncSync').mockImplementation(fd=>{
       if(!fs.fstatSync(fd).isDirectory())
         throw Error('INJECTED_SETTINGS_FSYNC_FAILURE');
       return fsync(fd);
