@@ -13,7 +13,7 @@ import {
 import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
-import { listOutstandingLapFees,readLapFeePayout } from '@/src/lapTradeFeeLedger'
+import {settleArchivedLapFeeOnRecovery} from '@/src/archivedLapFeePayout'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
@@ -256,13 +256,6 @@ export async function POST(req: NextRequest) {
         await verifyArchivedWalletReceipts(
           connection,r.sessionId,r.publicKey,archived.archivedAt,sessionDir)
 
-        // Outstanding 50-bps charges must not silently disappear into
-        // residual-custody principal. Keep the wallet intact for atomic
-        // liability settlement; do not classify customer balances as fees.
-        const owed=listOutstandingLapFees(r.sessionId,r.publicKey)
-        const payout=readLapFeePayout(r.sessionId,r.publicKey)
-        if(owed.length || payout?.state==='prepared')
-          throw Error('LAP_TRADE_FEE_RECOVERY_SETTLEMENT_REQUIRED')
         // Transfer spendable token balances to the segregated custody wallet
         // before closing any token account. Unsupported extensions fail closed.
         const tokenResults = await transferResidualTokenAccounts(
@@ -276,6 +269,20 @@ export async function POST(req: NextRequest) {
 
         // ── Step 2: get the wallet's remaining SOL balance ──────────────
         const balance = await connection.getBalance(keypair.publicKey)
+        // If the interrupted lap left accrued 50-bps charges unpaid,
+        // transfer the exact fee AND the customer's recoverable SOL together.
+        // This uses the archived-wallet SOURCE as fee payer and an immutable
+        // original-signature journal, not a separate fee payment.
+        const feeSplit=await settleArchivedLapFeeOnRecovery(
+          connection,r.sessionId,keypair,destPubkey,balance)
+        if(feeSplit){
+          const after=await connection.getBalance(keypair.publicKey,'confirmed')
+          if(after!==0)throw Error('ARCHIVE_LAP_FEE_ATOMIC_RESIDUAL_UNVERIFIED')
+          allTxs.push(feeSplit.signature)
+          totalSweptLamports+=feeSplit.custodyLamports
+          walletsSwept++
+          return
+        }
         if (balance <= 0) {
           // Wallet is fully drained (possibly was token-account-only)
           if (closeSigs.length > 0) walletsSwept++
