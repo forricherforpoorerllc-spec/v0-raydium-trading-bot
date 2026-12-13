@@ -18,6 +18,8 @@ import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/auto-sweep-guards'
 import { acquireRecoveryPidFence } from '@/src/recoveryFence'
+import { readRecoveryWindow, recoveryWindowDue } from '@/lib/recovery-window'
+import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
 import { transferResidualTokenAccounts } from '@/lib/transfer-residual-tokens'
@@ -224,16 +226,26 @@ export async function POST(req: NextRequest) {
       try {
         releaseRecovery=acquireRecoveryPidFence(
           process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),r.sessionId)
-        // Recheck the archived-only eligibility after obtaining the fence.
-        const current=JSON.parse(fs.readFileSync(path.join(
-          process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),
+        // Recheck the WHOLE-session deadline while holding the exclusive
+        // process fence. A lap archive is never sufficient for collection.
+        const sessionDir=process.env.SESSION_DIR || path.join(process.cwd(),'sessions')
+        const current=JSON.parse(fs.readFileSync(path.join(sessionDir,
           r.sessionId+'_session.json'),'utf8'))
+        const window=readRecoveryWindow(r.sessionId,sessionDir)
+        const verifiedPayee=window && verifiedCustodyConsent(
+          current.recoveryCustodyConsent,window.startedAt)
+        const allWallets=[
+          ...(Array.isArray(current.wallets)?current.wallets:[]),
+          ...(Array.isArray(current.archivedWallets)?current.archivedWallets:[]),
+          ...(Array.isArray(current.holderWallets)?current.holderWallets:[]),
+        ]
         if(current.userId!==r.userId ||
-           current.recoveryCustodyConsent?.payeeAddress!==destPubkey.toBase58() ||
-           !Array.isArray(current.archivedWallets) ||
-           !current.archivedWallets.some((w:any)=>w.address===r.publicKey) ||
-           current.wallets?.some((w:any)=>w.address===r.publicKey) ||
-           current.holderWallets?.some((w:any)=>w.address===r.publicKey))
+           fs.existsSync(path.join(sessionDir,r.sessionId+'.interrupted')) ||
+           (current.rotation?.stage && current.rotation.stage!=='complete') ||
+           !recoveryWindowDue(window) ||
+           verifiedPayee?.toBase58()!==destPubkey.toBase58() ||
+           !allWallets.some((w:any)=>w?.address===r.publicKey) ||
+           current.admin?.address===r.publicKey)
           throw Error('AUTO_SWEEP_ELIGIBILITY_CHANGED_AFTER_FENCE')
         // A defunct process is not proof all previously broadcast swaps have
         // finished. No scheduled sweep may race an unknown trade or Jito tip.
