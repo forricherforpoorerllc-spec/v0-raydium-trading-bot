@@ -41,6 +41,31 @@ export function configureLiveSpotJournals(sessionDir: string): Record<string, st
  */
 export function verifyWritableLiveSpotJournals(sessionDir: string): void {
   const dirs = configureLiveSpotJournals(sessionDir)
+  // A writable container directory alone is NOT durable storage. The
+  // configured fee, trading and custody journals must all live on the same
+  // actual attached production disk, not a silently ephemeral override.
+  if(process.env.NODE_ENV==='production'){
+    const mount=process.env.PERSISTENT_DATA_MOUNT
+    if(!mount||!path.isAbsolute(mount))
+      throw Error('UNIFIED_SPOT_PERSISTENT_MOUNT_NOT_CONFIGURED')
+    let root:string
+    try{
+      root=fs.realpathSync(mount)
+      if(root==='/'||root==='/tmp')
+        throw Error('UNIFIED_SPOT_PERSISTENT_MOUNT_INVALID')
+      const mounted=fs.readFileSync('/proc/self/mountinfo','utf8').split('\n')
+        .some(line=>line.split(' ')[4]===root)
+      if(!mounted)throw Error('UNIFIED_SPOT_PERSISTENT_MOUNT_NOT_ATTACHED')
+      for(const dir of Object.values(dirs)){
+        fs.mkdirSync(dir,{recursive:true,mode:0o700})
+        if(!fs.realpathSync(dir).startsWith(root+path.sep))
+          throw Error('UNIFIED_SPOT_JOURNAL_OUTSIDE_PERSISTENT_MOUNT')
+      }
+    }catch(error){
+      if((error as Error)?.message?.startsWith('UNIFIED_SPOT_'))throw error
+      throw Error('UNIFIED_SPOT_PERSISTENT_MOUNT_UNVERIFIABLE')
+    }
+  }
   for (const [key, dir] of Object.entries(dirs)) {
     let file: string | null = null
     try {
