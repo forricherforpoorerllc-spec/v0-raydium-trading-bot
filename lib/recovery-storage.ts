@@ -18,16 +18,19 @@ export function assertRecoveryPersistentMount(env: NodeJS.ProcessEnv=process.env
   catch{throw Error('RECOVERY_PERSISTENT_MOUNT_NOT_FOUND')}
   if(realMount==='/' || realMount==='/tmp'||realMount.startsWith('/tmp/'))
     throw Error('RECOVERY_UNSAFE_STORAGE_MOUNT')
-  const inside=(dir:string)=>{
-    const actual=fs.realpathSync(dir)
-    return actual.startsWith(realMount+path.sep)
-  }
   try{
-    if(!inside(sessionDir)||!inside(recoveryDir))
-      throw Error('RECOVERY_DIRS_NOT_ON_PERSISTENT_MOUNT')
     const mounts=fs.readFileSync('/proc/self/mountinfo','utf8')
     const distinct=mounts.split('\n').some(line=>line.split(' ')[4]===realMount)
     if(!distinct)throw Error('RECOVERY_PERSISTENT_MOUNT_NOT_ATTACHED')
+    const inside=(dir:string)=>{
+      const resolved=path.resolve(dir)
+      if(!resolved.startsWith(realMount+path.sep))return false
+      fs.mkdirSync(resolved,{recursive:true,mode:0o700})
+      const actual=fs.realpathSync(resolved)
+      return actual.startsWith(realMount+path.sep)
+    }
+    if(!inside(sessionDir)||!inside(recoveryDir))
+      throw Error('RECOVERY_DIRS_NOT_ON_PERSISTENT_MOUNT')
   }catch(error){
     if(error instanceof Error && error.message.startsWith('RECOVERY_'))throw error
     throw Error('RECOVERY_PERSISTENT_STORAGE_UNVERIFIED')
