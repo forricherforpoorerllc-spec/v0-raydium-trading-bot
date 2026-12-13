@@ -24,10 +24,10 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { planExactSolDistribution } from '@/src/rotationFunding'
+import { calculateDistributionBudget, requestedSolToLamports } from '@/lib/distribution-budget'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
 const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
-const TX_FEE_BUFFER = 10_000 // lamports
 const DIST_JITTER_PERCENT = 25
 const RECOVERY_BATCH = 10   // wallets processed concurrently; safe for all RPC tiers
 
@@ -52,7 +52,7 @@ function resolveDistributionTargetLamports(session: any, body: { solAmount?: num
     throw new Error('Session is missing a valid SOL distribution amount')
   }
 
-  return Math.floor(requestedSol * LAMPORTS_PER_SOL)
+  return requestedSolToLamports(requestedSol)
 }
 
 // Run `fn` over `items` with at most `concurrency` in-flight at a time.
@@ -198,7 +198,6 @@ export async function POST(
       // ── Distribute SOL from admin to trading wallets ──────────────────────
       const adminBalance = await connection.getBalance(adminKeypair.publicKey)
       const requestedLamports = resolveDistributionTargetLamports(session, body)
-      const maxFeeLamports = Math.floor(requestedLamports * PLATFORM_FEE_BPS / 10000)
 
       // The New Session wizard's optional token-distribution checkbox must
       // activate an actual token transfer, not disappear in the API request.
@@ -233,9 +232,13 @@ export async function POST(
         grossLamports:requestedLamports,walletCount:wallets.length,
         feeBps:0,jitterPercent:DIST_JITTER_PERCENT,minLamports:2_000_000,
       })
-      const tokenAtaReserve=tokensToDistribute?wallets.length*3_000_000:0
-      const requiredLamports = requestedLamports + maxFeeLamports +
-        TX_FEE_BUFFER * (wallets.length + 1) + tokenAtaReserve
+      const fundingBudget = calculateDistributionBudget({
+        requestedLamports,
+        walletCount: wallets.length,
+        feeBps: PLATFORM_FEE_BPS,
+        includeTokenAtaReserve: Boolean(tokensToDistribute),
+      })
+      const requiredLamports = fundingBudget.requiredLamports
 
       if (adminBalance < requiredLamports) {
         return NextResponse.json({
@@ -245,6 +248,8 @@ export async function POST(
             balanceSol: adminBalance / LAMPORTS_PER_SOL,
             requiredSol: requiredLamports / LAMPORTS_PER_SOL,
             requestedSol: requestedLamports / LAMPORTS_PER_SOL,
+            allocationFeeSol: fundingBudget.feeLamports / LAMPORTS_PER_SOL,
+            reserveSol: (fundingBudget.txFeeBufferLamports + fundingBudget.tokenAtaReserveLamports) / LAMPORTS_PER_SOL,
           },
         }, { status: 400 })
       }
