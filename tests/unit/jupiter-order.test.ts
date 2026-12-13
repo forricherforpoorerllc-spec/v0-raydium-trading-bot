@@ -55,6 +55,7 @@ describe('standalone Jupiter /order preparation (never signs or broadcasts)',()=
     expect(params.get('taker')).toBe(taker.publicKey.toBase58());
     expect(params.get('slippageBps')).toBe('100');
     expect(params.get('amount')).toBe('1000000');
+    expect(params.get('maxSupportedTransactionVersion')).toBe('0');
     expect(opts.method).toBe('GET');
     expect(url).not.toContain('execute');
   });
