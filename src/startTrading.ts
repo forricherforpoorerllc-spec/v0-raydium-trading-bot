@@ -788,10 +788,8 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   poolInfoReady = true;
 
   if (swapConfig.JITO_ENABLED) {
-    // Jito mode: wallet buy and sell legs BOTH use the authorized unified
-    // Jupiter Build + finalized 50-bps fee path. The worker stays non-blocking.
-    // Each wallet uses an independent Jito bundle and tip; four-wallet groups
-    // are scheduling-only, not a shared atomic four-trade bundle.
+    // Both buy and sell legs use the authorized unified Jupiter Build
+    // router and finalized 50-bps fee settlement. The worker is non-blocking.
     const walletInstances = walletKeys.map((key, i) => ({
       swap: new RaydiumSwap(swapConfig.RPC_URL, key),
       number: i + 1,
