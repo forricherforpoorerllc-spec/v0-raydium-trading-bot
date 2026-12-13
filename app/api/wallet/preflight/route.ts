@@ -68,14 +68,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ok: true,
         data: { address: keypair.publicKey.toBase58(), balanceSol, requiredSol,
-          sufficient: balanceSol >= requiredSol, ...(distributionBudget ? { distributionBudget } : {}) },
+          sufficient: distributionBudget
+            ? Math.floor(balanceSol * LAMPORTS_PER_SOL) >= distributionBudget.requiredLamports
+            : balanceSol >= requiredSol,
+          ...(distributionBudget ? { distributionBudget } : {}) },
       })
     }
 
     const connection = await getConnectionWithFallback()
     const lamports = await connection.getBalance(keypair.publicKey)
     const balanceSol = lamports / LAMPORTS_PER_SOL
-    const sufficient = balanceSol >= requiredSol
+    const sufficient = distributionBudget
+      ? lamports >= distributionBudget.requiredLamports
+      : balanceSol >= requiredSol
 
     return NextResponse.json({
       ok: true,
