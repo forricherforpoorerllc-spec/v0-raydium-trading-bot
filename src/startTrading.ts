@@ -542,7 +542,7 @@ const jitoTradingLoop = async (
       // 1. Only the approved Jupiter router can build/submit/settle Jito buys.
       await routedJitoBuyPhase(walletInstances, globalTradingFlag);
 
-      // 2. Sell phase — direct routing still carries price/MEV risks
+      // 2. Sell phase — the same approved Jupiter/Jito router settles sells.
       if (globalTradingFlag.value) {
         await Promise.all(
           walletInstances.map(({ swap, number }) => sellPhase(swap, number, globalTradingFlag))
@@ -739,8 +739,8 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   if (swapConfig.DRY_RUN && swapConfig.JITO_ENABLED) {
     throw new Error('Jito bundle simulation is not offline-safe; disable JITO_ENABLED for DRY_RUN');
   }
-  // Crucially, check all journal paths and fsync capability BEFORE a legacy
-  // Jito bundled BUY is broadcast, not only when its later sell is attempted.
+  // Verify all journal paths and fsync capability BEFORE any Jito
+  // Build transaction can be submitted, rather than only during cleanup.
   if (!swapConfig.DRY_RUN) {
     verifyWritableLiveSpotJournals(swapConfig.SESSION_DIR);
   }
