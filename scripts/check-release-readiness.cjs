@@ -118,6 +118,7 @@ if(sessionDir&&path.isAbsolute(sessionDir)){
   const dirs={
     JUPITER_SPOT_PERSISTENT_JOURNAL_DIR:'.authorized-spot-journal',
     SPOT_TRADE_FEE_JOURNAL_DIR:'.spot-trade-fees',
+    LAP_TRADE_FEE_JOURNAL_DIR:'.lap-trade-fees',
     CUSTODY_JOURNAL_DIR:'.custody-journal',
     TRADE_JOURNAL_DIR:'.trade-journal',
   };
@@ -136,7 +137,7 @@ if(mountRoot){
       mounts.some(line=>line.split(' ')[4]===root);
     check('PERSISTENT_MOUNT_VISIBLE',mountVisible,'Configured data path is not a distinct runtime mount');
     const dirs=[sessionDir,recoveryDir,userSettingsDir,
-      ...['JUPITER_SPOT_PERSISTENT_JOURNAL_DIR','SPOT_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR'].map((k,i)=>env[k]||path.join(sessionDir,['.authorized-spot-journal','.spot-trade-fees','.custody-journal','.trade-journal'][i]))];
+      ...['JUPITER_SPOT_PERSISTENT_JOURNAL_DIR','SPOT_TRADE_FEE_JOURNAL_DIR','LAP_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR'].map((k,i)=>env[k]||path.join(sessionDir,['.authorized-spot-journal','.spot-trade-fees','.lap-trade-fees','.custody-journal','.trade-journal'][i]))];
     const inside=dirs.every(dir=>{
       try{return fs.realpathSync(dir).startsWith(root+path.sep)}catch{return false}
     });
