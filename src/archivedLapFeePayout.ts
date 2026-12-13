@@ -15,6 +15,9 @@ import {
 } from './custodyJournal'
 import {submitCustodyTransfer} from './custodySettlement'
 import {
+  prepareCustodyIntent,confirmCustodyIntent,readCustodyIntent,
+} from '../lib/residual-custody-ledger'
+import {
   listOutstandingLapFees,readLapFeePayout,prepareLapFeePayout,
   markLapFeePayoutPaid,
 } from './lapTradeFeeLedger'
@@ -76,6 +79,17 @@ export async function settleArchivedLapFeeOnRecovery(
   const due=listOutstandingLapFees(sessionId,wallet)
   if(saved?.state==='paid'){
     if(!saved.signature)throw Error('ARCHIVE_LAP_FEE_PAID_SIGNATURE_MISSING')
+    // A crash between verified fee settlement and customer-liability
+    // confirmation must not silently omit the residual custody claim.
+    const prior=readCustodyIntent(sessionId,wallet)
+    const net=BigInt(saved.recoverableLamports)-BigInt(saved.feeLamports)
+    if(!prior || prior.custodyPayee!==custody.toBase58() ||
+       prior.lamports.toString()!==net.toString())
+      throw Error('ARCHIVE_LAP_FEE_CUSTOMER_CUSTODY_LEDGER_MISSING')
+    const feePayee=new PublicKey(saved.payee)
+    await verifyOriginal(conn,saved.signature,source.publicKey,custody,
+      feePayee,net.toString(),saved.feeLamports)
+    confirmCustodyIntent(sessionId,wallet,saved.signature)
     markLapFeePayoutPaid(saved,saved.signature)
     return null // New residual rent/dust can be collected without another fee.
   }
@@ -119,6 +133,16 @@ export async function settleArchivedLapFeeOnRecovery(
     recoverableLamports:intent.recoverableLamports,
     accruedFeeLamports:intent.feeLamports,
   })
+  // Preserve customer ownership separately from earned platform revenue,
+  // durably BEFORE a signed transfer can touch the blockchain. The same
+  // source wallet is never credited to the platform fee ledger as principal.
+  const customerIntent=prepareCustodyIntent(
+    sessionId,wallet,custody.toBase58(),
+    Number(plan.administratorLamports),
+  )
+  if(customerIntent.accounting!=='customer_funds_held' ||
+     customerIntent.lamports!==Number(plan.administratorLamports))
+    throw Error('ARCHIVE_LAP_FEE_CUSTOMER_LIABILITY_MISMATCH')
   const purpose=atomicCustodyPurpose(sessionId,intent.operationId)
   const previous=findCustodyAtomicOperation(sessionId,purpose)
   let signature:string
@@ -140,6 +164,9 @@ export async function settleArchivedLapFeeOnRecovery(
     plan.administratorLamports,plan.platformLamports)
   if(previous?.state!=='confirmed')
     markCustodyJournal(signature,'confirmed','Archived 12h lap fee and custody verified',sessionId)
+  // Both ledgers point to the SAME verified on-chain transaction, but
+  // classify different legs as customer custody vs earned platform fees.
+  confirmCustodyIntent(sessionId,wallet,signature)
   markLapFeePayoutPaid(intent,signature)
   return {
     signature,custodyLamports:Number(plan.administratorLamports),
