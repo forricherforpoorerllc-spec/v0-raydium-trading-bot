@@ -27,6 +27,7 @@ describe('no-broadcast deployment readiness',()=>{
       OWNER_CONSOLE_PATH:'console_'+crypto.randomBytes(12).toString('hex'),
       USER_SETTINGS_DIR:path.join(root,'users'),
       SESSION_DIR:path.join(root,'sessions'),
+      LAP_TRADE_FEE_JOURNAL_DIR:path.join(root,'sessions','.lap-trade-fees'),
       RECOVERY_DIR:path.join(root,'recovery'),
       RPC_URL:'https://rpc.solana.example.net'.replace('example.net','valid-provider.invalid'),
       PLATFORM_FEE_WALLET:Keypair.generate().publicKey.toBase58(),
@@ -55,7 +56,7 @@ describe('no-broadcast deployment readiness',()=>{
     expect(result.report.ok).toBe(true);
     expect(result.report.persistentMountIndependentlyVerified).toBe(false);
     expect(result.report.checks.filter(c=>/JOURNAL_DIR$/.test(c.name)))
-      .toHaveLength(4);
+      .toHaveLength(5);
     expect(fs.existsSync(path.join(root,'sessions','.custody-journal')))
       .toBe(true);
     expect(fs.existsSync(path.join(root,'users'))).toBe(true);
