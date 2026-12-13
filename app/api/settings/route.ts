@@ -13,8 +13,18 @@ export async function GET(req: NextRequest) {
 
   const userId = getUserId(req)!
 
-  const settings = loadUserSettings(userId)
-  return NextResponse.json({ ok: true, data: settings })
+  try {
+    const settings=loadUserSettings(userId)
+    return NextResponse.json({ok:true,data:settings},{
+      headers:{'Cache-Control':'no-store'},
+    })
+  } catch {
+    // Damaged or inaccessible persisted settings must not silently become
+    // defaults or leak filesystem paths in a browser-visible response.
+    return NextResponse.json({
+      ok:false,error:'Saved settings cannot be verified; restore the persisted record.',
+    },{status:503,headers:{'Cache-Control':'no-store'}})
+  }
 }
 
 // PUT /api/settings — update user settings
