@@ -5,6 +5,12 @@ import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction,
 import { createTransferCheckedInstruction } from '@solana/spl-token';
 import { readTokenCustodySnapshot, planTokenRecovery } from './walletTokenCustody';
 import { submitCustodyTransfer } from './custodySettlement';
+import {
+  listOutstandingLapFees,readLapFeePayout,prepareLapFeePayout,
+  markLapFeePayoutPaid,
+} from './lapTradeFeeLedger';
+import {planAtomicCustodySplit} from './atomicCustodySplit';
+import {submitOrReconcileAtomicCustodyOperation} from './atomicCustodyReconciliation';
 import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy, waitForTradingSettlement } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
 import RaydiumSwap, { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
@@ -172,6 +178,44 @@ export async function collectSolAndTokensFromTradingWallets(
     if (!Number.isSafeInteger(keepLamports) || keepLamports < 0) {
       throw new Error('Invalid SOL retention reserve');
     }
+    const sessionId=process.env.BOT_SESSION_ID||'standalone';
+    // A crash after the FIRST signed split must only reconcile that SAME
+    // original signature. The saved payout plan wins over a new RPC balance.
+    const previouslyPrepared=readLapFeePayout(sessionId,wallet.publicKey);
+    const dues=listOutstandingLapFees(sessionId,wallet.publicKey);
+    if(previouslyPrepared || dues.length){
+      const payee=new PublicKey(swapConfig.PLATFORM_FEE_WALLET);
+      const amount=balanceLamports-keepLamports;
+      if(!previouslyPrepared && amount<=0)
+        throw Error('LAP_FEE_EARNED_BUT_WALLET_SOL_NOT_COLLECTABLE');
+      const intent=previouslyPrepared??prepareLapFeePayout({
+        sessionId,wallet:wallet.publicKey,
+        administrator:adminKeypair.publicKey.toBase58(),
+        payee:payee.toBase58(),recoverableLamports:String(amount),
+      });
+      if(intent.administrator!==adminKeypair.publicKey.toBase58() ||
+         intent.payee!==payee.toBase58())
+        throw Error('LAP_FEE_PAYOUT_DESTINATION_CHANGED');
+      const plan=planAtomicCustodySplit({
+        source:walletKeypair.publicKey,administrator:adminKeypair.publicKey,
+        platform:payee,recoverableLamports:intent.recoverableLamports,
+        accruedFeeLamports:intent.feeLamports,
+      });
+      const receipt=await submitOrReconcileAtomicCustodyOperation(
+        connection,plan,adminKeypair,walletKeypair,
+        sessionId,intent.operationId,
+      );
+      markLapFeePayoutPaid(intent,receipt.signature);
+      const remaining=await retryReadOnlyRpc(()=>
+        connection.getBalance(walletKeypair.publicKey,'confirmed'));
+      if(remaining>keepLamports)
+        throw Error('LAP_FEE_ATOMIC_RETURN_BALANCE_NOT_VERIFIED');
+      console.log(chalk.blueBright(
+        'Verified lap SOL atomic return '+receipt.signature+
+        ' | to admin '+receipt.administratorLamports+' lamports'+
+        ' | 0.5% platform fees '+receipt.platformLamports+' lamports'));
+      return true;
+    }
     const sendLamports = balanceLamports - keepLamports;
     if (sendLamports <= 0) return true;
     const transaction = new Transaction().add(
@@ -181,6 +225,8 @@ export async function collectSolAndTokensFromTradingWallets(
         lamports: sendLamports,
       }),
     );
+    // No finalized trades means no platform fee; do not charge on funding,
+    // failed swaps, recovery or ordinary wallet-to-wallet transfers.
     const signature = await submitCustodyTransfer(connection, transaction, adminKeypair, [walletKeypair]);
     const remainingLamports = await retryReadOnlyRpc(() => connection.getBalance(walletKeypair.publicKey, 'confirmed'));
     if (remainingLamports > keepLamports) {
@@ -561,7 +607,7 @@ export async function dynamicTrade(
         adminBalanceLamports: Math.floor(availableAdminSol * LAMPORTS_PER_SOL),
         collectedLamports: Math.floor(totalSolCollected * LAMPORTS_PER_SOL),
         walletCount: numWallets,
-        feeBps: swapConfig.PLATFORM_FEE_WALLET ? swapConfig.PLATFORM_FEE_BPS : 0,
+        feeBps: 0, // the 0.5% trade fee is collected in atomic lap returns
         needsTokenAccounts: tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0,
       });
     } catch (error: any) {
