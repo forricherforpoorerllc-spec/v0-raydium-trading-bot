@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { Keypair } from '@solana/web3.js'
 import { issueCustodyConsent, verifiedCustodyConsent } from '../../lib/residual-custody-policy'
+import { recordRecoveryWindow } from '../../lib/recovery-window'
 import { getEligibleSweepDestination } from '../../lib/auto-sweep-guards'
 import { custodyOperationId, readCustodyIntent, prepareCustodyIntent, confirmCustodyIntent } from '../../lib/residual-custody-ledger'
 import { tokenOperationId, readTokenCustodyIntent, prepareTokenCustodyIntent, confirmTokenCustodyIntent } from '../../lib/residual-token-ledger'
@@ -27,10 +28,11 @@ describe('authorized residual custody lifecycle', () => {
     fs.rmSync(directory,{recursive:true,force:true})
     process.env={...original}
   })
-  function saveSession(archivedAt:string,consent:unknown=issueCustodyConsent(true,new Date(Date.now()-100*3600_000))){
+  function saveSession(endedAt:string,consent:unknown=issueCustodyConsent(true,new Date(Date.now()-100*3600_000))){
+    recordRecoveryWindow(sessionId,'completed',directory,new Date(endedAt))
     fs.writeFileSync(path.join(directory,sessionId+'_session.json'),JSON.stringify({
       userId,admin:{address:admin},wallets:[],holderWallets:[],
-      archivedWallets:[{address:source,archivedAt}],recoveryCustodyConsent:consent,
+      archivedWallets:[{address:source,archivedAt:'2024-01-01T00:00:00Z'}],recoveryCustodyConsent:consent,
     }))
   }
   test('does not accept custody without an explicit recorded agreement',()=>{
@@ -41,11 +43,12 @@ describe('authorized residual custody lifecycle', () => {
     process.env.PLATFORM_RECOVERY_PAYEE_WALLET=fees
     expect(()=>issueCustodyConsent(true)).toThrow('CUSTOMER_CUSTODY_MUST_NOT_MIX_WITH_PLATFORM_FEES')
   })
-  test('rejects 47 hours and permits consented 49-hour archived wallet',()=>{
+  test('rejects 47 hours and permits consented 49-hour ENDED session',()=>{
     const past=new Date(Date.now()-100*3600_000)
     const consent=issueCustodyConsent(true,past)
     saveSession(new Date(Date.now()-47*3600_000).toISOString(),consent)
     expect(getEligibleSweepDestination(record)).toBeNull()
+    fs.unlinkSync(path.join(directory,sessionId+'.recovery-window.json'))
     saveSession(new Date(Date.now()-49*3600_000).toISOString(),consent)
     expect(getEligibleSweepDestination(record)?.toBase58()).toBe(payee)
   })
