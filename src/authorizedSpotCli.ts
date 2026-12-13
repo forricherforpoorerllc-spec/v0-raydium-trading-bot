@@ -12,6 +12,9 @@ import {prepareUnifiedSpotPlan,executeUnifiedSpotPlan,UnifiedSpotPlan} from './u
 import type {ForwardJupiterReceipt} from './spotForwardAdapters';
 import type {AuthorizedSpotReceipt} from './authorizedAutoSpot';
 import type {DirectFallbackReceipt} from './authorizedDirectFallback';
+import {quoteSpotTradeFee} from './spotTradeFeePolicy';
+import {collectSpotTradeFee} from './spotTradeFeeCollector';
+import {swapConfig} from './swapConfig';
 
 export interface AuthorizedSpotCliRequest {
   walletFile:string;tokenMint:string;direction:'buy'|'sell';amount:string;
@@ -28,6 +31,8 @@ export interface AuthorizedSpotCliRequest {
     maxSlippagePercent?:string;verifiedPoolId?:string;
     jitoTipLamports?:string;submissionTransport?:'standard'|'jito';
     executableQuoteAvailable?:boolean;
+    platformFeeBps:50;estimatedPlatformFeeLamports:string;
+    platformFeeRecipient:string;
   })=>Promise<boolean>|boolean;
 }
 function keyFromFile(file:string):Keypair {
@@ -43,9 +48,12 @@ function keyFromFile(file:string):Keypair {
   raw.fill(0);
   return wallet;
 }
+export type AuthorizedSpotPaidReceipt=(
+  AuthorizedSpotReceipt|ForwardJupiterReceipt|DirectFallbackReceipt
+) & {platformFee:{rateBps:50;feeLamports:string;signature:string;recipient:string}};
 export async function runAuthorizedOneShotSpotTrade(
   request:AuthorizedSpotCliRequest,
-):Promise<AuthorizedSpotReceipt|ForwardJupiterReceipt|DirectFallbackReceipt|null>{
+):Promise<AuthorizedSpotPaidReceipt|null>{
   if(request.direction!=='buy'&&request.direction!=='sell')
     throw Error('SPOT_INVALID_DIRECTION');
   if(request.delivery!==undefined&&request.delivery!=='standard'&&
@@ -69,7 +77,8 @@ export async function runAuthorizedOneShotSpotTrade(
     tokenMint:token,inputAmountBaseUnits:units};
   if(request.direction==='buy'){
     const balance=BigInt(await conn.getBalance(signer.publicKey,'finalized'));
-    if(balance<BigInt(units)+16000000n)
+    if(balance<BigInt(units)+16000000n+
+       BigInt(quoteSpotTradeFee('buy',units).feeLamports))
       throw Error('SPOT_WALLET_SOL_BALANCE_INSUFFICIENT');
   }else{
     const rows=await conn.getParsedTokenAccountsByOwner(signer.publicKey,{
@@ -90,6 +99,10 @@ export async function runAuthorizedOneShotSpotTrade(
       path.join(os.homedir(),'.solbot-authorized-spot-journal');
     process.env.TRADE_JOURNAL_DIR||=
       path.join(os.homedir(),'.solbot-authorized-trade-journal');
+    process.env.SPOT_TRADE_FEE_JOURNAL_DIR||=
+      path.join(os.homedir(),'.solbot-authorized-fee-journal');
+    process.env.CUSTODY_JOURNAL_DIR||=
+      path.join(os.homedir(),'.solbot-authorized-custody-journal');
   };
   // The same router and approved candidate are used for EVERY independently
   // authorized standard-delivery buy or sell. No separate exchange-specific
@@ -106,6 +119,8 @@ export async function runAuthorizedOneShotSpotTrade(
         estimatedRouteFeeLamports:p.estimatedNetworkFeeLamports,
         jitoTipLamports:String(p.tipLamports),
         submissionTransport:'jito',executableQuoteAvailable:true,
+        platformFeeBps:50,estimatedPlatformFeeLamports:p.estimatedPlatformFeeLamports,
+        platformFeeRecipient:swapConfig.PLATFORM_FEE_WALLET,
       });
     }
     if(p.kind==='executable-quote'){
@@ -119,6 +134,8 @@ export async function runAuthorizedOneShotSpotTrade(
         estimatedRouteFeeLamports:p.estimatedNetworkFeeLamports,
         executableQuoteAvailable:true,
         submissionTransport:'standard',
+        platformFeeBps:50,estimatedPlatformFeeLamports:p.estimatedPlatformFeeLamports,
+        platformFeeRecipient:swapConfig.PLATFORM_FEE_WALLET,
       });
     }
     return request.approve({
@@ -134,6 +151,10 @@ export async function runAuthorizedOneShotSpotTrade(
       maxSlippagePercent:String(p.direct.slippageFraction*100),
       verifiedPoolId:p.direct.pool.poolId,executableQuoteAvailable:false,
       submissionTransport:'standard',
+      platformFeeBps:50,
+      estimatedPlatformFeeLamports:p.estimatedPlatformFeeLamports||
+        '0.5% OF FINALIZED GROSS SOL PROCEEDS',
+      platformFeeRecipient:swapConfig.PLATFORM_FEE_WALLET,
     });
   };
   if(!await approvePlan(plan))return null;
@@ -145,6 +166,20 @@ export async function runAuthorizedOneShotSpotTrade(
   if(process.env.DRY_RUN==='true')
     throw Error('SPOT_REAL_EXECUTION_DISABLED_IN_DRY_RUN');
   initializePersistentJournals();
-  return executeUnifiedSpotPlan(plan,signer,conn);
-
+  const receipt=await executeUnifiedSpotPlan(plan,signer,conn);
+  // The swap is already finalized here. If fee collection becomes uncertain,
+  // never submit another swap or fee payment with a new signature.
+  const paid=await collectSpotTradeFee({
+    owner:intent.owner,direction:intent.direction,
+    swapSignature:receipt.signature,swapSlot:receipt.slot,
+    inputAmountBaseUnits:intent.inputAmountBaseUnits,
+    netSolDeltaLamports:receipt.netSolDeltaLamports,
+    networkFeeLamports:receipt.feeLamports,
+  },signer,conn,'authorized',50);
+  if(paid.state!=='verified'||!paid.feeSignature)
+    throw Error('SPOT_FEE_UNRESOLVED_POST_SWAP_'+receipt.signature);
+  return {...receipt,platformFee:{
+    rateBps:50,feeLamports:paid.feeLamports,
+    signature:paid.feeSignature,recipient:paid.recipient,
+  }};
 }
