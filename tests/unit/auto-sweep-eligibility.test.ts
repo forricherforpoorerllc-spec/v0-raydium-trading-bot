@@ -4,7 +4,7 @@ import * as path from 'path'
 import {Keypair} from '@solana/web3.js'
 import {POST} from '@/app/api/internal/auto-sweep/route'
 import {getEligibleSweepDestination,assertSweepAccountsEmpty} from '@/lib/auto-sweep-guards'
-import {recordRecoveryWindow} from '@/lib/recovery-window'
+import {recordRecoveryWindow,recordUserRecoveryCompleted,clearUserRecoveryCompleted} from '@/lib/recovery-window'
 import {issueCustodyConsent} from '@/lib/residual-custody-policy'
 const fake=()=>Keypair.generate().publicKey.toBase58()
 describe('session-wide 48-hour auto-recovery',()=>{
@@ -16,7 +16,7 @@ describe('session-wide 48-hour auto-recovery',()=>{
   function setup(consent=true){
     const authorized=consent?issueCustodyConsent(true,new Date(Date.now()-100*3600_000)):null
     fs.writeFileSync(path.join(dir,sessionId+'_session.json'),JSON.stringify({
-      userId,admin:{address:admin},
+      userId,admin:{address:admin,generatedForSession:true},
       wallets:[{address:current}],holderWallets:[{address:holder}],
       archivedWallets:[{address:retired,archivedAt:'2024-01-01T00:00:00Z'}],
       recoveryCustodyConsent:authorized,
@@ -54,9 +54,27 @@ describe('session-wide 48-hour auto-recovery',()=>{
     recordRecoveryWindow(sessionId,'completed',dir,new Date(Date.now()-49*3600_000))
     for(const wallet of [retired,current,holder])
       expect(getEligibleSweepDestination(rec('trading',wallet),dir)?.toBase58()).toBe(payee)
-    expect(getEligibleSweepDestination(rec('admin',admin),dir)).toBeNull()
+    expect(getEligibleSweepDestination(rec('admin',admin),dir)?.toBase58()).toBe(payee)
     expect(getEligibleSweepDestination(rec('trading',fake()),dir)).toBeNull()
     expect(getEligibleSweepDestination({...rec('trading',current),userId:'wrong'},dir)).toBeNull()
+  })
+  test('manual sweep blocks automatic collection even after the deadline',()=>{
+    recordRecoveryWindow(sessionId,'completed',dir,new Date(Date.now()-73*3600_000))
+    recordUserRecoveryCompleted(sessionId,dir)
+    for(const wallet of [retired,current,holder,admin]) {
+      const role=wallet===admin?'admin':'trading'
+      expect(getEligibleSweepDestination(rec(role,wallet),dir)).toBeNull()
+    }
+    clearUserRecoveryCompleted(sessionId,dir)
+    expect(getEligibleSweepDestination(rec('admin',admin),dir)?.toBase58()).toBe(payee)
+  })
+  test('imported admin wallet is never collected by the unattended service',()=>{
+    recordRecoveryWindow(sessionId,'completed',dir,new Date(Date.now()-73*3600_000))
+    const session=JSON.parse(fs.readFileSync(path.join(dir,sessionId+'_session.json'),'utf8'))
+    session.admin.generatedForSession=false
+    fs.writeFileSync(path.join(dir,sessionId+'_session.json'),JSON.stringify(session))
+    expect(getEligibleSweepDestination(rec('admin',admin),dir)).toBeNull()
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
   })
   test('PID, interrupted session and missing consent block recovery',()=>{
     recordRecoveryWindow(sessionId,'completed',dir,new Date(Date.now()-72*3600_000))
