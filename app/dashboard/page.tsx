@@ -168,7 +168,7 @@ function SessionCard({
               {busy('stop') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
             </button>
           )}
-          <button onClick={onClose} disabled={anyBusy} title="Close & burn"
+          <button onClick={onClose} disabled={anyBusy} title="Close & recover funds"
             className="p-1.5 rounded hover:bg-destructive/10 hover:text-destructive text-muted-foreground transition-colors disabled:opacity-40">
             <XCircle className="w-3.5 h-3.5" />
           </button>
@@ -372,7 +372,7 @@ export default function DashboardOverview() {
               </button>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              This will close <span className="font-medium text-foreground">"{confirmClose.token}"</span> and burn all associated token accounts. This cannot be undone.
+              This will close empty token accounts for <span className="font-medium text-foreground">"{confirmClose.token}"</span>, return remaining SOL to the administrator, and archive recovery keys. Wallets holding tokens cannot be closed; no tokens are burned.
             </p>
             <div className="flex gap-3">
               <button
