@@ -12,6 +12,7 @@ import * as path from 'path';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { isShutdownRequested } from './shutdown';
+import { withTradingErrorContext } from './transactionErrorPropagation';
 import { sweepToColdWallet, shouldSweepOnLap } from './coldSweep';
 import { planNextLapFunding } from './rotationFunding';
 import { runBoundedFailClosed, retryReadOnlyRpc } from './boundedCustodyBatch';
@@ -475,7 +476,7 @@ export async function dynamicTrade(
     try {
       await waitForTradingSettlement();
     } catch (error: any) {
-      throw new Error('Unable to drain trading tasks before wallet collection: ' + error.message);
+      throw withTradingErrorContext('Unable to drain trading tasks before wallet collection', error);
     }
 
     let totalSolCollected = 0;
