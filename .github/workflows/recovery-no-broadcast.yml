@@ -32,7 +32,7 @@ jobs:
       - name: Recovery monitor standalone tests
         run: npm run test:recovery-monitor
       - name: Wallet lifecycle and custody tests
-        run: npx jest --config jest.config.js --runInBand --testPathPattern='(owner-recovery-review|auto-sweep-eligibility|auto-sweep-execution|residual-custody-lifecycle|scheduled-recovery-review|owner-wallet-api-review|interrupted-recovery|archived-wallet-settlement|lap-trade-fee-ledger|unified-lap-fee-accrual|unified-spot-fee-settlement|atomic-custody-idempotency|distribution)'
+        run: npx jest --config jest.config.js --runInBand --testPathPattern='(owner-recovery-review|auto-sweep-eligibility|auto-sweep-execution|residual-custody-lifecycle|scheduled-recovery-review|owner-wallet-api-review|interrupted-recovery|archived-wallet-settlement|lap-trade-fee-ledger|archived-lap-fee-payout|unified-lap-fee-accrual|unified-spot-fee-settlement|atomic-custody-idempotency|distribution)'
       - name: TypeScript verification (dashboard and trading engine)
         run: |
           npx tsc --noEmit
