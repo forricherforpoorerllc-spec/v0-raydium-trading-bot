@@ -20,6 +20,7 @@ import { getEligibleSweepDestination, assertSweepAccountsEmpty } from '@/lib/aut
 import { acquireRecoveryPidFence } from '@/src/recoveryFence'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
+import { transferResidualTokenAccounts } from '@/lib/transfer-residual-tokens'
 
 // POST /api/internal/auto-sweep
 //
@@ -244,8 +245,14 @@ export async function POST(req: NextRequest) {
         if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0) {
           throw new Error('Unresolved or failed custody receipts prevent scheduled wallet sweep')
         }
-        // ── Step 1: close all token accounts ───────────────────────────
-        // Rent goes directly to destPubkey. Funder rescues broke wallets.
+        // Transfer spendable token balances to the segregated custody wallet
+        // before closing any token account. Unsupported extensions fail closed.
+        const tokenResults = await transferResidualTokenAccounts(
+          connection, keypair, destPubkey, r.sessionId, funder)
+        allTxs.push(...tokenResults.signatures)
+
+        // ── Step 1: close empty token accounts ─────────────────────────
+        // Rent returns to source wallet and is accounted with its final SOL.
         const { txSigs: closeSigs } = await closeTokenAccounts(keypair, destPubkey, connection, funder, r.sessionId)
         allTxs.push(...closeSigs)
 
