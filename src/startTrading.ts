@@ -1,5 +1,5 @@
 import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
-import {executeUnifiedSpotOrder,executeApprovedUnifiedSpotOrder} from './unifiedSpotRouter';
+import {executeApprovedUnifiedSpotOrder} from './unifiedSpotRouter';
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
@@ -180,32 +180,20 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
     };
     const sessionId=process.env.BOT_SESSION_ID||'standalone';
 
-    // Every routine SELL (regular and Jito-enabled) must use the same
-    // route, exact receipt and approved 50-bps fee settlement as Sell All.
-    // Do not emit a successful sale until both swap and fee are finalized.
-    // The Jito-enabled worker selects independent Jupiter Build delivery,
-    // without falling back to a second send after ambiguous bundle outcomes.
-    if(direction==='sell'){
-      const settled=await executeApprovedUnifiedSpotOrder(
-        request,raydiumSwap.keypair,raydiumSwap.connection,
-        {approvedFeeBps:50,sessionId},{},
-        swapConfig.JITO_ENABLED?'jito':'standard',
-      );
-      console.log(chalk.cyan('Unified sell: Wallet '+walletNumber+
-        ' via '+settled.plan.selectedVenue+
-        ' swap '+settled.receipt.signature+
-        ' | verified 0.5% fee '+settled.platformFee.signature));
-      return settled.receipt.signature;
-    }
-
-    // The existing BUY execution path is not changed by this sell-router
-    // integration. Jito bundled buys remain separately constructed.
-    const executed=await executeUnifiedSpotOrder(
-      request,raydiumSwap.keypair,raydiumSwap.connection,sessionId,
+    // Every real BUY and SELL now uses the SAME Jupiter/direct-DEX route,
+    // Jito transport when requested, and finalized 50-bps fee settlement.
+    // This includes ordinary wallet loops, Jito buys/sells and Sell All.
+    // Never report a swap as successful until the separate fee is verified.
+    const settled=await executeApprovedUnifiedSpotOrder(
+      request,raydiumSwap.keypair,raydiumSwap.connection,
+      {approvedFeeBps:50,sessionId},{},
+      swapConfig.JITO_ENABLED?'jito':'standard',
     );
-    console.log(chalk.cyan('Unified swap: Wallet '+walletNumber+' '+direction+
-      ' via '+executed.plan.selectedVenue+' signature '+executed.receipt.signature));
-    return executed.receipt.signature;
+    console.log(chalk.cyan('Unified '+direction+': Wallet '+walletNumber+
+      ' via '+settled.plan.selectedVenue+
+      ' swap '+settled.receipt.signature+
+      ' | verified 0.5% fee '+settled.platformFee.signature));
+    return settled.receipt.signature;
   }
   // ── Pool discovery (cached after first successful lookup) ───────────────────
   if (!poolInfoCache) {
