@@ -114,7 +114,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
   const [monitor, setMonitor] = useState<null | {
     enabled: boolean; configured: boolean;
-    status: null | { state: string; lastSuccessAt: string | null; stale: boolean; report: null | Record<string, number> }
+    status: null | { state: string; lastSuccessAt: string | null; stale: boolean; report: null | Record<string, number>; sweep: null | { walletsSwept: number; walletsFailed: number; txCount: number; totalSweptSol: number } }
   }>(null)
   const [monitorError, setMonitorError] = useState(false)
   useEffect(() => {
@@ -330,7 +330,10 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                   {monitor.status.lastSuccessAt ? ' · last success: ' + new Date(monitor.status.lastSuccessAt).toLocaleString() : ''}
                 </div>
                 {monitor.status.report && <div className="text-white/60">
-                  Due: {monitor.status.report.due} · Checked: {monitor.status.report.checked} · Assets or rent: {monitor.status.report.funded} · Empty: {monitor.status.report.empty} · Unknown: {monitor.status.report.unknown}
+                  Due: {monitor.status.report.due} · Authorized: {monitor.status.report.authorizedDue} · Authorized funded: {monitor.status.report.authorizedFunded} · Checked: {monitor.status.report.checked} · Other assets: {monitor.status.report.funded} · Empty: {monitor.status.report.empty} · Unknown: {monitor.status.report.unknown}
+                </div>}
+                {monitor.status.sweep && <div className="text-white/70">
+                  Custody transfers: {monitor.status.sweep.walletsSwept} wallets · {monitor.status.sweep.totalSweptSol.toFixed(6)} SOL · {monitor.status.sweep.txCount} signatures · {monitor.status.sweep.walletsFailed} failures
                 </div>}
               </>}
           </div>
