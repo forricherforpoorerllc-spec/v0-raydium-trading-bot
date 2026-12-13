@@ -36,6 +36,9 @@ function parsed(amount:number,source=owner.publicKey.toBase58(),feeSig=feeSignat
 function deps(amount=5000000){
   return {
     getSolBalance:jest.fn(async()=>100000000),
+    getSwapStatus:jest.fn(async()=>({value:[{
+      slot:100,confirmationStatus:'finalized',err:null,
+    }]})),
     submit:jest.fn(async()=>feeSignature),
     readFeeTx:jest.fn(async()=>parsed(amount)),
   };
@@ -127,6 +130,20 @@ describe('one platform fee receipt for one independently approved swap',()=>{
     expect(()=>assertNoPendingSpotFees(owner.publicKey.toBase58())).not.toThrow();
     expect(d.submit).toHaveBeenCalledTimes(1);
   });
+  test.each(['confirmed','wrong-slot','onchain-failure'] as const)(
+    '%s swap status cannot trigger platform fee payment',async status=>{
+      const d=deps();
+      const record={slot:status==='wrong-slot'?99:100,
+        confirmationStatus:status==='confirmed'?'confirmed':'finalized',
+        err:status==='onchain-failure'?{InstructionError:[0,'Custom']}:null};
+      d.getSwapStatus.mockImplementation(async()=>({value:[record]}));
+      await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
+        .rejects.toThrow('SPOT_FEE_SWAP_FINALITY_NOT_VERIFIED');
+      expect(d.submit).not.toHaveBeenCalled();
+      expect(()=>assertNoPendingSpotFees(owner.publicKey.toBase58()))
+        .toThrow('SPOT_FEE_PREVIOUS_SWAP_UNRECONCILED');
+    },
+  );
   test('wrong destination amount cannot be marked collected',async()=>{
     const d=deps(50);
     await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
