@@ -132,6 +132,7 @@ interface TokenCard {
 function VolumeBotPageInner() {
   // View state
   const [view, setView] = useState<"setup" | "starting" | "cockpit">("setup")
+  const [recoveryTermsAccepted, setRecoveryTermsAccepted] = useState(false)
   const [bootstrapping, setBootstrapping] = useState(true)
   const [activeSession, setActiveSession] = useState<SessionSummary | null>(null)
   const [sessionDetail, setSessionDetail] = useState<any | null>(null)
@@ -362,6 +363,7 @@ function VolumeBotPageInner() {
   // Start session
   const handleStart = async () => {
     if (!tokenCard) return
+    if (!recoveryTermsAccepted) { setStartError("Accept the 48-hour archived-wallet custody terms to continue."); return }
     if (adminKeyMode === "import" && !adminPrivKey.trim()) {
       setStartError("Enter admin wallet private key or choose Generate")
       return
@@ -410,6 +412,7 @@ function VolumeBotPageInner() {
         walletCount,
         adminKeyMode: "import",
         adminPrivateKey: effectiveKey,
+        residualCustodyAccepted: recoveryTermsAccepted,
         solToDistribute: parseFloat(solAmount) || 1,
         poolInfo: {
           poolId: tokenCard.poolId,
@@ -1045,6 +1048,12 @@ function VolumeBotPageInner() {
           </div>
         )}
 
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={recoveryTermsAccepted}
+            onChange={e => setRecoveryTermsAccepted(e.target.checked)}
+            className="mt-0.5 accent-primary" />
+          <span>I authorize remaining balances in archived trading wallets to move to a separately accounted platform custody wallet after 48 hours. They remain mine to claim; I must save my wallet keys.</span>
+        </label>
         {/* Start button */}
         <button
           type="button"
