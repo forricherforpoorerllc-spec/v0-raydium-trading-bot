@@ -91,6 +91,7 @@ export async function POST(req: NextRequest) {
       tradingWallets: Array.isArray(body.tradingWallets) ? body.tradingWallets : undefined,
       solToDistribute: body.solToDistribute ?? 0.5,
       residualCustodyAccepted: body.residualCustodyAccepted === true,
+      adminWalletGeneratedForSession: body.adminWalletGeneratedForSession === true,
       userId,
       poolInfo: body.poolInfo || {
         poolId: '',
