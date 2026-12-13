@@ -154,6 +154,24 @@ export function markCustodyJournal(
   return entry;
 }
 
+/**
+ * Read the immutable first-signer identity reserved for an atomic payout.
+ * This remains valid after the signature journal state is atomically renamed.
+ * No network request is made and no new custody transaction is signed.
+ */
+export function findCustodyAtomicOperation(
+  sessionId:string,purpose:string,
+):CustodyJournalEntry|null{
+  if(!/^atomic_[0-9a-f]{40}$/.test(purpose))
+    throw Error('CUSTODY_INVALID_ATOMIC_OPERATION');
+  const file=path.join(journalDir(),safeSessionId(sessionId)+
+    '__'+purpose+'.operation');
+  if(!fs.existsSync(file))return null;
+  const entry=readEntry(file);
+  if(entry.sessionId!==sessionId||entry.purpose!==purpose)
+    throw Error('CUSTODY_ATOMIC_OPERATION_IDENTITY_MISMATCH');
+  return entry;
+}
 export function listCustodyJournal(
   sessionId = process.env.BOT_SESSION_ID || 'standalone',
 ): CustodyJournalEntry[] {
