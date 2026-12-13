@@ -112,7 +112,11 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
       const collectFee=jest.fn(async()=>({
         state:'verified' as const,
         feeSignature:'mock-finalized-fee',
-        recipient:'fee-recipient',feeLamports:'5000',
+        owner:signer.publicKey.toBase58(),direction,
+        swapSignature:'mock-finalized-jito',swapSlot:100,
+        sessionId:'manual_jito',
+        recipient:swapConfig.PLATFORM_FEE_WALLET,
+        feeLamports:direction==='buy'?'5000':'6198',
       }));
       const deps=({
         prepareJitoBuild,executeJitoBuild,collectFee,
