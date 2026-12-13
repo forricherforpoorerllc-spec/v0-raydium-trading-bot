@@ -1,12 +1,13 @@
 import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
-import {executeApprovedUnifiedSpotOrder} from './unifiedSpotRouter';
+import {executeApprovedUnifiedSpotOrder,executeApprovedUnifiedJitoBuyBundle} from './unifiedSpotRouter';
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import fetch from 'node-fetch';
 import readline from 'readline';
 import keypress from 'keypress';
-import { PublicKey } from '@solana/web3.js';
+import { Keypair, PublicKey } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState, selectVerifiedDexTokenMetadata } from './pool-keys';
 import { resolveInitialTradingPool } from './tradingPoolStartup';
 import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
@@ -452,16 +453,14 @@ const sellPhase = async (
   }
 };
 
-// Jito-enabled buy phase. Each selected wallet is routed through the exact
-// same authorized unified Jupiter Build plan and 50-bps settlement boundary as
-// routine sells and Sell All. We retain the original wallet offsets, jitter,
-// buy interval and batches of up to four eligible wallets for scheduling.
-// Execution is one independently journaled Jupiter Build + Jito tip bundle
-// per wallet (rather than sharing a single 4-swap bundle). This is intentional:
-// the currently accepted unified executor validates and settles one owner at
-// a time. Never silently use the legacy Raydium buildTx/sendJitoBundle bypass.
+// Existing Jito buy strategy, now fully routed through the authorized
+// unified Jupiter Build planner and approved per-swap 50-bps fee collector.
+// Preserve wallet staggering, buy phase duration, jitter, and up-to-four
+// independently signed swaps per ATOMIC Jito bundle. The admin wallet pays
+// ONE tip per bundle (not a tip charged to each child wallet).
 const routedJitoBuyPhase = async (
   walletInstances: Array<{ swap: RaydiumSwap; number: number }>,
+  adminKeypair: Keypair,
   globalTradingFlag: { value: boolean }
 ) => {
   const lapBuyMs = getJitteredDurationMs(swapConfig.buyDuration, swapConfig.LAP_DURATION_JITTER_PERCENT);
@@ -472,6 +471,8 @@ const routedJitoBuyPhase = async (
       getWalletStartOffsetMs(number, Math.min(lapBuyMs * 0.6, 15_000), 250),
     ])
   );
+  const connection = walletInstances[0]?.swap.connection;
+  if (!connection) return;
   const deadline = phaseStartTime + lapBuyMs;
   while (globalTradingFlag.value && Date.now() < deadline) {
     if (tradingPaused) {
@@ -485,46 +486,64 @@ const routedJitoBuyPhase = async (
       await sleepMs(swapConfig.loopInterval / 2);
       continue;
     }
-    // Complete all already-started wallet operations before inspecting errors.
-    // If a fee transfer or Jito outcome is uncertain, no additional route
-    // may be selected and the session handoff remains blocked for recovery.
+    // Quote/preflight each group only when due. NEVER cache executable
+    // Jupiter Build transactions across groups or into the next lap.
     for (const group of chunkArray(eligible, 4)) {
       if (!globalTradingFlag.value || Date.now() >= deadline) break;
-      const results = await Promise.allSettled(group.map(async ({ swap, number }) => {
+      const attempts = await Promise.allSettled(group.map(async ({ swap, number }) => {
         const solBalance = await swap.getBalance();
         if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) return null;
         const amount = getRandomAmount(
           swapConfig.minPercentage, swapConfig.maxPercentage,
           solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE,
         );
-        const signature = await performSwap(swap, 'buy', amount, number);
-        return signature ? { number, amount, signature } : null;
+        const request = {
+          owner:swap.keypair.publicKey.toBase58(),
+          tokenMint:tokenAddress,
+          direction:'buy' as const,
+          inputAmountBaseUnits:toSwapBaseUnits(amount,9).toString(),
+          tokenDecimals:9,
+        };
+        return {number,amount,request,signer:swap.keypair};
       }));
-      for (const result of results) {
-        if (result.status !== 'fulfilled' || !result.value) continue;
-        const { number, amount, signature } = result.value;
-        _swapEventCallback?.('buy', {
-          wallet:number, amount:amount.toFixed(6), tx:signature, token:tokenAddress,
+      const preflightError=attempts.find(
+        (r):r is PromiseRejectedResult=>r.status==='rejected');
+      if(preflightError)throw withTradingErrorContext(
+        'JITO_GROUP_PREPARATION_FAILED',preflightError.reason);
+      const ready=attempts
+        .filter((r):r is PromiseFulfilledResult<{
+          number:number;amount:number;
+          request:{owner:string;tokenMint:string;direction:'buy';
+            inputAmountBaseUnits:string;tokenDecimals:number};
+          signer:Keypair
+        }|null>=>r.status==='fulfilled')
+        .map(r=>r.value).filter((value):value is NonNullable<typeof value>=>value!==null);
+      if(!ready.length)continue;
+
+      // The router owns route selection, signed Jupiter Build policies,
+      // grouped Jito delivery, finalized swap receipts AND 0.5% transfers.
+      // A single unknown receipt halts subsequent groups, never retries.
+      const settled=await executeApprovedUnifiedJitoBuyBundle(
+        ready.map(({request,signer})=>({request,signer})),
+        connection,adminKeypair,
+        {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone'},
+      );
+      const byOwner=new Map(ready.map(item=>[item.request.owner,item]));
+      for(const trade of settled.trades){
+        const item=byOwner.get(trade.owner);
+        if(!item)throw Error('JITO_GROUP_SETTLED_UNKNOWN_WALLET');
+        _swapEventCallback?.('buy',{
+          wallet:item.number,amount:item.amount.toFixed(6),
+          tx:trade.receipt.signature,token:tokenAddress,
         });
         console.log(chalk.green(
-          '[JITO] Wallet '+number+' unified route finalized buy '+
-          amount.toFixed(6)+' SOL: '+signature+' (50 bps settled)',
+          '[JITO] Wallet '+item.number+' unified grouped buy '+item.amount.toFixed(6)+
+          ' SOL: '+trade.receipt.signature+
+          ' | verified 0.5% fee '+trade.platformFee.signature,
         ));
       }
-      const failures = results.filter(
-        (r): r is PromiseRejectedResult => r.status === 'rejected',
-      );
-      if (failures.length) {
-        const feeFailure = failures.find(r =>
-          r.reason && typeof r.reason === 'object' &&
-          (r.reason as {feeSettlementStatus?:unknown}).feeSettlementStatus === 'unresolved',
-        );
-        // Retain exact swap receipt/signature on fee-unsettled errors.
-        throw withTradingErrorContext(
-          'JITO_UNIFIED_BUY_GROUP_FAILED: '+failures.length+' wallet tasks',
-          (feeFailure??failures[0]).reason,
-        );
-      }
+      console.log(chalk.green('[JITO] Unified bundle '+settled.bundleId+
+        ' verified with '+settled.trades.length+' swaps and one admin tip'));
     }
     await sleepMs(swapConfig.loopInterval / 2);
   }
@@ -535,12 +554,13 @@ const routedJitoBuyPhase = async (
 // Launched (not awaited) by startTrading(), same pattern as swapLoop.
 const jitoTradingLoop = async (
   walletInstances: Array<{ swap: RaydiumSwap; number: number }>,
+  adminKeypair: Keypair,
   globalTradingFlag: { value: boolean }
 ) => {
   try {
     while (globalTradingFlag.value) {
       // 1. Only the approved Jupiter router can build/submit/settle Jito buys.
-      await routedJitoBuyPhase(walletInstances, globalTradingFlag);
+      await routedJitoBuyPhase(walletInstances, adminKeypair, globalTradingFlag);
 
       // 2. Sell phase — the same approved Jupiter/Jito router settles sells.
       if (globalTradingFlag.value) {
@@ -788,17 +808,18 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
   poolInfoReady = true;
 
   if (swapConfig.JITO_ENABLED) {
-    // Both buy and sell legs use the authorized unified Jupiter Build
-    // router and finalized 50-bps fee settlement. The worker is non-blocking.
+    // Both buy and sell legs use the approved Jupiter router with 50-bps
+    // fee settlement. Grouped buys retain one ADMIN tip per 1-4 swaps.
+    const adminKeypair=Keypair.fromSecretKey(bs58.decode(adminWalletKey));
     const walletInstances = walletKeys.map((key, i) => ({
       swap: new RaydiumSwap(swapConfig.RPC_URL, key),
       number: i + 1,
     }));
     console.log(chalk.green(
-      `[JITO] Unified router active — ${walletInstances.length} wallets, independent swap+tip bundles (groups of 4 scheduled), ` +
+      `[JITO] Unified router active — ${walletInstances.length} wallets, up to 4 swaps per atomic Jito bundle, one admin tip, ` +
       `tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports, engine: ${swapConfig.JITO_BLOCK_ENGINE_URL}`
     ));
-    trackTradingTasks([jitoTradingLoop(walletInstances, globalTradingFlag)], globalTradingFlag);
+    trackTradingTasks([jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag)], globalTradingFlag);
   } else {
     trackTradingTasks(Array.from(
       { length: walletKeys.length },
