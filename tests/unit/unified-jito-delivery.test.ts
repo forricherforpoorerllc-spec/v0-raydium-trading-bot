@@ -132,6 +132,27 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
       expect(collectFee).toHaveBeenCalledTimes(1);
     },
   );
+
+  test('approved Jito buy refuses insufficient 50bps settlement reserve before any swap',async()=>{
+    const candidate=build('buy');
+    // Route preflight sees enough to cover the Jupiter build, but the
+    // owner subsequently has less than the full fee-and-rent reserve.
+    getBalance.mockResolvedValueOnce(20_000_000).mockResolvedValueOnce(16_000_000);
+    const executeJitoBuild=jest.fn(),collectFee=jest.fn();
+    const deps={
+      prepareJitoBuild:async()=>candidate,executeJitoBuild,collectFee,
+      reconcilePendingFee:jest.fn(async()=>undefined),
+      assertNoPendingFee:jest.fn(),
+    } as unknown as UnifiedSpotRouterDeps;
+    await expect(executeApprovedUnifiedSpotOrder(
+      request('buy'),signer,conn,
+      {approvedFeeBps:50,sessionId:'manual_jito'},deps,'jito',
+    )).rejects.toThrow('UNIFIED_SPOT_APPROVED_BUY_FEE_RESERVE_INSUFFICIENT');
+    expect(executeJitoBuild).not.toHaveBeenCalled();
+    expect(collectFee).not.toHaveBeenCalled();
+    expect(getBalance).toHaveBeenNthCalledWith(1,signer.publicKey,'confirmed');
+    expect(getBalance).toHaveBeenNthCalledWith(2,signer.publicKey,'finalized');
+  });
   test.each(['buy','sell'] as const)(
     '%s refuses Jito before signing when wallet cannot fund the upfront tip',
     async direction=>{
