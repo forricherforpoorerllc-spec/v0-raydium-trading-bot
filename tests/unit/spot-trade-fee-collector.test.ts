@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import bs58 from 'bs58';
 import {Connection,Keypair} from '@solana/web3.js';
-import {collectSpotTradeFee,reconcileSpotTradeFee} from '../../src/spotTradeFeeCollector';
+import {collectSpotTradeFee,reconcileSpotTradeFee,assertNoPendingSpotFees} from '../../src/spotTradeFeeCollector';
 import {swapConfig} from '../../src/swapConfig';
 import {listCustodyJournal} from '../../src/custodyJournal';
 
@@ -65,7 +65,7 @@ describe('one platform fee receipt for one independently approved swap',()=>{
       feeLamports:'5000000',feeSignature,swapSignature,
     });
     expect(d.submit).toHaveBeenCalledTimes(1);
-    expect(d.submit.mock.calls[0][3]).toEqual([]);
+    expect(d.submit).toHaveBeenCalledWith(rpc,expect.anything(),owner,[],expect.anything());
     const again=await collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any);
     expect(again.feeSignature).toBe(feeSignature);
     expect(d.submit).toHaveBeenCalledTimes(1);
@@ -86,6 +86,8 @@ describe('one platform fee receipt for one independently approved swap',()=>{
     await expect(collectSpotTradeFee(signed,owner,rpc,'authorized',50,d as any))
       .rejects.toThrow('SPOT_FEE_ORIGINAL_SIGNATURE_NOT_FOUND_NO_RETRY');
     expect(d.submit).toHaveBeenCalledTimes(1);
+    expect(()=>assertNoPendingSpotFees(owner.publicKey.toBase58()))
+      .toThrow('SPOT_FEE_PREVIOUS_SWAP_UNRECONCILED');
   });
   test('recovery only reads original custody signature and never re-signs',async()=>{
     const d=deps();
@@ -101,6 +103,7 @@ describe('one platform fee receipt for one independently approved swap',()=>{
     const result=await reconcileSpotTradeFee(swapSignature,rpc,d as any);
     expect(result.state).toBe('verified');
     expect(result.feeSignature).toBe(feeSignature);
+    expect(()=>assertNoPendingSpotFees(owner.publicKey.toBase58())).not.toThrow();
     expect(d.submit).toHaveBeenCalledTimes(1);
   });
   test('wrong destination amount cannot be marked collected',async()=>{
