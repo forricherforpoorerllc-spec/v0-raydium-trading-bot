@@ -394,18 +394,30 @@ async function settleApprovedUnifiedReceipt(
   // Actual 0.5% payment joins the lap's wallet→admin SOL return atomically;
   // no extra per-swap transfer or trade interruption is introduced.
   if(feeApproval.settlementMode==='lap'){
-    const accrued=await accrueFinalizedLapTradeFee({
-      owner,direction:plan.request.direction,
-      swapSignature:receipt.signature,swapSlot:receipt.slot,
-      inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
-      netSolDeltaLamports:receipt.netSolDeltaLamports,
-      networkFeeLamports:receipt.feeLamports,
-    },conn,feeApproval.sessionId);
-    return {receipt,platformFee:{
-      rateBps:50,feeLamports:accrued.feeLamports,
-      recipient:accrued.payee,state:'accrued',signature:'',
-      swapSignature:accrued.swapSignature,
-    }};
+    try{
+      const accrued=await accrueFinalizedLapTradeFee({
+        owner,direction:plan.request.direction,
+        swapSignature:receipt.signature,swapSlot:receipt.slot,
+        inputAmountBaseUnits:plan.request.inputAmountBaseUnits,
+        netSolDeltaLamports:receipt.netSolDeltaLamports,
+        networkFeeLamports:receipt.feeLamports,
+      },conn,feeApproval.sessionId);
+      return {receipt,platformFee:{
+        rateBps:50,feeLamports:accrued.feeLamports,
+        recipient:accrued.payee,state:'accrued' as const,signature:'',
+        swapSignature:accrued.swapSignature,
+      }};
+    }catch(error){
+      const failure=error instanceof Error?error:new Error(String(error));
+      const recorded=failure as Error & {
+        swapReceipt:UnifiedSpotResult;feeSettlementStatus:'unresolved';
+      };
+      // Original successful trade must never disappear from recovery logs if
+      // its independent accounting write fails; never rerun that swap.
+      recorded.swapReceipt=receipt;
+      recorded.feeSettlementStatus='unresolved';
+      throw recorded;
+    }
   }
     // A finalized trade must remain identifiable even if fee settlement
     // fails. Preserve its original signature/receipt on the raised error.
