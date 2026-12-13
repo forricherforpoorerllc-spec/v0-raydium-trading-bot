@@ -86,10 +86,10 @@ export const swapConfig = {
   SIM_TOKEN_PRICE_SOL: parseFloat(process.env.SIM_TOKEN_PRICE_SOL || '0.000001'),
 
   // ── Jito bundles ───────────────────────────────────────────────────────────
-  // Every live BUY and SELL passes the approved unified router and 50-bps
-  // verified fee settlement. Jito mode uses Jupiter Metis Build with an
-  // independently journaled Jito swap + tip bundle per wallet. The original
-  // four-wallet buy-phase groups are scheduling groups, not multi-swap bundles.
+  // Every live BUY and SELL uses the approved unified Jupiter router and
+  // finalized 50-bps fee settlement. Jito buys retain up to four independent
+  // Metis Build transactions in ONE atomic bundle with ONE admin-funded tip.
+  // Jito sells use the same router via its one-wallet Jito delivery.
   // JITO_ENABLED=false uses the normal unified quote/venue selection.
   JITO_ENABLED: process.env.JITO_ENABLED === 'true',
 
