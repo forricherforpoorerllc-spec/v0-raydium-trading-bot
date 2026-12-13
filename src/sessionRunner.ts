@@ -36,6 +36,7 @@ import { reconcileTradeJournal } from './tradeJournal';
 import { waitForDurableParentStart } from './parentStartGate';
 import { journalSessionIds } from './sessionIdentity';
 import { requireResolvedForwardWallets } from './authorizedSpotForward';
+import { verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -235,6 +236,12 @@ async function main(): Promise<void> {
   // until its parent has fsync'd the PID sentinel on persistent storage. If
   // the parent is killed or its disk write fails, stdin closes and we exit.
   await waitForDurableParentStart(process.stdin,process.env.BOT_START_GATE==='1');
+  // This check must precede the parent's authoritative "running" event
+  // AND precede the original Jito bundled buy phase. Otherwise the dashboard
+  // could display ready before the fee/trade journals are writable.
+  if (!swapConfig.DRY_RUN) {
+    verifyWritableLiveSpotJournals(swapConfig.SESSION_DIR);
+  }
   const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
 
   // A crash may have occurred after a custody transfer was submitted. Before
