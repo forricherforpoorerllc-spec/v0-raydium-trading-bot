@@ -90,7 +90,7 @@ export function validateLaunchConfig(): string[] {
       errors.push('LAUNCH_INITIAL_LIQUIDITY_TOKEN_PERCENT must be between 1 and 100');
     }
     if (c.SNIPE_WALLET_COUNT > 0) {
-      errors.push('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: CLI must create pool and purchases in one signed transaction; sequential RPC+Jito is forbidden');
+      errors.push('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: CLI must create pool and initial buys within one verified ordered Jito bundle; sequential RPC+Jito is forbidden');
     }
     if (!c.TOKEN_IMAGE_URI) {
       errors.push('LAUNCH_TOKEN_IMAGE_URI is required for Raydium launches (pre-upload to arweave/IPFS)');
