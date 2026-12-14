@@ -51,6 +51,7 @@ import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
+import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM} from '@/src/launch/verifiedBondingCurveBuilders'
 import {submitVerifiedCpmmPoolOnly,submitVerifiedDirectPoolOnly} from '@/src/launch/verifiedDirectCpmmSettlement'
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
@@ -63,7 +64,7 @@ import { getConnection } from '@/lib/rpc'
 /** Save encrypted admin/snipe wallet keys before any possible chain submission. */
 function backupLaunchKeys(
   userId: string, launchRecoveryId: string, tokenAddress: string,
-  wallets: Keypair[], role: 'admin' | 'trading',
+  wallets: Keypair[], role: 'admin' | 'trading' | 'mint',
 ): void {
   const key = process.env.SESSION_ENCRYPTION_KEY || ''
   if (!/^[0-9a-fA-F]{64}$/.test(key)) {
@@ -358,7 +359,7 @@ async function revokeAuthority(
 // ── Main handler ──────────────────────────────────────────────────────────────
 
 interface LaunchBody {
-  mode: 'pumpfun' | 'raydium' | 'pumpswap'
+  mode: 'pumpfun' | 'raydium' | 'pumpswap' | 'launchlab'
   /** Stable browser-generated UUID, required for funded Pump.fun launch. */
   requestId?: string
   adminPrivateKey?: string
@@ -366,6 +367,7 @@ interface LaunchBody {
   symbol: string
   description: string
   imageUri?: string
+  metadataUri?: string
   twitter?: string
   telegram?: string
   website?: string
@@ -423,7 +425,7 @@ export async function POST(req: NextRequest) {
   if (!mode || (mode!=='pumpswap' && (!name || !symbol))) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
   }
-  if(!['pumpfun','raydium','pumpswap'].includes(mode))
+  if(!['pumpfun','raydium','pumpswap','launchlab'].includes(mode))
     return NextResponse.json({ok:false,error:'Unknown launch mode'},{status:400})
   // An existing mint is not a new mint-only operation. Do not create a
   // durable launch reservation that can never be terminally confirmed.
@@ -436,6 +438,34 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ok:false,
       error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
     },{status:400})
+  // LaunchLab standard uses the on-chain 2026 InitializeV2 curve +
+  // optional SAME-transaction creator purchase. No unsupported separate
+  // sniper wallet, custom vesting, authority changes, or auto-trading.
+  if(mode==='launchlab'){
+    if(dryRun)return NextResponse.json({ok:false,error:'LaunchLab dry-run cannot certify an onchain launch; no launch submitted.'},{status:422})
+    if(body.existingMintAddress||body.snipeCount||body.startTrading||
+      body.revokeMint||body.revokeFreeze||body.burnLp||
+      body.tokenStandard==='token2022'||body.token2022TransferFee)
+      return NextResponse.json({ok:false,
+        error:'LaunchLab standard requires a NEW classic SPL mint with no sniper wallets, authority changes or trading session.'},{status:422})
+    if(body.decimals!==undefined&&body.decimals!==6)
+      return NextResponse.json({ok:false,error:'LaunchLab standard currently uses 6 decimals.'},{status:422})
+    if(typeof body.devBuySol!=='number'||
+      !Number.isFinite(body.devBuySol)||body.devBuySol<0||body.devBuySol>10)
+      return NextResponse.json({ok:false,error:'LaunchLab creator purchase must be 0-10 SOL.'},{status:400})
+    if(!body.requestId||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+      return NextResponse.json({ok:false,error:'Stable UUID is required for LaunchLab token creation.'},{status:400})
+    if(!body.metadataUri?.trim()&&!body.imageUri?.trim())
+      return NextResponse.json({ok:false,error:'LaunchLab token requires metadata URI or an image for Pinata upload.'},{status:400})
+    if(body.metadataUri!==undefined&&
+      (!/^https:\/\//i.test(body.metadataUri)||body.metadataUri.length>200))
+      return NextResponse.json({ok:false,error:'Invalid HTTPS LaunchLab metadata URI.'},{status:400})
+    if(!body.metadataUri&&!process.env.PINATA_JWT)
+      return NextResponse.json({ok:false,error:'Pinata JWT required for LaunchLab metadata upload.'},{status:503})
+    if(body.createPool===false)
+      return NextResponse.json({ok:false,error:'LaunchLab is a bonding-curve launch, not mint-only.'},{status:422})
+  }
   // Direct PumpSwap is a pool on an EXISTING classic SPL token, not a
   // Pump.fun bonding-curve creation or Raydium initial-buy snipe.
   // Reject unsupported options before any wallet operation.
