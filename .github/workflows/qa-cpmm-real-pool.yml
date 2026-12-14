@@ -115,8 +115,8 @@ jobs:
       QA_POOL_WALLET_SECRET_B58: ${{ secrets.QA_POOL_WALLET_SECRET_B58 }}
       RPC_URL: ${{ secrets.QA_SOLANA_RPC_URL }}
       BOT_SESSION_ID: qa_cpmm_mainnet
-      TRADE_JOURNAL_DIR: ${{ runner.temp }}/qa-cpmm-trade-journal
-      QA_REPORT_PATH: ${{ runner.temp }}/qa-cpmm-proof.json
+      TRADE_JOURNAL_DIR: ${{ github.workspace }}/qa-cpmm-trade-journal
+      QA_REPORT_PATH: ${{ github.workspace }}/qa-cpmm-proof.json
     steps:
       - uses: actions/checkout@v4
         with:
@@ -147,7 +147,7 @@ jobs:
         with:
           name: qa-cpmm-mainnet-proof-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/qa-cpmm-proof.json
-            ${{ runner.temp }}/qa-cpmm-trade-journal/
+            ${{ github.workspace }}/qa-cpmm-proof.json
+            ${{ github.workspace }}/qa-cpmm-trade-journal/
           if-no-files-found: warn
           retention-days: 90
