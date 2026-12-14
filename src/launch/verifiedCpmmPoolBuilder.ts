@@ -8,7 +8,8 @@
  */
 import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js'
 import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
-import {BN,Raydium,TxVersion,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC} from '@raydium-io/raydium-sdk-v2'
+import {Raydium,TxVersion,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC} from '@raydium-io/raydium-sdk-v2'
+import BN from 'bn.js'
 import {AtomicLaunchFee,appendAtomicLaunchFee,LaunchFeeAdjustedTransaction} from './atomicLaunchFee'
 
 const MAX_U64=(1n<<64n)-1n
