@@ -12,7 +12,7 @@ import { Keypair } from "@solana/web3.js"
 import bs58 from "bs58"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type LaunchMode = "pumpfun" | "raydium" | "pumpswap"
+type LaunchMode = "pumpfun" | "raydium" | "pumpswap" | "launchlab"
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 function Field({ label, tooltip, children, required }: {
@@ -198,6 +198,10 @@ export default function LaunchPage() {
     if (mode === "pumpfun") {
       return (parseFloat(devBuySol) || 0) + pumpSnipeSol + jitoTipSol + 0.1
     }
+    if(mode==="launchlab"){
+      const buy=parseFloat(devBuySol)||0
+      return buy+Math.max(0.01,buy*0.01)+0.12
+    }
     if(mode==="pumpswap"){
       const quote=parseFloat(initialLiquiditySol)||0
       return quote+Math.max(0.01,quote*0.01)+0.2
@@ -253,6 +257,11 @@ export default function LaunchPage() {
     if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
     if (mode!=="pumpswap"&&!dryRun&&!imageUri.trim()&&!imageFile) errs.push("Token image or URL is required for new token minting")
+    if(mode==="launchlab"){
+      const creatorBuy=parseFloat(devBuySol)
+      if(!Number.isFinite(creatorBuy)||creatorBuy<0||creatorBuy>10)errs.push("LaunchLab creator buy must be 0 to 10 SOL")
+      if(dryRun)errs.push("LaunchLab standard requires real signed token creation; simulated success is disabled")
+    }
     if(mode==="pumpswap"){
       if(!existingMintAddress.trim())errs.push("Existing SPL mint address is required for PumpSwap")
       if(!(parseFloat(initialLiquiditySol)>0))errs.push("PumpSwap SOL liquidity must be positive")
@@ -325,14 +334,14 @@ export default function LaunchPage() {
         twitter: twitter.trim() || undefined,
         telegram: telegram.trim() || undefined,
         website: website.trim() || undefined,
-        devBuySol: mode === "pumpfun" ? parseFloat(devBuySol) || 0 : undefined,
-        snipeCount:mode==="pumpswap"?0:mode==="raydium"&&raydiumAction==="pool-only"?0:snipeCount,
+        devBuySol: mode === "pumpfun" || mode==="launchlab" ? parseFloat(devBuySol) || 0 : undefined,
+        snipeCount:mode==="pumpswap"||mode==="launchlab"?0:mode==="raydium"&&raydiumAction==="pool-only"?0:snipeCount,
         snipeSolPerWallet: parseFloat(snipeSolPerWallet) || 0.1,
         initialLiquiditySol: mode !== "pumpfun" ? parseFloat(initialLiquiditySol) : undefined,
         liquidityTokenPct: mode !== "pumpfun" ? parseFloat(liquidityTokenPct) : undefined,
         burnLp: mode === "raydium" ? burnLp : undefined,
-        revokeMint:mode==="pumpswap"?false:revokeMint,
-        revokeFreeze:mode==="pumpswap"?false:revokeFreeze,
+        revokeMint:mode==="pumpswap"||mode==="launchlab"?false:revokeMint,
+        revokeFreeze:mode==="pumpswap"||mode==="launchlab"?false:revokeFreeze,
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
@@ -370,7 +379,7 @@ export default function LaunchPage() {
       <div>
         <h2 className="text-lg font-semibold">Launch Token</h2>
         <p className="text-sm text-muted-foreground">
-          Launch on Pump.fun, create a Raydium CPMM pool, or provide an existing SPL mint for a PumpSwap direct pool. Pool-only launches use direct RPC.
+          Launch on Pump.fun or Raydium LaunchLab, or create a Raydium CPMM or PumpSwap pool. Pool-only and standard LaunchLab creation use signed direct transactions.
         </p>
       </div>
 
@@ -385,11 +394,11 @@ export default function LaunchPage() {
       )}
 
       {/* Mode selector */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {(["pumpfun", "raydium", "pumpswap"] as const).map((m) => (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {(["pumpfun", "launchlab", "raydium", "pumpswap"] as const).map((m) => (
           <button
             key={m}
-            onClick={() => { setMode(m); if(m === "pumpfun") setSnipeCount(2); else {setRaydiumAction("pool-only"); setSnipeCount(0)}; if(m === "pumpswap"){setRevokeMint(false);setRevokeFreeze(false);setBurnLp(false);setAdminKeyMode("import");setDryRun(false)} }}
+            onClick={() => { setMode(m); if(m === "pumpfun") setSnipeCount(2); else {setRaydiumAction("pool-only"); setSnipeCount(0)}; if(m === "pumpswap"||m==="launchlab"){setRevokeMint(false);setRevokeFreeze(false);setBurnLp(false);setDryRun(false)} if(m==="pumpswap")setAdminKeyMode("import") }}
             className={`p-4 rounded-lg border text-left transition-colors ${
               mode === m ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"
             }`}
@@ -398,13 +407,13 @@ export default function LaunchPage() {
               <div className={`w-7 h-7 rounded flex items-center justify-center ${mode === m ? "bg-primary/20" : "bg-secondary"}`}>
                 {m === "pumpfun" ? <Flame className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} /> : <Rocket className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} />}
               </div>
-              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : m==="raydium"?"Raydium CPMM":"PumpSwap"}</span>
+              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : m==="raydium"?"Raydium CPMM":m==="launchlab"?"Raydium LaunchLab":"PumpSwap"}</span>
               {mode === m && <div className="w-2 h-2 rounded-full bg-primary ml-auto" />}
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
               {m === "pumpfun"
                 ? "Launch on Pump.fun's bonding curve; when it graduates, liquidity moves to PumpSwap."
-                : m==="raydium"?"Create a Raydium CPMM pool without launch purchases.": "Create a PumpSwap pool for a classic SPL mint you already own; SOL wraps automatically."}
+                : m==="raydium"?"Create a Raydium CPMM pool without launch purchases.":m==="launchlab"?"Create a new token on LaunchLab bonding curve with optional creator purchase in the same transaction.":"Create a PumpSwap pool for a classic SPL mint you already own; SOL wraps automatically."}
             </p>
           </button>
         ))}
