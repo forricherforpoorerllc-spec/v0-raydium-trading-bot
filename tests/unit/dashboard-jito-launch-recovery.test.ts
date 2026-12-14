@@ -18,7 +18,10 @@ jest.mock('@/src/launch/pinataMetadata',()=>({
 jest.mock('@/src/launch/pumpfunSharedCreate',()=>({
  buildSharedPumpCreateTx:jest.fn(async()=>({qaOnly:true})),
 }))
-jest.mock('@/src/jito',()=>({sendJitoBundle:jest.fn()}))
+jest.mock('@/src/jito',()=>({
+  sendJitoBundle:jest.fn(),
+  JitoLaunchPreSubmissionError:class extends Error{},
+}))
 jest.mock('@/src/custodySettlement',()=>({submitCustodyTransfer:jest.fn()}))
 
 const {getConnection}=require('@/lib/rpc')
