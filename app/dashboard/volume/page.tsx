@@ -1158,7 +1158,7 @@ function VolumeBotPageInner() {
   // Keep the old name so nothing else breaks
   const dexUrl = dexUrlChart
   const dexExternal = pairId ? `https://dexscreener.com/solana/${pairId}` : "https://dexscreener.com"
-  const adminAddr = (sessionDetail as any)?.wallets?.[0]?.address || activeSession?.adminWallet || ""
+  const adminAddr = activeSession?.adminWallet || (sessionDetail as any)?.adminWallet || ""
   const lapTotal = (sessionDetail as any)?.lap || cpLap
   const graduated = (sessionDetail as any)?.poolInfo?.pumpStage === "graduated" || (sessionDetail as any)?.poolInfo?.poolType === "PumpSwap"
   const adminSol = walletBalances.find((w: any) => w.role === "admin")?.sol ?? null
@@ -1197,7 +1197,7 @@ function VolumeBotPageInner() {
 
       {isStarting && (
         <div role="status" className="rounded-lg border border-yellow-400/30 bg-yellow-400/10 px-3 py-2 text-sm text-yellow-400">
-          Worker starting — verifying wallet inventory and transaction journals. Trading is not yet confirmed ready.
+          Worker starting — verifying wallet inventory, transaction journals, and a fresh approved market route. Trading is not yet confirmed ready.
         </div>
       )}
 
