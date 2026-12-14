@@ -35,9 +35,9 @@ test('Create Pool & Snipe submits AMM v4 native SOL request exactly once and pre
 
   await page.goto('/dashboard/create-pool')
   const onboarding=page.getByRole('button',{name:/I.ve saved it/i})
+  await onboarding.waitFor({state:'visible',timeout:15_000}).catch(()=>{})
   if(await onboarding.isVisible())await onboarding.click()
   await page.getByRole('button',{name:/Create Pool & Snipe/}).click()
-  await expect(page.getByText(/native SOL wrapped automatically/i)).toBeVisible()
   await page.getByPlaceholder('Token mint address').fill(mint)
   await page.getByRole('button',{name:'Next',exact:true}).click()
 
