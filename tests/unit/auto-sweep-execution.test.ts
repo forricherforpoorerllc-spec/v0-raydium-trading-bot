@@ -32,7 +32,7 @@ const rec=(key:Keypair,role:'admin'|'trading',id:string)=>({
   privateKey:bs58.encode(key.secretKey),tokenAddress:'',lap:0,
   createdAt:'2024-01-01T00:00:00Z',
 })
-describe('48h archived-wallet auto sweep: no real sends',()=>{
+describe('12h archived-wallet auto sweep: no real sends',()=>{
   const oldEnv={...process.env}
   let dir:string
   const id='archived-qa'
@@ -77,13 +77,13 @@ describe('48h archived-wallet auto sweep: no real sends',()=>{
       })),
       getFeeForMessage:jest.fn(async()=>({value:5000})),
     })
-    save(49)
+    save(13)
   })
   afterEach(()=>{
     fs.rmSync(dir,{recursive:true,force:true})
     process.env={...oldEnv}
   })
-  test('48h archived sweep proceeds even while newer trading worker PID exists',async()=>{
+  test('12h archived sweep proceeds even while newer trading worker PID exists',async()=>{
     fs.writeFileSync(path.join(dir,id+'.pid'),'10001')
     const response=await POST(request)
     const result=await response.json()
@@ -100,13 +100,13 @@ describe('48h archived-wallet auto sweep: no real sends',()=>{
     expect(fs.existsSync(path.join(dir,id+'.archive-recovery.lock'))).toBe(false)
     expect(fs.existsSync(path.join(dir,id+'.pid'))).toBe(true)
   })
-  test('47-hour archive is not eligible',async()=>{
-    save(47)
+  test('11-hour archive is not eligible',async()=>{
+    save(11)
     expect((await (await POST(request)).json()).data.walletsSwept).toBe(0)
     expect(submit).not.toHaveBeenCalled()
   })
   test('incomplete rotation prevents archived wallet collection',async()=>{
-    save(49,true,'prepared')
+    save(13,true,'prepared')
     expect((await (await POST(request)).json()).data.walletsSwept).toBe(0)
     expect(submit).not.toHaveBeenCalled()
   })
@@ -114,7 +114,7 @@ describe('48h archived-wallet auto sweep: no real sends',()=>{
     recordUserRecoveryCompleted(id,dir)
     expect((await (await POST(request)).json()).data.walletsSwept).toBe(0)
     fs.unlinkSync(path.join(dir,id+'.user-recovered.json'))
-    save(49,false)
+    save(13,false)
     expect((await (await POST(request)).json()).data.walletsSwept).toBe(0)
   })
   test('manual recovery lock prevents simultaneous automatic transfer',async()=>{
