@@ -54,7 +54,7 @@ export function verifySignedPumpCreatorBundle(
         const t=SystemInstruction.decodeTransfer(ix)
         if(t.fromPubkey.equals(owner)&&
            t.toPubkey.equals(expectation.platformFee.recipient)){
-          if(t.lamports!==BigInt(expectation.platformFee.lamports))
+          if(BigInt(t.lamports.toString())!==BigInt(expectation.platformFee.lamports))
             throw Error('PUMP_CREATOR_BUNDLE_PLATFORM_FEE_AMOUNT_MISMATCH')
           n++
         }
