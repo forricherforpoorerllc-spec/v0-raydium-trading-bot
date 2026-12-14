@@ -51,6 +51,17 @@ describe('session creation input validation before any wallet state',()=>{
     expect((await r.json()).ok).toBe(false);
     expect(create).not.toHaveBeenCalled();
   });
+  test('Jupiter-only discovery stores no fabricated direct pool identity',async()=>{
+    const r=await POST(request({...valid,poolInfo:null}));
+    expect(r.status).toBe(201);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].poolInfo).toBeNull();
+  });
+  test('a missing pool identity is not silently rewritten as Raydium AMM',async()=>{
+    const r=await POST(request(valid));
+    expect(r.status).toBe(201);
+    expect(create.mock.calls[0][0].poolInfo).toBeNull();
+  });
   test('valid strategy and wallet count reach existing manager unchanged',async()=>{
     const r=await POST(request(valid));
     expect(r.status).toBe(201);
