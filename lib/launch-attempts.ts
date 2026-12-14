@@ -25,6 +25,8 @@ export interface LaunchAttempt {
  metadataUri?:string
  authorityErrors?:string[]
  poolId?:string
+ /** Native Pump CreateV2 has creator buy as the SECOND signed Jito packet. */
+ nativePumpCreatorBuy?:boolean
  /** Public PDA seed and buyer identities for ordered AMM v4 bundle recovery. */
  marketSeed?:string
  buyerWallets?:string[]
@@ -133,7 +135,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string,
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'marketSeed'|'buyerWallets'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'|'platformFeeMode'|'platformFeeLamports'|'platformFeeRecipient'>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'nativePumpCreatorBuy'|'marketSeed'|'buyerWallets'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'|'platformFeeMode'|'platformFeeLamports'|'platformFeeRecipient'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)
@@ -151,6 +153,10 @@ export function updateLaunchAttempt(
       previous.platformFeeSignature&&updates.platformFeeSignature!==previous.platformFeeSignature)
      throw Error('LAUNCH_ATOMIC_FEE_SIGNATURE_IMMUTABLE')
  }
+ if(previous.operation==='pumpfun'&&previous.nativePumpCreatorBuy!==undefined&&
+    updates.nativePumpCreatorBuy!==undefined&&
+    previous.nativePumpCreatorBuy!==updates.nativePumpCreatorBuy)
+    throw Error('PUMP_NATIVE_CREATOR_BUY_INTENT_IMMUTABLE')
  if(previous.operation==='raydium-amm-v4'){
    // Once buyer identities and pool seed are saved they cannot change on
    // replay, timeout, or a second browser submission.
