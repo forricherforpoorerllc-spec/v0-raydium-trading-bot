@@ -17,6 +17,7 @@ import {
   Zap,
 } from "lucide-react"
 import * as api from "@/lib/api-client"
+import {useAmmV4LaunchRecovery} from "@/lib/use-amm-v4-launch-recovery"
 
 /* ── Shared helpers ───────────────────────────────────────────────────────── */
 function Tip({ text }: { text: string }) {
@@ -293,6 +294,35 @@ function CreatePoolInner() {
     finally { setCheckingDeployRecovery(false) }
   }
 
+  // Automatically reconcile the ORIGINAL signed bundle on timeout, restart,
+  // or delayed Jito finality. This hook performs GET only; it never resends.
+  useAmmV4LaunchRecovery({
+    recoveryId:deployRecoveryId,enabled:!!deployRecoveryId,
+    onPending:()=>{
+      setMode("pool+snipe")
+      setDeployError("")
+    },
+    onConfirmed:attempt=>{
+      setMode("pool+snipe")
+      setResult({
+        mintAddress:attempt.mintAddress!,poolId:attempt.poolId!,
+        bundleStatus:"landed",recoveryId:deployRecoveryId,
+        platformFeeStatus:attempt.platformFeeStatus,
+        platformFeeSignature:attempt.platformFeeSignature,
+        snipeCount:attempt.snipeCount,note:attempt.note,
+      })
+      setStep(4)
+      setDeployError("")
+      setDeployRecoveryId("")
+      try{sessionStorage.removeItem("raydium-pool-current-id")}catch{}
+    },
+    onRejected:()=>{
+      setDeployRecoveryId("")
+      setDeployError("No pool transaction was submitted. Review the launch settings before retrying.")
+      try{sessionStorage.removeItem("raydium-pool-current-id")}catch{}
+    },
+  })
+
   const handleDeploy = async () => {
     setDeploying(true); setDeployError("")
     let stablePoolRequestId=""
@@ -343,6 +373,12 @@ function CreatePoolInner() {
         tradingWalletCount: startTrading ? tradingWalletCount : undefined,
         tradingSolToDistribute: startTrading ? totalTradingSol : undefined,
       })
+      // HTTP 202 means the signed creation remains under read-only recovery;
+      // never render a success screen or re-POST a second launch.
+      if(mode==="pool+snipe"&&json.pending===true){
+        setDeployError("")
+        return
+      }
       setResult({
         mintAddress: json.data?.mintAddress || tokenAddress.trim(),
         poolId: json.data?.poolId || "",
@@ -363,7 +399,11 @@ function CreatePoolInner() {
       }
       setStep(successStep)
     } catch (e: any) {
-      setDeployError((e.message || "Pool deployment response unavailable") +
+      if(mode==="pool+snipe"&&stablePoolRequestId&&
+         String(e?.message||"").startsWith("Connection lost or request timed out")){
+        // The server may have received the first POST. Poll its original ID.
+        setDeployError("")
+      }else setDeployError((e.message || "Pool deployment response unavailable") +
         (stablePoolRequestId ? " Original recovery reference: "+stablePoolRequestId+
           ". Check its status before another pool creation." : ""))
     } finally { setDeploying(false) }
@@ -375,7 +415,7 @@ function CreatePoolInner() {
     <div className="p-4 sm:p-6 max-w-2xl">
       {deployRecoveryId && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
-          <span>Pool recovery reference: <code className="break-all">{deployRecoveryId}</code></span>
+          <span>{mode==="pool+snipe"?"Finalizing your pool and initial buys. Confirmation updates automatically.":"Pool recovery reference:"} <code className="break-all">{deployRecoveryId}</code></span>
           <button type="button" disabled={checkingDeployRecovery} onClick={checkExistingPool}
             className="rounded border border-border px-3 py-1 hover:bg-secondary">
             {checkingDeployRecovery ? "Checking..." : "Check pool status"}
@@ -792,10 +832,10 @@ function CreatePoolInner() {
           <div className="flex gap-3">
             <button onClick={() => setStep(mode === "pool+volume" ? 3 : 2)}
               className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
-            <button onClick={handleDeploy} disabled={deploying}
+            <button onClick={handleDeploy} disabled={deploying || (mode==="pool+snipe"&&!!deployRecoveryId)}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none">
-              {deploying ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> {mode === "pool+volume" ? "Deploying + Starting Bot..." : "Deploying..."}</>
+              {deploying || (mode==="pool+snipe"&&!!deployRecoveryId) ? (
+                <><Loader2 className="w-4 h-4 animate-spin" /> {mode === "pool+volume" ? "Deploying + Starting Bot..." : mode==="pool+snipe"&&!!deployRecoveryId ? "Finalizing original launch..." : "Deploying..."}</>
               ) : (
                 <><Zap className="w-4 h-4" /> {mode === "pool+volume" ? "Deploy Pool & Start Volume" : mode === "pool+snipe" ? "Create Pool & Buy (Jito)" : "Deploy Pool"}</>
               )}
