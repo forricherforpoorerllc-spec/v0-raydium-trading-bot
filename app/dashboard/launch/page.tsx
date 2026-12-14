@@ -12,7 +12,7 @@ import { Keypair } from "@solana/web3.js"
 import bs58 from "bs58"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-type LaunchMode = "pumpfun" | "raydium"
+type LaunchMode = "pumpfun" | "raydium" | "pumpswap"
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 function Field({ label, tooltip, children, required }: {
@@ -98,6 +98,8 @@ export default function LaunchPage() {
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("3")
   const [liquidityTokenPct, setLiquidityTokenPct] = useState("80")
   const [burnLp, setBurnLp] = useState(false)
+  const [existingMintAddress,setExistingMintAddress]=useState("")
+  const [poolIndex,setPoolIndex]=useState("0")
   const [raydiumAction, setRaydiumAction] = useState<"pool-only" | "pool-and-snipe">("pool-only")
 
   // Snipe config
@@ -196,6 +198,10 @@ export default function LaunchPage() {
     if (mode === "pumpfun") {
       return (parseFloat(devBuySol) || 0) + pumpSnipeSol + jitoTipSol + 0.1
     }
+    if(mode==="pumpswap"){
+      const quote=parseFloat(initialLiquiditySol)||0
+      return quote+Math.max(0.01,quote*0.01)+0.2
+    }
     const raydiumSnipeBufferSol = snipeCount * 0.005
     const initialLiquidity = parseFloat(initialLiquiditySol) || 0
     const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
@@ -241,12 +247,18 @@ export default function LaunchPage() {
 
   const validate = () => {
     const errs: string[] = []
-    if (!name.trim())   errs.push("Token name is required")
-    if (!symbol.trim()) errs.push("Token symbol is required")
-    if (!description.trim()) errs.push("Token description is required")
+    if (mode!=="pumpswap"&&!name.trim())   errs.push("Token name is required")
+    if (mode!=="pumpswap"&&!symbol.trim()) errs.push("Token symbol is required")
+    if (mode!=="pumpswap"&&!description.trim()) errs.push("Token description is required")
     if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
-    if (!dryRun && !imageUri.trim() && !imageFile) errs.push("A token image file or URL is required for both pump.fun and Raydium minting")
+    if (mode!=="pumpswap"&&!dryRun&&!imageUri.trim()&&!imageFile) errs.push("Token image or URL is required for new token minting")
+    if(mode==="pumpswap"){
+      if(!existingMintAddress.trim())errs.push("Existing SPL mint address is required for PumpSwap")
+      if(!(parseFloat(initialLiquiditySol)>0))errs.push("PumpSwap SOL liquidity must be positive")
+      if(!(parseFloat(liquidityTokenPct)>0&&parseFloat(liquidityTokenPct)<=100))errs.push("PumpSwap token percentage must be from 1 to 100")
+      if(!Number.isSafeInteger(Number(poolIndex))||Number(poolIndex)<0||Number(poolIndex)>65535)errs.push("PumpSwap pool index must be 0-65535")
+    }
     if (mode === "raydium") {
       if (raydiumAction === "pool-and-snipe") {
         errs.push("Create Pool & Snipe needs one ordered atomic Jito bundle with pool creation followed by purchases; no compatible route is validated yet.")
@@ -295,12 +307,15 @@ export default function LaunchPage() {
       // Reuse the existing verified upload endpoint. It supplies the image
       // data URI consumed by the shared Pinata metadata pipeline.
       let finalImageUri = imageUri.trim()
-      if (imageFile) {
+      if (mode!=="pumpswap"&&imageFile) {
         const uploaded = await api.uploadImage(imageFile)
         finalImageUri = uploaded.uri
       }
       const res = await api.launchToken({
         mode,
+        existingMintAddress:mode==="pumpswap"?existingMintAddress.trim():undefined,
+        poolIndex:mode==="pumpswap"?Number(poolIndex):undefined,
+        tokenStandard:mode==="pumpswap"?"spl":undefined,
         requestId:stableRequestId,
         adminPrivateKey: adminPrivateKey.trim(),
         name: name.trim(),
@@ -311,13 +326,13 @@ export default function LaunchPage() {
         telegram: telegram.trim() || undefined,
         website: website.trim() || undefined,
         devBuySol: mode === "pumpfun" ? parseFloat(devBuySol) || 0 : undefined,
-        snipeCount: mode === "raydium" && raydiumAction === "pool-only" ? 0 : snipeCount,
+        snipeCount:mode==="pumpswap"?0:mode==="raydium"&&raydiumAction==="pool-only"?0:snipeCount,
         snipeSolPerWallet: parseFloat(snipeSolPerWallet) || 0.1,
-        initialLiquiditySol: mode === "raydium" ? parseFloat(initialLiquiditySol) : undefined,
-        liquidityTokenPct: mode === "raydium" ? parseFloat(liquidityTokenPct) : undefined,
+        initialLiquiditySol: mode !== "pumpfun" ? parseFloat(initialLiquiditySol) : undefined,
+        liquidityTokenPct: mode !== "pumpfun" ? parseFloat(liquidityTokenPct) : undefined,
         burnLp: mode === "raydium" ? burnLp : undefined,
-        revokeMint,
-        revokeFreeze,
+        revokeMint:mode==="pumpswap"?false:revokeMint,
+        revokeFreeze:mode==="pumpswap"?false:revokeFreeze,
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
