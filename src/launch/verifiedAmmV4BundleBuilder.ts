@@ -160,9 +160,14 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   // the creator. Fresh buyer wallets need no separate airdrop, wrapping
   // transaction, or on-chain funding phase before the ordered Jito bundle.
   // The create transaction transfers each buyer's exact spend plus two
-  // token-account rents and a small gas reserve. Both ATAs are subsequently
+  // token-account rents, the payer's rent-exempt SOL reserve and gas. Both ATAs are subsequently
   // created and WSOL wrapped inside the buyer's own signed buy transaction.
   const ataRent=await connection.getMinimumBalanceForRentExemption(165,'confirmed')
+  // A fresh SYSTEM payer cannot be left with a positive balance below its
+  // rent-exempt minimum after wrapping SOL and creating both token accounts.
+  // The earlier 50k-only reserve failed real BPF execution with
+  // "account (0) with insufficient funds for rent" on the first buyer.
+  const buyerSystemRent=await connection.getMinimumBalanceForRentExemption(0,'confirmed')
   const buyerFundingLamports:bigint[]=[]
   for(const [i,buyer] of buyers.entries()){
     if(!fundBuyersInsideCreate){buyerFundingLamports.push(0n);continue}
@@ -175,7 +180,8 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     ])
     if(buyerSol!==0||wsolAccount||tokenAccount)
       throw Error('AMMV4_ATOMIC_BUYER_'+i+'_MUST_BE_NEW_UNFUNDED_WALLET')
-    const amount=buyer.solLamports+2n*BigInt(ataRent)+50_000n
+    const amount=buyer.solLamports+2n*BigInt(ataRent)+
+      BigInt(buyerSystemRent)+50_000n
     if(amount>BigInt(Number.MAX_SAFE_INTEGER))
       throw Error('AMMV4_ATOMIC_BUYER_'+i+'_FUNDING_EXCEEDS_SAFE_LAMPORTS')
     buyerFundingLamports.push(amount)
