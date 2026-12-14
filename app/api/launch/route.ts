@@ -1951,6 +1951,40 @@ export async function POST(req: NextRequest) {
         })
       }catch{/* Preserve prior terminal result and original error. */}
     }
+    // For AMM v4, a lost Jito acknowledgement is a recovery event, not an
+    // instruction to ask the customer to launch again. Recheck ORIGINAL
+    // finalized receipts once without signing, sending, or charging anything.
+    // A later authenticated GET can continue the same read-only recovery.
+    if(mode==='raydium'&&(body.snipeCount??0)>0&&
+       attemptReserved&&possibleOnChainActivity){
+      let original=findLaunchAttempt(launchUserId,launchRecoveryId)
+      try {
+        if(original&&connection)
+          await reconcileSavedLaunchAttempt(connection,launchUserId,original)
+        original=findLaunchAttempt(launchUserId,launchRecoveryId)||original
+      }catch{/* Preserve original attempt and signature journals. */}
+      const recovered=original?.state==='confirmed'&&
+        original.platformFeeStatus==='confirmed'&&
+        !!original.poolId&&!!original.mintAddress
+      return NextResponse.json({
+        ok:recovered,
+        ...(recovered?{}:{
+          pending:true,retryBlocked:true,
+          error:'Your pool and initial purchases are being verified automatically.',
+        }),
+        data:{
+          recoveryId:launchRecoveryId,
+          mintAddress:original?.mintAddress,
+          poolId:original?.poolId,
+          bundleId:original?.bundleId,
+          snipeCount:original?.snipeCount,
+          bundleStatus:recovered?'landed':'pending',
+          platformFeeStatus:original?.platformFeeStatus,
+          platformFeeSignature:original?.platformFeeSignature,
+          submissionTransport:'jito',
+        },
+      },{status:recovered?200:202})
+    }
     if(err instanceof AmmV4NativeBudgetError&&!possibleOnChainActivity){
       return NextResponse.json({ok:false,error:'AMMV4_INSUFFICIENT_OWNER_SOL_FOR_POOL_AND_ATOMIC_BUYER_FUNDING',
         details:{balanceLamports:String(err.availableLamports),
@@ -2059,6 +2093,7 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ok:true,data:{
       recoveryId:attempt.requestId,
+      operation:attempt.operation,
       state:attempt.state,
       adminWallet:attempt.ownerWallet,
       mintAddress:attempt.mintAddress,
