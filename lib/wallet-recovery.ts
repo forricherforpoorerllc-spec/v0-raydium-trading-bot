@@ -51,7 +51,7 @@ export interface WalletRecord {
   sessionId: string
   userId: string
   lap: number              // 0 = session creation, 1+ = lap number
-  role: 'admin' | 'trading'
+  role: 'admin' | 'trading' | 'mint'
   publicKey: string
   privateKey: string       // raw bs58 plaintext — encrypted at write time
   tokenAddress: string
@@ -266,7 +266,7 @@ export function readPublicRecoveryInventory(): Pick<WalletRecord, 'sessionId' | 
       const fields = parseCsvLine(line)
       if (!fields || fields.length !== 8) throw Error('INVALID_RECOVERY_RECORD')
       const [sessionId, userId, , role, publicKey] = fields
-      if (!sessionId || !userId || !publicKey || (role !== 'admin' && role !== 'trading')) throw Error('INVALID_RECOVERY_RECORD')
+      if (!sessionId || !userId || !publicKey || (role !== 'admin' && role !== 'trading' && role !== 'mint')) throw Error('INVALID_RECOVERY_RECORD')
       records.push({ sessionId, userId, role, publicKey })
     }
   }
