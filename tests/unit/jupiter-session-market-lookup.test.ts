@@ -69,10 +69,10 @@ describe('session onboarding discovers Jupiter-only markets read-only',()=>{
   });
   test('Jupiter response alone cannot prove a mint if chain verification fails',async()=>{
     getChainMint.mockRejectedValue(Error('RPC failed'));
-    const body=await (await lookup()).json();
-    expect(body.data.pool).toMatchObject({
-      routeEligible:false,jupiterRouteAvailable:false,poolEligible:false,
-    });
+    const response=await lookup();
+    expect(response.status).toBe(404);
+    const body=await response.json();
+    expect(body.ok).toBe(false);
   });
   test('both CLI and dashboard no longer require a direct pool for read-only discovery',()=>{
     const cli=fs.readFileSync(path.resolve(__dirname,'../../src/index.ts'),'utf8');
