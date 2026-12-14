@@ -101,6 +101,7 @@ export default function LaunchPage() {
   const [existingMintAddress,setExistingMintAddress]=useState("")
   const [poolIndex,setPoolIndex]=useState("0")
   const [raydiumAction, setRaydiumAction] = useState<"pool-only" | "pool-and-snipe">("pool-only")
+  const raydiumExistingSnipe=mode==="raydium"&&raydiumAction==="pool-and-snipe"
 
   // Snipe config
   const [snipeCount, setSnipeCount] = useState(2)
@@ -173,7 +174,7 @@ export default function LaunchPage() {
           bundleId:attempt.bundleId,
           submissionTransport:attempt.bundleId?.startsWith('RPC_DIRECT_')?'rpc-direct':'jito',
           bundleStatus:'landed',
-          snipeCount:0,
+          snipeCount:attempt.snipeCount??0,
           recoveryId:launchRecoveryId,
           lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
           platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
@@ -210,8 +211,8 @@ export default function LaunchPage() {
     const raydiumSnipeBufferSol = snipeCount * 0.005
     const initialLiquidity = parseFloat(initialLiquiditySol) || 0
     const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
-    const mintRentSol = 0.0021
-    const metadataRentSol = 0.02
+    const mintRentSol = raydiumExistingSnipe ? 0 : 0.0021
+    const metadataRentSol = raydiumExistingSnipe ? 0 : 0.02
     const cpmmCreateSol = 0.15
     const cpmmPoolRentSol = 0.05
     const bufferSol = 0.03
@@ -252,12 +253,12 @@ export default function LaunchPage() {
 
   const validate = () => {
     const errs: string[] = []
-    if (mode!=="pumpswap"&&!name.trim())   errs.push("Token name is required")
-    if (mode!=="pumpswap"&&!symbol.trim()) errs.push("Token symbol is required")
-    if (mode!=="pumpswap"&&!description.trim()) errs.push("Token description is required")
+    if (mode!=="pumpswap"&&!raydiumExistingSnipe&&!name.trim())   errs.push("Token name is required")
+    if (mode!=="pumpswap"&&!raydiumExistingSnipe&&!symbol.trim()) errs.push("Token symbol is required")
+    if (mode!=="pumpswap"&&!raydiumExistingSnipe&&!description.trim()) errs.push("Token description is required")
     if (!dryRun && !adminPrivateKey.trim()) errs.push("Admin wallet private key is required")
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
-    if (mode!=="pumpswap"&&!dryRun&&!imageUri.trim()&&!imageFile) errs.push("Token image or URL is required for new token minting")
+    if (mode!=="pumpswap"&&!raydiumExistingSnipe&&!dryRun&&!imageUri.trim()&&!imageFile) errs.push("Token image or URL is required for new token minting")
     if(mode==="launchlab"){
       const creatorBuy=parseFloat(devBuySol)
       if(!Number.isFinite(creatorBuy)||creatorBuy<0||creatorBuy>10)errs.push("LaunchLab creator buy must be 0 to 10 SOL")
@@ -270,8 +271,15 @@ export default function LaunchPage() {
       if(!Number.isSafeInteger(Number(poolIndex))||Number(poolIndex)<0||Number(poolIndex)>65535)errs.push("PumpSwap pool index must be 0-65535")
     }
     if (mode === "raydium") {
-      if (raydiumAction === "pool-and-snipe") {
-        errs.push("Create Pool & Snipe needs one ordered atomic Jito bundle with pool creation followed by purchases; no compatible route is validated yet.")
+      if (raydiumExistingSnipe) {
+        if(!existingMintAddress.trim())errs.push("Existing classic SPL mint address is required for AMM v4.")
+        if(!Number.isSafeInteger(snipeCount)||snipeCount<1||snipeCount>3)
+          errs.push("Choose 1–3 initial buyer wallets.")
+        const sol=Number(snipeSolPerWallet)
+        if(!Number.isFinite(sol)||sol<=0)errs.push("Initial SOL per buyer must be positive.")
+        if(burnLp||revokeMint||revokeFreeze)
+          errs.push("LP burning and authority changes are not part of the AMM v4 atomic creation bundle.")
+        if(dryRun)errs.push("The AMM v4 pool-and-buy route does not claim simulated launches are successful.")
       }
       const liq = parseFloat(initialLiquiditySol)
       if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
@@ -317,15 +325,15 @@ export default function LaunchPage() {
       // Reuse the existing verified upload endpoint. It supplies the image
       // data URI consumed by the shared Pinata metadata pipeline.
       let finalImageUri = imageUri.trim()
-      if (mode!=="pumpswap"&&imageFile) {
+      if (mode!=="pumpswap"&&!raydiumExistingSnipe&&imageFile) {
         const uploaded = await api.uploadImage(imageFile)
         finalImageUri = uploaded.uri
       }
       const res = await api.launchToken({
         mode,
-        existingMintAddress:mode==="pumpswap"?existingMintAddress.trim():undefined,
+        existingMintAddress:mode==="pumpswap"||raydiumExistingSnipe?existingMintAddress.trim():undefined,
         poolIndex:mode==="pumpswap"?Number(poolIndex):undefined,
-        tokenStandard:mode==="pumpswap"?"spl":undefined,
+        tokenStandard:mode==="pumpswap"||raydiumExistingSnipe?"spl":undefined,
         requestId:stableRequestId,
         adminPrivateKey: adminPrivateKey.trim(),
         name: name.trim(),
@@ -340,9 +348,9 @@ export default function LaunchPage() {
         snipeSolPerWallet: parseFloat(snipeSolPerWallet) || 0.1,
         initialLiquiditySol: mode !== "pumpfun" ? parseFloat(initialLiquiditySol) : undefined,
         liquidityTokenPct: mode !== "pumpfun" ? parseFloat(liquidityTokenPct) : undefined,
-        burnLp: mode === "raydium" ? burnLp : undefined,
-        revokeMint:mode==="pumpswap"||mode==="launchlab"?false:revokeMint,
-        revokeFreeze:mode==="pumpswap"||mode==="launchlab"?false:revokeFreeze,
+        burnLp:mode === "raydium" && !raydiumExistingSnipe ? burnLp : false,
+        revokeMint:mode==="pumpswap"||mode==="launchlab"||raydiumExistingSnipe?false:revokeMint,
+        revokeFreeze:mode==="pumpswap"||mode==="launchlab"||raydiumExistingSnipe?false:revokeFreeze,
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
@@ -380,7 +388,7 @@ export default function LaunchPage() {
       <div>
         <h2 className="text-lg font-semibold">Launch Token</h2>
         <p className="text-sm text-muted-foreground">
-          Launch on Pump.fun or Raydium LaunchLab, or create a Raydium CPMM or PumpSwap pool. Pool-only and standard LaunchLab creation use signed direct transactions.
+          Launch on Pump.fun or Raydium LaunchLab, create a CPMM/PumpSwap pool, or initialize an AMM v4 pool with 1–3 native-SOL-funded initial buys in one Jito bundle.
         </p>
       </div>
 
@@ -414,14 +422,14 @@ export default function LaunchPage() {
             <p className="text-sm text-muted-foreground leading-relaxed">
               {m === "pumpfun"
                 ? "Launch on Pump.fun's bonding curve; when it graduates, liquidity moves to PumpSwap."
-                : m==="raydium"?"Create a Raydium CPMM pool without launch purchases.":m==="launchlab"?"Create a new token on LaunchLab bonding curve with optional creator purchase in the same transaction.":"Create a PumpSwap pool for a classic SPL mint you already own; SOL wraps automatically."}
+                : m==="raydium"?"Create a CPMM pool or an AMM v4 pool with 1–3 initial buys.":m==="launchlab"?"Create a new token on LaunchLab bonding curve with optional creator purchase in the same transaction.":"Create a PumpSwap pool for a classic SPL mint you already own; SOL wraps automatically."}
             </p>
           </button>
         ))}
       </div>
 
       {/* Token metadata — not required for an existing PumpSwap token */}
-      {mode!=="pumpswap" && <Section title="Token Metadata" icon={Rocket} sub="These fields are uploaded to pump.fun IPFS or set on-chain">
+      {mode!=="pumpswap"&&!raydiumExistingSnipe && <Section title="Token Metadata" icon={Rocket} sub="These fields are uploaded to pump.fun IPFS or set on-chain">
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Token Name" required tooltip="Full token name, e.g. 'Bonk Inu'. Max 32 chars for pump.fun.">
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32}
@@ -460,7 +468,7 @@ export default function LaunchPage() {
       </Section>}
 
       {/* Social links */}
-      {mode!=="pumpswap" && <Section title="Social Links" icon={Globe} sub="Optional — appear on Dexscreener and pump.fun token page">
+      {mode!=="pumpswap"&&!raydiumExistingSnipe && <Section title="Social Links" icon={Globe} sub="Optional — appear on Dexscreener and pump.fun token page">
         <div className="grid sm:grid-cols-3 gap-3">
           <Field label="Twitter">
             <div className="flex items-center gap-2 bg-input border border-border rounded-md px-3 py-2">
@@ -550,21 +558,29 @@ export default function LaunchPage() {
           </p>
         </Section>
       ) : (
-        <Section title="Raydium CPMM Options" icon={Rocket} sub="Raydium token mint and pool creation; atomic pool + purchases not yet available">
+        <Section title={raydiumExistingSnipe?"Raydium AMM v4 Pool & Initial Buys":"Raydium CPMM Options"}
+          icon={Rocket} sub={raydiumExistingSnipe
+            ?"Existing SPL mint + native SOL-funded buyer wallets in one ordered Jito bundle; no manual WSOL."
+            :"Raydium CPMM token mint and pool creation; no initial buys."}>
           <div className="grid sm:grid-cols-2 gap-3 mb-4">
             <button type="button" onClick={() => {setRaydiumAction("pool-only");setSnipeCount(0)}}
               className={`p-3 text-left text-sm border rounded-lg ${raydiumAction === "pool-only" ? "border-primary bg-primary/5" : "border-border"}`}>
               <strong className="block">Create Pool</strong>
               <span className="text-xs text-muted-foreground">No launch purchases.</span>
             </button>
-            <button type="button" onClick={() => {setRaydiumAction("pool-and-snipe");setSnipeCount(1)}}
+            <button type="button" onClick={() => {setRaydiumAction("pool-and-snipe");setSnipeCount(1);setBurnLp(false);setRevokeMint(false);setRevokeFreeze(false);setDryRun(false)}}
               className={`p-3 text-left text-sm border rounded-lg ${raydiumAction === "pool-and-snipe" ? "border-amber-400 bg-amber-400/5" : "border-border"}`}>
               <strong className="block">Create Pool &amp; Snipe</strong>
-              <span className="text-xs text-muted-foreground">One ordered Jito bundle required. Not available until validated.</span>
+              <span className="text-xs text-muted-foreground">Existing SPL mint → AMM v4 create + 1–3 initial buys in one Jito bundle.</span>
             </button>
           </div>
+          {raydiumExistingSnipe && <Field label="Existing SPL Mint Address" required tooltip="Token must already exist and this wallet must own sufficient base tokens for the new AMM v4 pool.">
+            <input value={existingMintAddress} onChange={(e)=>setExistingMintAddress(e.target.value.trim())}
+              placeholder="Existing token mint public address"
+              className="w-full bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
+          </Field>}
           <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Initial Liquidity (SOL)" required tooltip="SOL deposited into the CPMM pool as quote-side liquidity. Admin wallet must hold this amount.">
+            <Field label="Initial Liquidity (SOL)" required tooltip="SOL deposited as quote liquidity. The admin wallet supplies native SOL.">
               <input type="number" min={0.1} step={0.1} value={initialLiquiditySol}
                 onChange={(e) => setInitialLiquiditySol(e.target.value)}
                 className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors" />
@@ -588,12 +604,12 @@ export default function LaunchPage() {
         icon={Zap}
         sub={mode === "pumpfun"
           ? "Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)"
-          : "Pool initialization followed by initial buys must execute in ONE atomic Jito bundle. No compatible pool adapter is verified yet."}
+          : "AMM v4 pool creation funds the new buyer wallets with native SOL in the same signed transaction; a Jito bundle must finalize all buys together."}
       >
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Snipe Wallet Count" tooltip="Requested initial purchase wallets. For Raydium they must be in the same ordered Jito bundle as pool initialization.">
             <div className="flex gap-2">
-              {[0, 1, 2, 3].map((n) => (
+              {(raydiumExistingSnipe?[1,2,3]:[0,1,2,3]).map((n) => (
                 <button key={n} onClick={() => setSnipeCount(n)}
                   className={`px-3.5 py-2 rounded-md text-sm font-mono font-semibold border transition-colors ${
                     snipeCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"
@@ -623,12 +639,12 @@ export default function LaunchPage() {
       ) : (
       <div className="flex items-start gap-2 p-3 rounded-md border border-amber/20 bg-amber/5 text-sm text-amber">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />
-        {mode === "raydium" ? "Create Pool selected: no launch purchases. Select Create Pool & Snipe above for an atomic option (not yet available)." : "Sniper wallets are currently unavailable for this launch mode."}
+        {mode === "raydium" ? "Pool-only CPMM selected. Choose Create Pool & Snipe above for the separate AMM v4 atomic bundle route." : "Sniper wallets are currently unavailable for this launch mode."}
       </div>
       )}
 
       {/* Post-launch actions */}
-      {mode!=="pumpswap"&&mode!=="launchlab"&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
+      {mode!=="pumpswap"&&mode!=="launchlab"&&!raydiumExistingSnipe&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
         <Toggle checked={revokeMint} onChange={setRevokeMint}
           label="Revoke Mint Authority"
           sub="setAuthority(mintAddress, null) — prevents anyone from minting new tokens" />
@@ -788,7 +804,9 @@ export default function LaunchPage() {
             {mode === "pumpfun"
               ? `Estimate includes dev buy, ${snipeCount} snipe wallet(s), Jito tip, and launch buffer.`
               :mode==="launchlab"?"Estimate includes optional creator buy, standard LaunchLab token/curve rent and the platform fee. No Jito tip."
-              :mode==="pumpswap"?"Estimate includes quote SOL, the platform fee and pool rent. No Jito tip or separate WSOL payment.":"Estimate includes initial liquidity, Raydium pool creation, platform fee, rent, and buffer. Pool-only uses direct RPC, no Jito tip."}
+              :mode==="pumpswap"?"Estimate includes quote SOL, the platform fee and pool rent. No Jito tip or separate WSOL payment."
+              :raydiumExistingSnipe?"Estimate includes pool liquidity, native SOL for all buyer accounts, token-account rent, a Jito tip and platform fee."
+              :"Estimate includes initial liquidity, Raydium CPMM creation, platform fee, rent and buffer. Pool-only uses direct RPC."}
           </div>
           {walletStatus && !walletStatus.sufficient && (
             <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -800,8 +818,12 @@ export default function LaunchPage() {
       </Section>
 
       {/* Jito bundle */}
-      <Section title={mode==="pumpfun"?"Jito Bundle":"Direct Launch Submission"} icon={Zap} sub={mode==="pumpfun"?"An atomic Jito bundle contains create and requested purchases.":mode==="launchlab"?"Standard bonding curve and optional creator purchase are one signed Solana transaction; no Jito tip.":"Pool-only creation uses one signed Solana transaction; no Jito tip."}>
-        {mode==="pumpfun"&&<Field label="Jito Tip (lamports)" tooltip="Pump.fun bundle tip; default 100000 lamports">
+      <Section title={mode==="pumpfun"||raydiumExistingSnipe?"Jito Bundle":"Direct Launch Submission"} icon={Zap}
+        sub={mode==="pumpfun"?"An atomic Jito bundle contains create and requested purchases."
+          :raydiumExistingSnipe?"One ordered AMM v4 create, 1–3 initial buys, and a tip; same-slot landing is required, not guaranteed."
+          :mode==="launchlab"?"Standard bonding curve and optional creator purchase are one signed Solana transaction; no Jito tip."
+          :"Pool-only creation uses one signed Solana transaction; no Jito tip."}>
+        {(mode==="pumpfun"||raydiumExistingSnipe)&&<Field label="Jito Tip (lamports)" tooltip="Pump.fun bundle tip; default 100000 lamports">
           <div className="flex items-center gap-3">
             <input type="number" min={1000} step={10000} value={jitoTip}
               onChange={(e) => setJitoTip(e.target.value)}
@@ -811,7 +833,7 @@ export default function LaunchPage() {
             </span>
           </div>
         </Field>}
-        {mode!=="launchlab"&&mode!=="pumpswap"&&<Toggle checked={dryRun} onChange={setDryRun}
+        {mode!=="launchlab"&&mode!=="pumpswap"&&!raydiumExistingSnipe&&<Toggle checked={dryRun} onChange={setDryRun}
           label="Dry Run Mode"
           sub="DRY_RUN=true — simulates the full launch without sending any real transactions" />}
       </Section>
