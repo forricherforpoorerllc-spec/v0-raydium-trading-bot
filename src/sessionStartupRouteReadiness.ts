@@ -39,11 +39,20 @@ export async function verifyStartupPreparedRoute(
   req: StartupRouteRequest,
   deps: StartupRouteDeps = {},
 ): Promise<StartupRouteResult> {
-  if(!req || !(req.owner instanceof PublicKey) || !(req.connection) ||
-     typeof req.sessionId !== 'string' || !req.sessionId ||
-     typeof req.tokenMint !== 'string' ||
-     new PublicKey(req.tokenMint).toBase58() !== req.tokenMint ||
-     !['standard','jito'].includes(req.delivery)) {
+  // The Next.js app and trading subprocess can resolve separate copies of
+  // @solana/web3.js. instanceof PublicKey is therefore not a safe identity
+  // gate. Verify the canonical public address instead, without a signer.
+  let owner: string;
+  try {
+    owner = req?.owner?.toBase58();
+    if(!owner || new PublicKey(owner).toBase58() !== owner ||
+       !req?.connection || typeof req.sessionId !== 'string' ||
+       !req.sessionId || typeof req.tokenMint !== 'string' ||
+       new PublicKey(req.tokenMint).toBase58() !== req.tokenMint ||
+       !['standard','jito'].includes(req.delivery)) {
+      throw Error('INVALID_INTENT');
+    }
+  } catch {
     throw Error('SESSION_START_ROUTE_INTENT_INVALID_NO_SEND');
   }
   const budgetSol = await (deps.readBuyBudget ?? getLapBuyBudgetSol)(
@@ -60,7 +69,7 @@ export async function verifyStartupPreparedRoute(
   if(plannedLamports > budgetLamports || plannedLamports < MIN_BUY_LAMPORTS) {
     throw Error('SESSION_START_NO_VERIFIED_BUY_BUDGET_NO_SEND');
   }
-  const owner = req.owner.toBase58();
+  // owner is already canonical and signer-free.
   const plan = await (deps.prepare ?? prepareUnifiedSpotPlan)({
     owner,
     tokenMint:req.tokenMint,
