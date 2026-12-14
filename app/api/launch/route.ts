@@ -637,6 +637,136 @@ export async function POST(req: NextRequest) {
     const snipeCount = Math.min(body.snipeCount ?? 0, 3) // Jito max 5 slots: 1 create + 3 snipes + 1 tip
 
     // ── pump.fun launch ───────────────────────────────────────────────────────
+    // Raydium LaunchLab standard bonding curve (InitializeV2).
+    // The original signed transaction creates a new mint, its curve,
+    // optionally buys tokens for the creator and pays ONE platform fee.
+    // No Jito bundle needed: all requested actions fit in the same tx.
+    if(mode==='launchlab'){
+      const amount=Math.floor((body.devBuySol||0)*LAMPORTS_PER_SOL)
+      const feeLamports=Math.floor(
+        Math.max(0.01,(body.devBuySol||0)*0.01)*LAMPORTS_PER_SOL)
+      if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(feeLamports))
+        throw Error('LAUNCHLAB_INVALID_CREATOR_BUY_OR_PLATFORM_FEE')
+      const minimum=BigInt(amount+feeLamports)+120_000_000n
+      const balance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
+      if(BigInt(balance)<minimum)
+        return NextResponse.json({ok:false,
+          error:'Insufficient SOL for LaunchLab creator buy, token+curve rent, and platform fee.',
+          details:{balanceSol:balance/LAMPORTS_PER_SOL,
+            requiredSol:Number(minimum)/LAMPORTS_PER_SOL}
+        },{status:400})
+      const feeRecipient=new PublicKey(
+        process.env.PLATFORM_FEE_WALLET||
+        '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+      try{
+        reserveLaunchAttempt(launchUserId,launchRecoveryId,
+          adminKeypair.publicKey.toBase58(),'launchlab-standard')
+        attemptReserved=true
+      }catch(error:any){
+        if(error instanceof LaunchAttemptConflict)
+          return NextResponse.json({ok:false,
+            error:'Existing LaunchLab token creation must be reconciled before another launch.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true
+          },{status:409})
+        return NextResponse.json({ok:false,
+          error:'LaunchLab request registry unavailable: '+String(error?.message||error).slice(0,160)
+        },{status:503})
+      }
+      // Generate mint and durably back up its private signer BEFORE signing
+      // the first irreversible create transaction. Never return this key in
+      // an API response or treat a mint signer as a user trading wallet.
+      const mint=Keypair.generate()
+      const mintAddress=mint.publicKey.toBase58()
+      backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,[mint],'mint')
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'prepared',mintAddress,snipeCount:0
+      })
+      // Allow a customer-supplied HTTPS metadata JSON URI. Otherwise use
+      // the existing Pinata pipeline. Upload is done before any chain send.
+      const metadataUri=body.metadataUri?.trim()||
+        await uploadToIPFS({
+          name:name.trim(),symbol:symbol.trim().toUpperCase(),
+          description:body.description||name.trim(),
+          imageUri:body.imageUri!,
+          twitter:body.twitter,telegram:body.telegram,website:body.website
+        })
+      const built=await buildLaunchLabInitializeV2WithAtomicFee({
+        owner:adminKeypair,mint,connection,
+        metadata:{name:name.trim(),symbol:symbol.trim().toUpperCase(),
+          uri:metadataUri},
+        decimals:6,creatorBuyLamports:amount,
+        fee:{recipient:feeRecipient,lamports:feeLamports}
+      })
+      verifySignedVersionedTransaction(built.transaction)
+      if(built.feeAmountLamports!==feeLamports||
+        built.feeRecipient!==feeRecipient.toBase58())
+        throw Error('LAUNCHLAB_ATOMIC_FEE_VERIFICATION_FAILED')
+      const poolId=built.poolId.toBase58()
+      const signature=bs58.encode(Buffer.from(built.transaction.signatures[0]))
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress,poolId,metadataUri,
+        platformFeeMode:'atomic-create',platformFeeSignature:signature,
+        platformFeeRecipient:feeRecipient.toBase58(),platformFeeLamports:feeLamports,
+        platformFeeStatus:'needs_review',
+        note:'LaunchLab InitializeV2 signed with creator buy and atomic platform fee; original receipt pending'
+      })
+      possibleOnChainActivity=true
+      const outcome=await submitVerifiedDirectPoolOnly(
+        built.transaction,connection,launchRecoveryId)
+      let finalized=outcome.status==='landed'
+      if(finalized){
+        const [mintInfo,poolInfo]=await Promise.all([
+          connection.getAccountInfo(mint.publicKey,'finalized'),
+          connection.getAccountInfo(built.poolId,'finalized')
+        ])
+        if(!mintInfo?.owner.equals(TOKEN_PROGRAM_ID)||
+          !poolInfo?.owner.equals(new PublicKey(VERIFIED_LAUNCHLAB_MAINNET_PROGRAM)))
+          throw Error('LAUNCHLAB_FINALIZED_MINT_OR_CURVE_PROGRAM_MISMATCH')
+        if(amount>0){
+          const account=getAssociatedTokenAddressSync(
+            mint.publicKey,adminKeypair.publicKey)
+          const tokenAmount=await connection.getTokenAccountBalance(account,'finalized')
+          if(BigInt(tokenAmount.value.amount)<=0n)
+            throw Error('LAUNCHLAB_CREATOR_BUY_NOT_DELIVERED')
+        }
+      }
+      let feeProven=false
+      if(finalized){
+        try{
+          const fee=await verifyFinalizedAtomicLaunchFee(
+            connection,signature,adminKeypair.publicKey.toBase58(),
+            feeRecipient.toBase58(),feeLamports)
+          feeProven=fee.proven
+        }catch{/* original receipt remains needs_review */}
+      }
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:finalized?'confirmed':'needs_review',
+        mintAddress,poolId,bundleId:outcome.bundleId,metadataUri,
+        platformFeeStatus:feeProven?'confirmed':'needs_review',
+        platformFeeSignature:signature,
+        note:finalized
+          ?'LaunchLab standard curve and creator buy finalized; atomic fee '+(feeProven?'confirmed':'needs review')
+          :'LaunchLab outcome unresolved; reconcile original signature, never retry',
+      })
+      return NextResponse.json({
+        ok:finalized,
+        ...(finalized?{}:{
+          pending:true,retryBlocked:true,
+          error:'LaunchLab curve creation has not finalized. Reconcile the original signed transaction.'
+        }),
+        data:{
+          adminWallet:adminKeypair.publicKey.toBase58(),
+          mintAddress,poolId,metadataUri,recoveryId:launchRecoveryId,
+          bundleId:outcome.bundleId,bundleStatus:finalized?'landed':outcome.status,
+          submissionTransport:'rpc-direct',snipeCount:0,
+          creatorBuyLamports:amount,
+          platformFeeStatus:feeProven?'confirmed':'needs_review',
+          platformFeeSignature:signature,
+          note:'Standard LaunchLab bonding curve, configured for Raydium CPMM graduation. Automatic migration not certified by this test.'
+        }
+      },{status:finalized?200:202})
+    }
+
     // PumpSwap DIRECT pool on a token already owned by this SPL wallet.
     // No initial buys, no Jito tip, no separate prepaid WSOL transfer.
     if(mode==='pumpswap'){
