@@ -126,7 +126,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string,
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Partial<Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'>>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)
