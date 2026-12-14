@@ -8,11 +8,17 @@
  * marketId is a unique pool-PDA seed, not an OpenBook market to fund.
  *
  * No broadcast, funding, minting, or auto-trading from this builder.
+ * Native SOL is wrapped only as instructions within the signed pool or buy
+ * transactions; no user pre-wrapping or separate on-chain wrap is required.
  */
 import {
-  Connection,Keypair,PublicKey,TransactionMessage,VersionedTransaction
+  Connection,Keypair,PublicKey,TransactionMessage,VersionedTransaction,
+  SystemProgram,TransactionInstruction
 } from '@solana/web3.js'
-import {getAccount,getAssociatedTokenAddressSync,NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
+import {
+  getAccount,getAssociatedTokenAddressSync,NATIVE_MINT,TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,createSyncNativeInstruction
+} from '@solana/spl-token'
 import {
   AMM_V4,FEE_DESTINATION_ID,getAssociatedPoolKeys,
   createPoolV4InstructionV2,swapBaseInV2Instruction
@@ -101,37 +107,74 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     throw Error('AMMV4_POOL_ALREADY_EXISTS_ABORT')
   const ownerBase=getAssociatedTokenAddressSync(baseMint,owner.publicKey)
   const ownerWsol=getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey)
-  const [baseAccount,quoteAccount]=await Promise.all([
-    getAccount(connection,ownerBase),getAccount(connection,ownerWsol)
-  ])
-  if(baseAccount.amount<baseLiquidityUnits||quoteAccount.amount<quoteLiquidityLamports)
-    throw Error('AMMV4_UNDERFUNDED_INITIAL_LIQUIDITY')
-  // SwapBaseInV2 only transfers between existing token accounts. It does NOT
-  // create the buyer's WSOL/source ATA or token/destination ATA, or wrap SOL.
-  // These accounts must already exist, be owned by the correct buyer, and hold
-  // the quoted WSOL before any create+buys bundle is signed. The UI/API must
-  // provision them separately BEFORE attempting a launch; a failed preflight
-  // must never fall back to a pool-only submission.
-  await Promise.all(buyers.map(async (buyer,i)=>{
-    const buyerWsol=getAssociatedTokenAddressSync(NATIVE_MINT,buyer.payer.publicKey)
+  const baseAccount=await getAccount(connection,ownerBase,'confirmed',TOKEN_PROGRAM_ID)
+  if(!baseAccount.owner.equals(owner.publicKey)||
+     !baseAccount.mint.equals(baseMint)||baseAccount.isFrozen)
+    throw Error('AMMV4_INVALID_OWNER_BASE_TOKEN_ACCOUNT')
+  if(baseAccount.amount<baseLiquidityUnits)
+    throw Error('AMMV4_UNDERFUNDED_INITIAL_BASE_LIQUIDITY')
+  // The pool's SOL quote and EACH buyer's SOL are wrapped INSIDE their
+  // respective signed transactions. No manual WSOL ATA or advance wrap is
+  // required. This uses the same native-SOL wrapping pattern as PumpSwap.
+  // Preserve existing WSOL balances and add only the exact difference.
+  async function quotePreparation(
+    payer:Keypair,quoteAta:PublicKey,amount:bigint,
+    extraBudget:bigint,role:string
+  ):Promise<TransactionInstruction[]>{
+    const raw=await connection.getAccountInfo(quoteAta,'confirmed')
+    if(raw&&!raw.owner.equals(TOKEN_PROGRAM_ID))
+      throw Error('AMMV4_'+role+'_WSOL_ACCOUNT_WRONG_PROGRAM')
+    let held=0n
+    if(raw){
+      const current=await getAccount(connection,quoteAta,'confirmed',TOKEN_PROGRAM_ID)
+      if(!current.owner.equals(payer.publicKey)||
+         !current.mint.equals(NATIVE_MINT)||current.isFrozen)
+        throw Error('AMMV4_'+role+'_INVALID_WSOL_ACCOUNT')
+      held=current.amount
+    }
+    const topUp=amount>held?amount-held:0n
+    if(topUp>BigInt(Number.MAX_SAFE_INTEGER))
+      throw Error('AMMV4_'+role+'_WSOL_TOPUP_EXCEEDS_SAFE_LAMPORTS')
+    const rent=raw?0:await connection.getMinimumBalanceForRentExemption(165,'confirmed')
+    const balance=await connection.getBalance(payer.publicKey,'confirmed')
+    if(BigInt(balance)<topUp+BigInt(rent)+extraBudget)
+      throw Error('AMMV4_'+role+'_INSUFFICIENT_NATIVE_SOL_FOR_WRAP_AND_FEES')
+    const ixs:TransactionInstruction[]=[]
+    if(!raw)ixs.push(createAssociatedTokenAccountIdempotentInstruction(
+      payer.publicKey,quoteAta,payer.publicKey,NATIVE_MINT,TOKEN_PROGRAM_ID))
+    if(topUp>0n){
+      ixs.push(SystemProgram.transfer({
+        fromPubkey:payer.publicKey,toPubkey:quoteAta,lamports:Number(topUp)
+      }))
+      ixs.push(createSyncNativeInstruction(quoteAta,TOKEN_PROGRAM_ID))
+    }
+    return ixs
+  }
+  const ownerWsolPrep=await quotePreparation(
+    owner,ownerWsol,quoteLiquidityLamports,
+    BigInt(fee?.lamports||0)+20_000_000n,'OWNER')
+  const buyerPreps=await Promise.all(buyers.map(async (buyer,i)=>{
     const buyerBase=getAssociatedTokenAddressSync(baseMint,buyer.payer.publicKey)
-    let source
-    try{source=await getAccount(connection,buyerWsol)}
-    catch{throw Error('AMMV4_BUYER_'+i+'_FUNDED_WSOL_ACCOUNT_REQUIRED')}
-    if(!source.mint.equals(NATIVE_MINT)||
-       !source.owner.equals(buyer.payer.publicKey)||source.isFrozen)
-      throw Error('AMMV4_BUYER_'+i+'_INVALID_WSOL_ACCOUNT')
-    if(source.amount<buyer.solLamports)
-      throw Error('AMMV4_BUYER_'+i+'_INSUFFICIENT_WRAPPED_SOL')
-    let destination
-    try{destination=await getAccount(connection,buyerBase)}
-    catch{throw Error('AMMV4_BUYER_'+i+'_DESTINATION_TOKEN_ACCOUNT_REQUIRED')}
-    if(!destination.mint.equals(baseMint)||
-       !destination.owner.equals(buyer.payer.publicKey)||destination.isFrozen)
-      throw Error('AMMV4_BUYER_'+i+'_INVALID_DESTINATION_TOKEN_ACCOUNT')
-    const gas=await connection.getBalance(buyer.payer.publicKey,'confirmed')
-    if(gas<10_000)
-      throw Error('AMMV4_BUYER_'+i+'_INSUFFICIENT_SOL_TRANSACTION_FEES')
+    const buyerWsol=getAssociatedTokenAddressSync(NATIVE_MINT,buyer.payer.publicKey)
+    const existingDestination=await connection.getAccountInfo(buyerBase,'confirmed')
+    if(existingDestination){
+      if(!existingDestination.owner.equals(TOKEN_PROGRAM_ID))
+        throw Error('AMMV4_BUYER_'+i+'_DESTINATION_WRONG_PROGRAM')
+      const account=await getAccount(connection,buyerBase,'confirmed',TOKEN_PROGRAM_ID)
+      if(!account.owner.equals(buyer.payer.publicKey)||
+         !account.mint.equals(baseMint)||account.isFrozen)
+        throw Error('AMMV4_BUYER_'+i+'_INVALID_DESTINATION_TOKEN_ACCOUNT')
+    }
+    const destinationRent=existingDestination?0:
+      await connection.getMinimumBalanceForRentExemption(165,'confirmed')
+    const instructions=await quotePreparation(
+      buyer.payer,buyerWsol,buyer.solLamports,
+      BigInt(destinationRent)+15_000n,'BUYER_'+i)
+    if(!existingDestination)instructions.push(
+      createAssociatedTokenAccountIdempotentInstruction(
+        buyer.payer.publicKey,buyerBase,buyer.payer.publicKey,
+        baseMint,TOKEN_PROGRAM_ID))
+    return instructions
   }))
   const init=createPoolV4InstructionV2({
     programId:AMM_V4,ammId:keys.id,ammAuthority:keys.authority,
@@ -171,13 +214,13 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   })
   const hash=(await connection.getLatestBlockhash('confirmed')).blockhash
   const createTx=new VersionedTransaction(new TransactionMessage({
-    payerKey:owner.publicKey,recentBlockhash:hash,instructions:[init]
+    payerKey:owner.publicKey,recentBlockhash:hash,instructions:[...ownerWsolPrep,init]
   }).compileToV0Message())
   const create=appendAtomicLaunchFee(createTx,owner,[],fee)
   const buys=buyers.map((b,i)=>{
     const tx=new VersionedTransaction(new TransactionMessage({
       payerKey:b.payer.publicKey,recentBlockhash:hash,
-      instructions:[buyIxs[i]]
+      instructions:[...buyerPreps[i],buyIxs[i]]
     }).compileToV0Message())
     tx.sign([b.payer])
     if(tx.serialize().length>1232)throw Error('AMMV4_BUY_PACKET_TOO_LARGE')
