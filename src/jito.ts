@@ -316,8 +316,20 @@ export async function sendJitoBundle(
     if(!tipAccount)throw Error('JITO_LAUNCH_TIP_ACCOUNT_UNAVAILABLE');
     // The AMM v4 create/buys and tip share one original blockhash.
     // Ordinary spot sends retain their original behavior.
-    tipTx = await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports,
-      verifiedAmmV4Launch?transactions[0].message.recentBlockhash:undefined);
+    // Retry only pre-journal RPC reads and signing. Insufficient funds are
+    // deterministic and are never masked by repeated attempts.
+    for(let attempt=0;attempt<(verifiedAmmV4Launch?3:1);attempt++){
+      try{
+        tipTx=await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports,
+          verifiedAmmV4Launch?transactions[0].message.recentBlockhash:undefined);
+        break
+      }catch(error){
+        if(!verifiedAmmV4Launch||attempt===2||
+           (error instanceof Error&&error.message==='JITO_TIP_PAYER_INSUFFICIENT_SOL'))
+          throw error
+        await wait(350*(attempt+1))
+      }
+    }
     if(verifiedAmmV4Launch){
       const envelope = prepareVerifiedLaunchJitoEnvelope({
         create:transactions[0],buys:transactions.slice(1),
