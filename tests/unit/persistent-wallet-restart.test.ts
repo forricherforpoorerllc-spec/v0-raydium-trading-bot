@@ -31,6 +31,8 @@ describe('durable session generation and encrypted wallet key backups',()=>{
       else process.env[key]=previous[key];
     }
     fs.rmSync(dir,{force:true,recursive:true});
+    // Jest test isolation is a new process, unlike a Next.js route re-import.
+    delete (globalThis as any).__solanaBotSessionManager;
   });
   const record=()=>{
     const kp=Keypair.generate();
@@ -125,6 +127,7 @@ describe('parent restart and stale PID safety',()=>{
   let dir:string,child:ChildProcess|undefined;
   const original=process.env.SESSION_DIR;
   beforeEach(()=>{
+    delete (globalThis as any).__solanaBotSessionManager;
     dir=fs.mkdtempSync(path.join(os.tmpdir(),'phase4-pid-restart-'));
     process.env.SESSION_DIR=dir;
   });
@@ -134,7 +137,14 @@ describe('parent restart and stale PID safety',()=>{
     if(original===undefined)delete process.env.SESSION_DIR;
     else process.env.SESSION_DIR=original;
     fs.rmSync(dir,{recursive:true,force:true});
+    delete (globalThis as any).__solanaBotSessionManager;
     jest.resetModules();
+  });
+  test('separate Next.js route-module imports share one manager in this process',()=>{
+    const first=require('../../lib/session-manager').getSessionManager();
+    jest.resetModules();
+    const second=require('../../lib/session-manager').getSessionManager();
+    expect(second).toBe(first);
   });
   test('never SIGTERMs an unrelated process whose PID was reused',async()=>{
     child=spawn(process.execPath,['-e','setInterval(()=>{},10000)'],{
@@ -147,6 +157,9 @@ describe('parent restart and stale PID safety',()=>{
       userId:'synthetic-user',admin:{address:Keypair.generate().publicKey.toBase58()},
       wallets:[],tokenAddress:Keypair.generate().publicKey.toBase58(),timestamp:'old',
     }));
+    // Simulate a true parent PROCESS restart, not just a re-import. A real
+    // restart starts with a new globalThis, unlike a Next.js route bundle.
+    delete (globalThis as any).__solanaBotSessionManager;
     jest.resetModules();
     const {getSessionManager}=require('../../lib/session-manager');
     const mgr=getSessionManager(); // invokes real startup orphan inspection
@@ -158,7 +171,8 @@ describe('parent restart and stale PID safety',()=>{
     await expect(mgr.startSession(sessionId)).rejects.toThrow(
       'SESSION_INTERRUPTED_REQUIRES_RECONCILIATION',
     );
-    jest.resetModules(); // new parent should still see durable interruption
+    delete (globalThis as any).__solanaBotSessionManager;
+    jest.resetModules(); // new process should still see durable interruption
     const another=require('../../lib/session-manager').getSessionManager();
     await expect(another.startSession(sessionId)).rejects.toThrow(
       'SESSION_INTERRUPTED_REQUIRES_RECONCILIATION',
