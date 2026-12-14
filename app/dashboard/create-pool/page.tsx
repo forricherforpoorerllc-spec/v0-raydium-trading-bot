@@ -108,7 +108,7 @@ function CreatePoolInner() {
 
   // Step 2 — Pool Config
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("5")
-  const [burnLp, setBurnLp] = useState(true)
+  const [burnLp, setBurnLp] = useState(false)
   const [liquidityTokenPct, setLiquidityTokenPct] = useState("20")
   const [raydiumSnipeCount, setRaydiumSnipeCount] = useState(0)
   const [raydiumSnipeSolPerWallet, setRaydiumSnipeSolPerWallet] = useState("0.1")
