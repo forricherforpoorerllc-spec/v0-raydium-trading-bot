@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import {Keypair} from '@solana/web3.js'
 import {
  reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,LaunchAttemptConflict,
 } from '../../lib/launch-attempts'
@@ -55,4 +56,33 @@ describe('Durable launch idempotency, no broadcast',()=>{
   expect(json).not.toContain('privateKey')
   expect(json).not.toContain('secretKey')
  })
+
+ test('AMM v4 market and buyer public identities remain immutable before Jito submission',()=>{
+  const market=Keypair.generate().publicKey.toBase58()
+  const pool=Keypair.generate().publicKey.toBase58()
+  const buyers=[Keypair.generate().publicKey.toBase58(),
+    Keypair.generate().publicKey.toBase58()]
+  reserveLaunchAttempt(alice,uuid1,wallet,'raydium-amm-v4')
+  updateLaunchAttempt(alice,uuid1,{state:'prepared',
+    mintAddress:wallet,poolId:pool,marketSeed:market,
+    buyerWallets:buyers,snipeCount:2})
+  expect(findLaunchAttempt(alice,uuid1)).toMatchObject({
+    operation:'raydium-amm-v4',poolId:pool,marketSeed:market,
+    buyerWallets:buyers,snipeCount:2})
+  expect(()=>updateLaunchAttempt(alice,uuid1,{
+    state:'prepared',marketSeed:Keypair.generate().publicKey.toBase58()
+  })).toThrow('AMMV4_MARKET_SEED_IMMUTABLE')
+  expect(()=>updateLaunchAttempt(alice,uuid1,{
+    state:'prepared',poolId:Keypair.generate().publicKey.toBase58()
+  })).toThrow('AMMV4_POOL_ID_IMMUTABLE')
+  expect(()=>updateLaunchAttempt(alice,uuid1,{
+    state:'prepared',buyerWallets:[...buyers].reverse()
+  })).toThrow('AMMV4_BUYER_WALLETS_IMMUTABLE')
+  expect(()=>updateLaunchAttempt(alice,uuid1,{
+    state:'prepared',snipeCount:1
+  })).toThrow('AMMV4_BUYER_COUNT_IMMUTABLE')
+  expect(()=>reserveLaunchAttempt(alice,uuid2,wallet,'raydium-amm-v4'))
+    .toThrow(LaunchAttemptConflict)
+ })
+
 })
