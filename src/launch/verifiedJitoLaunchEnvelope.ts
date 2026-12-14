@@ -31,7 +31,15 @@ export interface VerifiedLaunchJitoEnvelope{
 }
 
 export function verifySignedVersionedTransaction(tx:VersionedTransaction):void{
-  if(!(tx instanceof VersionedTransaction))
+  // Next.js and the bot have independently locked copies of web3.js.
+  // A valid v0 transaction may have a different constructor identity.
+  // Verify its real v0 serialized message and Ed25519 signatures rather
+  // than relying on instanceof across these package boundaries.
+  if(!tx || typeof tx.serialize!=='function' ||
+     !tx.message || typeof tx.message.serialize!=='function' ||
+     !Array.isArray(tx.message.staticAccountKeys) ||
+     !Array.isArray(tx.signatures) ||
+     tx.version!==0)
     throw Error('JITO_LAUNCH_NOT_VERSIONED')
   const message=tx.message
   const needed=message.header.numRequiredSignatures
