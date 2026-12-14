@@ -111,7 +111,7 @@ function CreatePoolInner() {
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("5")
   const [burnLp, setBurnLp] = useState(false)
   const [liquidityTokenPct, setLiquidityTokenPct] = useState("20")
-  const [raydiumSnipeCount, setRaydiumSnipeCount] = useState(0)
+  const [raydiumSnipeCount, setRaydiumSnipeCount] = useState(prefilledMode === 'pool+snipe' ? 1 : 0)
   const [raydiumSnipeSolPerWallet, setRaydiumSnipeSolPerWallet] = useState("0.1")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
 
