@@ -149,7 +149,7 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; graduation?: {phase:string;note:string;canonicalDestinationPool:string|null;destinationPoolProgramVerified:boolean;safeToAssumeTradableDestination:false}; graduationNote?:string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
@@ -177,6 +177,7 @@ export default function LaunchPage() {
           recoveryId:launchRecoveryId,
           lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
           platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
+          graduation:attempt.graduation,graduationNote:attempt.graduationNote,
           postLaunchErrors:attempt.postLaunchErrors,
           note:attempt.note || 'Original launch confirmed; no new transaction submitted.',
         })
@@ -860,6 +861,22 @@ export default function LaunchPage() {
               <p className="text-muted-foreground mb-1">Snipe Wallets</p>
               <p className="font-mono text-foreground">{result.snipeCount} wallets requested</p>
             </div>
+            {result.graduation && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Bonding curve / graduation state (read-only)</p>
+                <p className="font-mono text-foreground">{result.graduation.phase.replaceAll('-', ' ')}</p>
+                <p className="text-xs text-muted-foreground mt-1">{result.graduation.note}</p>
+                {result.graduation.canonicalDestinationPool && (
+                  <p className="text-xs font-mono break-all mt-1">Destination candidate: {result.graduation.canonicalDestinationPool}</p>
+                )}
+                <p className="text-xs text-amber-500 mt-1">Trading is not automatically routed to a new pool until liquidity and swap readiness are independently verified.</p>
+              </div>
+            )}
+            {result.graduationNote && !result.graduation && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full text-xs text-muted-foreground">
+                Graduation status unavailable: {result.graduationNote}
+              </div>
+            )}
             {result.recoveryId && (
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Recovery Reference</p>
