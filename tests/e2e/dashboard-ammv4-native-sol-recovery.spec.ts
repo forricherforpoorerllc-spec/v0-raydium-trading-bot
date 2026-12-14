@@ -67,3 +67,58 @@ test('Create Pool & Snipe submits AMM v4 native SOL request exactly once and pre
   expect(posts).toBe(1)
   await expect(page.getByText('Pool Deployed',{exact:true})).toHaveCount(0)
 })
+
+test('Raydium Launch page posts the same existing-mint AMM v4 route and never resubmits an unresolved bundle',async({page})=>{
+  let launches=0
+  let payload:any
+  await page.route('**/api/wallet/preflight',async route=>{
+    await route.fulfill({status:200,contentType:'application/json',
+      body:JSON.stringify({ok:true,data:{
+        address:Keypair.generate().publicKey.toBase58(),balanceSol:500,
+        requiredSol:4,sufficient:true,
+      }})})
+  })
+  await page.route('**/api/launch?requestId=*',async route=>{
+    await route.fulfill({status:200,contentType:'application/json',
+      body:JSON.stringify({ok:true,data:{
+        state:'needs_review',retryBlocked:true,
+        chainCheck:{reason:'Original bundle still has no same-slot receipts'},
+      }})})
+  })
+  await page.route('**/api/launch',async route=>{
+    launches++
+    payload=route.request().postDataJSON()
+    await route.fulfill({status:202,contentType:'application/json',
+      body:JSON.stringify({ok:false,pending:true,retryBlocked:true,
+        error:'The original AMM v4 Jito bundle is not yet confirmed. Do not resubmit.',
+        data:{bundleStatus:'failed',recoveryId:payload.requestId},
+      })})
+  })
+  await page.goto('/dashboard/launch')
+  const onboarding=page.getByRole('button',{name:/I.ve saved it/i})
+  await onboarding.waitFor({state:'visible',timeout:15_000}).catch(()=>{})
+  if(await onboarding.isVisible())await onboarding.click()
+  await page.getByRole('button',{name:/Raydium Pools/}).click()
+  await page.getByRole('button',{name:/Create Pool & Snipe/}).click()
+  await expect(page.getByText('Existing SPL Mint Address',{exact:true})).toBeVisible()
+  await page.getByPlaceholder('Existing token mint public address').fill(mint)
+  await expect(page.getByText('Token Metadata',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:/Dry Run Mode/})).toHaveCount(0)
+  await page.getByRole('button',{name:/Import Existing/}).click()
+  await page.getByPlaceholder('Base58 private key...')
+    .fill(bs58.encode(Keypair.generate().secretKey))
+  await page.getByRole('button',{name:'Launch on Raydium'}).click()
+  await expect.poll(()=>launches).toBe(1)
+  expect(payload).toMatchObject({
+    mode:'raydium',existingMintAddress:mint,tokenStandard:'spl',
+    snipeCount:1,snipeSolPerWallet:0.5,
+    burnLp:false,revokeMint:false,revokeFreeze:false,
+    dryRun:false,
+  })
+  expect(payload).not.toHaveProperty('prewrappedWsol')
+  await expect(page.getByText(/Original recovery reference:/)).toBeVisible()
+  await page.getByRole('button',{name:'Check original launch status'}).click()
+  await expect(page.getByText(/Original launch status: needs_review/)).toBeVisible()
+  expect(launches).toBe(1)
+  await expect(page.getByText('Launch Confirmed',{exact:true})).toHaveCount(0)
+})
