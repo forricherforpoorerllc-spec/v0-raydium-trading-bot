@@ -596,6 +596,7 @@ export async function POST(req: NextRequest) {
       try{
         reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58(),'pumpfun')
         attemptReserved=true
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{snipeCount})
       }catch(error:any){
         if(error instanceof LaunchAttemptConflict){
           return NextResponse.json({ok:false,
@@ -792,7 +793,7 @@ export async function POST(req: NextRequest) {
       if(bundleStatus==='landed'){
         try {
           recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
-            note,postLaunchTxs,postLaunchErrors,
+            note,postLaunchTxs,postLaunchErrors,snipeCount,
             platformFeeStatus:pumpPlatformFeeStatus,
             platformFeeSignature:pumpPlatformFeeSignature,
             tradingSessionId:tradingSession?.sessionId,
@@ -907,6 +908,8 @@ export async function POST(req: NextRequest) {
       try {
         reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58(),newMintOnly?'mint-only':'raydium-pool')
         attemptReserved=true
+        // Persist requested wallet count before any paid mint or pool transaction.
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{snipeCount:shouldCreatePool?snipeCount:0})
       } catch(error:any) {
         if(error instanceof LaunchAttemptConflict)
           return NextResponse.json({ok:false,
@@ -1402,7 +1405,7 @@ export async function POST(req: NextRequest) {
             note:note || 'Raydium CPMM pool confirmed',
             lpBurnStatus,lpBurnSignature,postLaunchTxs,postLaunchErrors,
             platformFeeStatus,platformFeeSignature,
-            snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
+            snipeCount,snipeBundleId,snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
           })
         }catch(error:any){
           note=[note,'Could not save pool follow-up status: '+String(error?.message||error).slice(0,160)].filter(Boolean).join(' ')
@@ -1543,6 +1546,8 @@ export async function GET(req: NextRequest) {
       platformFeeSignature:attempt.platformFeeSignature,
       postLaunchTxs:attempt.postLaunchTxs,
       postLaunchErrors:attempt.postLaunchErrors,
+      snipeCount:attempt.snipeCount,
+      snipeBundleId:attempt.snipeBundleId,
       snipeBundleStatus:attempt.snipeBundleStatus,
       tradingSessionId:attempt.tradingSessionId,
       note:attempt.note,
