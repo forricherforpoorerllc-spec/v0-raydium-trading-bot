@@ -38,10 +38,12 @@ export async function submitVerifiedCpmmPoolOnly(
   const bundleId='RPC_DIRECT_'+signature
   // This durable record precedes any network submission.
   prepareTradeJournal(transaction,signature,'pool-create',sessionId)
+  // The RPC may retransmit these SAME signed bytes for packet delivery.
+  // This is NOT a second API submission, new blockhash or new fee signature.
   let sentSignature:string
   try{
     sentSignature=await connection.sendRawTransaction(transaction.serialize(),{
-      skipPreflight:false,preflightCommitment:'confirmed',maxRetries:0
+      skipPreflight:false,preflightCommitment:'confirmed',maxRetries:20
     })
   }catch(error:any){
     markTradeJournal(signature,'unknown',sessionId,'Original pool-create transport outcome ambiguous; do not resend')
