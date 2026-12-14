@@ -213,6 +213,10 @@ export async function launchRaydium(
   snipeWallets: WalletWithNumber[],
   connection: Connection,
 ): Promise<RaydiumLaunchResult> {
+  // Fail before minting or pool creation. No fallback to sequential
+  // RPC pool creation and later Jito purchases is permitted.
+  if(snipeWallets.length>0)
+    throw Error('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: requested pool and purchases cannot currently fit a verified one-transaction launch');
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
 
   console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
