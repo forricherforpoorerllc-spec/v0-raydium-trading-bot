@@ -223,6 +223,9 @@ function VolumeBotPageInner() {
   const [restartCount, setRestartCount] = useState(0)
 
   const lookupTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Increment on EVERY edit, including clearing the token. A prior lookup
+  // must never activate an old mint after the user has selected a new one.
+  const lookupGeneration = useRef(0)
   const searchParams = useSearchParams()
 
   // Seed token address from ?token= query param and auto-trigger lookup
@@ -230,7 +233,7 @@ function VolumeBotPageInner() {
     const t = searchParams.get("token")
     if (t && !tokenAddress) {
       setTokenAddress(t)
-      doLookup(t)
+      doLookup(t, ++lookupGeneration.current)
     }
   }, [searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -257,12 +260,18 @@ function VolumeBotPageInner() {
   }, [])
 
   // Token lookup (debounced)
-  const doLookup = useCallback(async (addr: string) => {
-    if (addr.length < 32) { setTokenCard(null); setLookupError(""); return }
+  const doLookup = useCallback(async (addr: string, generation: number) => {
+    if (addr.length < 32) {
+      if (generation === lookupGeneration.current) {
+        setTokenCard(null); setLookupError(""); setLookupLoading(false)
+      }
+      return
+    }
     setLookupLoading(true)
     setLookupError("")
     try {
       const res = await api.lookupToken(addr)
+      if (generation !== lookupGeneration.current) return
       const d = res.data as any
       if(!d.pool?.poolEligible || !d.pool?.poolId){
         throw Error("No supported SOL-quoted trading pool was discovered. Create a pool or use a token with a compatible market.")
@@ -283,17 +292,28 @@ function VolumeBotPageInner() {
         bondingCurvePct: isPumpFun ? d.pool?.bondingCurvePct : undefined,
       })
     } catch (e: any) {
-      setLookupError(e.message || "Token not found")
-      setTokenCard(null)
+      if (generation === lookupGeneration.current) {
+        setLookupError(e.message || "Token not found")
+        setTokenCard(null)
+      }
     } finally {
-      setLookupLoading(false)
+      if (generation === lookupGeneration.current) setLookupLoading(false)
     }
   }, [])
 
   const handleTokenInput = (val: string) => {
+    const generation = ++lookupGeneration.current
     setTokenAddress(val)
+    setTokenCard(null) // prevent starting with a token card for an old mint
+    setLookupError("")
     if (lookupTimeout.current) clearTimeout(lookupTimeout.current)
-    lookupTimeout.current = setTimeout(() => doLookup(val.trim()), 600)
+    const normalized=val.trim()
+    if (normalized.length < 32) {
+      setLookupLoading(false)
+      return
+    }
+    setLookupLoading(true)
+    lookupTimeout.current = setTimeout(() => doLookup(normalized, generation), 600)
   }
 
   // SSE subscription
