@@ -31,7 +31,7 @@ describe('Sell All actual entrypoint uses funded spot adapters without unsafe fa
     exec.mockReset();pool.mockReset();
     for(const name of ['ADMIN_WALLET_PRIVATE_KEY','WALLET_PRIVATE_KEY_1','TOKEN_ADDRESS',
       'BOT_SESSION_ID','JUPITER_SPOT_PERSISTENT_JOURNAL_DIR',
-      'SPOT_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR']){
+      'SPOT_TRADE_FEE_JOURNAL_DIR','LAP_TRADE_FEE_JOURNAL_DIR','CUSTODY_JOURNAL_DIR','TRADE_JOURNAL_DIR']){
       previous.set(name,process.env[name]);
       delete process.env[name];
     }

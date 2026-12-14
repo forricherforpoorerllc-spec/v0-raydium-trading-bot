@@ -69,6 +69,7 @@ const POOL_COLORS: Record<string, string> = {
   CLMM: "text-purple-400 bg-purple-400/10 border-purple-400/20",
   CPMM: "text-blue-400 bg-blue-400/10 border-blue-400/20",
   PumpSwap: "text-orange-400 bg-orange-400/10 border-orange-400/20",
+  JUPITER: "text-emerald-400 bg-emerald-400/10 border-emerald-400/20",
   "bonding-curve": "text-amber-400 bg-amber-400/10 border-amber-400/20",
   OTHER: "text-muted-foreground bg-muted/40 border-border",
 }
@@ -76,7 +77,7 @@ const POOL_COLORS: Record<string, string> = {
 function PoolBadge({ type }: { type: string }) {
   return (
     <span className={`text-xs px-1.5 py-0.5 rounded border font-medium ${POOL_COLORS[type] || POOL_COLORS.OTHER}`}>
-      {type === "bonding-curve" ? "Bonding Curve" : `Raydium ${type}`}
+      {type === "bonding-curve" ? "Bonding Curve" : type === "JUPITER" ? "Jupiter Route (Quote Only)" : type === "PumpSwap" ? "PumpSwap" : `Raydium ${type}`}
     </span>
   )
 }
@@ -120,6 +121,9 @@ interface TokenCard {
   logoUrl?: string | null
   poolType: string
   poolId: string
+  jupiterQuoteOnly?: boolean
+  jupiterRouter?: string | null
+  jupiterVenues?: string[]
   priceUsd: string
   volume24h: number
   liquidity: number
@@ -132,6 +136,7 @@ interface TokenCard {
 function VolumeBotPageInner() {
   // View state
   const [view, setView] = useState<"setup" | "starting" | "cockpit">("setup")
+  const [recoveryTermsAccepted, setRecoveryTermsAccepted] = useState(false)
   const [bootstrapping, setBootstrapping] = useState(true)
   const [activeSession, setActiveSession] = useState<SessionSummary | null>(null)
   const [sessionDetail, setSessionDetail] = useState<any | null>(null)
@@ -142,6 +147,10 @@ function VolumeBotPageInner() {
   const [buyCount, setBuyCount] = useState(0)
   const [sellCount, setSellCount] = useState(0)
   const [volHistory, setVolHistory] = useState<{ i: number; v: number }[]>([])
+  // All hooks must precede the setup/starting conditional returns. Creating
+  // this state only when entering the cockpit crashes the dashboard with
+  // "Rendered more hooks than during the previous render."
+  const [chartTab, setChartTab] = useState<"chart" | "trades">("chart")
   const [startingStep, setStartingStep] = useState(0) // 0=idle, 1=creating, 2=distributing, 3=launching
   const sseRef = useRef<EventSource | null>(null)
 
@@ -174,6 +183,9 @@ function VolumeBotPageInner() {
   const [genBalanceLoading, setGenBalanceLoading] = useState(false)
   const [stealthOpen, setStealthOpen] = useState(false)
   const [startError, setStartError] = useState("")
+  // A created session can hold funded child wallets even if the browser
+  // loses the distribution acknowledgement. Keep its original ID visible.
+  const [unreconciledSessionId, setUnreconciledSessionId] = useState<string | null>(null)
 
   const generateVolWallet = () => {
     const kp = Keypair.generate()
@@ -194,7 +206,7 @@ function VolumeBotPageInner() {
     setGenBalanceLoading(true)
     api.walletPreflight(genPrivkey, 0)
       .then((res) => setGenBalance(res.data?.balanceSol ?? 0))
-      .catch(() => setGenBalance(0))
+      .catch(() => setGenBalance(null))
       .finally(() => setGenBalanceLoading(false))
   }
   useEffect(() => {
@@ -219,6 +231,9 @@ function VolumeBotPageInner() {
   const [restartCount, setRestartCount] = useState(0)
 
   const lookupTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Increment on EVERY edit, including clearing the token. A prior lookup
+  // must never activate an old mint after the user has selected a new one.
+  const lookupGeneration = useRef(0)
   const searchParams = useSearchParams()
 
   // Seed token address from ?token= query param and auto-trigger lookup
@@ -226,7 +241,7 @@ function VolumeBotPageInner() {
     const t = searchParams.get("token")
     if (t && !tokenAddress) {
       setTokenAddress(t)
-      doLookup(t)
+      doLookup(t, ++lookupGeneration.current)
     }
   }, [searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -236,7 +251,7 @@ function VolumeBotPageInner() {
     api.listSessions().then((res) => {
       if (!alive) return
       const sessions: SessionSummary[] = res.data || []
-      const active = sessions.find((s) => s.status === "running" || s.status === "paused")
+      const active = sessions.find((s) => s.status === "starting" || s.status === "running" || s.status === "paused")
       if (active) {
         setActiveSession(active)
         setView("cockpit")
@@ -253,24 +268,43 @@ function VolumeBotPageInner() {
   }, [])
 
   // Token lookup (debounced)
-  const doLookup = useCallback(async (addr: string) => {
-    if (addr.length < 32) { setTokenCard(null); setLookupError(""); return }
+  const doLookup = useCallback(async (addr: string, generation: number) => {
+    if (addr.length < 32) {
+      if (generation === lookupGeneration.current) {
+        setTokenCard(null); setLookupError(""); setLookupLoading(false)
+      }
+      return
+    }
     setLookupLoading(true)
     setLookupError("")
     try {
       const res = await api.lookupToken(addr)
+      if (generation !== lookupGeneration.current) return
       const d = res.data as any
-      if(!d.pool?.poolEligible || !d.pool?.poolId){
-        throw Error("No supported SOL-quoted trading pool was discovered. Create a pool or use a token with a compatible market.")
+      // Jupiter discovery can predate any direct pool index. A quote is
+      // discovery only: the worker checks an executable route before readiness.
+      const directReady = d.pool?.poolEligible === true && !!d.pool.poolId
+      const jupiterQuoted = d.pool?.jupiterRouteAvailable === true &&
+        typeof d.pool?.jupiterRouter === "string"
+      if(d.pool?.routeEligible !== true || (!directReady && !jupiterQuoted)) {
+        throw Error("No direct pool or Jupiter-quoted SOL market is currently available. No session was started.")
       }
-      const isPumpFun = d.pool?.poolType === "PumpSwap"
+      if(d.token?.address !== addr) {
+        throw Error("Token lookup returned a different mint address. Recheck the token before creating a session.")
+      }
+      const isPumpFun = directReady && d.pool?.poolType === "PumpSwap"
+      const jupiterOnly = !directReady && jupiterQuoted
       setTokenCard({
         name: d.token?.name || "",
         symbol: d.token?.symbol || "",
         address: d.token?.address || addr,
         logoUrl: d.token?.logoUrl,
-        poolType: d.pool?.poolType,
-        poolId: d.pool?.poolId,
+        poolType: jupiterOnly ? "JUPITER" : d.pool?.poolType,
+        poolId: directReady ? d.pool.poolId : "",
+        jupiterQuoteOnly: jupiterOnly,
+        jupiterRouter: jupiterQuoted ? d.pool.jupiterRouter : null,
+        jupiterVenues: jupiterQuoted && Array.isArray(d.pool?.jupiterVenues)
+          ? d.pool.jupiterVenues : [],
         priceUsd: d.pool?.priceUsd || "0",
         volume24h: d.pool?.volume24h || 0,
         liquidity: d.pool?.liquidity || 0,
@@ -279,17 +313,28 @@ function VolumeBotPageInner() {
         bondingCurvePct: isPumpFun ? d.pool?.bondingCurvePct : undefined,
       })
     } catch (e: any) {
-      setLookupError(e.message || "Token not found")
-      setTokenCard(null)
+      if (generation === lookupGeneration.current) {
+        setLookupError(e.message || "Token not found")
+        setTokenCard(null)
+      }
     } finally {
-      setLookupLoading(false)
+      if (generation === lookupGeneration.current) setLookupLoading(false)
     }
   }, [])
 
   const handleTokenInput = (val: string) => {
+    const generation = ++lookupGeneration.current
     setTokenAddress(val)
+    setTokenCard(null) // prevent starting with a token card for an old mint
+    setLookupError("")
     if (lookupTimeout.current) clearTimeout(lookupTimeout.current)
-    lookupTimeout.current = setTimeout(() => doLookup(val.trim()), 600)
+    const normalized=val.trim()
+    if (normalized.length < 32) {
+      setLookupLoading(false)
+      return
+    }
+    setLookupLoading(true)
+    lookupTimeout.current = setTimeout(() => doLookup(normalized, generation), 600)
   }
 
   // SSE subscription
@@ -325,6 +370,9 @@ function VolumeBotPageInner() {
         } else if (event.kind === "status") {
           const d = event.data as any
           setActiveSession((s) => s ? { ...s, status: d.status } : s)
+          // 202 Starting is not verified route readiness. Release the
+          // duplicate-funding guard ONLY when the child reports running.
+          if (d.status === "running") setUnreconciledSessionId(null)
         } else if (event.kind === "error") {
           const d = event.data as { message?: string; feeSettlementStatus?: string }
           // Only expose the verified fee-recovery message through the existing
@@ -350,6 +398,7 @@ function VolumeBotPageInner() {
           setSessionDetail(res.data)
           const d = res.data as any
           setActiveSession((s) => s ? { ...s, ...d } : d)
+          if (d?.status === "running") setUnreconciledSessionId(null)
           if (d?.restartCount !== undefined) setRestartCount(d.restartCount)
         }
       } catch { /* ignore */ }
@@ -362,6 +411,11 @@ function VolumeBotPageInner() {
   // Start session
   const handleStart = async () => {
     if (!tokenCard) return
+    if (unreconciledSessionId) {
+      setStartError("The earlier session may already contain funded wallets. Reconcile it in Sessions or Recovery before creating another session.")
+      return
+    }
+    if (!recoveryTermsAccepted) { setStartError("Accept the 12-hour archived-wallet recovery terms to continue."); return }
     if (adminKeyMode === "import" && !adminPrivKey.trim()) {
       setStartError("Enter admin wallet private key or choose Generate")
       return
@@ -377,10 +431,16 @@ function VolumeBotPageInner() {
       setGenPrivkey(priv)
       effectiveKey = priv
     }
-    const requiredSol = Math.max(0, (parseFloat(solAmount) || 1) + 0.01)
+    const requestedSol = parseFloat(solAmount) || 1
     setPreflightLoading(true)
     try {
-      const preflight = await api.walletPreflight(effectiveKey, requiredSol)
+      // The server applies the same allocation fee and wallet funding reserves
+      // as the actual distribution endpoint; no fixed +0.01 SOL estimate.
+      const preflight = await api.walletPreflight(effectiveKey, {
+        solToDistribute: requestedSol,
+        walletCount,
+        distributeTokens: false,
+      })
       setPreflightResult(preflight.data)
       if (!preflight.data.sufficient) {
         setStartError(`Insufficient admin SOL: ${preflight.data.balanceSol.toFixed(4)} SOL — needs ${preflight.data.requiredSol.toFixed(4)} SOL. Fund the wallet and try again.`)
@@ -404,8 +464,12 @@ function VolumeBotPageInner() {
         walletCount,
         adminKeyMode: "import",
         adminPrivateKey: effectiveKey,
+        residualCustodyAccepted: recoveryTermsAccepted,
+        adminWalletGeneratedForSession: adminKeyMode === 'generate',
         solToDistribute: parseFloat(solAmount) || 1,
-        poolInfo: {
+        // A Jupiter-only quote is NOT a Raydium pool. Persist null rather
+        // than manufacturing a pool ID/type that could misroute a worker.
+        poolInfo: tokenCard.jupiterQuoteOnly ? null : {
           poolId: tokenCard.poolId,
           poolType: tokenCard.poolType === "bonding-curve" ? "PumpSwap" : tokenCard.poolType,
           baseMint: tokenCard.address,
@@ -415,6 +479,8 @@ function VolumeBotPageInner() {
       const created = createRes.data as any
       const sessionId = created?.id || created?.sessionId
       if (!sessionId) throw new Error("Session created but no session ID returned")
+      // Do not discard a session ID on a partial funding or start failure.
+      setUnreconciledSessionId(sessionId)
 
       // Distribute admin SOL to trading wallets before starting the bot.
       // sessionRunner.ts calls dynamicTrade() directly with no pre-distribution,
@@ -436,7 +502,7 @@ function VolumeBotPageInner() {
         symbol: tokenCard.symbol,
         tokenAddress: tokenCard.address,
         strategy,
-        status: "running",
+        status: "starting", // worker readiness arrives via SSE or session polling
         walletCount,
         lap: 0,
         buys: 0,
@@ -447,6 +513,8 @@ function VolumeBotPageInner() {
         timestamp: new Date().toISOString(),
       })
       setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0); setVolHistory([])
+      // The server returns 202 for an unverified child. Preserve the original
+      // session ID and its recovery fence until authoritative readiness.
       setView("cockpit")
     } catch (e: any) {
       setStartError(e.message || "Failed to start session")
@@ -472,8 +540,10 @@ function VolumeBotPageInner() {
     setActionLoading("resume")
     try {
       await api.resumeSession(activeSession.id)
-      setActiveSession((s) => s ? { ...s, status: "running" } : s)
-      toast("Session resumed", "success")
+      // Resume is pending until the child emits its authoritative running
+      // event. The API deliberately returns 'starting' after SIGUSR2.
+      setActiveSession((s) => s ? { ...s, status: "starting" } : s)
+      toast("Resume requested — awaiting verified worker readiness", "success")
     } catch (e: any) { toast(e.message || "Failed to resume session", "error") }
     setActionLoading(null)
   }
@@ -530,11 +600,11 @@ function VolumeBotPageInner() {
     setCloseLoading(true)
     try {
       await api.closeAndBurnSession(activeSession.id)
-      toast("Session closed — tokens burned, SOL recovered", "success")
+      toast("Empty token accounts closed; SOL recovered and wallet keys archived", "success")
       setCloseConfirm(false)
       setActiveSession(null)
       setView("setup")
-    } catch (e: any) { toast(e.message || "Close & burn failed", "error") }
+    } catch (e: any) { toast(e.message || "Close & recover failed", "error") }
     setCloseLoading(false)
   }
   const loadWallets = useCallback(async () => {
@@ -737,6 +807,14 @@ function VolumeBotPageInner() {
                 <p className="text-sm text-muted-foreground">Liquidity</p>
               </div>
             </div>
+            {tokenCard.jupiterQuoteOnly && (
+              <div role="status" className="border-t border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-xs text-muted-foreground">
+                Jupiter market quote detected{tokenCard.jupiterRouter ? " via " + tokenCard.jupiterRouter : ""}.
+                {tokenCard.jupiterVenues?.length ? " Venues: " + tokenCard.jupiterVenues.join(", ") + "." : ""}
+                {" "}This is read-only market discovery, not a guaranteed executable trade;
+                the worker must independently verify an approved route before it reports ready.
+              </div>
+            )}
             {tokenCard.isPumpFun && tokenCard.bondingCurvePct !== undefined && (
               <div className="px-4 py-3 border-t border-border bg-amber-400/5">
                 <div className="flex items-center justify-between text-xs mb-1.5">
@@ -854,18 +932,13 @@ function VolumeBotPageInner() {
               </button>
             ))}
           </div>
-          {/* Required SOL hint */}
+          {/* Real funding requirement includes fee and per-wallet reserves.
+              Never imply that a guessed +0.01 SOL buffer passes preflight. */}
           {tokenCard && (
             <div className="flex items-center gap-1.5 text-xs mb-2 px-2.5 py-1.5 rounded-md bg-secondary/40 border border-border w-fit">
-              <span className="text-muted-foreground">Fund this wallet with at least</span>
-              <span className="font-mono font-semibold text-foreground">{(Math.max(0, (parseFloat(solAmount) || 1) + 0.01)).toFixed(2)} SOL</span>
-              <span className="text-muted-foreground">to start</span>
+              <span className="text-muted-foreground">Exact funding required is checked before start, including fees and wallet reserves.</span>
               {adminKeyMode === "generate" && genBalance !== null && (
-                genBalance >= (parseFloat(solAmount) || 1) + 0.01
-                  ? <span className="text-buy font-medium">· funded ✓</span>
-                  : genBalance > 0
-                    ? <span className="text-amber-400 font-medium">· needs more</span>
-                    : null
+                <span className="font-mono font-semibold text-foreground">Current: {genBalance.toFixed(4)} SOL</span>
               )}
             </div>
           )}
@@ -909,7 +982,13 @@ function VolumeBotPageInner() {
                           <button type="button" onClick={refreshGenBalance}
                             className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Refresh</button>
                         </>
-                      ) : null}
+                      ) : (
+                        <>
+                          <span className="text-xs text-amber-400">Balance unavailable — retry RPC check</span>
+                          <button type="button" onClick={refreshGenBalance}
+                            className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Retry</button>
+                        </>
+                      )}
                     </div>
                   </div>
                   {/* Private key */}
@@ -1017,6 +1096,20 @@ function VolumeBotPageInner() {
           </div>
         )}
 
+        {unreconciledSessionId && (
+          <div role="alert" className="p-3 rounded-md border border-destructive/40 bg-destructive/10 text-sm flex flex-col gap-2">
+            <p className="font-semibold text-destructive">Existing session requires reconciliation</p>
+            <p className="text-muted-foreground">
+              Session <span className="font-mono break-all">{unreconciledSessionId}</span> was created, but funding or worker readiness was not confirmed.
+              Some child wallets may already hold funds. Do not create or fund replacement wallets until the original receipts and balances are checked.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <a href="/dashboard/sessions" className="underline text-primary">Open original session</a>
+              <a href="/dashboard/recover" className="underline text-primary">Open fund recovery</a>
+            </div>
+          </div>
+        )}
+
         {/* Launch summary */}
         {tokenCard && (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2.5 rounded-md bg-secondary/40 border border-border text-xs text-muted-foreground">
@@ -1036,13 +1129,20 @@ function VolumeBotPageInner() {
           </div>
         )}
 
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={recoveryTermsAccepted}
+            onChange={e => setRecoveryTermsAccepted(e.target.checked)}
+            className="mt-0.5 accent-primary" />
+          <span>I authorize remaining funds in each retired, archived trading wallet to transfer to the designated recovery custody wallet 12 hours after that wallet is archived. Active trading, holder, and admin wallets are excluded. Funds remain mine to claim; I must save my keys.</span>
+        </label>
         {/* Start button */}
         <button
           type="button"
           onClick={handleStart}
           disabled={
             !tokenCard ||
-            preflightLoading
+            preflightLoading ||
+            !!unreconciledSessionId
           }
           className="flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
@@ -1053,10 +1153,12 @@ function VolumeBotPageInner() {
   }
 
   // ── Cockpit (State B) ────────────────────────────────────────────────────────
-  const [chartTab, setChartTab] = useState<"chart" | "trades">("chart")
-
+  const isStarting = activeSession?.status === "starting"
   const isRunning = activeSession?.status === "running"
   const isPaused = activeSession?.status === "paused"
+  const needsCustodyReview = isStarting ||
+    activeSession?.status === "stopping" ||
+    activeSession?.status === "error"
   const tokenSymbol = activeSession?.symbol || "—"
   const tokenName = activeSession?.token || "—"
   const pairId = (sessionDetail as any)?.poolInfo?.poolId || activeSession?.tokenAddress || ""
@@ -1066,7 +1168,7 @@ function VolumeBotPageInner() {
   // Keep the old name so nothing else breaks
   const dexUrl = dexUrlChart
   const dexExternal = pairId ? `https://dexscreener.com/solana/${pairId}` : "https://dexscreener.com"
-  const adminAddr = (sessionDetail as any)?.wallets?.[0]?.address || activeSession?.adminWallet || ""
+  const adminAddr = activeSession?.adminWallet || (sessionDetail as any)?.adminWallet || ""
   const lapTotal = (sessionDetail as any)?.lap || cpLap
   const graduated = (sessionDetail as any)?.poolInfo?.pumpStage === "graduated" || (sessionDetail as any)?.poolInfo?.poolType === "PumpSwap"
   const adminSol = walletBalances.find((w: any) => w.role === "admin")?.sol ?? null
@@ -1077,7 +1179,7 @@ function VolumeBotPageInner() {
       {/* Header */}
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${isRunning ? "bg-buy animate-pulse" : isPaused ? "bg-yellow-400" : "bg-muted-foreground"}`} />
+          <div className={`w-2 h-2 rounded-full ${isRunning ? "bg-buy animate-pulse" : isStarting ? "bg-yellow-400 animate-pulse" : isPaused ? "bg-yellow-400" : "bg-muted-foreground"}`} />
           <span className="text-base font-semibold">{tokenName}</span>
           <span className="text-sm text-muted-foreground font-mono">{tokenSymbol}</span>
           <span className={`text-sm px-1.5 py-0.5 rounded border font-medium ${
@@ -1096,12 +1198,34 @@ function VolumeBotPageInner() {
         <div className="ml-auto">
           <button
             onClick={() => { setActiveSession(null); setView("setup"); setTokenCard(null); setTokenAddress("") }}
-            className="text-sm text-muted-foreground hover:text-foreground border border-border px-3 py-2 rounded-md transition-colors"
+            disabled={needsCustodyReview}
+            title={needsCustodyReview ? "Reconcile the original session before creating another" : "Create a new session"}
+            className="text-sm text-muted-foreground hover:text-foreground border border-border px-3 py-2 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            ← New session
+            {needsCustodyReview ? "Resolve session first" : "← New session"}
           </button>
         </div>
       </div>
+
+      {isStarting && (
+        <div role="status" className="rounded-lg border border-yellow-400/30 bg-yellow-400/10 px-3 py-2 text-sm text-yellow-400">
+          Worker starting — verifying wallet inventory, transaction journals, and a fresh approved market route. Trading is not yet confirmed ready.
+        </div>
+      )}
+
+      {(activeSession?.status === "error" || activeSession?.status === "stopping") && (
+        <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-3 text-sm">
+          <p className="font-semibold">Existing session needs custody reconciliation</p>
+          <p className="mt-1 text-muted-foreground">
+            Session <span className="font-mono break-all">{activeSession?.id}</span> has not been confirmed fully settled.
+            Review its original transaction receipts and wallet balances before creating another session.
+          </p>
+          <div className="flex gap-4 mt-2">
+            <a className="text-primary underline" href="/dashboard/sessions">Original session</a>
+            <a className="text-primary underline" href="/dashboard/recover">Fund recovery</a>
+          </div>
+        </div>
+      )}
 
       {/* Graduation banner */}
       {graduated && (
@@ -1352,7 +1476,7 @@ function VolumeBotPageInner() {
                   {actionLoading === "resume" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlayCircle className="w-3.5 h-3.5" />} Resume
                 </button>
               ) : null}
-              <button onClick={handleStop} disabled={actionLoading !== null || (!isRunning && !isPaused)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
+              <button onClick={handleStop} disabled={actionLoading !== null || (!isStarting && !isRunning && !isPaused)} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-border bg-secondary text-muted-foreground hover:text-foreground transition-colors font-medium disabled:opacity-50">
                 {actionLoading === "stop" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3.5 h-3.5" />} Stop
               </button>
               {!sellAllConfirm ? (
@@ -1379,11 +1503,11 @@ function VolumeBotPageInner() {
 
           {/* Distribute / Collect */}
           <div className="flex gap-2">
-            <button onClick={handleDistribute} disabled={distributeLoading} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
+            <button onClick={handleDistribute} disabled={distributeLoading || isStarting || isRunning || isPaused} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
               {distributeLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Droplets className="w-3.5 h-3.5 text-primary" />}
               Distribute SOL
             </button>
-            <button onClick={handleCollect} disabled={collectLoading} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
+            <button onClick={handleCollect} disabled={collectLoading || isStarting || isRunning || isPaused} className="flex-1 flex items-center justify-center gap-1.5 text-sm py-2.5 rounded-md border border-border bg-card hover:bg-secondary transition-colors disabled:opacity-50">
               {collectLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5 text-primary" />}
               Collect SOL
             </button>
@@ -1498,12 +1622,12 @@ function VolumeBotPageInner() {
                   onClick={() => setCloseConfirm(true)}
                   className="text-xs text-destructive border border-destructive/20 rounded-md px-3 py-1.5 hover:bg-destructive/10 transition-colors self-start"
                 >
-                  Close Session &amp; Burn Tokens
+                  Close Session &amp; Recover Funds
                 </button>
               ) : (
                 <div className="flex items-center gap-2 p-2.5 rounded-md bg-destructive/10 border border-destructive/20">
                   <AlertCircle className="w-3.5 h-3.5 text-destructive shrink-0" />
-                  <p className="text-xs text-destructive flex-1">Burns all token accounts and sweeps SOL. Irreversible.</p>
+                  <p className="text-xs text-destructive flex-1">Only empty token accounts can close. Recover all remaining tokens first; SOL returns to admin and wallet recovery keys are archived.</p>
                   <button
                     onClick={handleCloseAndBurn}
                     disabled={closeLoading}

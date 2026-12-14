@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import {
   Search, AlertCircle, CheckCircle, ChevronRight, Loader2, Info, Eye, EyeOff,
   ArrowRight, Zap, TrendingUp, Copy, ExternalLink, Wallet, Users, Coins,
@@ -20,7 +20,7 @@ const STEPS: { id: Step; label: string }[] = [
   { id: "strategy", label: "Strategy" },
   { id: "wallets",  label: "Wallets"  },
   { id: "fund",     label: "Funding"  },
-  { id: "confirm",  label: "Launch"   },
+  { id: "confirm",  label: "Create"   },
 ]
 
 interface TokenData {
@@ -82,7 +82,7 @@ function PoolDetectionStatus({ done }: { done: boolean }) {
     <div className="p-3 rounded-md bg-background border border-border">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-mono text-muted-foreground">
-          {done ? "Pool identified" : `Scanning Solana trading venues... (${attempt}/${MAX})`}
+          {done ? "Market route identified" : `Scanning Solana trading venues... (${attempt}/${MAX})`}
         </span>
         {done
           ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
@@ -116,6 +116,7 @@ export default function NewSessionPage() {
 
   // Step 3 — Wallets
   const [walletCount, setWalletCount] = useState(20)
+  const [recoveryTermsAccepted, setRecoveryTermsAccepted] = useState(false)
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminKey, setAdminKey] = useState("")
   const [adminPubkey, setAdminPubkey] = useState("")
@@ -137,6 +138,7 @@ export default function NewSessionPage() {
 
   // Pool data from lookup
   const [poolData, setPoolData] = useState<PoolData | null>(null)
+  const [jupiterDiscovery, setJupiterDiscovery] = useState<{router:string;venues:string[]} | null>(null)
 
   // Launch state
   const [launching, setLaunching] = useState(false)
@@ -213,6 +215,7 @@ export default function NewSessionPage() {
     setTokenData(null)
     setPoolFound(false)
     setPoolData(null)
+    setJupiterDiscovery(null)
     setTokenLoading(true)
 
     try {
@@ -232,15 +235,17 @@ export default function NewSessionPage() {
           sells24h: p?.txns?.sells ?? 0,
         })
 
-        // Pool detection
+        // Direct DEX or Jupiter-aggregated market discovery
         setPoolLoading(true)
         await new Promise((r) => setTimeout(r, 800))
         setPoolLoading(false)
-        if (p?.poolId) {
+        if (p?.routeEligible === true && (p.poolId || p.jupiterRouteAvailable)) {
+          // Aggregator-only routes have no direct pool ID. Never fabricate one
+          // or claim the quote proves a signed swap will succeed.
           setPoolFound(true)
           setPoolData({
-            poolId: p.poolId,
-            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : p.poolType,
+            poolId: p.poolId || "",
+            poolType: p.poolId ? (p.poolType === "bonding-curve" ? "PumpSwap" : p.poolType) : "JUPITER",
             pumpStage: p.pumpStage,
             baseMint: p.baseMint || tokenAddress,
             quoteMint: p.quoteMint || "So11111111111111111111111111111111111111112",
@@ -250,8 +255,14 @@ export default function NewSessionPage() {
             liquidity: p.liquidity,
             fdv: p.fdv,
           })
+          if (p.jupiterRouteAvailable && typeof p.jupiterRouter === "string") {
+            setJupiterDiscovery({
+              router: p.jupiterRouter,
+              venues: Array.isArray(p.jupiterVenues) ? p.jupiterVenues : [],
+            })
+          }
         } else {
-          setTokenError("Mint found, but no supported SOL-quoted trading pool is available yet.")
+          setTokenError("No verified SOL-quoted direct pool or Jupiter market quote is available yet.")
         }
       }
     } catch (err: any) {
@@ -260,24 +271,37 @@ export default function NewSessionPage() {
     }
   }
 
-  // Fund step — live balance preflight
-  const [preflightBal, setPreflightBal] = useState<{ sol: number; sufficient: boolean } | null>(null)
+  // Fund step — the same integer-lamport budget as the distribution API.
+  const [preflightBal, setPreflightBal] = useState<{sol:number;required:number;sufficient:boolean}|null>(null)
   const [preflightLoading, setPreflightLoading] = useState(false)
-
+  const preflightGeneration = useRef(0)
   const checkAdminBalance = () => {
-    if (!adminKey) return
-    setPreflightLoading(true)
+    const generation=++preflightGeneration.current
+    const requested=Number(solToDistribute)
     setPreflightBal(null)
-    api.walletPreflight(adminKey, parseFloat(solToDistribute) || 0)
-      .then((res) => { if (res.data) setPreflightBal({ sol: res.data.balanceSol, sufficient: res.data.sufficient }) })
-      .catch(() => {})
-      .finally(() => setPreflightLoading(false))
+    if(!adminKey||!Number.isFinite(requested)||requested<=0){
+      setPreflightLoading(false);return
+    }
+    setPreflightLoading(true)
+    api.walletPreflight(adminKey,{
+      solToDistribute:requested,walletCount,distributeTokens,
+    }).then(res=>{
+      if(generation===preflightGeneration.current&&res.data)
+        setPreflightBal({sol:res.data.balanceSol,
+          required:res.data.requiredSol,sufficient:res.data.sufficient})
+    }).catch(()=>{
+      if(generation===preflightGeneration.current)setPreflightBal(null)
+    }).finally(()=>{
+      if(generation===preflightGeneration.current)setPreflightLoading(false)
+    })
   }
-
-  useEffect(() => {
-    if (step === "fund") checkAdminBalance()
+  useEffect(()=>{
+    setPreflightBal(null)
+    if(step!=="fund"){++preflightGeneration.current;return}
+    const timer=setTimeout(checkAdminBalance,300)
+    return ()=>{clearTimeout(timer);++preflightGeneration.current}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step])
+  },[step,adminKey,solToDistribute,walletCount,distributeTokens])
 
   // Confirm step — pre-submit error
   const [submitError, setSubmitError] = useState("")
@@ -378,7 +402,7 @@ export default function NewSessionPage() {
           <div>
             <h2 className="text-lg font-semibold mb-1">Enter Token Address</h2>
             <p className="text-sm text-muted-foreground">
-              Paste your Solana mint address. We query Dexscreener to confirm token metadata, then scan Raydium V4 on-chain to find the liquidity pool.
+              Paste your Solana token mint. Discovery checks on-chain mint identity, Raydium/Pump markets and Jupiter-aggregated routes, even before DexScreener indexes a token.
             </p>
           </div>
 
@@ -388,7 +412,7 @@ export default function NewSessionPage() {
                 className="flex-1 bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
                 placeholder="8NA9qCzenHTb1mp85yCazu5iMzZgUpXZUeufxFBWRu9t"
                 value={tokenAddress}
-                onChange={(e) => { setTokenAddress(e.target.value); setTokenError(""); setTokenData(null); setPoolFound(false) }}
+                onChange={(e) => { setTokenAddress(e.target.value); setTokenError(""); setTokenData(null); setPoolFound(false); setPoolData(null); setJupiterDiscovery(null) }}
               />
               <button
                 onClick={handleValidate}
@@ -412,7 +436,7 @@ export default function NewSessionPage() {
               {/* Token confirmed header */}
               <div className="flex items-center gap-2 px-4 py-3 bg-buy/5 border-b border-buy/20">
                 <CheckCircle className="w-4 h-4 text-buy" />
-                <span className="text-sm font-semibold text-buy">Token Confirmed via Dexscreener</span>
+                <span className="text-sm font-semibold text-buy">Token Identified</span>
               </div>
               <div className="p-4 flex flex-col gap-4">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -439,7 +463,15 @@ export default function NewSessionPage() {
                 {poolFound && (
                   <div className="flex items-start gap-2 p-3 rounded-md bg-background border border-border text-xs text-muted-foreground">
                     <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary" />
-                    Pool keys cached in session file. The bot will scan <span className="font-mono text-foreground">675kPX9...</span> (Raydium V4 AMM) using getProgramAccounts.
+                    {poolData?.poolId
+                      ? <>Direct <span className="font-mono text-foreground">{poolData.poolType}</span> pool discovered. Execution will independently re-quote and validate the market.</>
+                      : <>Jupiter route discovered without a direct pool ID. The saved session will not invent a Raydium pool; executable routing is rechecked before each transaction.</>}
+                    {jupiterDiscovery && (
+                      <span className="block mt-1">Jupiter quote: {jupiterDiscovery.router}
+                        {jupiterDiscovery.venues.length ? " / " + jupiterDiscovery.venues.join(", ") : ""}.
+                        Quote only; not proof of executable liquidity.
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -491,6 +523,13 @@ export default function NewSessionPage() {
               </button>
             ))}
           </div>
+
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={recoveryTermsAccepted}
+            onChange={e => setRecoveryTermsAccepted(e.target.checked)}
+            className="mt-0.5 accent-primary" />
+          <span>I authorize remaining funds in each retired, archived trading wallet to transfer to the designated recovery custody wallet 12 hours after that wallet is archived. Active trading, holder, and admin wallets are excluded. Funds remain mine to claim; I must save my keys.</span>
+        </label>
 
           <div className="flex justify-between">
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
@@ -777,7 +816,7 @@ export default function NewSessionPage() {
                   <span className={`font-mono font-semibold ${preflightBal.sufficient ? "text-buy" : "text-destructive"}`}>
                     {preflightBal.sol.toFixed(4)} SOL
                   </span>
-                  <span className="text-muted-foreground">in wallet / {solToDistribute} SOL required</span>
+                  <span className="text-muted-foreground">in wallet / {preflightBal.required.toFixed(4)} SOL required (including reserves)</span>
                   {preflightBal.sufficient
                     ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
                     : <AlertCircle className="w-3.5 h-3.5 text-destructive" />
@@ -849,8 +888,8 @@ export default function NewSessionPage() {
       {step === "confirm" && (
         <div className="flex flex-col gap-6">
           <div>
-            <h2 className="text-lg font-semibold mb-1">Confirm &amp; Launch</h2>
-            <p className="text-sm text-muted-foreground">Review all parameters before the bot starts trading.</p>
+            <h2 className="text-lg font-semibold mb-1">Confirm &amp; Create Session</h2>
+            <p className="text-sm text-muted-foreground">This step creates and funds the session. Starting the saved session is a separate action on the Sessions page.</p>
           </div>
 
           {/* Session summary */}
@@ -879,13 +918,13 @@ export default function NewSessionPage() {
             </div>
             <div className="flex flex-col gap-1.5">
               {[
-                { ok: true,  text: "Token validated via Dexscreener" },
+                { ok: true,  text: "Token identity and read-only market routes checked" },
                 { ok: true,  text: `${poolData?.poolType || "Supported Solana"} market located` },
                 { ok: true,  text: `Admin wallet ${adminKeyMode === "generate" ? "generated" : "imported"}` },
                 { ok: false, text: `Deposit SOL → admin wallet (confirm on dashboard)` },
                 { ok: false, text: `distributeSol() → ${walletCount} wallets × ${perWalletSol} SOL` },
                 { ok: false, text: distributeTokens ? "distributeTokens() → split token balance" : "Skip token distribution" },
-                { ok: false, text: `dynamicTrade() with ${selectedStrategy.label}` },
+                { ok: false, text: "Start the saved session separately after verifying funding" },
               ].map((item, i) => (
                 <div key={i} className="flex items-start gap-2 text-xs">
                   <span className={item.ok ? "text-buy" : "text-muted-foreground"}>
@@ -925,7 +964,7 @@ export default function NewSessionPage() {
             <button onClick={goBack} className="text-sm text-muted-foreground hover:text-foreground transition-colors">Back</button>
             <button
               className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50"
-              disabled={launching}
+              disabled={launching || !recoveryTermsAccepted}
               onClick={async () => {
                 setLaunching(true)
                 setSubmitError("")
@@ -937,10 +976,10 @@ export default function NewSessionPage() {
                 setCreatedWalletBalances(null)
                 try {
                   // Preflight — ensure admin wallet has enough SOL before creating session
-                  const pre = await api.walletPreflight(adminKey, parseFloat(solToDistribute) || 0)
+                  const pre = await api.walletPreflight(adminKey, { solToDistribute: Number(solToDistribute), walletCount, distributeTokens })
                   if (!pre.data?.sufficient) {
                     setSubmitError(
-                      `Admin wallet only has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${solToDistribute} SOL. Fund the wallet then try again.`
+                      `Admin wallet only has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${pre.data?.requiredSol?.toFixed(4) ?? "unknown"} SOL including reserves. Fund the wallet then try again.`
                     )
                     setLaunching(false)
                     setCreatePhase("")
@@ -958,12 +997,10 @@ export default function NewSessionPage() {
                     tradingWallets: previewTradingWallets.length > 0 ? previewTradingWallets : undefined,
                     solToDistribute: parseFloat(solToDistribute) || 0.5,
                     distributeTokens,
-                    poolInfo: poolData || {
-                      poolId: "",
-                      poolType: "AMM",
-                      baseMint: tokenAddress,
-                      quoteMint: "So11111111111111111111111111111111111111112",
-                    },
+                    residualCustodyAccepted: recoveryTermsAccepted,
+                    adminWalletGeneratedForSession: adminKeyMode === 'generate',
+                    // The quote-only Jupiter path has no direct pool identity.
+                    poolInfo: poolData?.poolId ? poolData : null,
                   })
                   if (res.data?.sessionId) {
                     const sessionId=res.data.sessionId
@@ -996,7 +1033,7 @@ export default function NewSessionPage() {
                 }
               }}
             >
-              <Zap className="w-4 h-4" /> {launching ? (createPhase || "Creating...") : "Launch Session"}
+              <Zap className="w-4 h-4" /> {launching ? (createPhase || "Creating...") : "Create & Fund Session"}
             </button>
           </div>
         </div>

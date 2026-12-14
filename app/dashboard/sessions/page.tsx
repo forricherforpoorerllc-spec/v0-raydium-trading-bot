@@ -22,6 +22,8 @@ const RESTART_CHECKPOINTS = [
 ]
 
 const STATUS: Record<string, string> = {
+  starting:  "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
+  stopping:  "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
   running:   "text-buy bg-buy/10 border-buy/20",
   completed: "text-muted-foreground bg-muted/40 border-border",
   paused:    "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
@@ -63,7 +65,7 @@ function CycleBar({ strategy }: { strategy: string }) {
 
 // ─── Session card ─────────────────────────────────────────────────────────────
 function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefresh: () => void; key?: React.Key }) {
-  const [expanded, setExpanded] = useState(session.status === "running")
+  const [expanded, setExpanded] = useState(session.status === "starting" || session.status === "running")
   const [swapLogs, setSwapLogs] = useState<SwapEvent[]>([])
   const [copied, setCopied] = useState(false)
   const [showRestart, setShowRestart] = useState(false)
@@ -140,7 +142,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                 {actionLoading === "resume" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               </button>
             )}
-            {(session.status === "running" || session.status === "paused") && (
+            {(session.status === "starting" || session.status === "running" || session.status === "paused") && (
               <button onClick={async () => {
                 setActionLoading("stop")
                 try { await api.stopSession(session.id); onRefresh() } catch (e: any) { toast(e.message || "Failed to stop", "error") }
@@ -151,7 +153,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                 {actionLoading === "stop" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
               </button>
             )}
-            {session.status !== "running" && (
+            {!["starting", "running", "paused", "stopping", "error"].includes(session.status) && (
               <button
                 onClick={() => setShowRestart(!showRestart)}
                 className="p-1.5 text-muted-foreground hover:text-primary transition-colors" title="Restart from checkpoint"
@@ -319,13 +321,13 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
           </div>
 
           {/* Close & recover option (for completed/paused) */}
-          {session.status !== "running" && (
+          {!["starting", "running", "paused", "stopping"].includes(session.status) && (
             <div className="flex items-start gap-3 p-3 rounded-md border border-border bg-background">
               <ArrowDownToLine className="w-4 h-4 text-primary shrink-0 mt-0.5" />
               <div className="flex-1">
                 <p className="text-sm font-semibold mb-1">Close &amp; Recover Funds</p>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Runs <span className="font-mono text-foreground">closeTokenAccountsAndSendBalance()</span> — burns remaining tokens, closes SPL accounts (reclaims rent ~0.002 SOL each), sweeps all SOL to admin.
+                  Requires zero token balances; closes empty token accounts, reclaims any available rent, returns SOL to admin, and archives wallet recovery keys. No tokens are burned.
                 </p>
                 {closeError && <p className="text-sm text-destructive mb-2">{closeError}</p>}
                 <button

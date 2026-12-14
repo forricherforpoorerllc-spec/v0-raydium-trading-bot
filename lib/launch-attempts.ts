@@ -26,6 +26,8 @@ export interface LaunchAttempt {
  authorityErrors?:string[]
  poolId?:string
  bundleId?:string
+ snipeCount?:number
+ snipeBundleId?:string
  lpBurnStatus?:string
  lpBurnSignature?:string
  platformFeeStatus?:'confirmed'|'needs_review'|'not-charged'
@@ -124,7 +126,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string,
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)
@@ -151,7 +153,7 @@ export function updateLaunchAttempt(
 export function recordConfirmedLaunchOutcome(
  userId:string,id:string,
  updates:Pick<LaunchAttempt,'note'|'lpBurnStatus'|'lpBurnSignature'|'postLaunchErrors'|
-  'postLaunchTxs'|'snipeBundleStatus'|'tradingSessionId'|'platformFeeStatus'|'platformFeeSignature'|
+  'postLaunchTxs'|'snipeBundleStatus'|'snipeCount'|'snipeBundleId'|'tradingSessionId'|'platformFeeStatus'|'platformFeeSignature'|
   'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)

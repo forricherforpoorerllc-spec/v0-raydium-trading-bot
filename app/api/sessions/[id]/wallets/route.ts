@@ -24,10 +24,13 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
 import { reconcileTradeJournal } from '@/src/tradeJournal'
 import { planExactSolDistribution } from '@/src/rotationFunding'
+import {settleAccruedLapFeeOnReturn} from '@/src/lapFeeCustodyPayout'
+import {acquireArchivedRecoveryFence} from '@/src/recoveryFence'
+import { calculateDistributionBudget, requestedSolToLamports, WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS } from '@/lib/distribution-budget'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-const PLATFORM_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
-const TX_FEE_BUFFER = 10_000 // lamports
+const PLATFORM_FEE_BPS = 0 // no fee on redistribution; 0.5% accrues per finalized trade
+const TX_FEE_BUFFER = WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS // existing collection reserve
 const DIST_JITTER_PERCENT = 25
 const RECOVERY_BATCH = 10   // wallets processed concurrently; safe for all RPC tiers
 
@@ -52,7 +55,7 @@ function resolveDistributionTargetLamports(session: any, body: { solAmount?: num
     throw new Error('Session is missing a valid SOL distribution amount')
   }
 
-  return Math.floor(requestedSol * LAMPORTS_PER_SOL)
+  return requestedSolToLamports(requestedSol)
 }
 
 // Run `fn` over `items` with at most `concurrency` in-flight at a time.
@@ -85,19 +88,25 @@ export async function GET(
     return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
   }
 
-  const balances = await mgr.getWalletBalances(id)
-
-  if (!balances.length) {
-    return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+  // An RPC failure must not masquerade as a zero balance or produce an
+  // HTML 500 that breaks the dashboard's JSON-only API client.
+  try {
+    const balances = await mgr.getWalletBalances(id)
+    if (!balances.length) {
+      return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
+    }
+    return NextResponse.json({
+      ok: true,
+      data: balances.map((wallet) => ({
+        ...wallet,
+        balance: wallet.sol,
+      })),
+    },{headers:{'Cache-Control':'no-store'}})
+  } catch {
+    return NextResponse.json({
+      ok:false,error:'Wallet balances could not be verified. Retry the RPC check.',
+    },{status:503,headers:{'Cache-Control':'no-store'}})
   }
-
-  return NextResponse.json({
-    ok: true,
-    data: balances.map((wallet) => ({
-      ...wallet,
-      balance: wallet.sol,
-    })),
-  })
 }
 
 // POST /api/sessions/:id/wallets — distribute SOL to wallets or collect back
@@ -142,6 +151,8 @@ export async function POST(
 
   try {
     return await mgr2.withCustodyLock(id, async () => {
+    const releaseArchive=acquireArchivedRecoveryFence(getSessionDir(),id)
+    try {
     const session = loadSessionFile(id)
     const connection = await getConnectionWithFallback()
     const trades = await reconcileTradeJournal(connection, id)
@@ -198,7 +209,6 @@ export async function POST(
       // ── Distribute SOL from admin to trading wallets ──────────────────────
       const adminBalance = await connection.getBalance(adminKeypair.publicKey)
       const requestedLamports = resolveDistributionTargetLamports(session, body)
-      const maxFeeLamports = Math.floor(requestedLamports * PLATFORM_FEE_BPS / 10000)
 
       // The New Session wizard's optional token-distribution checkbox must
       // activate an actual token transfer, not disappear in the API request.
@@ -233,9 +243,13 @@ export async function POST(
         grossLamports:requestedLamports,walletCount:wallets.length,
         feeBps:0,jitterPercent:DIST_JITTER_PERCENT,minLamports:2_000_000,
       })
-      const tokenAtaReserve=tokensToDistribute?wallets.length*3_000_000:0
-      const requiredLamports = requestedLamports + maxFeeLamports +
-        TX_FEE_BUFFER * (wallets.length + 1) + tokenAtaReserve
+      const fundingBudget = calculateDistributionBudget({
+        requestedLamports,
+        walletCount: wallets.length,
+        feeBps: PLATFORM_FEE_BPS,
+        includeTokenAtaReserve: Boolean(tokensToDistribute),
+      })
+      const requiredLamports = fundingBudget.requiredLamports
 
       if (adminBalance < requiredLamports) {
         return NextResponse.json({
@@ -245,6 +259,8 @@ export async function POST(
             balanceSol: adminBalance / LAMPORTS_PER_SOL,
             requiredSol: requiredLamports / LAMPORTS_PER_SOL,
             requestedSol: requestedLamports / LAMPORTS_PER_SOL,
+            allocationFeeSol: fundingBudget.feeLamports / LAMPORTS_PER_SOL,
+            reserveSol: (fundingBudget.txFeeBufferLamports + fundingBudget.tokenAtaReserveLamports) / LAMPORTS_PER_SOL,
           },
         }, { status: 400 })
       }
@@ -446,6 +462,20 @@ export async function POST(
         if (remaining.totalAmount !== 0n) throw new Error('Confirmed transfers did not empty the session token holdings')
         // An RPC failure must never be interpreted as an empty wallet.
         const balance = await connection.getBalance(walletKeypair.publicKey, 'confirmed')
+        // An explicit wallet collection uses the identical two-recipient
+        // atomic 50-bps fee return as the normal trading lap. The original
+        // signed custody signature is reconciled, never blindly retried.
+        const split=await settleAccruedLapFeeOnReturn(
+          connection,id,walletKeypair,adminKeypair,
+          Math.max(0,balance-TX_FEE_BUFFER))
+        if(split){
+          txs.push(split.signature)
+          totalCollectedLamports+=Number(split.administratorLamports)
+          const after=await connection.getBalance(walletKeypair.publicKey,'confirmed')
+          if(after>TX_FEE_BUFFER)
+            throw Error('LAP_FEE_MANUAL_COLLECTION_RESIDUAL_UNVERIFIED')
+          continue
+        }
         const sendLamports = balance - TX_FEE_BUFFER
         if (sendLamports > 0) {
           const transfer = new Transaction().add(SystemProgram.transfer({
@@ -476,6 +506,7 @@ export async function POST(
       return NextResponse.json({ok:false,error:'Incomplete wallet recovery: token/SOL receipts or balances unresolved',data:responseData},{status:409})
     }
     return NextResponse.json({ok:true,data:responseData})
+    } finally {releaseArchive()}
     })
   } catch (err: any) {
     const message = err instanceof Error ? err.message : String(err)

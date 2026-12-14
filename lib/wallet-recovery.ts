@@ -249,3 +249,26 @@ export function backupWalletsVerified(records: WalletRecord[]): void {
   const fd = fs.openSync(recoveryDir, 'r');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
+
+/** Strict public-only inventory for read-only monitoring. Missing or malformed
+ * storage is an error, not an empty inventory. Never decrypt wallet keys here.
+ */
+export function readPublicRecoveryInventory(): Pick<WalletRecord, 'sessionId' | 'userId' | 'role' | 'publicKey'>[] {
+  const dir = process.env.RECOVERY_DIR || path.join(process.cwd(), 'data', '.wallet-recovery')
+  const records: Pick<WalletRecord, 'sessionId' | 'userId' | 'role' | 'publicKey'>[] = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.name.endsWith('.csv')) continue
+    if (!entry.isFile()) throw Error('INVALID_RECOVERY_FILE')
+    const lines = fs.readFileSync(path.join(dir, entry.name), 'utf8').split(/\r?\n/)
+    if (lines.shift() !== CSV_HEADER) throw Error('INVALID_RECOVERY_HEADER')
+    for (const line of lines) {
+      if (!line) continue
+      const fields = parseCsvLine(line)
+      if (!fields || fields.length !== 8) throw Error('INVALID_RECOVERY_RECORD')
+      const [sessionId, userId, , role, publicKey] = fields
+      if (!sessionId || !userId || !publicKey || (role !== 'admin' && role !== 'trading')) throw Error('INVALID_RECOVERY_RECORD')
+      records.push({ sessionId, userId, role, publicKey })
+    }
+  }
+  return records
+}

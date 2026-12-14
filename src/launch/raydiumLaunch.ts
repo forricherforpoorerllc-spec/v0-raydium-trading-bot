@@ -47,6 +47,7 @@ import {buildAtomicSplMintWithMetadata} from './splMintWithMetadata';
 import {verifyFungibleMetadataAccount} from './metaplexMetadata';
 import {submitCustodyTransfer} from '../custodySettlement';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { selectPoolLaunchRoute } from './poolRoutePolicy';
 import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
 import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
@@ -97,7 +98,7 @@ async function createSPLToken(
   return {mintKeypair,mintAddress,adminAta};
 }
 
-// ── Phase 2: Build CPMM pool creation tx (unsigned, for Jito bundle) ──────────
+// ── Phase 2: Build CPMM pool creation tx (signed and sent once by RPC) ────
 async function buildCreateCpmmPoolTx(
   adminKeypair: Keypair,
   mintKeypair: Keypair,
@@ -174,7 +175,7 @@ async function buildCreateCpmmPoolTx(
 }
 
 // ── Build snipe buy txs via RaydiumSwap ───────────────────────────────────────
-// Pool must exist on-chain before calling this (Phase 2 confirms pool creation
+// Pool must exist on-chain before this (Phase 2 confirms through RPC),
 // before we attempt to build snipe transactions).
 async function buildSnipeBuyTxs(
   snipeWallets: WalletWithNumber[],
@@ -213,10 +214,15 @@ export async function launchRaydium(
   snipeWallets: WalletWithNumber[],
   connection: Connection,
 ): Promise<RaydiumLaunchResult> {
+  // Fail before minting or pool creation. No fallback to sequential
+  // RPC pool creation and later Jito purchases is permitted.
+  const poolRoute=selectPoolLaunchRoute(snipeWallets.length);
+  if('code' in poolRoute)
+    throw Error(poolRoute.code+': no AMM v4/CLMM atomic launch adapter has passed validation; no mint or pool was submitted');
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
 
   console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
-  console.log(chalk.bold.white('║  RAYDIUM CPMM LAUNCH — CREATE TOKEN + POOL + BUNDLED SNIPE  ║'));
+  console.log(chalk.bold.white('║  RAYDIUM CPMM — MINT + RPC POOL + LATER JITO BUYS           ║'));
   console.log(chalk.bold.white('╚══════════════════════════════════════════════════════════════╝\n'));
 
   // ── DRY RUN interception ────────────────────────────────────────────────

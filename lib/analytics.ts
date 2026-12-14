@@ -150,6 +150,39 @@ export function recordVolumeEvent(params: {
   }
 }
 
+/** Derive actual new lap fees from the authoritative signed payout journals.
+ * Paid payouts are not copied to the mutable analytics file (avoids duplicates).
+ * A malformed ledger fails visibly instead of inventing fee revenue.
+ */
+function readVerifiedLapFeeEvents(): FeeEvent[] {
+  const folder=process.env.LAP_TRADE_FEE_JOURNAL_DIR ||
+    path.join(process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),'.lap-trade-fees')
+  let names:string[]
+  try{names=fs.readdirSync(folder)}
+  catch(error:any){if(error.code==='ENOENT')return [];throw error}
+  const entries:FeeEvent[]=[]
+  for(const name of names){
+    if(!/^payout_[0-9a-f]{64}\.json$/.test(name))continue
+    const x=JSON.parse(fs.readFileSync(path.join(folder,name),'utf8'))
+    if(x?.version!==1 || !['prepared','paid'].includes(x.state) ||
+       typeof x.sessionId!=='string')throw Error('ANALYTICS_LAP_FEE_LEDGER_INVALID')
+    if(x.state!=='paid')continue
+    if(typeof x.signature!=='string'||!/^\d+$/.test(x.feeLamports)||
+       !/^\d+$/.test(x.recoverableLamports)||!Number.isFinite(Date.parse(x.paidAt)))
+      throw Error('ANALYTICS_VERIFIED_LAP_FEE_INVALID')
+    const fee=BigInt(x.feeLamports),total=BigInt(x.recoverableLamports)
+    if(fee<=0n||fee>=total||fee>BigInt(Number.MAX_SAFE_INTEGER) ||
+       total>BigInt(Number.MAX_SAFE_INTEGER))
+      throw Error('ANALYTICS_LAP_FEE_AMOUNT_INVALID')
+    entries.push({
+      type:'fee',ts:Date.parse(x.paidAt),sessionId:x.sessionId,
+      adminBalanceSol:Number(total)/LAMPORTS_PER_SOL,
+      feeSol:Number(fee)/LAMPORTS_PER_SOL,walletCount:1,txHash:x.signature,
+    })
+  }
+  return entries
+}
+
 // ─── Read / aggregate ─────────────────────────────────────────────────────────
 
 function isoDate(ts: number): string {
@@ -160,7 +193,12 @@ export function getAnalyticsSummary(): AnalyticsSummary {
   const store = readStore()
   const now = Date.now()
 
-  const feeEvents = store.events.filter((e): e is FeeEvent => e.type === 'fee')
+  const historicalFees=store.events.filter((e):e is FeeEvent=>e.type==='fee')
+  const feeBySignature=new Map<string,FeeEvent>()
+  for(const event of [...historicalFees,...readVerifiedLapFeeEvents()]){
+    if(event.txHash)feeBySignature.set(event.txHash,event)
+  }
+  const feeEvents=[...feeBySignature.values()]
   const volEvents = store.events.filter((e): e is VolumeEvent => e.type === 'volume')
 
   // All-time totals
@@ -226,7 +264,7 @@ export function projectEarnings(solPerSession: number, sessionsPerDay: number): 
   monthlySol: number
   annualSol: number
 } {
-  const FEE_RATE = 0.015 // 1.5% = PLATFORM_FEE_BPS / 10000
+  const FEE_RATE = 0.005 // 0.5% on executed trade notional; not wallet funding
   const dailySol = solPerSession * sessionsPerDay * FEE_RATE
   return {
     dailySol,

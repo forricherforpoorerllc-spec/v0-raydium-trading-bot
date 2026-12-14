@@ -22,6 +22,14 @@ interface WalletRow {
   createdAt: string
   solBalance: number
   _selected?: boolean
+  ownerRecoveryReview?: {
+    status: 'not_applicable' | 'active_or_interrupted' | 'not_archived' |
+      'archival_date_unverified' | 'under_12_hours' | 'review_due'
+    archivedAt: string | null
+    reviewDueAt: string | null
+    reviewDue: boolean
+    automaticPayeeTransferAuthorized: false
+  }
 }
 
 // ── Auth gate ─────────────────────────────────────────────────────────────────
@@ -69,7 +77,7 @@ function LoginForm({ onLogin }: { onLogin: (t: string) => void }) {
   return (
     <div className="min-h-screen bg-[#0a0b0e] flex items-center justify-center">
       <form onSubmit={submit} className="w-full max-w-sm space-y-4 p-8 bg-[#111318] border border-white/10 rounded-xl">
-        <h1 className="text-white font-semibold text-lg tracking-tight">Admin Access</h1>
+        <h1 className="text-white font-semibold text-lg tracking-tight">Owner Access</h1>
         <input
           type="password"
           autoFocus
@@ -104,18 +112,49 @@ export default function AdminConsolePage() {
 function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void }) {
   const headers = { 'x-owner-token': token }
 
+  const [monitor, setMonitor] = useState<null | {
+    enabled: boolean; configured: boolean;
+    status: null | { state: string; lastSuccessAt: string | null; stale: boolean; report: null | Record<string, number>; sweep: null | { walletsSwept: number; walletsFailed: number; txCount: number; totalSweptSol: number } }
+  }>(null)
+  const [monitorError, setMonitorError] = useState(false)
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout>
+    let controller: AbortController
+    const load = async () => {
+      controller = new AbortController()
+      try {
+        const res = await fetch('/api/admin/recovery-status', {
+          headers: { 'x-owner-token': token }, cache: 'no-store', signal: controller.signal,
+        })
+        if (res.status === 401) { if (alive) onLogout(); return }
+        const json = await res.json()
+        if (!res.ok || !json.ok) throw Error('Recovery monitor unavailable')
+        if (alive) { setMonitor(json); setMonitorError(false) }
+      } catch { if (alive) setMonitorError(true) }
+      finally { if (alive) timer = setTimeout(load, 60000) }
+    }
+    void load()
+    return () => { alive = false; clearTimeout(timer); controller?.abort() }
+  }, [token])
+
   // ── Users list ────────────────────────────────────────────────────────────
   const [users, setUsers] = useState<UserRow[]>([])
   const [usersLoading, setUsersLoading] = useState(false)
+  const [inventoryError, setInventoryError] = useState<string | null>(null)
   const [selectedUser, setSelectedUser] = useState<UserRow | null>(null)
 
   const loadUsers = useCallback(async () => {
     setUsersLoading(true)
+    setInventoryError(null)
     try {
       const res = await fetch('/api/admin/users', { headers })
       if (res.status === 401) { onLogout(); return }
       const json = await res.json()
       if (json.ok) setUsers(json.data)
+      else setInventoryError(json.error || 'Unable to verify owner inventory')
+    } catch {
+      setInventoryError('Owner inventory could not be loaded; retry the verified API.')
     } finally {
       setUsersLoading(false)
     }
@@ -131,6 +170,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
   const loadWallets = useCallback(async (user: UserRow, session = 'all') => {
     setWalletsLoading(true)
+    setInventoryError(null)
     setWallets([])
     try {
       const qs = session !== 'all'
@@ -140,6 +180,9 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
       if (res.status === 401) { onLogout(); return }
       const json = await res.json()
       if (json.ok) setWallets(json.data.map((w: WalletRow) => ({ ...w, _selected: false })))
+      else setInventoryError(json.error || 'Wallet balances could not be verified')
+    } catch {
+      setInventoryError('Wallet RPC check failed; balances are unknown, not zero.')
     } finally {
       setWalletsLoading(false)
     }
@@ -225,6 +268,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
   // ── Non-zero balance totals ───────────────────────────────────────────────
   const totalSOL = wallets.reduce((s, w) => s + w.solBalance, 0)
   const nonEmpty = wallets.filter(w => w.solBalance > 0).length
+  const reviewDueCount = wallets.filter(w => w.ownerRecoveryReview?.reviewDue).length
   const selectedSOL = wallets.filter(w => w._selected).reduce((s, w) => s + w.solBalance, 0)
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -232,7 +276,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
     <div className="min-h-screen bg-[#0a0b0e] text-white font-mono text-sm">
       {/* Header */}
       <div className="border-b border-white/10 px-6 py-3 flex items-center justify-between">
-        <span className="text-emerald-400 font-semibold tracking-widest text-xs uppercase">Admin Console</span>
+        <span className="text-emerald-400 font-semibold tracking-widest text-xs uppercase">Owner Console</span>
         <button onClick={onLogout} className="text-white/30 hover:text-white/70 text-xs transition-colors">
           Sign out
         </button>
@@ -274,9 +318,28 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
         {/* Main panel */}
         <main className="flex-1 flex flex-col min-w-0">
+          <div className="px-4 py-3 border-b border-white/10 text-xs space-y-1" aria-live="polite">
+            <div className="font-semibold text-white/80">Automatic recovery inspection</div>
+            {monitorError ? <div className="text-red-300">Status unavailable — check service logs.</div> :
+              !monitor ? <div className="text-white/50">Loading status…</div> :
+              !monitor.enabled || !monitor.configured ? <div className="text-amber-300">Scheduler not enabled or configured.</div> :
+              !monitor.status ? <div className="text-white/50">Waiting for first completed inspection.</div> :
+              <>
+                <div className={monitor.status.stale || monitor.status.state === 'failed' || monitor.status.state === 'incomplete' ? 'text-amber-300' : 'text-emerald-400'}>
+                  {monitor.status.state}{monitor.status.stale ? ' · inspection overdue' : ''}
+                  {monitor.status.lastSuccessAt ? ' · last success: ' + new Date(monitor.status.lastSuccessAt).toLocaleString() : ''}
+                </div>
+                {monitor.status.report && <div className="text-white/60">
+                  Due: {monitor.status.report.due} · Authorized: {monitor.status.report.authorizedDue} · Authorized funded: {monitor.status.report.authorizedFunded} · Checked: {monitor.status.report.checked} · Other assets: {monitor.status.report.funded} · Empty: {monitor.status.report.empty} · Unknown: {monitor.status.report.unknown} · Interrupted reconciled: {monitor.status.report.interruptionsReconciled} · Blocked: {monitor.status.report.interruptionsBlocked}
+                </div>}
+                {monitor.status.sweep && <div className="text-white/70">
+                  Custody transfers: {monitor.status.sweep.walletsSwept} wallets · {monitor.status.sweep.totalSweptSol.toFixed(6)} SOL · {monitor.status.sweep.txCount} signatures · {monitor.status.sweep.walletsFailed} failures
+                </div>}
+              </>}
+          </div>
           {!selectedUser ? (
             <div className="flex-1 flex items-center justify-center text-white/20 text-xs">
-              Select a user to inspect their wallets
+              Select a user to inspect owner recovery records
             </div>
           ) : (
             <>
@@ -304,10 +367,14 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
                 {/* Totals */}
                 <span className="text-white/40 text-xs ml-auto">
-                  {nonEmpty} non-empty · {totalSOL.toFixed(6)} SOL total
+                  {reviewDueCount} flagged for 12h archival recovery · {nonEmpty} non-empty · {totalSOL.toFixed(6)} SOL total
                 </span>
               </div>
 
+              {inventoryError && <div role="alert" className="px-4 py-2 text-xs text-red-300 bg-red-500/10 border-b border-red-500/20">{inventoryError}</div>}
+              <div className="px-4 py-2 text-xs text-white/50 border-b border-white/10">
+                Each retired trading wallet starts its own 12-hour recovery countdown at archival. Later trading laps continue normally. Active, holder, and admin wallets are excluded. Authorized residuals are held separately from platform fees.
+              </div>
               {/* Wallet table */}
               <div className="flex-1 overflow-y-auto">
                 {walletsLoading ? (
@@ -332,6 +399,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                         <th className="px-4 py-2 text-left">Lap</th>
                         <th className="px-4 py-2 text-right">SOL Balance</th>
                         <th className="px-4 py-2 text-left">Created</th>
+                        <th className="px-4 py-2 text-left">Owner recovery review</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -351,7 +419,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           </td>
                           <td className="px-4 py-2">
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${w.role === 'admin' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/10 text-blue-400'}`}>
-                              {w.role}
+                              {w.role === 'admin' ? 'Trader session admin' : 'Trading'}
                             </span>
                           </td>
                           <td className="px-4 py-2">
@@ -375,6 +443,21 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           <td className="px-4 py-2 text-white/30">
                             {new Date(w.createdAt).toLocaleDateString()}
                           </td>
+                          <td className="px-4 py-2 text-[11px]">
+                            {w.ownerRecoveryReview?.status === 'review_due' ? (
+                              <span className="text-amber-400">12h archived wallet review due</span>
+                            ) : w.ownerRecoveryReview?.status === 'under_12_hours' ? (
+                              <span className="text-white/50">Review after {new Date(w.ownerRecoveryReview.reviewDueAt!).toLocaleString()}</span>
+                            ) : w.ownerRecoveryReview?.status === 'archival_date_unverified' ? (
+                              <span className="text-orange-300">Archive time unverified</span>
+                            ) : w.ownerRecoveryReview?.status === 'active_or_interrupted' ? (
+                              <span className="text-yellow-400">Active / interrupted — protected</span>
+                            ) : w.ownerRecoveryReview?.status === 'not_applicable' ? (
+                              <span className="text-white/30">Imported session-admin wallet (not eligible)</span>
+                            ) : (
+                              <span className="text-white/30">Not archived for review</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -382,8 +465,10 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                 )}
               </div>
 
+              {/* Existing explicit owner recovery action; separate from the 12h archived-wallet scheduler. */}
               {/* Sweep bar */}
               <div className="border-t border-white/10 px-4 py-3 space-y-3">
+                <p className="text-xs text-white/40">Manual recovery transfer remains an owner action. The separate automated 12-hour archive workflow runs only for eligible retired trading wallets.</p>
                 {sweepResult && (
                   <div className={`text-xs px-3 py-2 rounded ${sweepResult.ok ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'}`}>
                     {sweepResult.ok ? (

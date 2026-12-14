@@ -4,7 +4,9 @@ import * as path from 'path'
 import { requireAdminToken } from '@/lib/admin-auth'
 import { readRecoveryFile } from '@/lib/wallet-recovery'
 import { getSessionManager } from '@/lib/session-manager'
+import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { listOutstandingLapFees,readLapFeePayout } from '@/src/lapTradeFeeLedger'
 import { Keypair, PublicKey, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
@@ -21,9 +23,17 @@ export const maxDuration = 300
 export async function POST(req: NextRequest) {
   const authErr = requireAdminToken(req)
   if (authErr) return authErr
+  if (process.env.DRY_RUN === 'true') {
+    return NextResponse.json({
+      ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED',
+    },{status:409})
+  }
   let body: {userId?:string;sessionId?:string;publicKeys?:string[];destination?:string}
   try {body = await req.json()} catch {
     return NextResponse.json({ok:false,error:'Invalid JSON body'},{status:400})
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ok:false,error:'Invalid recovery request'},{status:400})
   }
   const safeId = body.userId
   const sessionId = body.sessionId
@@ -46,6 +56,8 @@ export async function POST(req: NextRequest) {
     const mgr = getSessionManager()
     return await mgr.withCustodyLock(sessionId,async () => {
       const sessionDir = process.env.SESSION_DIR || path.join(process.cwd(),'sessions')
+      const releaseArchivedRecovery=acquireArchivedRecoveryFence(sessionDir,sessionId)
+      try {
       const sessionFile = path.join(sessionDir,sessionId.endsWith('_session.json')?sessionId:sessionId+'_session.json')
       const session = JSON.parse(fs.readFileSync(sessionFile,'utf8'))
       const recordedSafeId = String(session.userId || '').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,64)
@@ -73,6 +85,16 @@ export async function POST(req: NextRequest) {
       }
       if (!keys.size) return NextResponse.json({ok:false,error:'No eligible session wallets found'},{status:404})
 
+      // Never bypass 0.5% obligations with a broad owner recovery transfer.
+      // These wallets must first complete their signed atomic lap return.
+      for(const address of keys.keys()){
+        const pending=listOutstandingLapFees(sessionId,address)
+        const payout=readLapFeePayout(sessionId,address)
+        if(pending.length || payout?.state==='prepared')
+          return NextResponse.json({
+            ok:false,error:'LAP_TRADE_FEE_ATOMIC_SETTLEMENT_REQUIRED',
+          },{status:409})
+      }
       const conn = await getConnectionWithFallback()
       const trades = await reconcileTradeJournal(conn,sessionId)
       if (trades.unresolved > 0 || trades.failed > 0) {
@@ -119,6 +141,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ok:false,error:'Partial administrative sweep; reconcile unresolved wallet balances',data},{status:409})
       }
       return NextResponse.json({ok:true,data})
+      } finally { releaseArchivedRecovery() }
     })
   } catch (error: any) {
     const message=error instanceof Error?error.message:String(error)

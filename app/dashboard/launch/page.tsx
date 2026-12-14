@@ -98,6 +98,7 @@ export default function LaunchPage() {
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("3")
   const [liquidityTokenPct, setLiquidityTokenPct] = useState("80")
   const [burnLp, setBurnLp] = useState(false)
+  const [raydiumAction, setRaydiumAction] = useState<"pool-only" | "pool-and-snipe">("pool-only")
 
   // Snipe config
   const [snipeCount, setSnipeCount] = useState(2)
@@ -246,6 +247,9 @@ export default function LaunchPage() {
     if (snipeCount < 0 || snipeCount > 3) errs.push("Snipe wallet count must be 0–3")
     if (!dryRun && !imageUri.trim() && !imageFile) errs.push("A token image file or URL is required for both pump.fun and Raydium minting")
     if (mode === "raydium") {
+      if (raydiumAction === "pool-and-snipe") {
+        errs.push("Create Pool & Snipe needs one ordered atomic Jito bundle with pool creation followed by purchases; no compatible route is validated yet.")
+      }
       const liq = parseFloat(initialLiquiditySol)
       if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
     }
@@ -306,7 +310,7 @@ export default function LaunchPage() {
         telegram: telegram.trim() || undefined,
         website: website.trim() || undefined,
         devBuySol: mode === "pumpfun" ? parseFloat(devBuySol) || 0 : undefined,
-        snipeCount,
+        snipeCount: mode === "raydium" && raydiumAction === "pool-only" ? 0 : snipeCount,
         snipeSolPerWallet: parseFloat(snipeSolPerWallet) || 0.1,
         initialLiquiditySol: mode === "raydium" ? parseFloat(initialLiquiditySol) : undefined,
         liquidityTokenPct: mode === "raydium" ? parseFloat(liquidityTokenPct) : undefined,
@@ -368,7 +372,7 @@ export default function LaunchPage() {
         {(["pumpfun", "raydium"] as const).map((m) => (
           <button
             key={m}
-            onClick={() => setMode(m)}
+            onClick={() => { setMode(m); if(m === "raydium") {setRaydiumAction("pool-only"); setSnipeCount(0)} else setSnipeCount(2) }}
             className={`p-4 rounded-lg border text-left transition-colors ${
               mode === m ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"
             }`}
@@ -383,7 +387,7 @@ export default function LaunchPage() {
             <p className="text-sm text-muted-foreground leading-relaxed">
               {m === "pumpfun"
                 ? "Launch on bonding curve via pumpportal. Auto-graduates to Raydium when market cap threshold is hit."
-                : "Create SPL token + CPMM liquidity pool in a single Jito bundle. Full control over initial liquidity."}
+                : "Create a Raydium pool; initial purchases, if requested, must execute in the same atomic Jito bundle on a compatible pool type."}
             </p>
           </button>
         ))}
@@ -475,7 +479,19 @@ export default function LaunchPage() {
           </div>
         </Section>
       ) : (
-        <Section title="Raydium CPMM Options" icon={Rocket} sub="SPL token + CPMM pool creation in a single Jito bundle">
+        <Section title="Raydium CPMM Options" icon={Rocket} sub="Raydium token mint and pool creation; atomic pool + purchases not yet available">
+          <div className="grid sm:grid-cols-2 gap-3 mb-4">
+            <button type="button" onClick={() => {setRaydiumAction("pool-only");setSnipeCount(0)}}
+              className={`p-3 text-left text-sm border rounded-lg ${raydiumAction === "pool-only" ? "border-primary bg-primary/5" : "border-border"}`}>
+              <strong className="block">Create Pool</strong>
+              <span className="text-xs text-muted-foreground">No launch purchases.</span>
+            </button>
+            <button type="button" onClick={() => {setRaydiumAction("pool-and-snipe");setSnipeCount(1)}}
+              className={`p-3 text-left text-sm border rounded-lg ${raydiumAction === "pool-and-snipe" ? "border-amber-400 bg-amber-400/5" : "border-border"}`}>
+              <strong className="block">Create Pool &amp; Snipe</strong>
+              <span className="text-xs text-muted-foreground">One ordered Jito bundle required. Not available until validated.</span>
+            </button>
+          </div>
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Initial Liquidity (SOL)" required tooltip="SOL deposited into the CPMM pool as quote-side liquidity. Admin wallet must hold this amount.">
               <input type="number" min={0.1} step={0.1} value={initialLiquiditySol}
@@ -491,23 +507,20 @@ export default function LaunchPage() {
               </div>
             </Field>
           </div>
-          <Toggle checked={burnLp} onChange={setBurnLp}
-            label="Burn LP Tokens"
-            sub="burnLPTokens() — burns all LP tokens after pool creation, making liquidity permanent" />
-        </Section>
+         </Section>
       )}
 
       {/* Sniper wallets */}
-      {(mode === "pumpfun" || mode === "raydium") ? (
+{(mode === "pumpfun" || (mode === "raydium" && raydiumAction === "pool-and-snipe")) ? (
       <Section
         title="Snipe Configuration"
         icon={Zap}
         sub={mode === "pumpfun"
           ? "Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)"
-          : "Fresh wallets that buy right after pool launch in an immediate follow-up Jito bundle (max 3)"}
+          : "Pool initialization followed by initial buys must execute in ONE atomic Jito bundle. No compatible pool adapter is verified yet."}
       >
         <div className="grid sm:grid-cols-2 gap-4">
-          <Field label="Snipe Wallet Count" tooltip="Number of fresh wallets to snipe the launch. These are funded from admin, included in the bundle. Max 3 (Jito bundle limit).">
+          <Field label="Snipe Wallet Count" tooltip="Requested initial purchase wallets. For Raydium they must be in the same ordered Jito bundle as pool initialization.">
             <div className="flex gap-2">
               {[0, 1, 2, 3].map((n) => (
                 <button key={n} onClick={() => setSnipeCount(n)}
@@ -539,7 +552,7 @@ export default function LaunchPage() {
       ) : (
       <div className="flex items-start gap-2 p-3 rounded-md border border-amber/20 bg-amber/5 text-sm text-amber">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />
-        Sniper wallets are currently unavailable for this launch mode.
+        {mode === "raydium" ? "Create Pool selected: no launch purchases. Select Create Pool & Snipe above for an atomic option (not yet available)." : "Sniper wallets are currently unavailable for this launch mode."}
       </div>
       )}
 

@@ -5,6 +5,7 @@ import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction,
 import { createTransferCheckedInstruction } from '@solana/spl-token';
 import { readTokenCustodySnapshot, planTokenRecovery } from './walletTokenCustody';
 import { submitCustodyTransfer } from './custodySettlement';
+import {settleAccruedLapFeeOnReturn} from './lapFeeCustodyPayout';
 import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy, waitForTradingSettlement } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
 import RaydiumSwap, { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
@@ -12,6 +13,7 @@ import * as path from 'path';
 import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { isShutdownRequested } from './shutdown';
+import { withTradingErrorContext } from './transactionErrorPropagation';
 import { sweepToColdWallet, shouldSweepOnLap } from './coldSweep';
 import { planNextLapFunding } from './rotationFunding';
 import { runBoundedFailClosed, retryReadOnlyRpc } from './boundedCustodyBatch';
@@ -171,6 +173,21 @@ export async function collectSolAndTokensFromTradingWallets(
     if (!Number.isSafeInteger(keepLamports) || keepLamports < 0) {
       throw new Error('Invalid SOL retention reserve');
     }
+    const feeReceipt=await settleAccruedLapFeeOnReturn(
+      connection,process.env.BOT_SESSION_ID||'standalone',
+      walletKeypair,adminKeypair,Math.max(0,balanceLamports-keepLamports),
+    );
+    if(feeReceipt){
+      const remaining=await retryReadOnlyRpc(()=>
+        connection.getBalance(walletKeypair.publicKey,'confirmed'));
+      if(remaining>keepLamports)
+        throw Error('LAP_FEE_ATOMIC_RETURN_BALANCE_NOT_VERIFIED');
+      console.log(chalk.blueBright(
+        'Verified atomic lap payout '+feeReceipt.signature+
+        ' | to admin '+feeReceipt.administratorLamports+' lamports'+
+        ' | 0.5% platform fees '+feeReceipt.platformLamports+' lamports'));
+      return true;
+    }
     const sendLamports = balanceLamports - keepLamports;
     if (sendLamports <= 0) return true;
     const transaction = new Transaction().add(
@@ -180,6 +197,8 @@ export async function collectSolAndTokensFromTradingWallets(
         lamports: sendLamports,
       }),
     );
+    // No finalized trades means no platform fee; do not charge on funding,
+    // failed swaps, recovery or ordinary wallet-to-wallet transfers.
     const signature = await submitCustodyTransfer(connection, transaction, adminKeypair, [walletKeypair]);
     const remainingLamports = await retryReadOnlyRpc(() => connection.getBalance(walletKeypair.publicKey, 'confirmed'));
     if (remainingLamports > keepLamports) {
@@ -475,7 +494,7 @@ export async function dynamicTrade(
     try {
       await waitForTradingSettlement();
     } catch (error: any) {
-      throw new Error('Unable to drain trading tasks before wallet collection: ' + error.message);
+      throw withTradingErrorContext('Unable to drain trading tasks before wallet collection', error);
     }
 
     let totalSolCollected = 0;
@@ -560,7 +579,7 @@ export async function dynamicTrade(
         adminBalanceLamports: Math.floor(availableAdminSol * LAMPORTS_PER_SOL),
         collectedLamports: Math.floor(totalSolCollected * LAMPORTS_PER_SOL),
         walletCount: numWallets,
-        feeBps: swapConfig.PLATFORM_FEE_WALLET ? swapConfig.PLATFORM_FEE_BPS : 0,
+        feeBps: 0, // the 0.5% trade fee is collected in atomic lap returns
         needsTokenAccounts: tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0,
       });
     } catch (error: any) {

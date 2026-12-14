@@ -4,6 +4,7 @@ import { getMint } from '@solana/spl-token'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { resolveTokenProgram } from '@/src/walletTokenCustody'
 import { getPoolInfoForToken } from '@/src/pool-keys'
+import { getJupiterRouteQuote } from '@/src/jupiterQuote'
 import { requireAuth } from '@/lib/auth'
 
 export const runtime='nodejs'
@@ -44,7 +45,7 @@ export async function GET(req:NextRequest) {
 
   // Independent read-only sources, so a lagging price index doesn't hide
   // a freshly minted SPL token or an on-chain pump bonding curve.
-  const [marketResult,poolResult,mintResult]=await Promise.allSettled([
+  const [marketResult,poolResult,mintResult,jupiterResult]=await Promise.allSettled([
     fetch('https://api.dexscreener.com/latest/dex/tokens/'+encodeURIComponent(address),
       {cache:'no-store'}).then(async response=>{
         if(!response.ok)throw Error('Price feed HTTP '+response.status)
@@ -57,11 +58,16 @@ export async function GET(req:NextRequest) {
       const program=await resolveTokenProgram(conn,mint)
       return getMint(conn,mint,'confirmed',program)
     })(),
+    // Read-only quote for Jupiter-aggregated venues (including pools that
+    // DexScreener/Raydium haven't indexed). No taker/signing or broadcast.
+    getJupiterRouteQuote({inputMint:WSOL,outputMint:address,
+      amountBaseUnits:'1000000'}),
   ])
 
   const pairs=marketResult.status==='fulfilled'?marketResult.value:[]
   const pool=poolResult.status==='fulfilled'?poolResult.value:null
   const mintInfo=mintResult.status==='fulfilled'?mintResult.value:null
+  const jupiterQuote=jupiterResult.status==='fulfilled'?jupiterResult.value:null
   const available=pairs.filter((pair:any)=>pair?.chainId==='solana' &&
     (pair?.baseToken?.address===address||pair?.quoteToken?.address===address))
   const matched=pool?available.find((pair:any)=>pair.pairAddress===pool.poolId):undefined
@@ -82,13 +88,22 @@ export async function GET(req:NextRequest) {
   const poolType=pool?.poolType||'UNAVAILABLE'
   const poolId=pool?.poolId||''
   const hasPool=!!poolId
+  // A Jupiter quote is a valid read-only market discovery signal, not an
+  // executable pool or guaranteed swap. A verified SPL mint is required for
+  // aggregator-only session readiness, and execution re-quotes later.
+  const hasJupiterRoute=!!jupiterQuote && !!mintInfo
+  const routeEligible=hasPool||hasJupiterRoute
   // The pair data supports prices only when the source mint matches the
   // request. Never pass a USDC or cross-chain pair as a SOL trading venue.
   const market={
-    poolId,poolType,pumpStage,poolEligible:hasPool,
+    poolId,poolType,pumpStage,poolEligible:hasPool,routeEligible,
+    jupiterRouteAvailable:hasJupiterRoute,
+    jupiterRouter:hasJupiterRoute?jupiterQuote!.router:null,
+    jupiterVenues:hasJupiterRoute?jupiterQuote!.venues:[],
+    jupiterQuoteOnly:hasJupiterRoute,
     baseMint:address,quoteMint:hasPool?WSOL:'',
     dex:pool?.poolType==='PumpSwap'?'pumpfun':
-      hasPool?'raydium':(displayPair?.dexId||''),
+      hasPool?'raydium':hasJupiterRoute?'jupiter':(displayPair?.dexId||''),
     bondingCurvePct:pct,
     priceUsd:displayPair?.priceUsd||'0',
     priceNative:displayPair?.priceNative||'0',

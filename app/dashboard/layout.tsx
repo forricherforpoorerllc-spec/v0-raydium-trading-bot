@@ -56,14 +56,14 @@ const NAV_SECTIONS = [
 ]
 
 const BOTTOM_NAV = [
-  { href: "/dashboard",              icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/dashboard",              icon: LayoutDashboard, label: "Trader Dashboard" },
   { href: "/dashboard/settings",     icon: Settings,        label: "Settings" },
 ]
 
 const ALL_NAV = [...NAV_SECTIONS.flatMap(s => s.items), ...BOTTOM_NAV]
 
 const SUBTITLES: Record<string, string> = {
-  "/dashboard":              "Active operations & bot status",
+  "/dashboard":              "Your temporary trading session",
   "/dashboard/pumpfun":      "Launch a bonding curve token on pump.fun",
   "/dashboard/create-token": "Mint a new SPL token on Solana",
   "/dashboard/create-pool":  "Create a Raydium CPMM liquidity pool",

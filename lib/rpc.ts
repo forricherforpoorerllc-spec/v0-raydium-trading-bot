@@ -1,65 +1,68 @@
 /**
- * lib/rpc.ts — centralised Solana RPC connection with round-robin rotation.
- *
- * Set one or more endpoints in .env:
- *   RPC_URL=https://mainnet.helius-rpc.com/?api-key=XXX
- *   RPC_URL_2=https://solana-mainnet.g.alchemy.com/v2/XXX
- *   RPC_URL_3=https://api.mainnet-beta.solana.com   ← free public fallback
- *
- * Calls rotate across all configured endpoints. If one returns a 429 or
- * network error, the next is tried automatically.
- *
- * No user configuration needed — this is purely operator-side infra.
+ * Central Solana RPC selection for read-only queries and authorized custody.
+ * The public endpoint is a LAST-RESORT fallback, not a regularly selected
+ * member of the rotation when operator endpoints are configured.
  */
-
 import { Connection } from '@solana/web3.js'
 
-function getEndpoints(): string[] {
-  const candidates = [
-    process.env.RPC_URL,
-    process.env.RPC_URL_2,
-    process.env.RPC_URL_3,
-    // Public fallback — free, rate-limited, use last
-    'https://api.mainnet-beta.solana.com',
+const PUBLIC_RPC = 'https://api.mainnet-beta.solana.com'
+
+/** Merge both documented fallback naming schemes without duplicate URLs. */
+export function getConfiguredRpcEndpoints(
+  env: Record<string,string|undefined> = process.env,
+): string[] {
+  const raw=[
+    env.RPC_URL,env.RPC_URL_FALLBACK_1,env.RPC_URL_FALLBACK_2,
+    env.RPC_URL_2,env.RPC_URL_3,
   ]
-  return candidates.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+  return [...new Set(raw.filter((v):v is string=>
+    typeof v==='string'&&v.trim().length>0).map(v=>v.trim()))]
 }
 
-// Simple round-robin counter — server-side singleton, not shared across users
-let _roundRobinIdx = 0
+let roundRobin=0
 
-/**
- * Returns a Solana Connection.
- * Rotates through configured endpoints on each call.
- */
 export function getConnection(): Connection {
-  const endpoints = getEndpoints()
-  if (!endpoints.length) throw new Error('No RPC endpoint configured. Set RPC_URL in .env')
+  const configured=getConfiguredRpcEndpoints()
+  // This fallback is for local read-only exploration. Release preflight
+  // independently REQUIRES an explicitly configured RPC_URL in production.
+  const endpoints=configured.length?configured:[PUBLIC_RPC]
+  const url=endpoints[roundRobin%endpoints.length]
+  roundRobin=(roundRobin+1)%endpoints.length
+  return new Connection(url,'confirmed')
+}
 
-  const url = endpoints[_roundRobinIdx % endpoints.length]!
-  _roundRobinIdx = (_roundRobinIdx + 1) % endpoints.length
-
-  return new Connection(url, 'confirmed')
+function redactedError(error:unknown):string{
+  return String(error instanceof Error?error.message:error)
+    .replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC endpoint hidden]')
+    .slice(0,240)
 }
 
 /**
- * getConnectionWithFallback — tries each endpoint in order until one responds.
- * Use for critical one-shot operations (sweep, close, distribute) where you
- * can't afford a silent failure.
+ * Probe configured endpoints in order, ending with the public endpoint.
+ * Never expose an API key embedded in an endpoint's URL to dashboard users.
  */
-export async function getConnectionWithFallback(): Promise<Connection> {
-  const endpoints = getEndpoints()
-  if (!endpoints.length) throw new Error('No RPC endpoint configured. Set RPC_URL in .env')
-
-  let lastErr: unknown
-  for (const url of endpoints) {
-    try {
-      const conn = new Connection(url, 'confirmed')
-      await conn.getLatestBlockhash('confirmed') // live probe
+export async function getConnectionWithFallback():Promise<Connection>{
+  const endpoints=[...new Set([...getConfiguredRpcEndpoints(),PUBLIC_RPC])]
+  let lastError:unknown
+  for(const url of endpoints){
+    try{
+      const conn=new Connection(url,'confirmed')
+      // A stalled provider must not indefinitely block a custody preflight.
+      let timer:ReturnType<typeof setTimeout>|undefined
+      try{
+        await Promise.race([
+          conn.getLatestBlockhash('confirmed'),
+          new Promise<never>((_,reject)=>{
+            timer=setTimeout(()=>reject(new Error('RPC probe timed out')),8000)
+          }),
+        ])
+      }finally{
+        if(timer!==undefined)clearTimeout(timer)
+      }
       return conn
-    } catch (err) {
-      lastErr = err
+    }catch(error){
+      lastError=error
     }
   }
-  throw new Error(`All RPC endpoints failed: ${(lastErr as Error)?.message}`)
+  throw new Error('All RPC endpoints failed: '+redactedError(lastError))
 }

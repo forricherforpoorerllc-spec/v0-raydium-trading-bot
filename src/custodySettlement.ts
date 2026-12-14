@@ -30,6 +30,13 @@ export async function submitCustodyTransfer(
   signers: Keypair[] = [],
   options: CustodyTransferOptions = {},
 ): Promise<string> {
+  // This shared boundary protects EVERY caller (dashboard APIs, CLI, launch,
+  // token authority, admin rescue, and scheduled sweep). DRY_RUN must never
+  // sign and broadcast native-SOL or token custody transactions, even if a
+  // higher-level route forgot its own guard.
+  if (process.env.DRY_RUN === 'true')
+    throw Error('CUSTODY_DRY_RUN_BROADCAST_FORBIDDEN')
+
   // An RPC load balancer may serve a stale blockhash. Ensure sufficient
   // remaining lifetime BEFORE signing/sending. Only read-only RPC calls
   // may be retried; never re-sign a transaction with uncertain status.

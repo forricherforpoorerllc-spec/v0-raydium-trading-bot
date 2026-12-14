@@ -118,6 +118,17 @@ describe('funded-tested Jupiter Build through existing Jito one-swap bundle tran
     expect(saved).not.toHaveBeenCalled();
     expect(conn.sendRawTransaction).not.toHaveBeenCalled();
   });
+  test('provider-executed Jupiter Order/DFlow cannot be submitted as independent Jito transaction',async()=>{
+    const owner=Keypair.generate(),order=candidate(owner,'jupiter-order'),conn=connection();
+    order.router='dflow';
+    order.order.router='dflow';
+    order.quote.router='dflow';
+    await expect(executeForwardJupiter(order,owner,conn as Connection,undefined,'jito'))
+      .rejects.toThrow('FORWARD_JITO_REQUIRES_INDEPENDENT_METIS_BUILD');
+    expect(jito).not.toHaveBeenCalled();
+    expect(saved).not.toHaveBeenCalled();
+    expect(conn.sendRawTransaction).not.toHaveBeenCalled();
+  });
   test('ambiguous Jito submission retains durable lock and never falls back to RPC',async()=>{
     const owner=Keypair.generate(),build=candidate(owner),conn=connection();
     jito.mockRejectedValue(Error('JITO_SUBMISSION_OUTCOME_UNKNOWN'));

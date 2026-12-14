@@ -1,10 +1,10 @@
 /**
  * Pure fee arithmetic for separately authorized spot transactions.
  *
- * Funding allocation fee (PLATFORM_FEE_BPS=150) is a DIFFERENT charge.
+ * Funding and wallet rotation are not billable trading transactions.
  * This module does not broadcast transfers, collect funds or treat a quote
- * as proof of settlement. A swap fee is paid only when a matching transfer
- * is verified in the finalized on-chain execution record.
+ * as proof of settlement. Interactive spot orders verify immediate fee payment;
+ * bot laps accrue finalized swap fees and settle during atomic wallet returns.
  */
 export const SPOT_TRADE_FEE_BPS=50 as const; // 0.5%, fixed policy.
 const MAX_U64=(1n<<64n)-1n;

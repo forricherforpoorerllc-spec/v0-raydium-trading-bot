@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdminToken } from '@/lib/admin-auth'
 import { readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
 import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js'
 
 // GET /api/admin/wallets?userId=<safeId>[&sessionId=<sessionId>]
@@ -77,13 +78,18 @@ export async function GET(req: NextRequest) {
           tokenBalance,
           tokenBaseUnits: tokenUnits.toString(),
           balanceVerified: true,
+          // Each retired wallet is reviewed 12 hours after archival, not
+          // when originally generated. Eligibility alone does not authorize transfer.
+          ownerRecoveryReview: assessOwnerRecoveryReview(r),
           // No private keys or recovery secrets are returned in this API.
         }
       }),
     )
 
-    return NextResponse.json({ ok: true, data: withBalances })
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+    return NextResponse.json({ ok: true, data: withBalances },{headers:{'Cache-Control':'no-store'}})
+  } catch {
+    return NextResponse.json({
+      ok:false,error:'Owner wallet inventory could not be verified. Check the original account and RPC records.',
+    },{status:503,headers:{'Cache-Control':'no-store'}})
   }
 }

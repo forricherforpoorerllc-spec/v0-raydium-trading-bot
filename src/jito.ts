@@ -257,6 +257,11 @@ export async function sendJitoBundle(
   tipLamportsOverride?: number,
   journalSessionId?: string,
 ): Promise<BundleResult> {
+  // This transport serves dashboard, CLI, launch, and standard Jito routes.
+  // Server-wide DRY_RUN is authoritative regardless of caller configuration.
+  // Do not probe tip accounts, sign a tip, or contact the block engine.
+  if(process.env.DRY_RUN==='true')
+    throw Error('JITO_DRY_RUN_BROADCAST_FORBIDDEN');
   const tradeSignatures = requireSignedSwaps(transactions);
   const tipLamports = Number(tipLamportsOverride ?? swapConfig.JITO_TIP_LAMPORTS);
   validateTip(tipLamports);

@@ -8,8 +8,9 @@ import { decryptKey } from '@/lib/crypto'
 import { requireAuth } from '@/lib/auth'
 import { getUserId } from '@/lib/user'
 import { getSessionManager } from '@/lib/session-manager'
+import { acquireArchivedRecoveryFence } from '@/src/recoveryFence'
 import { getConnectionWithFallback } from '@/lib/rpc'
-import { recordFeeCollection } from '@/lib/analytics'
+import { settleAccruedLapFeeOnReturn } from '@/src/lapFeeCustodyPayout'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
@@ -54,6 +55,10 @@ export async function POST(
 
   try {
     return await mgr.withCustodyLock(id, async () => {
+      const releaseArchivedRecovery=acquireArchivedRecoveryFence(
+        process.env.SESSION_DIR || path.join(process.cwd(),'sessions'),id)
+      try {
+
       const filePath = sessionPathFor(id)
       const session = JSON.parse(fs.readFileSync(filePath,'utf8'))
       if (session.userId && session.userId !== userId) {
@@ -102,7 +107,7 @@ export async function POST(
         const emptyAccounts = await requireEmptyCustodyTokenInventory(conn,kp.publicKey)
         for (const acc of emptyAccounts) {
           const tx = new Transaction().add(createCloseAccountInstruction(
-            acc.address,admin.publicKey,kp.publicKey,[],acc.programId,
+            acc.address,kp.publicKey,kp.publicKey,[],acc.programId,
           ))
           const signature = await submitCustodyTransfer(conn,tx,admin,[kp],{sessionId:id})
           txs.push(signature)
@@ -112,6 +117,14 @@ export async function POST(
         if (afterClose.length) throw new Error('Token accounts still open after confirmed closure')
 
         const balance = await conn.getBalance(kp.publicKey,'confirmed')
+        const split=await settleAccruedLapFeeOnReturn(conn,id,kp,admin,balance)
+        if(split){
+          txs.push(split.signature)
+          solRecoveredLamports+=Number(split.administratorLamports)
+          if((await conn.getBalance(kp.publicKey,'confirmed'))!==0)
+            throw Error('LAP_FEE_CLOSE_ATOMIC_RESIDUAL')
+          continue
+        }
         if (balance > 0) {
           // A regular SOL transfer pays one ordinary signature fee. Ask RPC
           // rather than using a constant that leaves persistent wallet dust.
@@ -142,21 +155,8 @@ export async function POST(
           throw new Error('Wallet residual assets remain; refusing session retirement')
         }
       }
-      const feeBps = Number(process.env.PLATFORM_FEE_BPS || 150)
-      if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 10_000) throw new Error('Invalid close platform fee')
-      const platformFee = Math.floor(solRecoveredLamports * feeBps / 10000)
-      if (platformFee > 0) {
-        const feeDestination = new (await import('@solana/web3.js')).PublicKey(
-          process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-        )
-        const tx = new Transaction().add(SystemProgram.transfer({
-          fromPubkey:admin.publicKey,toPubkey:feeDestination,lamports:platformFee,
-        }))
-        const sig = await submitCustodyTransfer(conn,tx,admin,[],{sessionId:id})
-        txs.push(sig)
-        recordFeeCollection({sessionId:id,adminBalanceLamports:solRecoveredLamports,
-          feeLamports:platformFee,walletCount:keys.length,txHash:sig})
-      }
+      // No second platform fee: each finalized trade's 0.5% charge was
+      // settled atomically with the wallet return before this closure.
 
       // Do NOT destroy encrypted wallet keys. An archive allows forensic
       // review even after balances verify zero; remove only the active entry.
@@ -170,10 +170,11 @@ export async function POST(
       if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile)
       return NextResponse.json({ok:true,data:{
         tokensBurned:0,accountsClosed:closed,
-        solRecovered:(solRecoveredLamports-platformFee)/LAMPORTS_PER_SOL,
+        solRecovered:solRecoveredLamports/LAMPORTS_PER_SOL,
         txCount:txs.length,txs:txs.slice(0,50),
         encryptedRecoveryArchive:true,
       }})
+      } finally { releaseArchivedRecovery() }
     })
   } catch (error: any) {
     const message = error instanceof Error ? error.message : String(error)

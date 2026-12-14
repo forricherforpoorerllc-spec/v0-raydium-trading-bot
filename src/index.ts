@@ -4,7 +4,9 @@ import { Connection, PublicKey } from '@solana/web3.js';
 import chalk from 'chalk';
 import promptSync from 'prompt-sync';
 import { closeTokenAccountsAndSendBalance } from './addedOptions';
-import { getPoolInfoForToken } from './pool-keys';
+import { getPoolInfoForToken, selectVerifiedDexTokenMetadata } from './pool-keys';
+import { discoverStandaloneSpotRoutes } from './spotRouteDiscovery';
+import { JUPITER_SOL_MINT } from './jupiterQuote';
 import { swapConfig } from './swapConfig';
 import { reconcileCustodyJournal } from './custodyJournal';
 import { reconcileTradeJournal } from './tradeJournal';
@@ -212,50 +214,70 @@ async function main() {
       console.log(chalk.blueBright('Enter token address:'));
       tokenAddress = prompt('Token address: ');
 
-      // Fetch token data — DexScreener first, on-chain mint check for fresh launches
+      // Validate the requested on-chain SPL mint; DexScreener is metadata only.
+      // Fresh Jupiter-routed markets may have no DexScreener or Raydium pool ID.
+      const mintExists = await verifyMintOnChain(tokenAddress);
+      if (!mintExists) {
+        log('Token mint not verified on-chain. Check the address and try again.', 'red');
+        return;
+      }
       const tokenData = await getDexscreenerData(tokenAddress);
-      let hasDexscreenerData = false;
-      let pair: any = null;
-
-      if (tokenData && tokenData.pairs && tokenData.pairs.length > 0) {
-        pair = tokenData.pairs[0];
-        tokenName = pair.baseToken.name;
-        tokenSymbol = pair.baseToken.symbol;
-        hasDexscreenerData = true;
+      const verifiedMetadata = selectVerifiedDexTokenMetadata(tokenData?.pairs, tokenAddress);
+      const hasDexscreenerData = !!verifiedMetadata;
+      const pair = verifiedMetadata && Array.isArray(tokenData?.pairs)
+        ? tokenData.pairs.find((candidate: any) =>
+            candidate.chainId === 'solana' &&
+            candidate.baseToken?.address === tokenAddress &&
+            candidate.baseToken.name === verifiedMetadata.name &&
+            candidate.baseToken.symbol === verifiedMetadata.symbol)
+        : null;
+      if (verifiedMetadata) {
+        tokenName = verifiedMetadata.name;
+        tokenSymbol = verifiedMetadata.symbol;
         log(`Token Confirmed: ${tokenName} (${tokenSymbol})`, 'green');
       } else {
-        // DexScreener doesn't have this token yet — common for fresh pump.fun launches.
-        // Verify the mint exists on-chain before proceeding.
-        log('Token not found on DexScreener — checking on-chain...', 'yellow');
-        const mintExists = await verifyMintOnChain(tokenAddress);
-        if (!mintExists) {
-          log('Token mint does not exist on-chain. Check the address and try again.', 'red');
-          return;
-        }
-        log('Token mint verified on-chain (fresh launch — not yet indexed by DexScreener)', 'green');
-
-        // Ask user for name/symbol since DexScreener can't provide them
+        log('Mint confirmed on-chain; external token metadata not indexed yet.', 'yellow');
         tokenName = prompt('Enter token name: ');
         tokenSymbol = prompt('Enter token symbol: ');
-        log(`Using: ${tokenName} (${tokenSymbol})`, 'green');
       }
 
       {
         const now = new Date();
         sessionTimestamp = now.toISOString();
 
-        // Discover which DEX the token is on — supports pump.fun, Raydium AMM/CLMM/CPMM
+        // Discover Raydium/Pump markets AND Jupiter-aggregated routes. This is
+        // quote-only: no signer, seed buy, or signed transaction at startup.
+        // The actual spot execution engine re-quotes and verifies a supported
+        // executable route for each trade; a quote is not execution approval.
         try {
-          log('Auto-detecting DEX and pool...', 'yellow');
-          poolKeys = await getPoolInfoForToken(tokenAddress);
-          if (poolKeys) {
-            log(`Pool confirmed: ${(poolKeys as any).poolType} pool (${(poolKeys as any).poolId})${(poolKeys as any).pumpStage ? ` — ${(poolKeys as any).pumpStage}` : ''}`, 'green');
-          } else {
-            log('No pool found for this token on any supported DEX. Check the address and try again.', 'red');
+          log('Checking direct DEX pools and Jupiter market routes...', 'yellow');
+          poolKeys = null;
+          const routes = await discoverStandaloneSpotRoutes({
+            inputMint: JUPITER_SOL_MINT, outputMint: tokenAddress,
+            amountBaseUnits: '1000000',
+          }, {
+            findDirectPool: async mint => {
+              const direct = await getPoolInfoForToken(mint);
+              poolKeys = direct;
+              return direct;
+            },
+          });
+          if (routes.directCandidate) {
+            log(`Direct market discovered: ${routes.directCandidate.venue} (${routes.directCandidate.poolType})`, 'green');
+          }
+          if (routes.jupiterCandidate) {
+            const quote = routes.jupiterCandidate.quote;
+            const venues = quote.venues.length ? quote.venues.join(', ') : quote.router;
+            log(`Jupiter route discovered (quote only): ${venues}; router ${quote.router}`, 'green');
+          }
+          if (!routes.directCandidate && !routes.jupiterCandidate) {
+            log('No verified SOL-quoted direct pool or Jupiter quote available. No session started.', 'red');
             return;
           }
-        } catch (error) {
-          log(`Error fetching pool info: ${error.message}`, 'red');
+          // Jupiter-only markets intentionally retain a NULL legacy poolKeys.
+          // Never fabricate an AMM/CPMM address from an aggregator quote.
+        } catch (error: any) {
+          log(`Market discovery failed: ${error?.message || 'unknown read-only error'}`, 'red');
           return;
         }
 
@@ -581,7 +603,7 @@ async function main() {
     } else if (sessionOpt === 3) {
       // ── OPTION 3: Launch a new token ──────────────────────────────────────
       console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
-      console.log(chalk.bold.white('║  TOKEN LAUNCH — CREATE + BUNDLED SNIPE + VOLUME TRADE       ║'));
+      console.log(chalk.bold.white('║  TOKEN LAUNCH — MARKET-SPECIFIC CREATE, OPTIONAL JITO BUYS  ║'));
       console.log(chalk.bold.white('╚══════════════════════════════════════════════════════════════╝\n'));
 
       // Validate launch config
@@ -605,6 +627,12 @@ async function main() {
         console.log(chalk.cyan(`  LP:             ${launchConfig.INITIAL_LIQUIDITY_SOL} SOL + ${launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT}% of supply`));
       }
       console.log(chalk.cyan(`  Jito tip:       ${launchConfig.LAUNCH_TIP_LAMPORTS} lamports`));
+      if (mode === 'raydium') {
+        log('Raydium CLI: mint first, confirm pool via direct RPC; optional buys use a separate Jito bundle.', 'yellow');
+        log('The dashboard uses Jito for pool creation instead; neither path is atomic with later buys.', 'yellow');
+      } else {
+        log('Pump.fun CLI: create + requested buys + tip are submitted in ONE Jito bundle.', 'cyan');
+      }
       console.log(chalk.cyan(`  Revoke mint:    ${launchConfig.REVOKE_MINT_AUTHORITY}`));
       console.log(chalk.cyan(`  Revoke freeze:  ${launchConfig.REVOKE_FREEZE_AUTHORITY}`));
       if (mode === 'raydium') {
@@ -687,7 +715,13 @@ async function main() {
         log(`Funding snipe wallets: ${totalFunding.toFixed(4)} SOL total...`, 'yellow');
         const { successWallets } = await distributeSol(adminWallet, snipeWallets, totalFunding, connection);
         if (successWallets.length < snipeWallets.length) {
-          log(`Warning: only ${successWallets.length}/${snipeWallets.length} wallets funded`, 'red');
+          // Some wallets may hold SOL. Do not mint a token or create a pool
+          // using an incomplete funding set. The encrypted LaunchRecovery file
+          // was written above: inspect the original transfers before any retry.
+          throw new Error(
+            `LAUNCH_SNIPE_PREFUND_PARTIAL_NO_CREATE: ${successWallets.length}/${snipeWallets.length} funded; ` +
+            'original encrypted launch recovery file retained for reconciliation'
+          );
         }
       }
 

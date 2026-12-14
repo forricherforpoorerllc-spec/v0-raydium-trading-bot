@@ -49,6 +49,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Invalid JSON body' }, { status: 400 })
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    return NextResponse.json({ok:false,error:'Invalid freeze request'},{status:400})
+  if(process.env.DRY_RUN==='true')
+    return NextResponse.json({
+      ok:false,error:'DRY_RUN_FREEZE_BROADCAST_DISABLED',
+    },{status:409})
+
   const { action, mint, adminPrivateKey, tokenAccount, thresholdBalance, excludeOwners = [] } = body
 
   // Validate required fields
@@ -182,9 +189,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true, data: { frozen, thawed, skipped, failed,receipts,
-      partial:failed.length>0,receiptSession:journalSession } })
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+    return NextResponse.json({ ok: failed.length===0,
+      ...(failed.length>0?{error:'Some freeze/thaw operations failed; reconcile original signatures before retrying'}:{}),
+      data: { frozen, thawed, skipped, failed,receipts,
+        partial:failed.length>0,receiptSession:journalSession },
+    },{status:failed.length>0?409:200})
+  } catch {
+    // RPC/provider diagnostics may contain endpoint URLs with secret query
+    // parameters. Never echo those internals to a browser or dashboard.
+    return NextResponse.json({
+      ok:false,error:'Freeze/thaw operation could not be verified. Check original custody signatures before retrying.',
+    },{status:503,headers:{'Cache-Control':'no-store'}})
   }
 }

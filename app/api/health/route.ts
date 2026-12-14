@@ -5,7 +5,8 @@ import { getSessionManager } from '@/lib/session-manager'
 
 // GET /api/health — public liveness + capacity probe.
 // Used by systemd / Render healthcheck / uptime monitor.
-// Returns 200 OK with basic stats; 503 if active sessions == capacity.
+// Liveness must remain 200 during normal capacity saturation.
+// An admission limit is not a failed process and must not trigger a restart.
 export async function GET() {
   try {
     const mgr = getSessionManager()
@@ -22,9 +23,9 @@ export async function GET() {
       if (s) diskFreeMb = Math.round((s.bavail * s.bsize) / 1024 / 1024)
     } catch { /* statfs unavailable */ }
 
-    const status = counts.global >= max ? 503 : 200
     return NextResponse.json({
-      ok: status === 200,
+      ok: true,
+      capacityAvailable: counts.global < max,
       uptimeSec: Math.round(process.uptime()),
       activeSessions: counts.global,
       maxSessions: max,
@@ -34,7 +35,7 @@ export async function GET() {
       },
       diskFreeMb,
       ts: Date.now(),
-    }, { status })
+    }, { status: 200, headers: { 'Cache-Control': 'no-store' } })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || 'health check failed' }, { status: 500 })
   }

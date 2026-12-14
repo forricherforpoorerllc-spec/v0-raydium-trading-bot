@@ -36,6 +36,8 @@ import { reconcileTradeJournal } from './tradeJournal';
 import { waitForDurableParentStart } from './parentStartGate';
 import { journalSessionIds } from './sessionIdentity';
 import { requireResolvedForwardWallets } from './authorizedSpotForward';
+import { verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
+import { verifyStartupPreparedRoute } from './sessionStartupRouteReadiness';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -235,6 +237,12 @@ async function main(): Promise<void> {
   // until its parent has fsync'd the PID sentinel on persistent storage. If
   // the parent is killed or its disk write fails, stdin closes and we exit.
   await waitForDurableParentStart(process.stdin,process.env.BOT_START_GATE==='1');
+  // This check must precede the parent's authoritative "running" event
+  // AND precede the original Jito bundled buy phase. Otherwise the dashboard
+  // could display ready before the fee/trade journals are writable.
+  if (!swapConfig.DRY_RUN) {
+    verifyWritableLiveSpotJournals(swapConfig.SESSION_DIR);
+  }
   const connection = new Connection(swapConfig.RPC_URL!, 'confirmed');
 
   // A crash may have occurred after a custody transfer was submitted. Before
@@ -266,9 +274,7 @@ async function main(): Promise<void> {
   ];
   requireResolvedForwardWallets(affectedWalletAddresses,sessionDir);
 
-  // Do not advertise running until both signature journals and the durable
-  // per-wallet forwarded-transaction locks have passed.
-  emitEvent('status', { status: 'running' });
+  // Startup is not ready until wallet keys have also been validated.
   const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivKey, 0);
   const tradingWallets: WalletWithNumber[] = latestWallets.map((w: any) =>
     WalletWithNumber.fromPrivateKey(decrypt(w.privateKey), w.number ?? 1)
@@ -279,6 +285,35 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // A no-taker Jupiter quote cannot prove that the approved engine can
+  // prepare a real route for a funded wallet. Before the parent acknowledges
+  // readiness, validate an independent, fresh unsigned candidate using the
+  // SAME standard/Jito delivery selector used by the actual engine.
+  // This prepares/simulates only; it never signs, submits or charges fees.
+  let routeReadiness: Awaited<ReturnType<typeof verifyStartupPreparedRoute>> | null = null;
+  if (!swapConfig.DRY_RUN) {
+    routeReadiness = await verifyStartupPreparedRoute({
+      connection,
+      owner: tradingWallets[0].keypair.publicKey,
+      tokenMint: sessionData.tokenAddress,
+      sessionId,
+      delivery: swapConfig.JITO_ENABLED ? 'jito' : 'standard',
+      adminTipPayer: swapConfig.JITO_ENABLED ? adminWallet.keypair.publicKey : undefined,
+    });
+  }
+  if (shutdownInProgress) {
+    throw Error('SESSION_START_INTERRUPTED_BEFORE_ROUTE_READY_NO_SEND');
+  }
+  // Child readiness acknowledges journal reconciliation, custody-key checks,
+  // and a fresh approved route candidate (synthetic only in DRY_RUN).
+  // Actual swaps always re-quote; this does not guarantee future liquidity.
+  emitEvent('status', {
+    status: 'running',
+    routePrepared: routeReadiness !== null,
+    routeVenue: routeReadiness?.venue ?? null,
+    routeCheckedAt: routeReadiness?.inspectedAt ?? null,
+    simulated: swapConfig.DRY_RUN,
+  });
   try {
     await dynamicTrade(
       adminWallet,
@@ -321,6 +356,10 @@ async function main(): Promise<void> {
       feeSettlementStatus:'unresolved',
       ...(swapSignature?{swapSignature}:{}),
       ...(swapSlot?{swapSlot}:{}),
+      ...(Array.isArray(err?.jitoGroupSwapSignatures) &&
+         err.jitoGroupSwapSignatures.length<=4 &&
+         err.jitoGroupSwapSignatures.every((s:unknown)=>typeof s==='string'&&s.length<=100)
+         ?{jitoGroupSwapSignatures:err.jitoGroupSwapSignatures}:{}),
     }:{message:err instanceof Error?err.message:String(err)});
     emitEvent('status', { status: 'error' });
     process.exit(1);

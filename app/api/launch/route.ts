@@ -42,6 +42,7 @@ import {reconcileSavedLaunchAttempt} from '@/lib/launch-reconciliation'
 import {listTradeJournal} from '@/src/tradeJournal'
 import {listCustodyJournal} from '@/src/custodyJournal'
 import { sendJitoBundle } from '@/src/jito'
+import { selectPoolLaunchRoute } from '@/src/launch/poolRoutePolicy'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
 import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
@@ -402,7 +403,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Invalid JSON body' }, { status: 400 })
   }
 
+  if(!body || typeof body!=='object'||Array.isArray(body))
+    return NextResponse.json({ok:false,error:'Invalid launch request'},{status:400})
+
   const { mode, adminPrivateKey, name, symbol, dryRun = false } = body
+  // The server-level dry-run gate is authoritative. A browser cannot opt out
+  // by sending dryRun:false while the deployment explicitly forbids spends.
+  if(process.env.DRY_RUN==='true' && dryRun!==true)
+    return NextResponse.json({
+      ok:false,error:'DRY_RUN_LIVE_LAUNCH_DISABLED: request a preview explicitly',
+    },{status:409})
 
   if (!mode || !name || !symbol) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
@@ -420,6 +430,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ok:false,
       error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
     },{status:400})
+  // A Raydium pool and initial purchases must be prepared for ONE ordered
+  // Jito bundle, not submitted as two independent stages. The current
+  // CPMM builder requires an already-confirmed pool to construct swaps,
+  // which cannot satisfy the requested initial-purchase ordering.
+  // Block before metadata, funding, minting or any on-chain submission.
+  // Never substitute a pool-only launch when purchases were requested.
+  if(mode==='raydium'){
+    const poolRoute=selectPoolLaunchRoute(body.snipeCount ?? 0)
+    if('code' in poolRoute)
+      return NextResponse.json({ok:false,
+        error:poolRoute.code+': an AMM v4/CLMM ordered Jito create+buy adapter has not yet passed verification. No pool or purchases were submitted.',
+        candidatePoolTypes:poolRoute.candidateFamilies,
+        retryAllowed:true,
+        retryRequires:'Verified atomic-bundle adapter; if an earlier attempt was submitted, reconcile its original signatures before another attempt',
+      },{status:422})
+  }
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
   if(body.token2022TransferFee){
@@ -587,6 +613,7 @@ export async function POST(req: NextRequest) {
       try{
         reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58(),'pumpfun')
         attemptReserved=true
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'reserved',snipeCount})
       }catch(error:any){
         if(error instanceof LaunchAttemptConflict){
           return NextResponse.json({ok:false,
@@ -783,7 +810,7 @@ export async function POST(req: NextRequest) {
       if(bundleStatus==='landed'){
         try {
           recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
-            note,postLaunchTxs,postLaunchErrors,
+            note,postLaunchTxs,postLaunchErrors,snipeCount,
             platformFeeStatus:pumpPlatformFeeStatus,
             platformFeeSignature:pumpPlatformFeeSignature,
             tradingSessionId:tradingSession?.sessionId,
@@ -898,6 +925,8 @@ export async function POST(req: NextRequest) {
       try {
         reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58(),newMintOnly?'mint-only':'raydium-pool')
         attemptReserved=true
+        // Persist requested wallet count before any paid mint or pool transaction.
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'reserved',snipeCount:shouldCreatePool?snipeCount:0})
       } catch(error:any) {
         if(error instanceof LaunchAttemptConflict)
           return NextResponse.json({ok:false,
@@ -1393,7 +1422,7 @@ export async function POST(req: NextRequest) {
             note:note || 'Raydium CPMM pool confirmed',
             lpBurnStatus,lpBurnSignature,postLaunchTxs,postLaunchErrors,
             platformFeeStatus,platformFeeSignature,
-            snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
+            snipeCount,snipeBundleId,snipeBundleStatus,tradingSessionId:tradingSession?.sessionId,
           })
         }catch(error:any){
           note=[note,'Could not save pool follow-up status: '+String(error?.message||error).slice(0,160)].filter(Boolean).join(' ')
@@ -1534,6 +1563,8 @@ export async function GET(req: NextRequest) {
       platformFeeSignature:attempt.platformFeeSignature,
       postLaunchTxs:attempt.postLaunchTxs,
       postLaunchErrors:attempt.postLaunchErrors,
+      snipeCount:attempt.snipeCount,
+      snipeBundleId:attempt.snipeBundleId,
       snipeBundleStatus:attempt.snipeBundleStatus,
       tradingSessionId:attempt.tradingSessionId,
       note:attempt.note,

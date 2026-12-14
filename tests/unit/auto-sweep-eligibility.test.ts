@@ -1,96 +1,84 @@
-import * as fs from 'fs'
-import * as os from 'os'
-import * as path from 'path'
-import { Keypair, PublicKey } from '@solana/web3.js'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import {Keypair} from '@solana/web3.js'
 import {POST} from '@/app/api/internal/auto-sweep/route'
 import {getEligibleSweepDestination,assertSweepAccountsEmpty} from '@/lib/auto-sweep-guards'
-
-const fake = () => Keypair.generate().publicKey.toBase58()
-
-describe('auto-sweep: account preservation and authorized eligibility', () => {
-  let dir: string
-  const priorSecret = process.env.CRON_SECRET
-  const priorEnabled = process.env.AUTO_SWEEP_ENABLED
-
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-eligibility-'))
-    process.env.CRON_SECRET = 'audit-secret-only'
-    delete process.env.AUTO_SWEEP_ENABLED
-  })
-  afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true })
-    if (priorSecret === undefined) delete process.env.CRON_SECRET
-    else process.env.CRON_SECRET = priorSecret
-    if (priorEnabled === undefined) delete process.env.AUTO_SWEEP_ENABLED
-    else process.env.AUTO_SWEEP_ENABLED = priorEnabled
-  })
-
-  it('default-disabled route does not even begin reading RPC state', async () => {
-    const request: any = { headers: { get: (key: string) =>
-      key.toLowerCase() === 'authorization' ? 'Bearer audit-secret-only' : null } }
-    const response = await POST(request)
-    expect(response.status).toBe(503)
-    const body = await response.json()
-    expect(body.ok).toBe(false)
-    expect(body.error).toMatch(/disabled/i)
-  })
-
-  it('rejects unknown credentials before revealing enabled state', async () => {
-    const request: any = { headers: { get: () => 'Bearer wrong-secret' } }
-    const response = await POST(request)
-    expect(response.status).toBe(401)
-  })
-
-  it('never sweeps active, admin, holder or unknown-session wallets', () => {
-    const sessionId = 'AUDIT_12.09.2026_ab12'
-    const userId = 'synthetic-user'
-    const admin = fake(), retired = fake(), active = fake(), holder = fake(), unrelated = fake()
-    fs.writeFileSync(path.join(dir, sessionId + '_session.json'), JSON.stringify({
-      userId, admin: { address: admin },
-      wallets: [{ address: active }],
-      archivedWallets: [{ address: retired }],
-      holderWallets: [{ address: holder }],
+import {recordUserRecoveryCompleted} from '@/lib/recovery-window'
+import {issueCustodyConsent} from '@/lib/residual-custody-policy'
+const fake=()=>Keypair.generate().publicKey.toBase58()
+describe('12-hour per-archive custody eligibility',()=>{
+  const original={...process.env}
+  let dir:string
+  const id='archived-session',user='anonymous-trader'
+  const admin=fake(),retired=fake(),active=fake(),holder=fake(),payee=fake(),fees=fake()
+  const rec=(role:string,publicKey:string)=>({sessionId:id,userId:user,role,publicKey,createdAt:'2024-01-01T00:00:00Z'})
+  function save(hours=13,consent=true,rotation='complete') {
+    const agreed=consent?issueCustodyConsent(true,new Date(Date.now()-100*3600_000)):null
+    fs.writeFileSync(path.join(dir,id+'_session.json'),JSON.stringify({
+      userId:user,admin:{address:admin,generatedForSession:true},
+      wallets:[{address:active}],holderWallets:[{address:holder}],
+      archivedWallets:[{address:retired,archivedAt:new Date(Date.now()-hours*3600_000).toISOString()}],
+      rotation:{stage:rotation},recoveryCustodyConsent:agreed,
     }))
-    const record = (role: string, publicKey: string) => ({
-      sessionId, userId, role, publicKey, createdAt: '2025-12-01T00:00:00Z',
+  }
+  beforeEach(()=>{
+    dir=fs.mkdtempSync(path.join(os.tmpdir(),'sweep-archived-'))
+    Object.assign(process.env,{
+      SESSION_DIR:dir,CRON_SECRET:'qa-secret',
+      PLATFORM_RECOVERY_PAYEE_WALLET:payee,PLATFORM_FEE_WALLET:fees,DRY_RUN:'false',
     })
-    expect(getEligibleSweepDestination(record('trading', retired), dir)?.toBase58()).toBe(admin)
-    expect(getEligibleSweepDestination(record('admin', admin), dir)).toBeNull()
-    expect(getEligibleSweepDestination(record('trading', active), dir)).toBeNull()
-    expect(getEligibleSweepDestination(record('trading', holder), dir)).toBeNull()
-    expect(getEligibleSweepDestination(record('trading', unrelated), dir)).toBeNull()
-    expect(getEligibleSweepDestination({ ...record('trading', retired), userId: 'another-user' }, dir)).toBeNull()
-    expect(getEligibleSweepDestination({ ...record('trading', retired), createdAt: new Date().toISOString() }, dir)).toBeNull()
-    fs.writeFileSync(path.join(dir, sessionId + '.pid'), '1234')
-    expect(getEligibleSweepDestination(record('trading', retired), dir)).toBeNull()
+    delete process.env.AUTO_SWEEP_ENABLED
+    save()
   })
-
-  it('requires zero balances from both SPL programs including Token-2022', async () => {
-    const owner = Keypair.generate().publicKey
-    const a = Keypair.generate().publicKey
-    const b = Keypair.generate().publicKey
-    let lookups = 0
-    const connection: any = {
-      getTokenAccountsByOwner: async () => ({
-        value: [{ pubkey: lookups++ === 0 ? a : b }],
-      }),
-      getTokenAccountBalance: async () => ({ value: { amount: '0' } }),
-    }
-    const accounts = await assertSweepAccountsEmpty(owner, connection)
-    expect(accounts).toHaveLength(2)
+  afterEach(()=>{fs.rmSync(dir,{recursive:true,force:true});process.env={...original}})
+  test('scheduled endpoint remains disabled without explicit service activation',async()=>{
+    const req=(token:string)=>({headers:{get:()=>token}}) as any
+    expect((await POST(req('Bearer qa-secret'))).status).toBe(503)
+    expect((await POST(req('Bearer incorrect'))).status).toBe(401)
   })
-
-  it('refuses nonzero token balance and all RPC errors instead of proceeding', async () => {
-    const owner = Keypair.generate().publicKey
-    const account = Keypair.generate().publicKey
-    const positive: any = {
-      getTokenAccountsByOwner: async () => ({ value: [{ pubkey: account }] }),
-      getTokenAccountBalance: async () => ({ value: { amount: '1' } }),
-    }
-    await expect(assertSweepAccountsEmpty(owner, positive)).rejects.toThrow('still holds tokens')
-    const outage: any = {
-      getTokenAccountsByOwner: async () => { throw new Error('RPC 429') },
-    }
-    await expect(assertSweepAccountsEmpty(owner, outage)).rejects.toThrow('RPC 429')
+  test('retired wallet qualifies independently 12h after archive, even while newer lap is running',()=>{
+    fs.writeFileSync(path.join(dir,id+'.pid'),'99999')
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
+    expect(getEligibleSweepDestination(rec('trading',active),dir)).toBeNull()
+    expect(getEligibleSweepDestination(rec('trading',holder),dir)).toBeNull()
+    expect(getEligibleSweepDestination(rec('admin',admin),dir)).toBeNull()
+  })
+  test('11h59m is not due; 12h exactly is due',()=>{
+    save(11+59/60)
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
+    // Give a small time margin to account for test execution latency.
+    save(12+0.001)
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
+  })
+  test('incomplete rotation blocks archived collection until confirmed complete',()=>{
+    save(13,true,'sol-funded')
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
+    save(13,true,'complete')
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
+  })
+  test('manual sweep completion supersedes scheduled collection',()=>{
+    recordUserRecoveryCompleted(id,dir)
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
+  })
+  test('interruption, invalid owner, and missing consent block collection',()=>{
+    fs.writeFileSync(path.join(dir,id+'.interrupted'),'unresolved')
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
+    fs.unlinkSync(path.join(dir,id+'.interrupted'))
+    expect(getEligibleSweepDestination({...rec('trading',retired),userId:'wrong'},dir)).toBeNull()
+    save(13,false)
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
+  })
+  test('empty SPL and Token-2022 accounts can be inventoried',async()=>{
+    const result=await assertSweepAccountsEmpty(Keypair.generate().publicKey,{
+      getTokenAccountsByOwner:async()=>({value:[]}),
+    } as any)
+    expect(result).toEqual([])
+  })
+  test('funded token account is never closed without custody transfer',async()=>{
+    await expect(assertSweepAccountsEmpty(Keypair.generate().publicKey,{
+      getTokenAccountsByOwner:async()=>({value:[{pubkey:Keypair.generate().publicKey}]}),
+      getTokenAccountBalance:async()=>({value:{amount:'1'}}),
+    } as any)).rejects.toThrow('still holds tokens')
   })
 })

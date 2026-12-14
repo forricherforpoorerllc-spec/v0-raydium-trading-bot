@@ -85,11 +85,26 @@ afterAll(async()=>{
   await new Promise<void>(resolve=>server.close(()=>resolve()));
 });
 describe('Jito real-source HTTP and signed bundle regression',()=>{
+  const previousDryRun=process.env.DRY_RUN;
   beforeEach(()=>{
+    // The test hosts a loopback JSON-RPC endpoint only; no real Jito transport.
+    process.env.DRY_RUN='false';
     calls=[];
     reply=()=>({status:500});
     swapConfig.JITO_BLOCK_ENGINE_URL='http://127.0.0.1:'+port;
     swapConfig.JITO_TIP_LAMPORTS=10_000;
+  });
+  afterAll(()=>{
+    if(previousDryRun===undefined)delete process.env.DRY_RUN;
+    else process.env.DRY_RUN=previousDryRun;
+  });
+  test('DRY_RUN blocks Jito before any RPC, tip signing, or bundle transport',async()=>{
+    process.env.DRY_RUN='true';
+    const conn=rpc();
+    await expect(sendJitoBundle([signed()],conn as any,Keypair.generate()))
+      .rejects.toThrow('JITO_DRY_RUN_BROADCAST_FORBIDDEN');
+    expect(calls).toHaveLength(0);
+    expect(conn.sendTransaction).not.toHaveBeenCalled();
   });
   test('status response recognizes {Ok:null} and actual error',()=>{
     expect(jitoStatusError(null)).toBe(false);

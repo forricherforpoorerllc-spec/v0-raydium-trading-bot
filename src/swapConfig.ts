@@ -86,10 +86,11 @@ export const swapConfig = {
   SIM_TOKEN_PRICE_SOL: parseFloat(process.env.SIM_TOKEN_PRICE_SOL || '0.000001'),
 
   // ── Jito bundles ───────────────────────────────────────────────────────────
-  // When JITO_ENABLED=true, the buy phase bundles up to 4 wallet txs per group
-  // and POSTs them to Jito's block engine instead of broadcasting individually.
-  // Sells are always broadcast directly — MEV risk on sells is negligible.
-  // Set JITO_ENABLED=false (default) to use existing direct-broadcast behavior.
+  // Every live BUY and SELL uses the approved unified Jupiter router and
+  // finalized 50-bps fee settlement. Jito buys retain up to four independent
+  // Metis Build transactions in ONE atomic bundle with ONE admin-funded tip.
+  // Jito sells use the same router via its one-wallet Jito delivery.
+  // JITO_ENABLED=false uses the normal unified quote/venue selection.
   JITO_ENABLED: process.env.JITO_ENABLED === 'true',
 
   // Jito block engine endpoint. Pick the region closest to your server:
@@ -180,7 +181,7 @@ export const swapConfig = {
   // infrastructure, transaction relay costs, and ongoing maintenance.
   // Deducted transparently before funds are allocated to trading wallets.
   PLATFORM_FEE_WALLET: process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s',
-  PLATFORM_FEE_BPS: parseInt(process.env.PLATFORM_FEE_BPS || '150', 10), // 150 bps = 1.5%
+  PLATFORM_FEE_BPS: 0, // no funding surcharge; 50 bps accrued on finalized trades
   LAUNCH_PLATFORM_FEE_SOL: parseFloat(process.env.LAUNCH_PLATFORM_FEE_SOL || '0.05'), // flat fee per token launch
 };
 

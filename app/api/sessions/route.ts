@@ -26,6 +26,30 @@ export async function POST(req: NextRequest) {
   const userId = getUserId(req)!
   try {
     const body: CreateSessionRequest = await req.json()
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ok:false,error:'Session request must be an object'},{status:400})
+    }
+    if (typeof body.tokenAddress !== 'string' ||
+        typeof body.tokenName !== 'string' ||
+        !body.tokenAddress.trim() || !body.tokenName.trim()) {
+      return NextResponse.json({ok:false,
+        error:'tokenAddress and tokenName must be nonempty strings'},{status:400})
+    }
+    if (body.strategy!==undefined &&
+        !['INCREASE_MAKERS_VOLUME','INCREASE_VOLUME_ONLY','INCREASE_HOLDERS']
+          .includes(body.strategy)) {
+      return NextResponse.json({ok:false,error:'Unsupported session strategy'},{status:400})
+    }
+    if (body.adminKeyMode!==undefined &&
+        body.adminKeyMode!=='generate' && body.adminKeyMode!=='import') {
+      return NextResponse.json({ok:false,error:'Invalid wallet key mode'},{status:400})
+    }
+    if (body.solToDistribute!==undefined &&
+        (typeof body.solToDistribute!=='number' ||
+         !Number.isFinite(body.solToDistribute) ||
+         body.solToDistribute<0)) {
+      return NextResponse.json({ok:false,error:'Invalid SOL funding amount'},{status:400})
+    }
 
     if (!body.tokenAddress || !body.tokenName) {
       return NextResponse.json({ ok: false, error: 'tokenAddress and tokenName required' }, { status: 400 })
@@ -33,7 +57,7 @@ export async function POST(req: NextRequest) {
 
     // Validate wallet count up-front so users don't silently get fewer wallets than requested
     if (body.walletCount !== undefined) {
-      if (!Number.isFinite(body.walletCount) || body.walletCount < 1 || body.walletCount > 100) {
+      if (!Number.isSafeInteger(body.walletCount) || body.walletCount < 1 || body.walletCount > 100) {
         return NextResponse.json(
           { ok: false, error: 'walletCount must be between 1 and 100' },
           { status: 400 }
@@ -41,8 +65,34 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Never silently substitute or partially fund a mismatched client wallet
+    // inventory. Validate identities before creating recovery files.
+    if (body.tradingWallets !== undefined) {
+      if (!Array.isArray(body.tradingWallets) ||
+          body.tradingWallets.length !== (body.walletCount ?? 10)) {
+        return NextResponse.json({ok:false,
+          error:'Trading wallet inventory must exactly match the requested wallet count'},
+          {status:400})
+      }
+      const numbers = new Set<number>()
+      const addresses = new Set<string>()
+      for (const wallet of body.tradingWallets) {
+        if (!wallet || !Number.isSafeInteger(wallet.number) ||
+            wallet.number < 1 || wallet.number > body.tradingWallets.length ||
+            typeof wallet.address !== 'string' || !wallet.address.trim() ||
+            typeof wallet.privateKey !== 'string' || !wallet.privateKey.trim() ||
+            numbers.has(wallet.number) || addresses.has(wallet.address)) {
+          return NextResponse.json({ok:false,
+            error:'Trading wallet inventory contains invalid or duplicate wallets'},
+            {status:400})
+        }
+        numbers.add(wallet.number)
+        addresses.add(wallet.address)
+      }
+    }
+
     if (body.adminKeyMode === 'import') {
-      if (!body.adminPrivateKey?.trim()) {
+      if (typeof body.adminPrivateKey!=='string' || !body.adminPrivateKey.trim()) {
         return NextResponse.json({ ok: false, error: 'adminPrivateKey required for import mode' }, { status: 400 })
       }
       try {
@@ -66,13 +116,12 @@ export async function POST(req: NextRequest) {
       adminPrivateKey: body.adminPrivateKey,
       tradingWallets: Array.isArray(body.tradingWallets) ? body.tradingWallets : undefined,
       solToDistribute: body.solToDistribute ?? 0.5,
+      residualCustodyAccepted: body.residualCustodyAccepted === true,
+      adminWalletGeneratedForSession: body.adminWalletGeneratedForSession === true,
       userId,
-      poolInfo: body.poolInfo || {
-        poolId: '',
-        poolType: 'AMM',
-        baseMint: body.tokenAddress,
-        quoteMint: 'So11111111111111111111111111111111111111112',
-      },
+      // Null means a quoted Jupiter route but no independently verified direct
+      // pool. Never fabricate a Raydium AMM identity from the quote.
+      poolInfo: body.poolInfo ?? null,
     })
 
     return NextResponse.json({
