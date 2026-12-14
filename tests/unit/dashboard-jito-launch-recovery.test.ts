@@ -92,6 +92,34 @@ describe('dashboard -> Pump create -> Jito -> receipt recovery (NO BROADCAST)',(
   expect(buildSharedPumpCreateTx).not.toHaveBeenCalled()
   expect(sendJitoBundle).not.toHaveBeenCalled()
  })
+ test('Raydium pool plus purchases cannot fall back to a two-stage launch or create a paid pool',async()=>{
+  const combined={...body,mode:'raydium',createPool:true,
+    existingMintAddress:Keypair.generate().publicKey.toBase58(),snipeCount:2};
+  for(const dryRun of [false,true]){
+    const response=await POST(req({...combined,dryRun}))
+    expect(response.status).toBe(422)
+    const data=await response.json()
+    expect(data.ok).toBe(false)
+    expect(data.error).toContain('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION')
+    expect(data.retryAllowed).toBe(true)
+  }
+  expect(getConnection).not.toHaveBeenCalled()
+  expect(uploadPumpMetadata).not.toHaveBeenCalled()
+  expect(buildSharedPumpCreateTx).not.toHaveBeenCalled()
+  expect(sendJitoBundle).not.toHaveBeenCalled()
+  expect(submitCustodyTransfer).not.toHaveBeenCalled()
+ })
+ test('Raydium pool-only preview keeps zero purchases and no live sends',async()=>{
+   const response=await POST(req({...body,mode:'raydium',
+     existingMintAddress:Keypair.generate().publicKey.toBase58(),
+     createPool:true,snipeCount:0,dryRun:true,burnLp:false}))
+   expect(response.status).toBe(200)
+   const result=await response.json()
+   expect(result.data.dryRun).toBe(true)
+   expect(result.data.snipeCount).toBe(0)
+   expect(sendJitoBundle).not.toHaveBeenCalled()
+   expect(submitCustodyTransfer).not.toHaveBeenCalled()
+ })
  test('confirmed Jito creation is journal-linked to same recovery UUID; later fee and retries do not remint',async()=>{
   const stages:string[]=[]
   buildSharedPumpCreateTx.mockImplementation(async()=>{stages.push('create');return {qaOnly:true}})
