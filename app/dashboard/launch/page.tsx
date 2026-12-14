@@ -450,7 +450,7 @@ export default function LaunchPage() {
       </Section>}
 
       {/* Social links */}
-      <Section title="Social Links" icon={Globe} sub="Optional — appear on Dexscreener and pump.fun token page">
+      {mode!=="pumpswap" && <Section title="Social Links" icon={Globe} sub="Optional — appear on Dexscreener and pump.fun token page">
         <div className="grid sm:grid-cols-3 gap-3">
           <Field label="Twitter">
             <div className="flex items-center gap-2 bg-input border border-border rounded-md px-3 py-2">
@@ -477,7 +477,7 @@ export default function LaunchPage() {
             </div>
           </Field>
         </div>
-      </Section>
+      </Section>}
 
       {/* Mode-specific options */}
       {mode === "pumpfun" ? (
@@ -494,6 +494,35 @@ export default function LaunchPage() {
             <Info className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
             Token decimals: 6 (pump.fun standard). Supply: 1,000,000,000. When the bonding curve completes, trading migrates to PumpSwap automatically.
           </div>
+        </Section>
+      ) : mode==="pumpswap" ? (
+        <Section title="PumpSwap Direct Pool" icon={Rocket}
+          sub="For an existing classic SPL mint. Atomic WSOL wrapping, pool creation and launch fee; no Jito tip.">
+          <Field label="Existing SPL Mint Address" required tooltip="Provide the address of an already created classic SPL token. Your launch wallet must hold enough of that token for the pool.">
+            <input value={existingMintAddress} onChange={(e)=>setExistingMintAddress(e.target.value.trim())}
+              placeholder="Token mint public address"
+              className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary" />
+          </Field>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Field label="Quote Liquidity SOL" required>
+              <input type="number" min={0.001} step={0.01} value={initialLiquiditySol}
+                onChange={(e)=>setInitialLiquiditySol(e.target.value)}
+                className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
+            </Field>
+            <Field label="Token % of Supply">
+              <input type="number" min={1} max={100} step={1} value={liquidityTokenPct}
+                onChange={(e)=>setLiquidityTokenPct(e.target.value)}
+                className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
+            </Field>
+          </div>
+          <Field label="Pool Index" tooltip="Use 0 for the first pool on this mint. Different indices yield different pool addresses.">
+            <input type="number" min={0} max={65535} step={1} value={poolIndex}
+              onChange={(e)=>setPoolIndex(e.target.value)}
+              className="w-32 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
+          </Field>
+          <p className="text-sm text-muted-foreground">
+            Requires classic SPL tokens already held by this launch wallet. Your quote SOL is wrapped inside the pool-creation transaction. No launch buys or authority changes are included.
+          </p>
         </Section>
       ) : (
         <Section title="Raydium CPMM Options" icon={Rocket} sub="Raydium token mint and pool creation; atomic pool + purchases not yet available">
