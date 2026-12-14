@@ -999,12 +999,8 @@ export default function NewSessionPage() {
                     distributeTokens,
                     residualCustodyAccepted: recoveryTermsAccepted,
                     adminWalletGeneratedForSession: adminKeyMode === 'generate',
-                    poolInfo: poolData || {
-                      poolId: "",
-                      poolType: "AMM",
-                      baseMint: tokenAddress,
-                      quoteMint: "So11111111111111111111111111111111111111112",
-                    },
+                    // The quote-only Jupiter path has no direct pool identity.
+                    poolInfo: poolData?.poolId ? poolData : null,
                   })
                   if (res.data?.sessionId) {
                     const sessionId=res.data.sessionId
