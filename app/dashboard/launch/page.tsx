@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import * as api from "@/lib/api-client"
+import {useAmmV4LaunchRecovery} from "@/lib/use-amm-v4-launch-recovery"
 import {
   Rocket, Zap, AlertCircle, CheckCircle, ChevronRight, Loader2, Info,
   Upload, Globe, Twitter, MessageCircle, Eye, EyeOff, Copy, ExternalLink,
@@ -157,9 +158,12 @@ export default function LaunchPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [launchRecoveryId, setLaunchRecoveryId] = useState("")
   const [checkingRecovery, setCheckingRecovery] = useState(false)
+  const [recoveringAmmV4,setRecoveringAmmV4]=useState(false)
   useEffect(() => {
-    try { setLaunchRecoveryId(sessionStorage.getItem("general-launch-current-id") || "") }
-    catch { /* Browser storage may be unavailable. */ }
+    try {
+      setLaunchRecoveryId(sessionStorage.getItem("general-launch-current-id") || "")
+      setRecoveringAmmV4(sessionStorage.getItem("general-launch-current-ammv4")==="1")
+    } catch { /* Browser storage may be unavailable. */ }
   }, [])
 
   const checkOriginalLaunch = async () => {
@@ -191,6 +195,10 @@ export default function LaunchPage() {
           setLaunchRecoveryId("")
           setLaunchError("Original request was rejected before submission. No new transaction was sent. Review the budget before trying again.")
         }
+      } else if(attempt.operation==="raydium-amm-v4"){
+        // Pending is not a failure requiring user intervention. GET polling
+        // continues automatically; it does not resubmit the launch.
+        setLaunchError("")
       } else {
         setLaunchError("Original launch status: " + (attempt.state || "unknown") +
           (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
@@ -200,6 +208,48 @@ export default function LaunchPage() {
       setLaunchError(e?.message || "Could not retrieve the original launch status.")
     } finally { setCheckingRecovery(false) }
   }
+
+  // Auto-resume read-only receipt verification after browser refresh,
+  // a Jito timeout, RPC failover or a delayed confirmation.
+  useAmmV4LaunchRecovery({
+    recoveryId:launchRecoveryId,enabled:recoveringAmmV4&&!!launchRecoveryId,
+    onPending:()=>{
+      setMode("raydium")
+      setRaydiumAction("pool-and-snipe")
+      setLaunchError("")
+    },
+    onConfirmed:attempt=>{
+      setMode("raydium")
+      setRaydiumAction("pool-and-snipe")
+      setResult({
+        mintAddress:attempt.mintAddress!,poolId:attempt.poolId!,
+        bundleStatus:"landed",snipeCount:attempt.snipeCount??0,
+        bundleId:attempt.bundleId,submissionTransport:"jito",
+        recoveryId:launchRecoveryId,
+        platformFeeStatus:attempt.platformFeeStatus,
+        platformFeeSignature:attempt.platformFeeSignature,
+        lpBurnStatus:attempt.lpBurnStatus,
+        lpBurnSignature:attempt.lpBurnSignature,
+        note:attempt.note,
+      })
+      setLaunchError("")
+      setLaunchRecoveryId("")
+      setRecoveringAmmV4(false)
+      try{
+        sessionStorage.removeItem("general-launch-current-id")
+        sessionStorage.removeItem("general-launch-current-ammv4")
+      }catch{}
+    },
+    onRejected:()=>{
+      setLaunchRecoveryId("")
+      setRecoveringAmmV4(false)
+      setLaunchError("No pool transaction was submitted. Review your launch settings before trying again.")
+      try{
+        sessionStorage.removeItem("general-launch-current-id")
+        sessionStorage.removeItem("general-launch-current-ammv4")
+      }catch{}
+    },
+  })
 
   const estimatedRequiredSol = (() => {
     const jitoTipSol = (parseInt(jitoTip) || 100_000) / 1e9
@@ -349,6 +399,10 @@ export default function LaunchPage() {
         const uploaded = await api.uploadImage(imageFile)
         finalImageUri = uploaded.uri
       }
+      if(raydiumExistingSnipe&&!dryRun){
+        try{sessionStorage.setItem("general-launch-current-ammv4","1")}catch{}
+        setRecoveringAmmV4(true)
+      }
       const res = await api.launchToken({
         mode,
         existingMintAddress:mode==="pumpswap"||raydiumExistingSnipe?existingMintAddress.trim():undefined,
@@ -374,6 +428,12 @@ export default function LaunchPage() {
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
+      if(raydiumExistingSnipe&&res.pending===true){
+        // One signed launch is already being verified. Never treat this as
+        // success, show a technical Jito error, or POST a second launch.
+        setLaunchError("")
+        return
+      }
       const d = res.data
       setResult({
         mintAddress: d.mintAddress,
@@ -391,10 +451,20 @@ export default function LaunchPage() {
         postLaunchErrors:d.postLaunchErrors,
       })
       if (!dryRun && d.bundleStatus === 'landed') {
-        try { sessionStorage.removeItem("general-launch-current-id") } catch {}
+        try {
+          sessionStorage.removeItem("general-launch-current-id")
+          if(raydiumExistingSnipe)sessionStorage.removeItem("general-launch-current-ammv4")
+        }catch{}
+        if(raydiumExistingSnipe){
+          setRecoveringAmmV4(false)
+          setLaunchRecoveryId("")
+        }
       }
     } catch (e: any) {
-      setLaunchError((e?.message || "Launch response unavailable") +
+      if(raydiumExistingSnipe&&stableRequestId&&
+         String(e?.message||"").startsWith("Connection lost or request timed out")){
+        setLaunchError("")
+      }else setLaunchError((e?.message || "Launch response unavailable") +
         (stableRequestId ? " Original recovery reference: " + stableRequestId +
           ". Check its status before another launch." : ""))
     } finally {
@@ -414,7 +484,7 @@ export default function LaunchPage() {
 
       {launchRecoveryId && !dryRun && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
-          <span>Original launch reference: <code className="break-all">{launchRecoveryId}</code></span>
+          <span>{recoveringAmmV4?"Finalizing pool and initial buys; checking automatically.":"Original launch reference:"} <code className="break-all">{launchRecoveryId}</code></span>
           <button type="button" onClick={checkOriginalLaunch} disabled={checkingRecovery}
             className="rounded border border-border px-3 py-1 hover:bg-secondary">
             {checkingRecovery ? "Checking..." : "Check original launch status"}
@@ -988,11 +1058,11 @@ export default function LaunchPage() {
           </p>
           <button
             onClick={handleLaunch}
-            disabled={launching || (!dryRun && walletStatus?.sufficient === false) || (adminKeyMode === "generate" && !!genPrivkey && !keySaved)}
+            disabled={launching || (recoveringAmmV4&&!!launchRecoveryId) || (!dryRun && walletStatus?.sufficient === false) || (adminKeyMode === "generate" && !!genPrivkey && !keySaved)}
             className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50 shrink-0"
           >
-            {launching ? (
-              <><Loader2 className="w-4 h-4 animate-spin" /> Launching...</>
+            {launching || (recoveringAmmV4&&!!launchRecoveryId) ? (
+              <><Loader2 className="w-4 h-4 animate-spin" /> {recoveringAmmV4&&!!launchRecoveryId?"Finalizing original launch...":"Launching..."}</>
             ) : (
               <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : `Launch on ${mode === "pumpfun" ? "pump.fun" : mode==="pumpswap"?"PumpSwap":mode==="launchlab"?"LaunchLab":"Raydium"}`}</>
             )}
