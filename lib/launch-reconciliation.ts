@@ -150,13 +150,28 @@ export async function reconcileSavedLaunchAttempt(
       if(attempt.poolId){
         const poolAccount=await connection.getAccountInfo(
           new PublicKey(attempt.poolId),'confirmed')
-        checked.creationProven=!!poolAccount &&
-          poolAccount.owner.equals(new PublicKey(swapConfig.RAYDIUM_CPMM)) &&
-          earliestVerifiedBundle(
-            trades,
-            attempt.platformFeeMode==='atomic-create'
-              ?attempt.platformFeeSignature||'ORIGINAL_CREATE_SIGNATURE_MISSING'
-              :undefined)
+        const poolOwnerProven=!!poolAccount&&
+          poolAccount.owner.equals(new PublicKey(swapConfig.RAYDIUM_CPMM))
+        // A CPMM pool-only launch does not need Jito. Its one finalized
+        // direct-RPC signature is the atomic pool+platform-fee transaction.
+        // Do not require a nonexistent Jito bundle, but never mistake a
+        // finalized fee transfer for a pool without checking its program.
+        const isDirect=attempt.bundleId?.startsWith('RPC_DIRECT_')===true
+        const original=attempt.platformFeeSignature
+        const directReceipt=isDirect&&!!original&&trades.length===1&&
+          trades[0].kind==='pool-create'&&
+          trades[0].signature===original&&
+          trades[0].state==='confirmed'&&
+          Number.isSafeInteger(trades[0].slot)&&
+          attempt.bundleId==='RPC_DIRECT_'+original
+        checked.creationProven=poolOwnerProven&&
+          (isDirect
+            ?Boolean(directReceipt)
+            :earliestVerifiedBundle(
+              trades,
+              attempt.platformFeeMode==='atomic-create'
+                ?original||'ORIGINAL_CREATE_SIGNATURE_MISSING'
+                :undefined))
       }
     }
     if(!checked.creationProven){
