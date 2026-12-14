@@ -26,3 +26,14 @@ export function liveLaunchPersistenceIssue(
   return 'Live launches require a configured SESSION_ENCRYPTION_KEY for encrypted wallet recovery.'
  return null
 }
+
+// Independent of DRY_RUN and scoped to the unreleased AMM v4 API route.
+// Local validator tests in NODE_ENV=test do not need a production opt-in.
+export function liveAmmV4ReleaseIssue(
+ env:NodeJS.ProcessEnv=process.env,
+):string|null {
+ if(env.NODE_ENV!=='production')return null
+ return env.AMM_V4_LIVE_ENABLED==='true'
+  ?null
+  :'AMM v4 live pool creation is not enabled in this deployment.'
+}
