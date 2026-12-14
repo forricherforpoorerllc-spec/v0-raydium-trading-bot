@@ -47,6 +47,7 @@ import {buildAtomicSplMintWithMetadata} from './splMintWithMetadata';
 import {verifyFungibleMetadataAccount} from './metaplexMetadata';
 import {submitCustodyTransfer} from '../custodySettlement';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { selectPoolLaunchRoute } from './poolRoutePolicy';
 import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
 import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
@@ -215,8 +216,9 @@ export async function launchRaydium(
 ): Promise<RaydiumLaunchResult> {
   // Fail before minting or pool creation. No fallback to sequential
   // RPC pool creation and later Jito purchases is permitted.
-  if(snipeWallets.length>0)
-    throw Error('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: requested pool and initial purchases cannot currently be composed as one verified ordered Jito bundle');
+  const poolRoute=selectPoolLaunchRoute(snipeWallets.length);
+  if(!poolRoute.ok)
+    throw Error(poolRoute.code+': no AMM v4/CLMM atomic launch adapter has passed validation; no mint or pool was submitted');
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
 
   console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
