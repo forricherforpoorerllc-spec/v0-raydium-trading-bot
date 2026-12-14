@@ -436,7 +436,7 @@ export default function LaunchPage() {
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
-      if(raydiumExistingSnipe&&res.pending===true){
+      if(raydiumExistingSnipe&&(res as {pending?:boolean}).pending===true){
         // One signed launch is already being verified. Never treat this as
         // success, show a technical Jito error, or POST a second launch.
         setLaunchError("")
