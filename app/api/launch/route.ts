@@ -23,6 +23,7 @@ import {
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
   getMint,
+  getAccount,
   getMinimumBalanceForRentExemptMint,
   MINT_SIZE,
 } from '@solana/spl-token'
@@ -50,6 +51,7 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
+import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
 import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM} from '@/src/launch/verifiedBondingCurveBuilders'
 import {readLaunchLabGraduation,readPumpfunGraduation} from '@/src/launch/graduationStatus'
@@ -502,14 +504,36 @@ export async function POST(req: NextRequest) {
   // Block before metadata, funding, minting or any on-chain submission.
   // Never substitute a pool-only launch when purchases were requested.
   if(mode==='raydium'){
-    const poolRoute=selectPoolLaunchRoute(body.snipeCount ?? 0)
-    if('code' in poolRoute)
-      return NextResponse.json({ok:false,
-        error:poolRoute.code+': an AMM v4/CLMM ordered Jito create+buy adapter has not yet passed verification. No pool or purchases were submitted.',
-        candidatePoolTypes:poolRoute.candidateFamilies,
-        retryAllowed:true,
-        retryRequires:'Verified atomic-bundle adapter; if an earlier attempt was submitted, reconcile its original signatures before another attempt',
-      },{status:422})
+    if((body.snipeCount??0)>0){
+      // The verified one-bundle AMM v4 adapter is scoped to an EXISTING SPL
+      // mint. Minting a new token is a separate irreversible operation.
+      // Never silently run the older two-stage CPMM pool+later-buy fallback.
+      if(!body.existingMintAddress)
+        return NextResponse.json({ok:false,
+          error:'AMMV4_EXISTING_CLASSIC_SPL_MINT_REQUIRED: create the token first, then run Create Pool & Snipe.',
+        },{status:422})
+      if(dryRun)
+        return NextResponse.json({ok:false,
+          error:'AMMV4_ATOMIC_LAUNCH_REQUIRES_REAL_ONCHAIN_TEST: a preview cannot prove buyer fills.',
+        },{status:422})
+      if(body.burnLp||body.startTrading||body.revokeMint||body.revokeFreeze||
+         body.tokenStandard==='token2022'||body.token2022TransferFee||body.createPool===false)
+        return NextResponse.json({ok:false,
+          error:'AMMV4_UNVERIFIED_POST_LAUNCH_OPTION: use an existing classic SPL mint and pool+buyers only.',
+        },{status:422})
+      if(!body.requestId||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+        return NextResponse.json({ok:false,error:'Stable UUID required for atomic AMM v4 launch.'},{status:400})
+      if(typeof body.snipeSolPerWallet!=='number'||
+         !Number.isFinite(body.snipeSolPerWallet)||body.snipeSolPerWallet<=0)
+        return NextResponse.json({ok:false,error:'AMMV4_INVALID_BUY_SOL_AMOUNT'},{status:400})
+      try{new PublicKey(body.existingMintAddress.trim())}
+      catch{return NextResponse.json({ok:false,error:'AMMV4_INVALID_EXISTING_MINT'},{status:400})}
+    }else{
+      const poolRoute=selectPoolLaunchRoute(0)
+      if('code' in poolRoute)
+        return NextResponse.json({ok:false,error:poolRoute.code},{status:422})
+    }
   }
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
