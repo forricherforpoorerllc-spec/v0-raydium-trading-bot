@@ -146,14 +146,16 @@ export async function reconcileSavedLaunchAttempt(
       checked.creationProven=custody.some(e=>e.state==='confirmed')
     }else if(attempt.operation==='pumpfun'){
       checked.creationProven=earliestVerifiedBundle(trades)
-    }else if(attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'){
+    }else if(attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard'){
       if(attempt.poolId){
         const poolAccount=await connection.getAccountInfo(
           new PublicKey(attempt.poolId),'confirmed')
         const poolOwnerProven=!!poolAccount&&
           poolAccount.owner.equals(attempt.operation==='pumpswap-pool'
             ?new PublicKey('pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA')
-            :new PublicKey(swapConfig.RAYDIUM_CPMM))
+            :attempt.operation==='launchlab-standard'
+              ?new PublicKey('LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj')
+              :new PublicKey(swapConfig.RAYDIUM_CPMM))
         // A CPMM pool-only launch does not need Jito. Its one finalized
         // direct-RPC signature is the atomic pool+platform-fee transaction.
         // Do not require a nonexistent Jito bundle, but never mistake a
@@ -185,7 +187,7 @@ export async function reconcileSavedLaunchAttempt(
     // intended amount/recipient in that transaction.
     let verifiedAtomicFee=false
     let feeReason=''
-    if((attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool')&&attempt.platformFeeMode==='atomic-create'){
+    if((attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&attempt.platformFeeMode==='atomic-create'){
       if(!attempt.platformFeeSignature||!attempt.platformFeeRecipient||
         !Number.isSafeInteger(attempt.platformFeeLamports)||
         (attempt.platformFeeLamports||0)<=0){
@@ -205,7 +207,7 @@ export async function reconcileSavedLaunchAttempt(
     // The pool and its original group are fully verified: release the
     // idempotency lock without ever creating a new platform payment.
     // Uncertain atomic fees remain visible for a separate read-only refresh.
-    const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool')&&
+    const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&
       attempt.platformFeeMode==='atomic-create'
     updateLaunchAttempt(userId,id,{
       state:'confirmed',
