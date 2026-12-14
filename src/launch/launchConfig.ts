@@ -45,7 +45,7 @@ export const launchConfig = {
   // Pump.fun: up to 3 buys in the create+buy+tip Jito bundle.
   // Raydium: up to 3 buys in a follow-up Jito bundle AFTER the pool is
   // confirmed in a separate transaction (dashboard Jito, CLI direct RPC).
-  SNIPE_WALLET_COUNT: parseInt(process.env.LAUNCH_SNIPE_WALLET_COUNT || '3', 10),
+  SNIPE_WALLET_COUNT: parseInt(process.env.LAUNCH_SNIPE_WALLET_COUNT || (process.env.LAUNCH_MODE === 'raydium' ? '0' : '3'), 10),
 
   // SOL each snipe wallet spends on the bundled buy.
   SNIPE_SOL_PER_WALLET: parseFloat(process.env.LAUNCH_SNIPE_SOL_PER_WALLET || '0.5'),
@@ -89,8 +89,8 @@ export function validateLaunchConfig(): string[] {
     if (c.INITIAL_LIQUIDITY_TOKEN_PERCENT <= 0 || c.INITIAL_LIQUIDITY_TOKEN_PERCENT > 100) {
       errors.push('LAUNCH_INITIAL_LIQUIDITY_TOKEN_PERCENT must be between 1 and 100');
     }
-    if (c.SNIPE_WALLET_COUNT > 3) {
-      errors.push('LAUNCH_SNIPE_WALLET_COUNT max is 3 for Raydium (follow-up Jito buys + tip; pool creation is separate)');
+    if (c.SNIPE_WALLET_COUNT > 0) {
+      errors.push('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: CLI must create pool and purchases in one signed transaction; sequential RPC+Jito is forbidden');
     }
     if (!c.TOKEN_IMAGE_URI) {
       errors.push('LAUNCH_TOKEN_IMAGE_URI is required for Raydium launches (pre-upload to arweave/IPFS)');
