@@ -54,7 +54,10 @@ import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
 import {AmmV4NativeBudgetError,quoteAmmV4WalletBudget,requireAmmV4NativeBudget} from '@/src/launch/ammV4PoolCostQuote'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
-import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM} from '@/src/launch/verifiedBondingCurveBuilders'
+import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM,
+  buildPumpFunCreateV2WithAtomicFee,buildPumpFunCreateV2AndCreatorBuyBundleWithAtomicFee,
+  verifiedPumpCurveAddress,VERIFIED_PUMP_MAINNET_PROGRAM
+} from '@/src/launch/verifiedBondingCurveBuilders'
 import {readLaunchLabGraduation,readPumpfunGraduation} from '@/src/launch/graduationStatus'
 import {submitVerifiedCpmmPoolOnly,submitVerifiedDirectPoolOnly} from '@/src/launch/verifiedDirectCpmmSettlement'
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
@@ -1148,7 +1151,129 @@ export async function POST(req: NextRequest) {
       // 2. Generate mint keypair + build create tx
       const mintKeypair = Keypair.generate()
       const mintAddress = mintKeypair.publicKey.toBase58()
+      // The mint signer is required for deterministic restart/recovery.
+      // It is saved encrypted before either the native or legacy builder can
+      // construct any transaction. Never include it in public API responses.
+      backupLaunchKeys(launchUserId,launchRecoveryId,mintAddress,[mintKeypair],'mint')
       updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'prepared',mintAddress})
+
+      // Native Pump.fun CreateV2 path, scoped to a curve-only launch or a
+      // creator-first purchase. Other existing customer choices retain their
+      // older working route until each variant passes real-program acceptance.
+      // NEVER silently disregard requested authority or trading actions.
+      const useNativePumpCurve=snipeCount===0&&!body.startTrading&&
+        !body.revokeMint&&!body.revokeFreeze&&
+        body.tokenStandard!=='spl'&&!body.token2022TransferFee
+      if(useNativePumpCurve){
+        const feeLamports=launchBudget.platformFeeLamports
+        const recipient=new PublicKey(process.env.PLATFORM_FEE_WALLET ||
+          '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+        const devBuyLamports=launchBudget.devBuyLamports
+        const metadata={name:name.trim(),symbol:symbol.trim().toUpperCase(),uri:metadataUri}
+        const curve=verifiedPumpCurveAddress(mintKeypair.publicKey)
+        const built=devBuyLamports>0
+          ?await buildPumpFunCreateV2AndCreatorBuyBundleWithAtomicFee({
+             owner:adminKeypair,mint:mintKeypair,connection,metadata,
+             creatorBuyLamports:devBuyLamports,
+             fee:{recipient,lamports:feeLamports}
+           })
+          :await buildPumpFunCreateV2WithAtomicFee({
+             owner:adminKeypair,mint:mintKeypair,connection,metadata,
+             fee:{recipient,lamports:feeLamports}
+           })
+        verifySignedVersionedTransaction(built.transaction)
+        if(built.feeAmountLamports!==feeLamports||
+           built.feeRecipient!==recipient.toBase58())
+          throw Error('PUMP_NATIVE_ATOMIC_LAUNCH_FEE_SIGNATURE_MISMATCH')
+        const createSignature=bs58.encode(Buffer.from(built.transaction.signatures[0]))
+        const poolId=curve.toBase58()
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:'possible_submission',mintAddress,poolId,metadataUri,
+          snipeCount:0,platformFeeMode:'atomic-create',
+          platformFeeLamports:feeLamports,
+          platformFeeRecipient:recipient.toBase58(),
+          platformFeeSignature:createSignature,platformFeeStatus:'needs_review',
+          note:'Native Pump CreateV2 with one atomic fee and optional first creator buy signed; original receipt pending'
+        })
+        // A timeout/unknown receipt is not permission to retry creation.
+        possibleOnChainActivity=true
+        let transport:'jito'|'rpc-direct'
+        let bundleId:string
+        let landed=false
+        if(devBuyLamports>0){
+          if(!('creatorBuyTransaction' in built))
+            throw Error('PUMP_NATIVE_CREATOR_BUY_TRANSACTION_MISSING')
+          verifySignedVersionedTransaction(built.creatorBuyTransaction)
+          transport='jito'
+          const outcome=await sendJitoBundle(
+            [built.transaction,built.creatorBuyTransaction],connection,
+            adminKeypair,jitoTip,launchRecoveryId,{
+              venue:'pumpfun-creator-buy',mint:mintKeypair.publicKey,
+              platformFee:{recipient,lamports:feeLamports}
+            })
+          bundleId=outcome.bundleId
+          landed=outcome.status==='landed'
+        }else{
+          transport='rpc-direct'
+          const outcome=await submitVerifiedDirectPoolOnly(
+            built.transaction,connection,launchRecoveryId)
+          bundleId=outcome.bundleId
+          landed=outcome.status==='landed'
+        }
+        let actualMintAndCurve=false
+        let creatorTokensVerified=devBuyLamports===0
+        if(landed){
+          const [mintInfo,curveInfo]=await Promise.all([
+            connection.getAccountInfo(mintKeypair.publicKey,'finalized'),
+            connection.getAccountInfo(curve,'finalized')
+          ])
+          actualMintAndCurve=!!mintInfo?.owner.equals(TOKEN_2022_PROGRAM_ID)&&
+            !!curveInfo?.owner.equals(new PublicKey(VERIFIED_PUMP_MAINNET_PROGRAM))
+          if(devBuyLamports>0){
+            try{
+              const tokenAccount=getAssociatedTokenAddressSync(
+                mintKeypair.publicKey,adminKeypair.publicKey,false,TOKEN_2022_PROGRAM_ID)
+              const delivered=await getAccount(
+                connection,tokenAccount,'finalized',TOKEN_2022_PROGRAM_ID)
+              creatorTokensVerified=delivered.amount>0n&&
+                delivered.mint.equals(mintKeypair.publicKey)&&
+                delivered.owner.equals(adminKeypair.publicKey)
+            }catch{creatorTokensVerified=false}
+          }
+        }
+        let feeProven=false
+        if(landed&&actualMintAndCurve&&creatorTokensVerified){
+          try{
+            const checked=await verifyFinalizedAtomicLaunchFee(
+              connection,createSignature,adminKeypair.publicKey.toBase58(),
+              recipient.toBase58(),feeLamports)
+            feeProven=checked.proven
+          }catch{/* Check the original fee receipt again during read-only recovery. */}
+        }
+        const complete=landed&&actualMintAndCurve&&creatorTokensVerified&&feeProven
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:complete?'confirmed':'needs_review',
+          mintAddress,poolId,bundleId,metadataUri,
+          platformFeeStatus:feeProven?'confirmed':'needs_review',
+          platformFeeSignature:createSignature,
+          note:complete?'Native Pump CreateV2 and requested creator buy finalized with exact atomic launch fee':
+            'Original Pump CreateV2 receipt under verification; no repeat payment or launch'
+        })
+        return NextResponse.json({
+          ok:complete,
+          ...(complete?{}:{pending:true,retryBlocked:true,
+            error:'Your original Pump.fun launch is being verified. No second launch will be sent.'}),
+          data:{
+            recoveryId:launchRecoveryId,mintAddress,poolId,metadataUri,
+            tokenStandard:'token2022',snipeCount:0,
+            creatorBuySol:devBuyLamports/LAMPORTS_PER_SOL,
+            bundleId,bundleStatus:complete?'landed':'pending',
+            submissionTransport:transport,
+            platformFeeStatus:feeProven?'confirmed':'needs_review',
+            platformFeeSignature:createSignature,
+          }
+        },{status:complete?200:202})
+      }
 
       // Build the real create transaction before any platform charge.
       // PumpPortal errors must not collect a fee or fund snipe wallets.
