@@ -382,7 +382,7 @@ class SessionManager {
     solToDistribute: number
     residualCustodyAccepted?: boolean
     adminWalletGeneratedForSession?: boolean
-    poolInfo: PoolInfo
+    poolInfo: PoolInfo | null
     userId: string
   }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
     // Reject unencrypted private-key storage before generating or importing wallets.
