@@ -1160,6 +1160,10 @@ export async function POST(req: NextRequest) {
         platformFeeStatus:'needs_review',
         note:'Raydium pool and atomic fee signed; awaiting original bundle receipts',
       })
+      // From this exact point Jito could receive the signed packet, even if
+      // its HTTP acknowledgement is lost. NEVER release the single-flight
+      // request lock in the outer catch after a transport error.
+      possibleOnChainActivity=true
       const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
       const bundleId=launched.bundleId
       const bundleStatus=launched.status
