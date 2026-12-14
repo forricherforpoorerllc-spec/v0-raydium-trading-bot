@@ -619,7 +619,10 @@ export default function LaunchPage() {
               ))}
             </div>
           </Field>
-          <Field label="SOL per Snipe Wallet" tooltip="Each snipe wallet is funded with this amount from admin. Excess is swept back after fill.">
+          <Field label="SOL per Snipe Wallet"
+            tooltip={raydiumExistingSnipe
+              ?"Pool creation funds each new buyer with native SOL for its purchase, token accounts and rent. Residual SOL remains in the recoverable buyer wallet; no automatic sweep is claimed."
+              :"Each wallet purchases with this amount of SOL. Wallet recovery and any residual-fund settlement are separate operations."}>
             <div className="flex items-center gap-3">
               <input type="number" min={0.01} step={0.1} value={snipeSolPerWallet}
                 onChange={(e) => setSnipeSolPerWallet(e.target.value)}
