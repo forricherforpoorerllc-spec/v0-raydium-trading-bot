@@ -429,16 +429,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ok:false,
       error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
     },{status:400})
-  // A Raydium pool and its requested purchases must fit in ONE signed
-  // Solana transaction. The existing builder requires an already-created
-  // pool to quote/bind swaps, so it cannot safely build that transaction.
-  // Reject BEFORE metadata uploads, wallet funding, minting or bundling.
-  // NEVER fall back to a separate pool transaction and Jito buy bundle.
+  // A Raydium pool and initial purchases must be prepared for ONE ordered
+  // Jito bundle, not submitted as two independent stages. The current
+  // CPMM builder requires an already-confirmed pool to construct swaps,
+  // which cannot satisfy the requested initial-purchase ordering.
+  // Block before metadata, funding, minting or any on-chain submission.
+  // Never substitute a pool-only launch when purchases were requested.
   if(mode==='raydium' && (body.snipeCount ?? 0)>0)
     return NextResponse.json({ok:false,
-      error:'RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: pool creation and purchases cannot currently be assembled as one validated Solana transaction. No pool or purchases were submitted.',
+      error:'RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: pool initialization and purchases are not yet supported by one verified ordered Jito bundle on a compatible pool type. No pool or purchases were submitted.',
       retryAllowed:true,
-      retryRequires:'Verified single-transaction builder and reconciliation of any earlier submitted signature',
+      retryRequires:'Verified atomic-bundle adapter and reconciliation of earlier bundle signatures',
     },{status:422})
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
