@@ -12,6 +12,7 @@
  * - raydium-docs-v1/products/launchlab/code-demos.mdx
  */
 import {Connection,PublicKey} from '@solana/web3.js'
+import {NATIVE_MINT} from '@solana/spl-token'
 import {OnlinePumpSdk,PUMP_PROGRAM_ID,bondingCurvePda} from '@pump-fun/pump-sdk'
 import {
   canonicalPumpPoolPda
@@ -47,7 +48,11 @@ export async function readPumpfunGraduation(
   const sdk=new OnlinePumpSdk(connection)
   const curveKey=bondingCurvePda(mint)
   const curve=await sdk.fetchBondingCurve(mint)
-  const canonical=canonicalPumpPoolPda(mint,curve.quoteMint)
+  // SOL curves encode the quote mint as the zero public key. Older PumpSwap
+  // SDK versions do not normalize that sentinel when deriving the pool PDA.
+  // Normalize explicitly so a real migrated SOL pool is not missed.
+  const quoteMint=curve.quoteMint.equals(PublicKey.default)?NATIVE_MINT:curve.quoteMint
+  const canonical=canonicalPumpPoolPda(mint,quoteMint)
   const curveComplete=curve.complete===true
   const [curveAccount,destination]=await Promise.all([
     connection.getAccountInfo(curveKey,'confirmed'),
