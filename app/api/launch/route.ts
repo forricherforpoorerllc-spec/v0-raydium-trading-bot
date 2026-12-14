@@ -773,10 +773,10 @@ export async function POST(req: NextRequest) {
       if(result.signatures?.length!==snipeCount+1||
         result.signatures[0]!==createSig)
         throw Error('AMMV4_ORIGINAL_CREATE_OR_BUY_SIGNATURE_MISMATCH')
-      let finalized=result.status==='landed'
+      const bundleFinalized=result.status==='landed'
       let platformFeeStatus:'confirmed'|'needs_review'='needs_review'
       let note='AMM v4 bundle outcome unresolved; inspect original signatures. Do not retry or fund another wallet.'
-      if(finalized){
+      if(bundleFinalized){
         const poolAccount=await connection.getAccountInfo(signed.poolId,'finalized')
         if(!poolAccount?.owner.equals(new PublicKey(
           '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')))
@@ -800,15 +800,20 @@ export async function POST(req: NextRequest) {
         if(platformFeeStatus==='confirmed')
           note='AMM v4 create, three-stage ordered purchases and exact atomic platform fee finalized from the original signed Jito group.'
       }
+      // Neither a Jito landing claim nor buyer balances substitute for proof
+      // of the ORIGINAL, single atomic platform-fee transfer.
+      const fullyAccepted=bundleFinalized&&platformFeeStatus==='confirmed'
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
-        state:finalized?'confirmed':'needs_review',
+        state:fullyAccepted?'confirmed':'needs_review',
         mintAddress:mint.toBase58(),poolId,bundleId:result.bundleId,
         platformFeeStatus,platformFeeSignature:createSig,note,
       })
       return NextResponse.json({
-        ok:finalized,
-        ...(finalized?{}:{pending:true,retryBlocked:true,
-          error:'AMM v4 original Jito bundle has not been verified finalized; no new creation or buyer funding is permitted.'}),
+        ok:fullyAccepted,
+        ...(fullyAccepted?{}:{pending:true,retryBlocked:true,
+          error:bundleFinalized
+            ?'AMM v4 pool and initial buys finalized, but the original atomic fee receipt still requires read-only verification. No second payment or launch is allowed.'
+            :'AMM v4 original Jito bundle has not been verified finalized; no new creation or buyer funding is permitted.'}),
         data:{
           mintAddress:mint.toBase58(),poolId,
           lpMint:signed.lpMint.toBase58(),marketSeed:marketSeed.toBase58(),
@@ -818,7 +823,7 @@ export async function POST(req: NextRequest) {
           buyerFundingInsideCreate:true,noManualWsolRequired:true,
           platformFeeStatus,platformFeeSignature:createSig,note,
         }
-      },{status:finalized?200:202})
+      },{status:fullyAccepted?200:202})
     }
 
     // ── pump.fun launch ───────────────────────────────────────────────────────
