@@ -45,6 +45,15 @@ export interface VerifiedAmmV4JitoLaunchContext {
   platformFee:{recipient:PublicKey;lamports:number};
 }
 
+// This exception is ONLY raised before a launch transaction has been
+// journaled or sent to Jito. The caller may safely release its reservation.
+export class JitoLaunchPreSubmissionError extends Error {
+  constructor() {
+    super('JITO_AMMV4_PRE_SUBMISSION_NO_BROADCAST');
+    this.name='JitoLaunchPreSubmissionError';
+  }
+}
+
 interface JsonRpcReply {
   result?: any;
   error?: {code?: number; message?: string};
@@ -289,30 +298,43 @@ export async function sendJitoBundle(
   const tipLamports = Number(tipLamportsOverride ?? swapConfig.JITO_TIP_LAMPORTS);
   validateTip(tipLamports);
   const url = swapConfig.JITO_BLOCK_ENGINE_URL.replace(/\/$/,'') + '/api/v1/bundles';
-  const tipAccount = await currentTipAccount(url);
-  // The verified creation path uses ONE common recent blockhash across all
-  // members, including the tip. Ordinary spot trading retains its original
-  // per-transaction blockhash behavior.
-  const tipTx = await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports,
-    verifiedAmmV4Launch?transactions[0].message.recentBlockhash:undefined);
-  if(verifiedAmmV4Launch){
-    // This checks authentic Ed25519 signatures, the exact pool in ALL slots,
-    // expected program, creator payer, single exact platform fee, shared
-    // blockhash and 5-slot limit against the ACTUAL Jito tip destination.
-    // Nothing has been journaled or submitted when this validation fails.
-    const envelope = prepareVerifiedLaunchJitoEnvelope({
-      create:transactions[0],buys:transactions.slice(1),
-      targetProgramId:RAYDIUM_AMM_V4_PROGRAM,
-      targetPoolId:verifiedAmmV4Launch.poolId,
-      launchFee:verifiedAmmV4Launch.platformFee,
-      tipPayer,tipRecipient:tipAccount,tipLamports,
-    });
-    const actualTip=Buffer.from(tipTx.serialize());
-    const validatedTip=Buffer.from(envelope.transactions[envelope.transactions.length-1].serialize());
-    if(!actualTip.equals(validatedTip))
-      throw Error('JITO_LAUNCH_VERIFIED_TIP_DIFFERS_FROM_SIGNED_TRANSPORT');
-    if(envelope.totalSlots!==transactions.length+1)
-      throw Error('JITO_LAUNCH_VERIFIED_ENVELOPE_SIZE_MISMATCH');
+  let tipTx:VersionedTransaction;
+  try {
+    let tipAccount:PublicKey|undefined;
+    // AMM v4 alone retries transient, READ-ONLY tip discovery. No transaction
+    // is signed/journaled/submitted during these safe preparation retries.
+    for(let attempt=0;attempt<(verifiedAmmV4Launch?3:1);attempt++){
+      try {tipAccount=await currentTipAccount(url);break}
+      catch(error){
+        if(!verifiedAmmV4Launch||attempt===2)throw error;
+        await wait(350*(attempt+1));
+      }
+    }
+    if(!tipAccount)throw Error('JITO_LAUNCH_TIP_ACCOUNT_UNAVAILABLE');
+    // The AMM v4 create/buys and tip share one original blockhash.
+    // Ordinary spot sends retain their original behavior.
+    tipTx = await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports,
+      verifiedAmmV4Launch?transactions[0].message.recentBlockhash:undefined);
+    if(verifiedAmmV4Launch){
+      const envelope = prepareVerifiedLaunchJitoEnvelope({
+        create:transactions[0],buys:transactions.slice(1),
+        targetProgramId:RAYDIUM_AMM_V4_PROGRAM,
+        targetPoolId:verifiedAmmV4Launch.poolId,
+        launchFee:verifiedAmmV4Launch.platformFee,
+        tipPayer,tipRecipient:tipAccount,tipLamports,
+      });
+      const actualTip=Buffer.from(tipTx.serialize());
+      const validatedTip=Buffer.from(envelope.transactions[envelope.transactions.length-1].serialize());
+      if(!actualTip.equals(validatedTip))
+        throw Error('JITO_LAUNCH_VERIFIED_TIP_DIFFERS_FROM_SIGNED_TRANSPORT');
+      if(envelope.totalSlots!==transactions.length+1)
+        throw Error('JITO_LAUNCH_VERIFIED_ENVELOPE_SIZE_MISMATCH');
+    }
+  }catch(error){
+    // None of the original pool/buyer packets can have been broadcast yet.
+    // Do not apply this classification to existing spot trading.
+    if(verifiedAmmV4Launch)throw new JitoLaunchPreSubmissionError();
+    throw error;
   }
   const signatures = [...tradeSignatures,bs58.encode(Buffer.from(tipTx.signatures[0]))];
   const bundle = [...transactions,tipTx];
