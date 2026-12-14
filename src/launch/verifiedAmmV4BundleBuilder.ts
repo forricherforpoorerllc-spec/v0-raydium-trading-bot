@@ -41,6 +41,9 @@ export interface PreparedAmmV4PoolWithPurchases{
   mint:PublicKey
   buyerMinimumTokenUnits:bigint[]
   transactionBytes:number[]
+  /** Native SOL allocated to each new buyer inside pool create (zero on legacy pre-funded path). */
+  buyerFundingLamports:bigint[]
+  buyersFundedInsideCreate:boolean
   /** Deprecated legacy reference, no OpenBook market is needed by 2026 V2. */
   onchainMarketVerified:boolean
   requiresOpenBookMarket:false
@@ -64,11 +67,14 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   buyers:Buyer[]
   slippageBps:number
   fee:AtomicLaunchFee|null
+  /** Fund fresh native-SOL-only buyer wallets atomically in create, not a separate transaction. */
+  fundBuyersInsideCreate?:boolean
   /** Backward-compatible local test flag; OpenBook market accounts are no longer required. */
   allowUnverifiedLocalMarketForQA?:boolean
 }):Promise<PreparedAmmV4PoolWithPurchases>{
   const {connection,owner,baseMint,baseDecimals,baseLiquidityUnits,
     quoteLiquidityLamports,marketId,marketProgramId,buyers,slippageBps,fee}=params
+  const fundBuyersInsideCreate=params.fundBuyersInsideCreate===true
   if(AMM_V4.toBase58()!==RAYDIUM_AMM_V4_ID)
     throw Error('AMMV4_PROGRAM_CONSTANT_MISMATCH')
   if(!Number.isSafeInteger(baseDecimals)||baseDecimals<0||baseDecimals>9)
@@ -119,7 +125,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   // Preserve existing WSOL balances and add only the exact difference.
   async function quotePreparation(
     payer:Keypair,quoteAta:PublicKey,amount:bigint,
-    extraBudget:bigint,role:string
+    extraBudget:bigint,role:string,atomicFundingCredit:bigint=0n
   ):Promise<TransactionInstruction[]>{
     const raw=await connection.getAccountInfo(quoteAta,'confirmed')
     if(raw&&!raw.owner.equals(TOKEN_PROGRAM_ID))
@@ -137,7 +143,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
       throw Error('AMMV4_'+role+'_WSOL_TOPUP_EXCEEDS_SAFE_LAMPORTS')
     const rent=raw?0:await connection.getMinimumBalanceForRentExemption(165,'confirmed')
     const balance=await connection.getBalance(payer.publicKey,'confirmed')
-    if(BigInt(balance)<topUp+BigInt(rent)+extraBudget)
+    if(BigInt(balance)+atomicFundingCredit<topUp+BigInt(rent)+extraBudget)
       throw Error('AMMV4_'+role+'_INSUFFICIENT_NATIVE_SOL_FOR_WRAP_AND_FEES')
     const ixs:TransactionInstruction[]=[]
     if(!raw)ixs.push(createAssociatedTokenAccountIdempotentInstruction(
@@ -150,9 +156,34 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     }
     return ixs
   }
+  // Atomic new-buyer funding: the only source funds are native SOL held by
+  // the creator. Fresh buyer wallets need no separate airdrop, wrapping
+  // transaction, or on-chain funding phase before the ordered Jito bundle.
+  // The create transaction transfers each buyer's exact spend plus two
+  // token-account rents and a small gas reserve. Both ATAs are subsequently
+  // created and WSOL wrapped inside the buyer's own signed buy transaction.
+  const ataRent=await connection.getMinimumBalanceForRentExemption(165,'confirmed')
+  const buyerFundingLamports:bigint[]=[]
+  for(const [i,buyer] of buyers.entries()){
+    if(!fundBuyersInsideCreate){buyerFundingLamports.push(0n);continue}
+    const buyerSol=await connection.getBalance(buyer.payer.publicKey,'confirmed')
+    const wsolKey=getAssociatedTokenAddressSync(NATIVE_MINT,buyer.payer.publicKey)
+    const tokenKey=getAssociatedTokenAddressSync(baseMint,buyer.payer.publicKey)
+    const [wsolAccount,tokenAccount]=await Promise.all([
+      connection.getAccountInfo(wsolKey,'confirmed'),
+      connection.getAccountInfo(tokenKey,'confirmed')
+    ])
+    if(buyerSol!==0||wsolAccount||tokenAccount)
+      throw Error('AMMV4_ATOMIC_BUYER_'+i+'_MUST_BE_NEW_UNFUNDED_WALLET')
+    const amount=buyer.solLamports+2n*BigInt(ataRent)+50_000n
+    if(amount>BigInt(Number.MAX_SAFE_INTEGER))
+      throw Error('AMMV4_ATOMIC_BUYER_'+i+'_FUNDING_EXCEEDS_SAFE_LAMPORTS')
+    buyerFundingLamports.push(amount)
+  }
+  const fundingTotal=buyerFundingLamports.reduce((n,v)=>n+v,0n)
   const ownerWsolPrep=await quotePreparation(
     owner,ownerWsol,quoteLiquidityLamports,
-    BigInt(fee?.lamports||0)+20_000_000n,'OWNER')
+    BigInt(fee?.lamports||0)+fundingTotal+70_000_000n,'OWNER')
   const buyerPreps=await Promise.all(buyers.map(async (buyer,i)=>{
     const buyerBase=getAssociatedTokenAddressSync(baseMint,buyer.payer.publicKey)
     const buyerWsol=getAssociatedTokenAddressSync(NATIVE_MINT,buyer.payer.publicKey)
@@ -169,7 +200,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
       await connection.getMinimumBalanceForRentExemption(165,'confirmed')
     const instructions=await quotePreparation(
       buyer.payer,buyerWsol,buyer.solLamports,
-      BigInt(destinationRent)+15_000n,'BUYER_'+i)
+      BigInt(destinationRent)+15_000n,'BUYER_'+i,buyerFundingLamports[i])
     if(!existingDestination)instructions.push(
       createAssociatedTokenAccountIdempotentInstruction(
         buyer.payer.publicKey,buyerBase,buyer.payer.publicKey,
@@ -212,9 +243,16 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     reserveSol+=b.solLamports
     return ix
   })
+  const atomicBuyerTransfers=fundBuyersInsideCreate
+    ?buyers.map((b,i)=>SystemProgram.transfer({
+        fromPubkey:owner.publicKey,toPubkey:b.payer.publicKey,
+        lamports:Number(buyerFundingLamports[i])
+      }))
+    :[]
   const hash=(await connection.getLatestBlockhash('confirmed')).blockhash
   const createTx=new VersionedTransaction(new TransactionMessage({
-    payerKey:owner.publicKey,recentBlockhash:hash,instructions:[...ownerWsolPrep,init]
+    payerKey:owner.publicKey,recentBlockhash:hash,
+    instructions:[...ownerWsolPrep,init,...atomicBuyerTransfers]
   }).compileToV0Message())
   const create=appendAtomicLaunchFee(createTx,owner,[],fee)
   const buys=buyers.map((b,i)=>{
@@ -231,6 +269,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     quoteVault:keys.quoteVault,marketId,create,buys,mint:baseMint,
     buyerMinimumTokenUnits:minOuts,
     transactionBytes:[create.sizeBytes,...buys.map(x=>x.serialize().length)],
+    buyerFundingLamports,buyersFundedInsideCreate:fundBuyersInsideCreate,
     onchainMarketVerified,requiresOpenBookMarket:false,
     marketIdIsPdaSeed:true,mainnetSubmitReady:false
   }
