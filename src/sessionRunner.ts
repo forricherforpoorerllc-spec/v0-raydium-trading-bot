@@ -298,6 +298,7 @@ async function main(): Promise<void> {
       tokenMint: sessionData.tokenAddress,
       sessionId,
       delivery: swapConfig.JITO_ENABLED ? 'jito' : 'standard',
+      adminTipPayer: swapConfig.JITO_ENABLED ? adminWallet.keypair.publicKey : undefined,
     });
   }
   if (shutdownInProgress) {
