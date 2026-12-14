@@ -248,6 +248,18 @@ export async function reconcileSavedLaunchAttempt(
     // Uncertain atomic fees remain visible for a separate read-only refresh.
     const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&
       attempt.platformFeeMode==='atomic-create'
+    // The AMM v4 POST and restart reconciliation must use the same fee gate.
+    // Keep the existing reservation when the original atomic receipt is unresolved.
+    const pendingAtomicFee=attempt.operation==='raydium-amm-v4'&&(!atomic||!verifiedAtomicFee)
+    if(pendingAtomicFee){
+      updateLaunchAttempt(userId,id,{
+        state:'needs_review',platformFeeStatus:'needs_review',
+        note:'Pool receipts verified; original atomic platform fee remains unresolved: '+
+          (feeReason||'Original atomic fee expectation incomplete')+'; do not resend',
+      })
+      checked.reason='Original pool verified; atomic fee unresolved; retry remains blocked'
+      return checked
+    }
     updateLaunchAttempt(userId,id,{
       state:'confirmed',
       mintAddress:attempt.mintAddress,
