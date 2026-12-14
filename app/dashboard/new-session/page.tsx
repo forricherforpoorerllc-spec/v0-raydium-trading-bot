@@ -423,7 +423,7 @@ export default function NewSessionPage() {
               {/* Token confirmed header */}
               <div className="flex items-center gap-2 px-4 py-3 bg-buy/5 border-b border-buy/20">
                 <CheckCircle className="w-4 h-4 text-buy" />
-                <span className="text-sm font-semibold text-buy">Token Mint Verified</span>
+                <span className="text-sm font-semibold text-buy">Token Identified</span>
               </div>
               <div className="p-4 flex flex-col gap-4">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
