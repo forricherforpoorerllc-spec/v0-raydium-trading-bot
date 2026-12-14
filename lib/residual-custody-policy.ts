@@ -37,7 +37,7 @@ export function verifiedCustodyConsent(
   env: NodeJS.ProcessEnv = process.env,
 ): PublicKey | null {
   if (!consent || typeof consent !== 'object' || !archivedAt) return null
-  const c = consent as Partial<CustodyConsent>
+  const c = consent as {version?:unknown;acceptedAt?:unknown;payeeAddress?:unknown}
   if ((c.version !== RESIDUAL_CUSTODY_POLICY_VERSION &&
        c.version !== LEGACY_EXPLICIT_CUSTODY_CONSENT_VERSION) ||
       typeof c.acceptedAt !== 'string' || typeof c.payeeAddress !== 'string') return null
