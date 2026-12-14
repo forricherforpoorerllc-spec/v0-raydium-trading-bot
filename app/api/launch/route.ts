@@ -661,6 +661,160 @@ export async function POST(req: NextRequest) {
     const jitoTip = body.jitoTipLamports ?? 100_000
     const snipeCount = Math.min(body.snipeCount ?? 0, 3) // Jito max 5 slots: 1 create + 3 snipes + 1 tip
 
+    // ── Raydium AMM v4: atomic pool + 1-3 initial buyers ───────────────
+    // Only this branch supports combined creation and purchases. The old
+    // CPMM pool-only path below remains unchanged, with no sequential
+    // fallback, post-launch volume trading, or independent buyer funding.
+    if(mode==='raydium'&&snipeCount>0){
+      const mint=new PublicKey(body.existingMintAddress!.trim())
+      const mintInfo=await getMint(connection,mint,'confirmed',TOKEN_PROGRAM_ID)
+      const liquiditySol=body.initialLiquiditySol??5
+      const liquidityPct=body.liquidityTokenPct??20
+      const amounts=exactCpmmPoolAmounts(
+        BigInt(mintInfo.supply.toString()),liquidityPct,liquiditySol)
+      const buyLamports=Math.floor(body.snipeSolPerWallet!*LAMPORTS_PER_SOL)
+      if(!Number.isSafeInteger(buyLamports)||buyLamports<=0)
+        return NextResponse.json({ok:false,error:'AMMV4_INVALID_BUY_LAMPORTS'},{status:400})
+      if(!Number.isSafeInteger(jitoTip)||jitoTip<1000||jitoTip>5_000_000)
+        return NextResponse.json({ok:false,error:'AMMV4_INVALID_JITO_TIP_LAMPORTS'},{status:400})
+      const feeLamports=Math.floor(
+        Math.max(0.01,liquiditySol*0.01)*LAMPORTS_PER_SOL)
+      if(!Number.isSafeInteger(feeLamports)||feeLamports<=0)
+        return NextResponse.json({ok:false,error:'AMMV4_INVALID_PLATFORM_FEE'},{status:400})
+      const platformFeeRecipient=new PublicKey(
+        process.env.PLATFORM_FEE_WALLET||
+        '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+      const ataRent=await connection.getMinimumBalanceForRentExemption(165,'confirmed')
+      const buyerFundingPerWallet=BigInt(buyLamports)+2n*BigInt(ataRent)+50_000n
+      const minimumOwnerLamports=amounts.solLamports+
+        buyerFundingPerWallet*BigInt(snipeCount)+
+        BigInt(feeLamports+jitoTip)+100_000_000n
+      const ownerBalance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
+      if(BigInt(ownerBalance)<minimumOwnerLamports)
+        return NextResponse.json({ok:false,
+          error:'AMMV4_INSUFFICIENT_OWNER_SOL_FOR_POOL_AND_ATOMIC_BUYER_FUNDING',
+          details:{balanceSol:ownerBalance/LAMPORTS_PER_SOL,
+            requiredSol:Number(minimumOwnerLamports)/LAMPORTS_PER_SOL,
+            includesNativeBuyerFunding:true,noManualWsolRequired:true},
+        },{status:400})
+      // All checks above are read-only. The durable single-flight reservation
+      // is created BEFORE any signing or network submission.
+      try{
+        reserveLaunchAttempt(launchUserId,launchRecoveryId,
+          adminKeypair.publicKey.toBase58(),'raydium-amm-v4')
+        attemptReserved=true
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:'reserved',mintAddress:mint.toBase58(),snipeCount
+        })
+      }catch(error:any){
+        if(error instanceof LaunchAttemptConflict)
+          return NextResponse.json({ok:false,
+            error:'Existing AMM v4 pool/buyer attempt must be recovered; no duplicate creation.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true
+          },{status:409})
+        return NextResponse.json({ok:false,error:
+          'AMMV4_REQUEST_REGISTRY_UNAVAILABLE: '+String(error?.message||error).slice(0,160)
+        },{status:503})
+      }
+      const buyers=Array.from({length:snipeCount},()=>Keypair.generate())
+      const buyerWallets=buyers.map(x=>x.publicKey.toBase58())
+      // The only money-bearing wallet keys are backed up and fsynced in
+      // encrypted recovery storage before their signatures can be broadcast.
+      backupLaunchKeys(launchUserId,launchRecoveryId,mint.toBase58(),buyers,'trading')
+      const marketSeed=Keypair.generate().publicKey
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'prepared',mintAddress:mint.toBase58(),
+        marketSeed:marketSeed.toBase58(),buyerWallets,snipeCount
+      })
+      const signed=await buildVerifiedAmmV4CreateAndInitialBuys({
+        connection,owner:adminKeypair,baseMint:mint,
+        baseDecimals:mintInfo.decimals,
+        baseLiquidityUnits:amounts.tokenUnits,
+        quoteLiquidityLamports:amounts.solLamports,
+        marketId:marketSeed,marketProgramId:PublicKey.default,
+        buyers:buyers.map(payer=>({payer,solLamports:BigInt(buyLamports)})),
+        slippageBps:500,
+        fee:{recipient:platformFeeRecipient,lamports:feeLamports},
+        fundBuyersInsideCreate:true,
+      })
+      if(!signed.buyersFundedInsideCreate||
+        signed.buyerFundingLamports.length!==snipeCount||
+        signed.buyerFundingLamports.some(v=>v!==buyerFundingPerWallet))
+        throw Error('AMMV4_ATOMIC_BUYER_FUNDING_NOT_INCLUDED_IN_CREATE')
+      if(signed.create.feeAmountLamports!==feeLamports||
+        signed.create.feeRecipient!==platformFeeRecipient.toBase58())
+        throw Error('AMMV4_SIGNED_CREATE_PLATFORM_FEE_MISMATCH')
+      verifySignedVersionedTransaction(signed.create.transaction)
+      signed.buys.forEach(tx=>verifySignedVersionedTransaction(tx))
+      const poolId=signed.poolId.toBase58()
+      const createSig=bs58.encode(Buffer.from(signed.create.transaction.signatures[0]))
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress:mint.toBase58(),
+        poolId,marketSeed:marketSeed.toBase58(),buyerWallets,snipeCount,
+        platformFeeMode:'atomic-create',
+        platformFeeLamports:feeLamports,
+        platformFeeRecipient:platformFeeRecipient.toBase58(),
+        platformFeeSignature:createSig,platformFeeStatus:'needs_review',
+        note:'Original signed AMM v4 create includes 1-3 buyer native SOL funding and atomic fee; same-slot Jito receipts required',
+      })
+      possibleOnChainActivity=true
+      const result=await sendJitoBundle(
+        [signed.create.transaction,...signed.buys],
+        connection,adminKeypair,jitoTip,launchRecoveryId,{
+          venue:'raydium-amm-v4',poolId:signed.poolId,
+          platformFee:{recipient:platformFeeRecipient,lamports:feeLamports},
+        })
+      if(result.signatures?.length!==snipeCount+1||
+        result.signatures[0]!==createSig)
+        throw Error('AMMV4_ORIGINAL_CREATE_OR_BUY_SIGNATURE_MISMATCH')
+      let finalized=result.status==='landed'
+      let platformFeeStatus:'confirmed'|'needs_review'='needs_review'
+      let note='AMM v4 bundle outcome unresolved; inspect original signatures. Do not retry or fund another wallet.'
+      if(finalized){
+        const poolAccount=await connection.getAccountInfo(signed.poolId,'finalized')
+        if(!poolAccount?.owner.equals(new PublicKey(
+          '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')))
+          throw Error('AMMV4_FINALIZED_POOL_OWNER_NOT_VERIFIED')
+        for(const buyer of buyers){
+          const ata=getAssociatedTokenAddressSync(mint,buyer.publicKey)
+          const delivered=await getAccount(connection,ata,'finalized',TOKEN_PROGRAM_ID)
+          if(!delivered.owner.equals(buyer.publicKey)||
+            !delivered.mint.equals(mint)||delivered.amount<=0n)
+            throw Error('AMMV4_INITIAL_BUYER_TOKEN_DELIVERY_NOT_VERIFIED')
+        }
+        try{
+          const feeReceipt=await verifyFinalizedAtomicLaunchFee(
+            connection,createSig,adminKeypair.publicKey.toBase58(),
+            platformFeeRecipient.toBase58(),feeLamports)
+          if(feeReceipt.proven)platformFeeStatus='confirmed'
+          else note='AMM v4 pool and purchases finalized; original fee receipt requires read-only review.'
+        }catch{
+          note='AMM v4 pool and purchases finalized; original fee receipt temporarily unavailable.'
+        }
+        if(platformFeeStatus==='confirmed')
+          note='AMM v4 create, three-stage ordered purchases and exact atomic platform fee finalized from the original signed Jito group.'
+      }
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:finalized?'confirmed':'needs_review',
+        mintAddress:mint.toBase58(),poolId,bundleId:result.bundleId,
+        platformFeeStatus,platformFeeSignature:createSig,note,
+      })
+      return NextResponse.json({
+        ok:finalized,
+        ...(finalized?{}:{pending:true,retryBlocked:true,
+          error:'AMM v4 original Jito bundle has not been verified finalized; no new creation or buyer funding is permitted.'}),
+        data:{
+          mintAddress:mint.toBase58(),poolId,
+          lpMint:signed.lpMint.toBase58(),marketSeed:marketSeed.toBase58(),
+          recoveryId:launchRecoveryId,bundleId:result.bundleId,
+          bundleStatus:result.status,submissionTransport:'jito',
+          snipeCount,buyerWallets,
+          buyerFundingInsideCreate:true,noManualWsolRequired:true,
+          platformFeeStatus,platformFeeSignature:createSig,note,
+        }
+      },{status:finalized?200:202})
+    }
+
     // ── pump.fun launch ───────────────────────────────────────────────────────
     // Raydium LaunchLab standard bonding curve (InitializeV2).
     // The original signed transaction creates a new mint, its curve,
