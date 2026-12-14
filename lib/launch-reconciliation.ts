@@ -160,7 +160,47 @@ export async function reconcileSavedLaunchAttempt(
       // A fee receipt alone is insufficient: the MINT MUST exist on chain.
       checked.creationProven=custody.some(e=>e.state==='confirmed')
     }else if(attempt.operation==='pumpfun'){
-      checked.creationProven=earliestVerifiedBundle(trades)
+      if(attempt.platformFeeMode==='atomic-create'){
+        // Pump CreateV2 mints Token-2022 and produces an actual bonding
+        // curve. A Jito group or a platform-fee receipt on its own cannot
+        // certify successful token creation or the requested first buy.
+        if(!mintAccount?.owner.equals(TOKEN_2022_PROGRAM_ID)||
+           !attempt.poolId||!attempt.platformFeeSignature){
+          checked.reason='Native Pump mint, curve or original create signature missing'
+          return checked
+        }
+        const curve=new PublicKey(attempt.poolId)
+        const info=await connection.getAccountInfo(curve,'confirmed')
+        if(!info?.owner.equals(new PublicKey(
+          '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P'))){
+          checked.reason='Native Pump curve not yet verified on chain'
+          return checked
+        }
+        let tokensVerified=attempt.nativePumpCreatorBuy===false
+        if(attempt.nativePumpCreatorBuy===true){
+          try{
+            const owner=new PublicKey(attempt.ownerWallet)
+            const ata=getAssociatedTokenAddressSync(
+              mint,owner,false,TOKEN_2022_PROGRAM_ID)
+            const token=await getAccount(connection,ata,'confirmed',
+              TOKEN_2022_PROGRAM_ID)
+            tokensVerified=token.amount>0n&&token.owner.equals(owner)&&
+              token.mint.equals(mint)
+          }catch{tokensVerified=false}
+        }
+        const original=attempt.platformFeeSignature
+        const direct=attempt.nativePumpCreatorBuy===false&&
+          trades.length===1&&trades[0].kind==='pool-create'&&
+          trades[0].signature===original&&
+          trades[0].state==='confirmed'&&
+          Number.isSafeInteger(trades[0].slot)&&
+          (!attempt.bundleId||
+            attempt.bundleId==='RPC_DIRECT_'+original)
+        const bundled=attempt.nativePumpCreatorBuy===true&&
+          earliestVerifiedBundle(trades,original,3)&&
+          trades.every(e=>e.payer===attempt.ownerWallet)
+        checked.creationProven=tokensVerified&&(direct||bundled)
+      }else checked.creationProven=earliestVerifiedBundle(trades)
     }else if(attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard'){
       if(attempt.poolId){
         const poolAccount=await connection.getAccountInfo(
@@ -226,7 +266,7 @@ export async function reconcileSavedLaunchAttempt(
     // intended amount/recipient in that transaction.
     let verifiedAtomicFee=false
     let feeReason=''
-    if((attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&attempt.platformFeeMode==='atomic-create'){
+    if((attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard'||attempt.operation==='pumpfun')&&attempt.platformFeeMode==='atomic-create'){
       if(!attempt.platformFeeSignature||!attempt.platformFeeRecipient||
         !Number.isSafeInteger(attempt.platformFeeLamports)||
         (attempt.platformFeeLamports||0)<=0){
@@ -246,11 +286,13 @@ export async function reconcileSavedLaunchAttempt(
     // The pool and its original group are fully verified: release the
     // idempotency lock without ever creating a new platform payment.
     // Uncertain atomic fees remain visible for a separate read-only refresh.
-    const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&
+    const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard'||attempt.operation==='pumpfun')&&
       attempt.platformFeeMode==='atomic-create'
     // The AMM v4 POST and restart reconciliation must use the same fee gate.
     // Keep the existing reservation when the original atomic receipt is unresolved.
-    const pendingAtomicFee=attempt.operation==='raydium-amm-v4'&&(!atomic||!verifiedAtomicFee)
+    const pendingAtomicFee=(attempt.operation==='raydium-amm-v4'||
+      (attempt.operation==='pumpfun'&&attempt.platformFeeMode==='atomic-create'))&&
+      (!atomic||!verifiedAtomicFee)
     if(pendingAtomicFee){
       updateLaunchAttempt(userId,id,{
         state:'needs_review',platformFeeStatus:'needs_review',
