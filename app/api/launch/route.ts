@@ -429,6 +429,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ok:false,
       error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
     },{status:400})
+  // A Raydium pool and its requested purchases must fit in ONE signed
+  // Solana transaction. The existing builder requires an already-created
+  // pool to quote/bind swaps, so it cannot safely build that transaction.
+  // Reject BEFORE metadata uploads, wallet funding, minting or bundling.
+  // NEVER fall back to a separate pool transaction and Jito buy bundle.
+  if(mode==='raydium' && (body.snipeCount ?? 0)>0)
+    return NextResponse.json({ok:false,
+      error:'RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: pool creation and purchases cannot currently be assembled as one validated Solana transaction. No pool or purchases were submitted.',
+      retryAllowed:true,
+      retryRequires:'Verified single-transaction builder and reconciliation of any earlier submitted signature',
+    },{status:422})
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
   if(body.token2022TransferFee){
