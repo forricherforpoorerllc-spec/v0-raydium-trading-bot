@@ -147,7 +147,7 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
@@ -169,6 +169,7 @@ export default function LaunchPage() {
           mintAddress:attempt.mintAddress,
           poolId:attempt.poolId,
           bundleId:attempt.bundleId,
+          submissionTransport:attempt.bundleId?.startsWith('RPC_DIRECT_')?'rpc-direct':'jito',
           bundleStatus:'landed',
           snipeCount:0,
           recoveryId:launchRecoveryId,
@@ -327,6 +328,7 @@ export default function LaunchPage() {
         bundleStatus: d.bundleStatus || 'unknown',
         snipeCount: d.snipeCount ?? snipeCount,
         bundleId: d.bundleId,
+        submissionTransport:d.submissionTransport,
         note: d.note,
         recoveryId:d.recoveryId || stableRequestId,
         lpBurnStatus:d.lpBurnStatus,
@@ -782,7 +784,7 @@ export default function LaunchPage() {
               </div>
             )}
             <div className="p-3 rounded-md bg-background border border-border">
-              <p className="text-muted-foreground mb-1">Bundle Status</p>
+              <p className="text-muted-foreground mb-1">{result.submissionTransport === 'rpc-direct' ? 'Pool Transaction Status (direct RPC)' : 'Jito Bundle Status'}</p>
               <p className="font-mono text-foreground">{result.bundleStatus}</p>
             </div>
             <div className="p-3 rounded-md bg-background border border-border">
