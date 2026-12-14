@@ -9,7 +9,7 @@ describe('strict Raydium pool action and LP burn defaults',()=>{
       const s=read(file);
       expect(s).toContain('Create Pool');
       expect(s).toContain('Create Pool &');
-      expect(s).toContain('one signed');
+      expect(s).toContain('Jito bundle');
     }
   });
   test('LP burning is opt-in on both dashboards and CLI',()=>{
@@ -23,7 +23,7 @@ describe('strict Raydium pool action and LP burn defaults',()=>{
       "BURN_LP: process.env.LAUNCH_BURN_LP === 'true'",
     );
   });
-  test('backend rejects unavailable single-transaction purchase flow before any other side effects',()=>{
+  test('backend rejects unavailable ordered Jito bundle purchase flow before any other side effects',()=>{
     const s=read('app/api/launch/route.ts');
     const guard=s.indexOf("if(mode==='raydium' && (body.snipeCount ?? 0)>0)");
     const dryRun=s.indexOf('// ─── DRY RUN');
