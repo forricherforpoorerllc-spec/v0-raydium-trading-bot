@@ -12,7 +12,7 @@
  * - raydium-docs-v1/products/launchlab/code-demos.mdx
  */
 import {Connection,PublicKey} from '@solana/web3.js'
-import {OnlinePumpSdk,PUMP_PROGRAM_ID} from '@pump-fun/pump-sdk'
+import {OnlinePumpSdk,PUMP_PROGRAM_ID,bondingCurvePda} from '@pump-fun/pump-sdk'
 import {
   canonicalPumpPoolPda
 } from '@pump-fun/pump-swap-sdk'
@@ -45,10 +45,16 @@ export async function readPumpfunGraduation(
   connection:Connection,mint:PublicKey
 ):Promise<GraduationStatus>{
   const sdk=new OnlinePumpSdk(connection)
+  const curveKey=bondingCurvePda(mint)
   const curve=await sdk.fetchBondingCurve(mint)
   const canonical=canonicalPumpPoolPda(mint,curve.quoteMint)
   const curveComplete=curve.complete===true
-  const destination=await connection.getAccountInfo(canonical,'confirmed')
+  const [curveAccount,destination]=await Promise.all([
+    connection.getAccountInfo(curveKey,'confirmed'),
+    connection.getAccountInfo(canonical,'confirmed')
+  ])
+  if(!curveAccount?.owner.equals(PUMP_PROGRAM_ID))
+    throw Error('PUMP_GRADUATION_UNVERIFIED_BONDING_CURVE_OWNER')
   const poolProgramVerified=Boolean(
     destination?.owner.equals(PUMPSWAP_PROGRAM_ID))
   const zeroedReserves=[
@@ -62,7 +68,7 @@ export async function readPumpfunGraduation(
   else phase='migration-reported-awaiting-pool-verification'
   return {
     venue:'pumpfun',mintAddress:mint.toBase58(),
-    curveAddress:'', // caller may derive the curve PDA for display
+    curveAddress:curveKey.toBase58(),
     phase,curveComplete,canonicalDestinationPool:canonical.toBase58(),
     destinationPoolProgramVerified:poolProgramVerified,
     safeToAssumeTradableDestination:false,
