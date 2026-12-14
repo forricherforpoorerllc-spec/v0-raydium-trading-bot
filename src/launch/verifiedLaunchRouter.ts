@@ -101,6 +101,7 @@ export async function prepareVerifiedLaunchRoute(
   }else if(input.venue==='raydium-launchlab-standard'){
     const built=await buildLaunchLabInitializeV2WithAtomicFee(input)
     tx=built.transaction
+    poolId=built.poolId.toBase58()
     mintAddress=input.mint.publicKey.toBase58()
     platformFeeLamports=built.feeAmountLamports
     platformFeeRecipient=built.feeRecipient
