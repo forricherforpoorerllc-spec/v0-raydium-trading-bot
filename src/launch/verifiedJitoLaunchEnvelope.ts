@@ -102,7 +102,7 @@ export function prepareVerifiedLaunchJitoEnvelope(params:{
   if(launchFee&&launchFee.lamports>0){
     const matches=transfers.filter(t=>
       t.fromPubkey.equals(create.message.staticAccountKeys[0])&&
-      t.toPubkey.equals(launchFee.recipient)&&t.lamports===launchFee.lamports)
+      t.toPubkey.equals(launchFee.recipient)&&t.lamports===BigInt(launchFee.lamports))
     if(matches.length!==1)throw Error('JITO_LAUNCH_ATOMIC_PLATFORM_FEE_NOT_EXACTLY_ONCE')
   }
   const tipIx=SystemProgram.transfer({
