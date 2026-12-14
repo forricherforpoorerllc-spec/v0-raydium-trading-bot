@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: qa/cpmm-mainnet-pool-proof-2026-12-14
+          ref: 8c63a915d3afd9abce20710f1bcea6e31d89bbce
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -120,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: qa/cpmm-mainnet-pool-proof-2026-12-14
+          ref: 8c63a915d3afd9abce20710f1bcea6e31d89bbce
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
