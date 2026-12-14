@@ -38,3 +38,33 @@ export async function quoteAmmV4FreshPoolCosts(
     tokenAccountRentLamports:rentLamports(tokenAccount),
     freshPoolSubtotalLamports:protocolFeeLamports+poolAccountRentLamports}
 }
+
+/** Read the fee for an already prepared message; never sign or send. */
+export async function quoteAmmV4MessageFee(
+  connection:Pick<Connection,'getFeeForMessage'>,
+  message:Parameters<Connection['getFeeForMessage']>[0],
+):Promise<bigint>{
+  const response=await connection.getFeeForMessage(message,'confirmed')
+  if(response.value===null||!Number.isSafeInteger(response.value)||response.value<0)
+    throw Error('AMMV4_NETWORK_FEE_QUOTE_UNAVAILABLE')
+  return BigInt(response.value)
+}
+
+export class AmmV4NativeBudgetError extends Error {
+  constructor(readonly requiredLamports:bigint,readonly availableLamports:bigint){
+    super('AMMV4_INSUFFICIENT_OWNER_SOL_FOR_POOL_AND_ATOMIC_BUYER_FUNDING')
+    this.name='AmmV4NativeBudgetError'
+  }
+}
+
+/** Keep calculations in integer lamports, including the retained payer reserve. */
+export function requireAmmV4NativeBudget(
+  balanceLamports:bigint,
+  expenses:readonly bigint[],
+):bigint{
+  if(balanceLamports<0n||expenses.some(n=>n<0n))
+    throw Error('AMMV4_INVALID_NATIVE_BUDGET')
+  const total=expenses.reduce((sum,n)=>sum+n,0n)
+  if(balanceLamports<total)throw new AmmV4NativeBudgetError(total,balanceLamports)
+  return total
+}

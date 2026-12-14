@@ -52,6 +52,7 @@ import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
+import {AmmV4NativeBudgetError} from '@/src/launch/ammV4PoolCostQuote'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
 import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM} from '@/src/launch/verifiedBondingCurveBuilders'
 import {readLaunchLabGraduation,readPumpfunGraduation} from '@/src/launch/graduationStatus'
@@ -704,17 +705,8 @@ export async function POST(req: NextRequest) {
       // exemption for the buyer's SYSTEM fee-payer after its first purchase.
       const buyerFundingPerWallet=BigInt(buyLamports)+2n*BigInt(ataRent)+
         BigInt(buyerPayerRent)+50_000n
-      const minimumOwnerLamports=amounts.solLamports+
-        buyerFundingPerWallet*BigInt(snipeCount)+
-        BigInt(feeLamports+jitoTip)+100_000_000n
-      const ownerBalance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
-      if(BigInt(ownerBalance)<minimumOwnerLamports)
-        return NextResponse.json({ok:false,
-          error:'AMMV4_INSUFFICIENT_OWNER_SOL_FOR_POOL_AND_ATOMIC_BUYER_FUNDING',
-          details:{balanceSol:ownerBalance/LAMPORTS_PER_SOL,
-            requiredSol:Number(minimumOwnerLamports)/LAMPORTS_PER_SOL,
-            includesNativeBuyerFunding:true,noManualWsolRequired:true},
-        },{status:400})
+      // The source builder validates the full native balance using live
+      // protocol/rent data and actual message fees. No duplicate fixed buffer here.
       // All checks above are read-only. The durable single-flight reservation
       // is created BEFORE any signing or network submission.
       try{
@@ -754,6 +746,7 @@ export async function POST(req: NextRequest) {
         slippageBps:500,
         fee:{recipient:platformFeeRecipient,lamports:feeLamports},
         fundBuyersInsideCreate:true,
+        ownerSeparateTransferLamports:jitoTip,
       })
       if(!signed.buyersFundedInsideCreate||
         signed.buyerFundingLamports.length!==snipeCount||
@@ -833,6 +826,11 @@ export async function POST(req: NextRequest) {
           bundleStatus:result.status,submissionTransport:'jito',
           snipeCount,buyerWallets,
           buyerFundingInsideCreate:true,noManualWsolRequired:true,
+          budget:{ownerNativeRequiredLamports:String(signed.ownerNativeRequiredLamports),
+            protocolFeeLamports:String(signed.protocolFeeLamports),
+            poolAccountRentLamports:String(signed.poolAccountRentLamports),
+            createNetworkFeeLamports:String(signed.ownerCreateNetworkFeeLamports),
+            separateTransferNetworkFeeLamports:String(signed.ownerSeparateTransferNetworkFeeLamports)},
           platformFeeStatus,platformFeeSignature:createSig,note,
         }
       },{status:fullyAccepted?200:202})
@@ -1950,6 +1948,16 @@ export async function POST(req: NextRequest) {
           note:possibleOnChainActivity?'Possible chain activity; reconcile signature journals first':'Failed before any possible chain submission',
         })
       }catch{/* Preserve prior terminal result and original error. */}
+    }
+    if(err instanceof AmmV4NativeBudgetError&&!possibleOnChainActivity){
+      return NextResponse.json({ok:false,error:err.message,
+        details:{balanceLamports:String(err.availableLamports),
+          requiredLamports:String(err.requiredLamports),
+          balanceSol:Number(err.availableLamports)/LAMPORTS_PER_SOL,
+          requiredSol:Number(err.requiredLamports)/LAMPORTS_PER_SOL,
+          includesNativeBuyerFunding:true,noManualWsolRequired:true},
+        recoveryId:attemptReserved?launchRecoveryId:undefined,retryBlocked:false,
+      },{status:400})
     }
     if (err instanceof SendTransactionError || typeof err?.getLogs === 'function') {
       let logs: string[] = Array.isArray(err?.logs) ? err.logs : []

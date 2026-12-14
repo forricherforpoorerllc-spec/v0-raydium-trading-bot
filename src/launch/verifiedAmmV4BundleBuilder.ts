@@ -25,6 +25,7 @@ import {
 } from '@raydium-io/raydium-sdk-v2'
 import BN from 'bn.js'
 import {appendAtomicLaunchFee,AtomicLaunchFee,LaunchFeeAdjustedTransaction} from './atomicLaunchFee'
+import {quoteAmmV4FreshPoolCosts,quoteAmmV4MessageFee,requireAmmV4NativeBudget} from './ammV4PoolCostQuote'
 
 const MAX_U64=(1n<<64n)-1n
 const RAYDIUM_AMM_V4_ID='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'
@@ -49,6 +50,12 @@ export interface PreparedAmmV4PoolWithPurchases{
   requiresOpenBookMarket:false
   marketIdIsPdaSeed:true
   mainnetSubmitReady:boolean
+  /** Conservative fresh-pool owner budget, based on current RPC fee/rent quotes. */
+  ownerNativeRequiredLamports:bigint
+  protocolFeeLamports:bigint
+  poolAccountRentLamports:bigint
+  ownerCreateNetworkFeeLamports:bigint
+  ownerSeparateTransferNetworkFeeLamports:bigint
 }
 
 const validAmount=(v:bigint,name:string):void=>{
@@ -69,12 +76,17 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   fee:AtomicLaunchFee|null
   /** Fund fresh native-SOL-only buyer wallets atomically in create, not a separate transaction. */
   fundBuyersInsideCreate?:boolean
+  /** Budget only: reserve a separately submitted owner transfer and its fee. */
+  ownerSeparateTransferLamports?:number
   /** Backward-compatible local test flag; OpenBook market accounts are no longer required. */
   allowUnverifiedLocalMarketForQA?:boolean
 }):Promise<PreparedAmmV4PoolWithPurchases>{
   const {connection,owner,baseMint,baseDecimals,baseLiquidityUnits,
     quoteLiquidityLamports,marketId,marketProgramId,buyers,slippageBps,fee}=params
   const fundBuyersInsideCreate=params.fundBuyersInsideCreate===true
+  const separateTransfer=params.ownerSeparateTransferLamports??0
+  if(!Number.isSafeInteger(separateTransfer)||separateTransfer<0)
+    throw Error('AMMV4_INVALID_RESERVED_TRANSFER')
   if(AMM_V4.toBase58()!==RAYDIUM_AMM_V4_ID)
     throw Error('AMMV4_PROGRAM_CONSTANT_MISMATCH')
   if(!Number.isSafeInteger(baseDecimals)||baseDecimals<0||baseDecimals>9)
@@ -126,7 +138,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   async function quotePreparation(
     payer:Keypair,quoteAta:PublicKey,amount:bigint,
     extraBudget:bigint,role:string,atomicFundingCredit:bigint=0n
-  ):Promise<TransactionInstruction[]>{
+  ):Promise<{instructions:TransactionInstruction[];requiredLamports:bigint;availableLamports:bigint}>{
     const raw=await connection.getAccountInfo(quoteAta,'confirmed')
     if(raw&&!raw.owner.equals(TOKEN_PROGRAM_ID))
       throw Error('AMMV4_'+role+'_WSOL_ACCOUNT_WRONG_PROGRAM')
@@ -143,7 +155,11 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
       throw Error('AMMV4_'+role+'_WSOL_TOPUP_EXCEEDS_SAFE_LAMPORTS')
     const rent=raw?0:await connection.getMinimumBalanceForRentExemption(165,'confirmed')
     const balance=await connection.getBalance(payer.publicKey,'confirmed')
-    if(BigInt(balance)+atomicFundingCredit<topUp+BigInt(rent)+extraBudget)
+    const requiredLamports=topUp+BigInt(rent)+extraBudget
+    const availableLamports=BigInt(balance)+atomicFundingCredit
+    // Owner's complete balance check occurs after the actual message fee is quoted.
+    // This builder never submits any transaction.
+    if(role!=='OWNER'&&availableLamports<requiredLamports)
       throw Error('AMMV4_'+role+'_INSUFFICIENT_NATIVE_SOL_FOR_WRAP_AND_FEES')
     const ixs:TransactionInstruction[]=[]
     if(!raw)ixs.push(createAssociatedTokenAccountIdempotentInstruction(
@@ -154,7 +170,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
       }))
       ixs.push(createSyncNativeInstruction(quoteAta,TOKEN_PROGRAM_ID))
     }
-    return ixs
+    return {instructions:ixs,requiredLamports,availableLamports}
   }
   // Atomic new-buyer funding: the only source funds are native SOL held by
   // the creator. Fresh buyer wallets need no separate airdrop, wrapping
@@ -187,9 +203,10 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     buyerFundingLamports.push(amount)
   }
   const fundingTotal=buyerFundingLamports.reduce((n,v)=>n+v,0n)
+  const poolCosts=await quoteAmmV4FreshPoolCosts(connection)
   const ownerWsolPrep=await quotePreparation(
     owner,ownerWsol,quoteLiquidityLamports,
-    BigInt(fee?.lamports||0)+fundingTotal+70_000_000n,'OWNER')
+    BigInt(fee?.lamports||0)+fundingTotal+poolCosts.freshPoolSubtotalLamports,'OWNER')
   const buyerPreps=await Promise.all(buyers.map(async (buyer,i)=>{
     const buyerBase=getAssociatedTokenAddressSync(baseMint,buyer.payer.publicKey)
     const buyerWsol=getAssociatedTokenAddressSync(NATIVE_MINT,buyer.payer.publicKey)
@@ -204,14 +221,14 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     }
     const destinationRent=existingDestination?0:
       await connection.getMinimumBalanceForRentExemption(165,'confirmed')
-    const instructions=await quotePreparation(
+    const prepared=await quotePreparation(
       buyer.payer,buyerWsol,buyer.solLamports,
       BigInt(destinationRent)+15_000n,'BUYER_'+i,buyerFundingLamports[i])
-    if(!existingDestination)instructions.push(
+    if(!existingDestination)prepared.instructions.push(
       createAssociatedTokenAccountIdempotentInstruction(
         buyer.payer.publicKey,buyerBase,buyer.payer.publicKey,
         baseMint,TOKEN_PROGRAM_ID))
-    return instructions
+    return prepared
   }))
   const init=createPoolV4InstructionV2({
     programId:AMM_V4,ammId:keys.id,ammAuthority:keys.authority,
@@ -258,19 +275,46 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   const hash=(await connection.getLatestBlockhash('confirmed')).blockhash
   const createTx=new VersionedTransaction(new TransactionMessage({
     payerKey:owner.publicKey,recentBlockhash:hash,
-    instructions:[...ownerWsolPrep,init,...atomicBuyerTransfers]
+    instructions:[...ownerWsolPrep.instructions,init,...atomicBuyerTransfers]
   }).compileToV0Message())
   const create=appendAtomicLaunchFee(createTx,owner,[],fee)
   const buys=buyers.map((b,i)=>{
     const tx=new VersionedTransaction(new TransactionMessage({
       payerKey:b.payer.publicKey,recentBlockhash:hash,
-      instructions:[...buyerPreps[i],buyIxs[i]]
+      instructions:[...buyerPreps[i].instructions,buyIxs[i]]
     }).compileToV0Message())
     tx.sign([b.payer])
     if(tx.serialize().length>1232)throw Error('AMMV4_BUY_PACKET_TOO_LARGE')
     return tx
   })
+  // Use the actual compiled creation message for the fee. A separate plain
+  // one-signer transfer is quoted without signing or submitting it.
+  const ownerCreateNetworkFeeLamports=await quoteAmmV4MessageFee(connection,create.transaction.message)
+  const ownerSeparateTransferNetworkFeeLamports=separateTransfer>0
+    ?await quoteAmmV4MessageFee(connection,new TransactionMessage({
+      payerKey:owner.publicKey,recentBlockhash:hash,
+      instructions:[SystemProgram.transfer({fromPubkey:owner.publicKey,
+        toPubkey:FEE_DESTINATION_ID,lamports:separateTransfer})],
+    }).compileToV0Message()):0n
+  // Existing WSOL is already accounted for by quotePreparation. Retain the
+  // owner system-account rent minimum and the existing buyer reserve policy.
+  const ownerNativeRequiredLamports=requireAmmV4NativeBudget(
+    BigInt(await connection.getBalance(owner.publicKey,'confirmed')),[
+      ownerWsolPrep.requiredLamports,BigInt(buyerSystemRent),
+      ownerCreateNetworkFeeLamports,BigInt(separateTransfer),
+      ownerSeparateTransferNetworkFeeLamports,
+    ])
+  for(const [i,tx] of buys.entries()){
+    const actualFee=await quoteAmmV4MessageFee(connection,tx.message)
+    const required=buyerPreps[i].requiredLamports-15_000n+actualFee+
+      (fundBuyersInsideCreate?BigInt(buyerSystemRent):0n)
+    if(buyerPreps[i].availableLamports<required)
+      throw Error('AMMV4_BUYER_'+i+'_INSUFFICIENT_NATIVE_SOL_FOR_QUOTED_NETWORK_FEE')
+  }
   return {
+    ownerNativeRequiredLamports,protocolFeeLamports:poolCosts.protocolFeeLamports,
+    poolAccountRentLamports:poolCosts.poolAccountRentLamports,
+    ownerCreateNetworkFeeLamports,ownerSeparateTransferNetworkFeeLamports,
     poolId:keys.id,lpMint:keys.lpMint,baseVault:keys.baseVault,
     quoteVault:keys.quoteVault,marketId,create,buys,mint:baseMint,
     buyerMinimumTokenUnits:minOuts,
