@@ -46,7 +46,7 @@ import { sendJitoBundle } from '@/src/jito'
 import { selectPoolLaunchRoute } from '@/src/launch/poolRoutePolicy'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
-import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
+import { liveLaunchPersistenceIssue,liveAmmV4ReleaseIssue } from '@/lib/launch-runtime'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
@@ -636,6 +636,12 @@ export async function POST(req: NextRequest) {
 
   // The production signer cannot use ephemeral app paths for keys or journals.
   // This validation occurs before any live RPC send, funding or mint reservation.
+  if(mode==='raydium'&&(body.snipeCount??0)>0){
+    const releaseIssue=liveAmmV4ReleaseIssue()
+    if(releaseIssue)return NextResponse.json({
+      ok:false,error:releaseIssue,
+    },{status:503})
+  }
   const persistenceIssue=liveLaunchPersistenceIssue()
   if(persistenceIssue)return NextResponse.json({
     ok:false,error:persistenceIssue,retryBlocked:true,
