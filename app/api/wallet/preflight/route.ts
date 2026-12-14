@@ -4,6 +4,7 @@ import bs58 from 'bs58'
 import { requireAuth } from '@/lib/auth'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { calculateDistributionBudget, requestedSolToLamports } from '@/lib/distribution-budget'
+import {quoteAmmV4WalletBudget,type AmmV4WalletBudgetRequest} from '@/src/launch/ammV4PoolCostQuote'
 
 export async function POST(req: NextRequest) {
   const authErr = requireAuth(req)
@@ -16,6 +17,7 @@ export async function POST(req: NextRequest) {
       solToDistribute?: number
       walletCount?: number
       distributeTokens?: boolean
+      ammV4Budget?: AmmV4WalletBudgetRequest
     }
     if (!body || typeof body !== 'object') {
       return NextResponse.json({ ok: false, error: 'Valid preflight object required' }, { status: 400 })
@@ -26,6 +28,8 @@ export async function POST(req: NextRequest) {
     // For the actual volume cockpit, only the server's distribution budget
     // is authoritative. Do not trust an arbitrary browser-provided cushion.
     const fundingRequest = body.solToDistribute !== undefined || body.walletCount !== undefined
+    if(fundingRequest&&body.ammV4Budget!==undefined)
+      return NextResponse.json({ok:false,error:'Choose one wallet budget type'},{status:400})
     if (fundingRequest) {
       try {
         if (typeof body.solToDistribute !== 'number') throw Error('solToDistribute must be numeric')
@@ -79,6 +83,17 @@ export async function POST(req: NextRequest) {
     }
 
     const connection = await getConnectionWithFallback()
+    if(body.ammV4Budget!==undefined){
+      if(!body.ammV4Budget||typeof body.ammV4Budget!=='object')
+        return NextResponse.json({ok:false,error:'Invalid AMM v4 budget'},{status:400})
+      const quote=await quoteAmmV4WalletBudget(connection,keypair.publicKey,body.ammV4Budget)
+      const ammV4Budget=Object.fromEntries(Object.entries(quote).map(([key,value])=>[key,String(value)]))
+      return NextResponse.json({ok:true,data:{
+        address:keypair.publicKey.toBase58(),balanceSol:Number(quote.availableLamports)/LAMPORTS_PER_SOL,
+        requiredSol:Number(quote.requiredLamports)/LAMPORTS_PER_SOL,
+        sufficient:quote.availableLamports>=quote.requiredLamports,ammV4Budget,
+      }})
+    }
     const lamports = await connection.getBalance(keypair.publicKey)
     const balanceSol = lamports / LAMPORTS_PER_SOL
     const sufficient = distributionBudget

@@ -147,6 +147,7 @@ export default function LaunchPage() {
     balanceSol: number
     requiredSol: number
     sufficient: boolean
+    ammV4Budget?:Record<string,string>
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
@@ -184,6 +185,12 @@ export default function LaunchPage() {
         })
         setLaunchError("")
         try { sessionStorage.removeItem("general-launch-current-id") } catch {}
+      } else if(attempt.state==='rejected_before_submission'&&attempt.retryBlocked===false){
+        if(sessionStorage.getItem("general-launch-current-id")===launchRecoveryId){
+          sessionStorage.removeItem("general-launch-current-id")
+          setLaunchRecoveryId("")
+          setLaunchError("Original request was rejected before submission. No new transaction was sent. Review the budget before trying again.")
+        }
       } else {
         setLaunchError("Original launch status: " + (attempt.state || "unknown") +
           (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
@@ -229,9 +236,14 @@ export default function LaunchPage() {
     }
 
     let cancelled = false
+    if(raydiumExistingSnipe)setWalletStatus(null)
     setWalletStatusLoading(true)
     const timer = setTimeout(() => {
-      api.walletPreflight(adminPrivateKey.trim(), estimatedRequiredSol)
+      api.walletPreflight(adminPrivateKey.trim(),raydiumExistingSnipe?{
+        requiredSol:estimatedRequiredSol,ammV4Budget:{liquiditySol:parseFloat(initialLiquiditySol),
+          buyerCount:snipeCount,buyerSol:parseFloat(snipeSolPerWallet),
+          separateTransferLamports:parseInt(jitoTip)||100_000}
+      }:estimatedRequiredSol)
         .then((res) => {
           if (!cancelled && res.data) {
             setWalletStatus(res.data)
@@ -249,7 +261,7 @@ export default function LaunchPage() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [adminPrivateKey, dryRun, estimatedRequiredSol])
+  }, [adminPrivateKey,dryRun,estimatedRequiredSol,raydiumExistingSnipe,initialLiquiditySol,snipeCount,snipeSolPerWallet,jitoTip])
 
   const validate = () => {
     const errs: string[] = []
@@ -309,17 +321,25 @@ export default function LaunchPage() {
       if (!dryRun && adminPrivateKey.trim()) {
         const estSol = estimatedRequiredSol
         try {
-          const pre = await api.walletPreflight(adminPrivateKey.trim(), estSol)
+          const pre = await api.walletPreflight(adminPrivateKey.trim(),raydiumExistingSnipe?{
+            requiredSol:estSol,ammV4Budget:{liquiditySol:parseFloat(initialLiquiditySol),
+              buyerCount:snipeCount,buyerSol:parseFloat(snipeSolPerWallet),
+              separateTransferLamports:parseInt(jitoTip)||100_000}
+          }:estSol)
           if (!pre.data?.sufficient) {
             setLaunchError(
-              `Wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ~${estSol.toFixed(2)} SOL ` +
+              `Wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${(pre.data?.requiredSol??estSol).toFixed(4)} SOL ` +
               `(${mode === "pumpfun" ? "dev buy + snipes" : "liquidity + snipes"} + fees). Fund the wallet and try again.`
             )
             setLaunching(false)
             return
           }
-        } catch {
-          // non-fatal — preflight failure shouldn't block the attempt
+        } catch(e:any) {
+          if(raydiumExistingSnipe){
+            setLaunchError(e?.message||"Current funding quote unavailable")
+            return
+          }
+          // Preserve the pre-existing behavior for other routes.
         }
       }
       // Reuse the existing verified upload endpoint. It supplies the image
@@ -793,8 +813,8 @@ export default function LaunchPage() {
           </div>
           <div className="grid sm:grid-cols-2 gap-3 text-sm">
             <div className="p-3 rounded-md bg-card border border-border">
-              <p className="text-muted-foreground mb-1">Estimated Required</p>
-              <p className="font-mono text-foreground">{estimatedRequiredSol.toFixed(4)} SOL</p>
+              <p className="text-muted-foreground mb-1">{raydiumExistingSnipe&&walletStatus?.ammV4Budget?"RPC-quoted native SOL required":"Estimated Required"}</p>
+              <p className="font-mono text-foreground">{(raydiumExistingSnipe&&walletStatus?.ammV4Budget?walletStatus.requiredSol:estimatedRequiredSol).toFixed(4)} SOL</p>
             </div>
             <div className="p-3 rounded-md bg-card border border-border">
               <p className="text-muted-foreground mb-1">Current Wallet Balance</p>
@@ -808,7 +828,7 @@ export default function LaunchPage() {
               ? `Estimate includes dev buy, ${snipeCount} snipe wallet(s), Jito tip, and launch buffer.`
               :mode==="launchlab"?"Estimate includes optional creator buy, standard LaunchLab token/curve rent and the platform fee. No Jito tip."
               :mode==="pumpswap"?"Estimate includes quote SOL, the platform fee and pool rent. No Jito tip or separate WSOL payment."
-              :raydiumExistingSnipe?"Estimate includes pool liquidity, native SOL for all buyer accounts, token-account rent, a Jito tip and platform fee."
+              :raydiumExistingSnipe?"Funding includes the current protocol fee, native liquidity top-up, account rents, wallet funding and network fees. Existing WSOL offsets native SOL needed; actual prepared-message fees are rechecked before submission."
               :"Estimate includes initial liquidity, Raydium CPMM creation, platform fee, rent and buffer. Pool-only uses direct RPC."}
           </div>
           {walletStatus && !walletStatus.sufficient && (

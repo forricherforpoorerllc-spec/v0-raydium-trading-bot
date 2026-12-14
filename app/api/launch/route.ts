@@ -52,7 +52,7 @@ import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
-import {AmmV4NativeBudgetError} from '@/src/launch/ammV4PoolCostQuote'
+import {AmmV4NativeBudgetError,quoteAmmV4WalletBudget,requireAmmV4NativeBudget} from '@/src/launch/ammV4PoolCostQuote'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
 import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM} from '@/src/launch/verifiedBondingCurveBuilders'
 import {readLaunchLabGraduation,readPumpfunGraduation} from '@/src/launch/graduationStatus'
@@ -697,16 +697,18 @@ export async function POST(req: NextRequest) {
       const platformFeeRecipient=new PublicKey(
         process.env.PLATFORM_FEE_WALLET||
         '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
-      const [ataRent,buyerPayerRent]=await Promise.all([
-        connection.getMinimumBalanceForRentExemption(165,'confirmed'),
-        connection.getMinimumBalanceForRentExemption(0,'confirmed'),
-      ])
-      // Match the source builder's atomic funding exactly, including rent
-      // exemption for the buyer's SYSTEM fee-payer after its first purchase.
-      const buyerFundingPerWallet=BigInt(buyLamports)+2n*BigInt(ataRent)+
-        BigInt(buyerPayerRent)+50_000n
-      // The source builder validates the full native balance using live
-      // protocol/rent data and actual message fees. No duplicate fixed buffer here.
+      const walletBudget=await quoteAmmV4WalletBudget(connection,adminKeypair.publicKey,{
+        liquiditySol,buyerCount:snipeCount,buyerSol:body.snipeSolPerWallet!,
+        separateTransferLamports:jitoTip,
+      })
+      if(walletBudget.liquidityLamports!==amounts.solLamports||
+         walletBudget.buyerSpendLamports!==BigInt(buyLamports)||
+         walletBudget.platformFeeLamports!==BigInt(feeLamports))
+        throw Error('AMMV4_WALLET_BUDGET_AMOUNT_MISMATCH')
+      // Reject underfunding before reservation. The builder independently
+      // checks the actual prepared messages before any submission.
+      requireAmmV4NativeBudget(walletBudget.availableLamports,[walletBudget.requiredLamports])
+      const buyerFundingPerWallet=walletBudget.buyerFundingPerWallet
       // All checks above are read-only. The durable single-flight reservation
       // is created BEFORE any signing or network submission.
       try{
@@ -1950,7 +1952,7 @@ export async function POST(req: NextRequest) {
       }catch{/* Preserve prior terminal result and original error. */}
     }
     if(err instanceof AmmV4NativeBudgetError&&!possibleOnChainActivity){
-      return NextResponse.json({ok:false,error:err.message,
+      return NextResponse.json({ok:false,error:'AMMV4_INSUFFICIENT_OWNER_SOL_FOR_POOL_AND_ATOMIC_BUYER_FUNDING',
         details:{balanceLamports:String(err.availableLamports),
           requiredLamports:String(err.requiredLamports),
           balanceSol:Number(err.availableLamports)/LAMPORTS_PER_SOL,

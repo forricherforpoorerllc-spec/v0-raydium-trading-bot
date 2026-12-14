@@ -1,5 +1,7 @@
-import {PublicKey} from '@solana/web3.js'
-import {quoteAmmV4FreshPoolCosts,quoteAmmV4MessageFee,requireAmmV4NativeBudget,AmmV4NativeBudgetError} from '../../src/launch/ammV4PoolCostQuote'
+import {Keypair,PublicKey,type Connection} from '@solana/web3.js'
+import {getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
+jest.mock('@solana/spl-token',()=>({...jest.requireActual('@solana/spl-token'),getAccount:jest.fn()}))
+import {quoteAmmV4FreshPoolCosts,quoteAmmV4MessageFee,requireAmmV4NativeBudget,AmmV4NativeBudgetError,quoteAmmV4WalletBudget} from '../../src/launch/ammV4PoolCostQuote'
 
 const program=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')
 function rpc(fee=150_000_000n){
@@ -57,5 +59,42 @@ describe('AMM v4 native funding boundary and actual network fee quote',()=>{
     expect(connection.getFeeForMessage).toHaveBeenCalledWith(message,'confirmed')
     connection.getFeeForMessage.mockResolvedValueOnce({value:null})
     await expect(quoteAmmV4MessageFee(connection,message)).rejects.toThrow('AMMV4_NETWORK_FEE_QUOTE_UNAVAILABLE')
+  })
+})
+
+describe('read-only AMM v4 wallet funding preflight',()=>{
+  const owner=Keypair.generate().publicKey
+  const input={liquiditySol:3,buyerCount:2,buyerSol:0.01,separateTransferLamports:10_000}
+  function budgetRpc(wrapped?:bigint){
+    const connection=rpc()
+    const config=PublicKey.findProgramAddressSync([Buffer.from('amm_config_account_seed')],program)[0]
+    const data=Buffer.alloc(544);data.writeBigUInt64LE(150_000_000n,536)
+    connection.getAccountInfo.mockImplementation(async(key:PublicKey)=>key.equals(config)?
+      {owner:program,data,executable:false}:wrapped===undefined?null:{owner:TOKEN_PROGRAM_ID})
+    if(wrapped!==undefined)(getAccount as jest.Mock).mockResolvedValue({
+      owner,mint:NATIVE_MINT,isFrozen:false,amount:wrapped})
+    return {...connection,getLatestBlockhash:jest.fn().mockResolvedValue({
+      blockhash:Keypair.generate().publicKey.toBase58(),lastValidBlockHeight:100}),
+      getBalance:jest.fn().mockResolvedValue(10_000_000_000),
+      getFeeForMessage:jest.fn().mockResolvedValue({value:5000})}
+  }
+  test('fresh native-SOL quote matches all reserves, protocol fees and network fees',async()=>{
+    const result=await quoteAmmV4WalletBudget(budgetRpc() as unknown as Connection,owner,input)
+    expect(result.buyerFundingPerWallet).toBe(10_053_600n)
+    expect(result.networkFeesLamports).toBe(10_000n)
+    expect(result.requiredLamports).toBe(3_000_000_000n+150_000_000n+
+      35_970n+1750n+20_107_200n+30_000_000n+100n+10_000n+10_000n)
+  })
+  test('existing WSOL offsets native liquidity and avoids another ATA rent',async()=>{
+    const fresh=await quoteAmmV4WalletBudget(budgetRpc() as unknown as Connection,owner,input)
+    const existing=await quoteAmmV4WalletBudget(budgetRpc(1_000_000_000n) as unknown as Connection,owner,input)
+    expect(existing.existingWsolUsedLamports).toBe(1_000_000_000n)
+    expect(existing.requiredLamports).toBe(fresh.requiredLamports-1_000_000_000n-1750n)
+  })
+  test('invalid input is rejected without reading RPC',async()=>{
+    const connection=budgetRpc()
+    await expect(quoteAmmV4WalletBudget(connection as unknown as Connection,owner,{...input,buyerCount:0}))
+      .rejects.toThrow('AMMV4_INVALID_WALLET_BUDGET_REQUEST')
+    expect(connection.getAccountInfo).not.toHaveBeenCalled()
   })
 })

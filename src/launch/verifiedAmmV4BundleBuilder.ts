@@ -25,7 +25,7 @@ import {
 } from '@raydium-io/raydium-sdk-v2'
 import BN from 'bn.js'
 import {appendAtomicLaunchFee,AtomicLaunchFee,LaunchFeeAdjustedTransaction} from './atomicLaunchFee'
-import {quoteAmmV4FreshPoolCosts,quoteAmmV4MessageFee,requireAmmV4NativeBudget} from './ammV4PoolCostQuote'
+import {quoteAmmV4FreshPoolCosts,quoteAmmV4MessageFee,requireAmmV4NativeBudget,quoteAmmV4FreshBuyerFunding} from './ammV4PoolCostQuote'
 
 const MAX_U64=(1n<<64n)-1n
 const RAYDIUM_AMM_V4_ID='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'
@@ -196,8 +196,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     ])
     if(buyerSol!==0||wsolAccount||tokenAccount)
       throw Error('AMMV4_ATOMIC_BUYER_'+i+'_MUST_BE_NEW_UNFUNDED_WALLET')
-    const amount=buyer.solLamports+2n*BigInt(ataRent)+
-      BigInt(buyerSystemRent)+50_000n
+    const amount=quoteAmmV4FreshBuyerFunding(buyer.solLamports,BigInt(ataRent),BigInt(buyerSystemRent))
     if(amount>BigInt(Number.MAX_SAFE_INTEGER))
       throw Error('AMMV4_ATOMIC_BUYER_'+i+'_FUNDING_EXCEEDS_SAFE_LAMPORTS')
     buyerFundingLamports.push(amount)

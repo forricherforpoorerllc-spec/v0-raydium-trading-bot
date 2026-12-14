@@ -143,13 +143,15 @@ export async function closeAndBurnSession(sessionId: string) {
 
 export async function walletPreflight(
   privateKey: string,
-  funding: number | { solToDistribute: number; walletCount: number; distributeTokens?: boolean },
+  funding: number | { solToDistribute: number; walletCount: number; distributeTokens?: boolean } |
+    { requiredSol:number; ammV4Budget:{liquiditySol:number;buyerCount:number;buyerSol:number;separateTransferLamports:number} },
 ) {
   return apiFetch<{
     address: string
     balanceSol: number
     requiredSol: number
     sufficient: boolean
+    ammV4Budget?: Record<string,string>
     distributionBudget?: {
       requestedLamports: number
       feeLamports: number

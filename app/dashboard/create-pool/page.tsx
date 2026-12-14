@@ -150,20 +150,32 @@ function CreatePoolInner() {
   const [adminWalletAddress, setAdminWalletAddress] = useState("")
   const [adminWalletBalance, setAdminWalletBalance] = useState<number | null>(null)
   const [adminWalletBalanceLoading, setAdminWalletBalanceLoading] = useState(false)
+  const [adminWalletBudget,setAdminWalletBudget]=useState<{requiredSol:number;details:Record<string,string>}|null>(null)
   const [adminAddrCopied, setAdminAddrCopied] = useState(false)
 
   useEffect(() => {
     const key = adminPrivateKey.trim()
-    if (key.length < 32) { setAdminWalletAddress(""); setAdminWalletBalance(null); return }
+    setAdminWalletBudget(null)
+    if (key.length < 32) { setAdminWalletAddress(""); setAdminWalletBalance(null); setAdminWalletBalanceLoading(false); return }
+    let cancelled=false
     setAdminWalletBalanceLoading(true)
-    api.walletPreflight(key, 0)
-      .then((res) => {
-        setAdminWalletAddress(res.data?.address || "")
-        setAdminWalletBalance(res.data?.balanceSol ?? 0)
-      })
-      .catch(() => { setAdminWalletAddress(""); setAdminWalletBalance(null) })
-      .finally(() => setAdminWalletBalanceLoading(false))
-  }, [adminPrivateKey])
+    const timer=setTimeout(()=>{
+      const isAmmV4=mode==="pool+snipe"&&Number(initialLiquiditySol)>0&&
+        raydiumSnipeCount>0&&Number(raydiumSnipeSolPerWallet)>0
+      api.walletPreflight(key,isAmmV4?{
+        requiredSol:0,ammV4Budget:{liquiditySol:Number(initialLiquiditySol),
+          buyerCount:raydiumSnipeCount,buyerSol:Number(raydiumSnipeSolPerWallet),
+          separateTransferLamports:100_000}
+      }:0).then(res=>{
+        if(cancelled)return
+        setAdminWalletAddress(res.data?.address||"")
+        setAdminWalletBalance(res.data?.balanceSol??0)
+        if(res.data?.ammV4Budget)setAdminWalletBudget({requiredSol:res.data.requiredSol,details:res.data.ammV4Budget})
+      }).catch(()=>{if(!cancelled){setAdminWalletAddress("");setAdminWalletBalance(null)}})
+        .finally(()=>{if(!cancelled)setAdminWalletBalanceLoading(false)})
+    },250)
+    return()=>{cancelled=true;clearTimeout(timer)}
+  }, [adminPrivateKey,mode,initialLiquiditySol,raydiumSnipeCount,raydiumSnipeSolPerWallet])
 
   // Read pipeline context from sessionStorage (set by create-token page).
   // We defer removal until AFTER the key is confirmed in React state so that
@@ -243,6 +255,9 @@ function CreatePoolInner() {
     snipeFeeBufferSol +
     (startTrading ? totalVolumeSol + (totalVolumeSol * 0.015) + 0.02 : 0)
 
+  const liveBudget=mode==="pool+snipe"?adminWalletBudget:null
+  const displayedRequiredSol=liveBudget?.requiredSol??estimatedRequiredSol
+
   const checkExistingPool = async () => {
     if (!deployRecoveryId) return
     setCheckingDeployRecovery(true)
@@ -263,6 +278,12 @@ function CreatePoolInner() {
         setStep(4)
         setDeployError("")
         try { sessionStorage.removeItem("raydium-pool-current-id") } catch {}
+      } else if(attempt.state==='rejected_before_submission'&&attempt.retryBlocked===false){
+        if(sessionStorage.getItem("raydium-pool-current-id")===deployRecoveryId){
+          sessionStorage.removeItem("raydium-pool-current-id")
+          setDeployRecoveryId("")
+          setDeployError("Original request was rejected before submission. No new transaction was sent. Review the budget before trying again.")
+        }
       } else {
         setDeployError("Original pool attempt: "+attempt.state+
           (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
@@ -283,10 +304,13 @@ function CreatePoolInner() {
       const totalTradingSol = totalVolumeSol
       const requiredDeploySol = estimatedRequiredSol
 
-      const pre = await api.walletPreflight(adminPrivateKey.trim(), requiredDeploySol)
+      const pre = await api.walletPreflight(adminPrivateKey.trim(),mode==="pool+snipe"?{
+        requiredSol:requiredDeploySol,ammV4Budget:{liquiditySol:liq,buyerCount:raydiumSnipeCount,
+          buyerSol:snipeSolPerWalletNum,separateTransferLamports:100_000}
+      }:requiredDeploySol)
       if (!pre.data?.sufficient) {
         setDeployError(
-          `Admin wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${requiredDeploySol.toFixed(4)} SOL for pool deploy${startTrading ? " + auto-trading" : ""}.`
+          `Admin wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${(pre.data?.requiredSol??requiredDeploySol).toFixed(4)} SOL for pool deploy${startTrading ? " + auto-trading" : ""}.`
         )
         setDeploying(false)
         return
@@ -552,11 +576,11 @@ function CreatePoolInner() {
                     <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
                   ) : adminWalletBalance !== null ? (
                     <>
-                      <span className={`text-xs font-mono font-bold ${adminWalletBalance >= estimatedRequiredSol ? "text-buy" : "text-destructive"}`}>
+                      <span className={`text-xs font-mono font-bold ${adminWalletBalance >= displayedRequiredSol ? "text-buy" : "text-destructive"}`}>
                         {adminWalletBalance.toFixed(4)} SOL
                       </span>
-                      <span className="text-xs text-muted-foreground">/ {estimatedRequiredSol.toFixed(2)} SOL required</span>
-                      {adminWalletBalance < estimatedRequiredSol && (
+                      <span className="text-xs text-muted-foreground">/ {displayedRequiredSol.toFixed(4)} SOL {liveBudget?"quoted":"estimated"}</span>
+                      {adminWalletBalance < displayedRequiredSol && (
                         <span className="text-xs text-destructive ml-1">— insufficient funds</span>
                       )}
                     </>
@@ -692,7 +716,22 @@ function CreatePoolInner() {
           )}
 
           {/* Cost summary */}
-          <div className="rounded-lg border border-border bg-secondary/20 p-3">
+          {liveBudget?<div className="rounded-lg border border-border bg-secondary/20 p-3">
+            <p className="text-xs font-semibold text-muted-foreground mb-2">Current RPC-quoted native SOL budget</p>
+            <div className="flex flex-col gap-1 text-sm">
+              {([["Native liquidity top-up","liquidityTopUpLamports"],["Raydium creation fee","protocolFeeLamports"],
+                ["Pool and WSOL account rent","poolAccountRentLamports"],["Owner WSOL account rent","ownerWsolRentLamports"],
+                ["Reserved initial wallet funding","buyerFundingTotalLamports"],["Platform fee","platformFeeLamports"],
+                ["Owner network fees","networkFeesLamports"],["Separate transfer reserve","separateTransferLamports"],
+                ["Retained owner balance","retainedOwnerRentLamports"]] as const).map(([label,key])=>
+                  <div key={key} className="flex justify-between gap-2"><span className="text-muted-foreground">{label==="Pool and WSOL account rent"?"Pool account rent":label}</span>
+                    <span className="font-mono">{(Number(liveBudget.details[key])/1e9).toFixed(6)} SOL</span></div>)}
+              <div className="flex justify-between border-t border-border pt-1 mt-1 font-semibold">
+                <span>Total native SOL required</span><span className="font-mono text-primary">{liveBudget.requiredSol.toFixed(6)} SOL</span>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground mt-2">Existing WSOL offsets the native liquidity top-up. Fresh account rents and network fees are rechecked before submission.</p>
+          </div>:<div className="rounded-lg border border-border bg-secondary/20 p-3">
             <p className="text-xs font-semibold text-muted-foreground mb-2">Estimated SOL Required</p>
             <div className="flex flex-col gap-1 text-sm">
               <div className="flex justify-between">
@@ -742,7 +781,7 @@ function CreatePoolInner() {
                 </span>
               </div>
             </div>
-          </div>
+          </div>}
 
           {deployError && (
             <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20 text-xs text-destructive">
