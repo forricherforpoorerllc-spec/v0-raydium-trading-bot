@@ -842,7 +842,7 @@ export async function POST(req: NextRequest) {
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
         },
-      })
+      },{status:launchFinalized?200:202})
     }
 
     // ── Raydium CPMM launch ───────────────────────────────────────────────────
@@ -1390,8 +1390,17 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // A Jito acceptance ID or timeout is not a completed pool.
+      // Unknown/partial bundle outcomes must NOT be represented as success.
+      // Keep the original request locked and direct the owner to read-only
+      // reconciliation of the persisted pool+fee signature.
+      const launchFinalized=bundleStatus==='landed'
       return NextResponse.json({
-        ok: true,
+        ok:launchFinalized,
+        ...(launchFinalized?{}:{
+          pending:true,retryBlocked:true,
+          error:'Raydium pool launch is not finalized. Original signed transaction receipts require reconciliation. Do not retry or pay another platform fee.',
+        }),
         data: {
           adminWallet: adminKeypair.publicKey.toBase58(),
           generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
