@@ -664,7 +664,7 @@ function CreatePoolInner() {
             <p className="text-sm">Token allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
             <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>
             <p className="text-sm">Launch mode: <span className="font-mono">{mode === "pool+snipe" ? "Pool + snipes (one transaction required)" : "Pool only"}</span></p>
-            {mode === "pool+snipe" && <p className="text-sm">Purchases: <span className="font-mono">{raydiumSnipeCount} × {snipeSolPerWalletNum.toFixed(2)} SOL (not available yet)</span></p>
+            {mode === "pool+snipe" && <p className="text-sm">Purchases: <span className="font-mono">{raydiumSnipeCount} × {snipeSolPerWalletNum.toFixed(2)} SOL (not available yet)</span></p>}
             {priceHint && <p className="text-xs text-muted-foreground">Price ref: ${Number(priceHint).toFixed(6)}</p>}
           </div>
 
