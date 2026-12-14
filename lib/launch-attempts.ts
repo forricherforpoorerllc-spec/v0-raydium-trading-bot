@@ -7,7 +7,7 @@ import fs from 'fs'
 import path from 'path'
 import {createHash,randomBytes} from 'crypto'
 
-export type LaunchOperation = 'pumpfun' | 'mint-only' | 'raydium-pool' | 'pumpswap-pool' | 'launchlab-standard'
+export type LaunchOperation = 'pumpfun' | 'mint-only' | 'raydium-pool' | 'raydium-amm-v4' | 'pumpswap-pool' | 'launchlab-standard'
 export type LaunchAttemptState = 'reserved' | 'prepared' | 'possible_submission' |
   'needs_review' | 'confirmed' | 'rejected_before_submission'
 
@@ -25,6 +25,9 @@ export interface LaunchAttempt {
  metadataUri?:string
  authorityErrors?:string[]
  poolId?:string
+ /** Public PDA seed and buyer identities for ordered AMM v4 bundle recovery. */
+ marketSeed?:string
+ buyerWallets?:string[]
  bundleId?:string
  snipeCount?:number
  snipeBundleId?:string
@@ -130,7 +133,7 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string,
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'|'platformFeeMode'|'platformFeeLamports'|'platformFeeRecipient'>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'marketSeed'|'buyerWallets'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'|'platformFeeMode'|'platformFeeLamports'|'platformFeeRecipient'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)
@@ -147,6 +150,25 @@ export function updateLaunchAttempt(
    if(updates.platformFeeSignature!==undefined&&
       previous.platformFeeSignature&&updates.platformFeeSignature!==previous.platformFeeSignature)
      throw Error('LAUNCH_ATOMIC_FEE_SIGNATURE_IMMUTABLE')
+ }
+ if(previous.operation==='raydium-amm-v4'){
+   // Once buyer identities and pool seed are saved they cannot change on
+   // replay, timeout, or a second browser submission.
+   if(previous.marketSeed && updates.marketSeed && previous.marketSeed!==updates.marketSeed)
+     throw Error('AMMV4_MARKET_SEED_IMMUTABLE')
+   if(previous.poolId && updates.poolId && previous.poolId!==updates.poolId)
+     throw Error('AMMV4_POOL_ID_IMMUTABLE')
+   if(previous.buyerWallets && updates.buyerWallets &&
+      JSON.stringify(previous.buyerWallets)!==JSON.stringify(updates.buyerWallets))
+     throw Error('AMMV4_BUYER_WALLETS_IMMUTABLE')
+   if(previous.snipeCount!==undefined && updates.snipeCount!==undefined &&
+      previous.snipeCount!==updates.snipeCount)
+     throw Error('AMMV4_BUYER_COUNT_IMMUTABLE')
+   if(updates.buyerWallets && (
+      updates.buyerWallets.length<1||updates.buyerWallets.length>3 ||
+      new Set(updates.buyerWallets).size!==updates.buyerWallets.length ||
+      updates.buyerWallets.some(x=>typeof x!=='string'||x.length<32||x.length>44)))
+     throw Error('AMMV4_INVALID_BUYER_IDENTITIES')
  }
  if(updates.platformFeeMode==='atomic-create'){
    if(!Number.isSafeInteger(updates.platformFeeLamports)||
