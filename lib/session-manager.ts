@@ -1124,7 +1124,7 @@ class SessionManager {
             ts: Date.now(),
           })
         } else {
-          // The archived wallet's own timestamp starts its 12-hour window.
+          // The archived wallet's own timestamp starts its 48-hour window.
           // Completing a whole session does not start a second timer.
           live.status = 'completed'
           live.tradingFlag.value = false
