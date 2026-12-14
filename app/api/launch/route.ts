@@ -425,8 +425,14 @@ export async function POST(req: NextRequest) {
       ok:false,error:'DRY_RUN_LIVE_LAUNCH_DISABLED: request a preview explicitly',
     },{status:409})
 
-  if (!mode || (mode!=='pumpswap' && (!name || !symbol))) {
-    return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
+  // A new token needs a name/symbol. Creating an AMM v4 pool on an
+  // existing classic SPL mint does not re-mint or change metadata, so the
+  // authenticated Create Pool & Snipe flow must not demand those fields.
+  const existingAmmV4PoolWithBuys=mode==='raydium' &&
+    Number.isSafeInteger(body.snipeCount) && body.snipeCount>0 &&
+    typeof body.existingMintAddress==='string' && !!body.existingMintAddress.trim()
+  if (!mode || (mode!=='pumpswap' && !existingAmmV4PoolWithBuys && (!name || !symbol))) {
+    return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required for new-token creation' }, { status: 400 })
   }
   if(!['pumpfun','raydium','pumpswap','launchlab'].includes(mode))
     return NextResponse.json({ok:false,error:'Unknown launch mode'},{status:400})
