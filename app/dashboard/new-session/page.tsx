@@ -528,7 +528,7 @@ export default function NewSessionPage() {
           <input type="checkbox" checked={recoveryTermsAccepted}
             onChange={e => setRecoveryTermsAccepted(e.target.checked)}
             className="mt-0.5 accent-primary" />
-          <span>I authorize remaining funds in each retired, archived trading wallet to transfer to the designated recovery custody wallet 12 hours after that wallet is archived. Active trading, holder, and admin wallets are excluded. Funds remain mine to claim; I must save my keys.</span>
+          <span>I authorize remaining funds in each retired, archived trading wallet to transfer to the designated recovery custody wallet 48 hours after that wallet is archived. Active trading, holder, and admin wallets are excluded. Funds remain mine to claim; I must save my keys.</span>
         </label>
 
           <div className="flex justify-between">
