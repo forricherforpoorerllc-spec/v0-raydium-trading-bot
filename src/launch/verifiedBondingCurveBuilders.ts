@@ -12,7 +12,7 @@ import {
 } from '@solana/web3.js'
 import {NATIVE_MINT, TOKEN_PROGRAM_ID} from '@solana/spl-token'
 import {Raydium,TxVersion,LaunchpadConfig,LAUNCHPAD_PROGRAM,getPdaLaunchpadConfigId,getPdaLaunchpadPoolId} from '@raydium-io/raydium-sdk-v2'
-import {PUMP_SDK,PUMP_PROGRAM_ID} from '@pump-fun/pump-sdk'
+import {PUMP_SDK,PUMP_PROGRAM_ID,OnlinePumpSdk,getBuyTokenAmountFromSolAmount} from '@pump-fun/pump-sdk'
 import BN from 'bn.js'
 import {
   appendAtomicLaunchFee,AtomicLaunchFee,LaunchFeeAdjustedTransaction
@@ -57,6 +57,64 @@ export async function buildPumpFunCreateV2WithAtomicFee(params:{
     instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:800000}),ix]
   }).compileToV0Message())
   return appendAtomicLaunchFee(tx,params.owner,[params.mint],params.fee)
+}
+
+/**
+ * Native 2026 Pump.fun create_v2 plus the CREATOR's first curve purchase,
+ * with exactly one platform fee in the SAME signed transaction.
+ *
+ * The online SDK reads only the official, current global/fee state. The
+ * pre-creation quote uses protocol virtual reserves, not a nonexistent new
+ * bonding-curve account. This does not build independent sniper-wallet buys.
+ */
+export async function buildPumpFunCreateV2WithCreatorBuyAndAtomicFee(params:{
+  owner:Keypair
+  mint:Keypair
+  connection:Connection
+  metadata:VerifiedTokenMetadata
+  creatorBuyLamports:number
+  fee:AtomicLaunchFee|null
+}):Promise<LaunchFeeAdjustedTransaction & {creatorTokenUnits:bigint}>{
+  validateMetadata(params.metadata)
+  if(PUMP_PROGRAM_ID.toBase58()!==VERIFIED_PUMP_MAINNET_PROGRAM)
+    throw Error('PUMP_DEPLOYED_PROGRAM_ID_CHANGED')
+  if(!Number.isSafeInteger(params.creatorBuyLamports) ||
+    params.creatorBuyLamports<10_000 ||
+    params.creatorBuyLamports>10*1_000_000_000)
+    throw Error('PUMP_CREATOR_BUY_INVALID_LAMPORTS')
+  const online=new OnlinePumpSdk(params.connection)
+  const [global,feeConfig]=await Promise.all([
+    online.fetchGlobal(),online.fetchFeeConfig()
+  ])
+  const solAmount=new BN(params.creatorBuyLamports.toString())
+  const amount=getBuyTokenAmountFromSolAmount({
+    global,feeConfig,mintSupply:null,bondingCurve:null,
+    quoteMint:NATIVE_MINT,amount:solAmount
+  })
+  if(!amount||amount.lte(new BN(0)))
+    throw Error('PUMP_CREATOR_BUY_ZERO_TOKEN_QUOTE')
+  const instructions=await PUMP_SDK.createV2AndBuyInstructions({
+    global,mint:params.mint.publicKey,
+    user:params.owner.publicKey,creator:params.owner.publicKey,
+    name:params.metadata.name,symbol:params.metadata.symbol,
+    uri:params.metadata.uri,
+    amount,solAmount,mayhemMode:false,
+  })
+  if(!Array.isArray(instructions)||instructions.length<2||
+    !instructions.some(ix=>ix.programId.equals(PUMP_PROGRAM_ID)))
+    throw Error('PUMP_CREATE_AND_CREATOR_BUY_INSTRUCTIONS_INVALID')
+  const pumpInstructions=instructions.filter(ix=>ix.programId.equals(PUMP_PROGRAM_ID))
+  if(pumpInstructions.length!==2)
+    throw Error('PUMP_EXPECTED_EXACTLY_ONE_CREATE_AND_ONE_CREATOR_BUY')
+  const {blockhash}=await params.connection.getLatestBlockhash('confirmed')
+  const tx=new VersionedTransaction(new TransactionMessage({
+    payerKey:params.owner.publicKey,recentBlockhash:blockhash,
+    instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:850000}),...instructions]
+  }).compileToV0Message())
+  const signed=appendAtomicLaunchFee(tx,params.owner,[params.mint],params.fee)
+  if(signed.transaction.serialize().length>1232)
+    throw Error('PUMP_CREATE_CREATOR_BUY_PACKET_EXCEEDS_LIMIT')
+  return {...signed,creatorTokenUnits:BigInt(amount.toString())}
 }
 
 export interface VerifiedLaunchLabPrepared extends LaunchFeeAdjustedTransaction{
