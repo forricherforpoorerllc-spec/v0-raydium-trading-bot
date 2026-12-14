@@ -34,6 +34,17 @@ describe('session creation input validation before any wallet state',()=>{
     {...valid,solToDistribute:'1'},
     {...valid,solToDistribute:-1},
     {...valid,solToDistribute:Infinity},
+    {...valid,tradingWallets:{}},
+    {...valid,tradingWallets:[{number:1,address:'wallet-1',privateKey:'secret-1'}]},
+    {...valid,tradingWallets:[
+      {number:1,address:'wallet-1',privateKey:'secret-1'},
+      {number:1,address:'wallet-2',privateKey:'secret-2'}]},
+    {...valid,tradingWallets:[
+      {number:1,address:'wallet-1',privateKey:'secret-1'},
+      {number:2,address:'wallet-1',privateKey:'secret-2'}]},
+    {...valid,tradingWallets:[
+      {number:1,address:'wallet-1',privateKey:'secret-1'},
+      {number:2,address:'wallet-2',privateKey:''}]},
   ])('malformed session request %# returns 400 with no wallet generation',async body=>{
     const r=await POST(request(body));
     expect(r.status).toBe(400);
