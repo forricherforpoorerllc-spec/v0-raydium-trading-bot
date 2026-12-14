@@ -1,5 +1,5 @@
 /**
- * CPMM pool-ONLY direct RPC settlement. No initial buys -> no reason to
+ * Verified pool-ONLY direct RPC settlement (Raydium CPMM or PumpSwap). No initial buys -> no reason to
  * require a Jito bundle or spend an additional Jito tip. This is a single,
  * pre-signed, atomic Solana pool-create + platform-fee transaction.
  *
@@ -21,7 +21,7 @@ export type VerifiedDirectCpmmOutcome={
 
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))
 
-export async function submitVerifiedCpmmPoolOnly(
+export async function submitVerifiedDirectPoolOnly(
   transaction:VersionedTransaction,
   connection:Connection,
   sessionId:string,
@@ -82,3 +82,6 @@ export async function submitVerifiedCpmmPoolOnly(
     'Original pool-create not finalized by deadline; never assume fee unpaid or retry')
   return {status:'timeout',bundleId,signatures:[signature],transport:'rpc-direct'}
 }
+
+/** Legacy name retained for the existing CPMM dashboard and CLI callers. */
+export const submitVerifiedCpmmPoolOnly=submitVerifiedDirectPoolOnly
