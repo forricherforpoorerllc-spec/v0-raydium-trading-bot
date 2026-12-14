@@ -416,7 +416,7 @@ export default function LaunchPage() {
               <div className={`w-7 h-7 rounded flex items-center justify-center ${mode === m ? "bg-primary/20" : "bg-secondary"}`}>
                 {m === "pumpfun" ? <Flame className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} /> : <Rocket className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} />}
               </div>
-              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : m==="raydium"?"Raydium CPMM":m==="launchlab"?"Raydium LaunchLab":"PumpSwap"}</span>
+              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : m==="raydium"?"Raydium Pools":m==="launchlab"?"Raydium LaunchLab":"PumpSwap"}</span>
               {mode === m && <div className="w-2 h-2 rounded-full bg-primary ml-auto" />}
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
