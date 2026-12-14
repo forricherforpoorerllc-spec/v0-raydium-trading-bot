@@ -1,6 +1,5 @@
 import {Keypair,PublicKey,type Connection} from '@solana/web3.js'
-import {getAccount,NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
-jest.mock('@solana/spl-token',()=>({...jest.requireActual('@solana/spl-token'),getAccount:jest.fn()}))
+import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
 import {quoteAmmV4FreshPoolCosts,quoteAmmV4MessageFee,requireAmmV4NativeBudget,AmmV4NativeBudgetError,quoteAmmV4WalletBudget} from '../../src/launch/ammV4PoolCostQuote'
 
 const program=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')
@@ -69,10 +68,18 @@ describe('read-only AMM v4 wallet funding preflight',()=>{
     const connection=rpc()
     const config=PublicKey.findProgramAddressSync([Buffer.from('amm_config_account_seed')],program)[0]
     const data=Buffer.alloc(544);data.writeBigUInt64LE(150_000_000n,536)
+    // Supply an actual classic SPL token-account layout so the nested SDK's
+    // real getAccount decoder is exercised, rather than mocking a different installation.
+    const tokenData=Buffer.alloc(165)
+    NATIVE_MINT.toBuffer().copy(tokenData,0)
+    owner.toBuffer().copy(tokenData,32)
+    tokenData.writeBigUInt64LE(wrapped??0n,64)
+    tokenData.writeUInt8(1,108) // initialized
+    tokenData.writeUInt32LE(1,109) // native account
+    tokenData.writeBigUInt64LE(1750n,113)
     connection.getAccountInfo.mockImplementation(async(key:PublicKey)=>key.equals(config)?
-      {owner:program,data,executable:false}:wrapped===undefined?null:{owner:TOKEN_PROGRAM_ID})
-    if(wrapped!==undefined)(getAccount as jest.Mock).mockResolvedValue({
-      owner,mint:NATIVE_MINT,isFrozen:false,amount:wrapped})
+      {owner:program,data,executable:false}:wrapped===undefined?null:{
+        owner:TOKEN_PROGRAM_ID,data:tokenData,executable:false,lamports:Number(wrapped)+1750,rentEpoch:0})
     return {...connection,getLatestBlockhash:jest.fn().mockResolvedValue({
       blockhash:Keypair.generate().publicKey.toBase58(),lastValidBlockHeight:100}),
       getBalance:jest.fn().mockResolvedValue(10_000_000_000),
