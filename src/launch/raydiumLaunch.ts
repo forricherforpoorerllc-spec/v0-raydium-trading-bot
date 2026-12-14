@@ -99,9 +99,9 @@ async function createSPLToken(
 }
 
 // ── Phase 2: Build CPMM pool creation tx (signed and sent once by RPC) ────
-async function buildCreateCpmmPoolTx(
+export async function buildCreateCpmmPoolTx(
   adminKeypair: Keypair,
-  mintKeypair: Keypair,
+  mintKeypair: Pick<Keypair,'publicKey'>,
   connection: Connection,
 ): Promise<{ poolCreateResult: any; poolId: string; lpMint: string }> {
   const raydium = await Raydium.load({
