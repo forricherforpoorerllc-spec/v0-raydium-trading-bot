@@ -1202,11 +1202,22 @@ function formatTimestamp(date: Date): string {
   return `${m}.${d}.${y}_${pad(h)}.${min}.${sec}${ampm}`
 }
 
-// ─── Singleton ────────────────────────────────────────────────────────────
-let instance: SessionManager | null = null
+// ─── Process-wide singleton ─────────────────────────────────────────────
+// Next.js compiles route handlers into separate module bundles. A module-local
+// singleton can construct two independent managers in ONE Node process:
+// /api/sessions creates an idle session in one instance, while
+// /api/sessions/:id reports it "completed" through the other. Worse, a second
+// constructor may treat the first manager's live PID as an orphan.
+// Sharing the same manager across bundles prevents that within this process.
+// The existing durable PID/interruption fences still own restart safety.
+const runtime = globalThis as typeof globalThis & {
+  __solanaBotSessionManager?: SessionManager
+}
 export function getSessionManager(): SessionManager {
-  if (!instance) instance = new SessionManager()
-  return instance
+  if (!runtime.__solanaBotSessionManager) {
+    runtime.__solanaBotSessionManager = new SessionManager()
+  }
+  return runtime.__solanaBotSessionManager
 }
 
 export type { SessionManager }
