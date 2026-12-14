@@ -1,3 +1,4 @@
+import {launchPlatformFeeLamports} from './launchPricing';
 /**
  * raydiumLaunch.ts — Create an SPL token, launch a Raydium CPMM pool,
  * and optionally submit later snipe buys via a separate Jito bundle.
@@ -103,9 +104,7 @@ async function buildCreateCpmmPoolTx(
   const amounts=exactCpmmPoolAmounts(
     totalUnits,launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT,launchConfig.INITIAL_LIQUIDITY_SOL
   );
-  const feeSol=swapConfig.LAUNCH_PLATFORM_FEE_SOL;
-  if(!Number.isFinite(feeSol)||feeSol<0)throw Error('CPMM_PLATFORM_FEE_INVALID_SOL');
-  const feeLamports=Math.floor(feeSol*LAMPORTS_PER_SOL);
+  const feeLamports=launchPlatformFeeLamports('raydium-cpmm');
   if(!Number.isSafeInteger(feeLamports)||feeLamports<0)
     throw Error('CPMM_PLATFORM_FEE_INVALID_LAMPORTS');
   // The platform transfer is signed inside the SAME on-chain CPMM creation
@@ -223,7 +222,7 @@ export async function launchRaydium(
     throw Error('CPMM_LAUNCH_INVALID_LIQUIDITY_PARAMETERS');
   const mintRent=await getMinimumBalanceForRentExemptMint(connection);
   const metadataRentReserve=await connection.getMinimumBalanceForRentExemption(1000);
-  const platformFee=Math.ceil(Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)*LAMPORTS_PER_SOL);
+  const platformFee=launchPlatformFeeLamports('raydium-cpmm');
   const requiredLamports=Math.floor(quoteSol*LAMPORTS_PER_SOL)+
     150_000_000+50_000_000+ // Raydium creation fee plus pool/vault rent reserve
     mintRent+metadataRentReserve+platformFee+
@@ -361,8 +360,7 @@ export async function launchRaydium(
   // The already-confirmed pool creation transaction included the platform
   // fee instruction. The original pool signature is therefore also its fee
   // receipt. NEVER submit a separate post-launch fee or double-charge.
-  const includedFeeLamports=Math.floor(
-    swapConfig.LAUNCH_PLATFORM_FEE_SOL*LAMPORTS_PER_SOL);
+  const includedFeeLamports=launchPlatformFeeLamports('raydium-cpmm');
   const launchFee:ConfirmedCliLaunchFeeResult=includedFeeLamports>0
     ?{status:'confirmed',signature:poolTxSig}
     :{status:'not-requested'};

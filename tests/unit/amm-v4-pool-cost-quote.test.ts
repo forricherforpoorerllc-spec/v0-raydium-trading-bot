@@ -89,8 +89,9 @@ describe('read-only AMM v4 wallet funding preflight',()=>{
     const result=await quoteAmmV4WalletBudget(budgetRpc() as unknown as Connection,owner,input)
     expect(result.buyerFundingPerWallet).toBe(10_053_600n)
     expect(result.networkFeesLamports).toBe(10_000n)
+    expect(result.platformFeeLamports).toBe(180_000_000n)
     expect(result.requiredLamports).toBe(3_000_000_000n+150_000_000n+
-      35_970n+1750n+20_107_200n+30_000_000n+100n+10_000n+10_000n)
+      35_970n+1750n+20_107_200n+180_000_000n+100n+10_000n+10_000n)
   })
   test('existing WSOL offsets native liquidity and avoids another ATA rent',async()=>{
     const fresh=await quoteAmmV4WalletBudget(budgetRpc() as unknown as Connection,owner,input)

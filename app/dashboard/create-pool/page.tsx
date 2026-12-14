@@ -1,5 +1,7 @@
 "use client"
 
+import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
+
 import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
@@ -245,11 +247,13 @@ function CreatePoolInner() {
   const successStep = mode === "pool+volume" ? 5 : 4
   const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
   const snipeSolPerWalletNum = parseFloat(raydiumSnipeSolPerWallet) || 0
-  const totalSnipeSol = raydiumSnipeCount * snipeSolPerWalletNum
-  const snipeFeeBufferSol = raydiumSnipeCount * 0.005
+  const activeBuyerCount = mode === "pool+snipe" ? raydiumSnipeCount : 0
+  const totalSnipeSol = activeBuyerCount * snipeSolPerWalletNum
+  const snipeFeeBufferSol = activeBuyerCount * 0.005
+  const platformFeeSol = mode === "pool+snipe" ? launchPlatformFeeSol('raydium-amm-v4',activeBuyerCount) : launchPlatformFeeSol('raydium-cpmm')
   const estimatedRequiredSol =
     Number(initialLiquiditySol) +
-    Math.max(0.01, Number(initialLiquiditySol) * 0.01) +
+    platformFeeSol +
     0.15 + 0.05 + // Raydium mainnet CPMM create fee and pool/vault rent
     0.03 +
     totalSnipeSol +
@@ -805,10 +809,14 @@ function CreatePoolInner() {
                 <span className="font-mono">~0.05 SOL</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Launch fee + buffer</span>
-                <span className="font-mono">~{(Math.max(0.01, Number(initialLiquiditySol) * 0.01) + 0.03).toFixed(2)} SOL</span>
+                <span className="text-muted-foreground">Platform fee</span>
+                <span className="font-mono">{platformFeeSol.toFixed(3)} SOL</span>
               </div>
-              {raydiumSnipeCount > 0 && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Network / safety reserve</span>
+                <span className="font-mono">~0.03 SOL</span>
+              </div>
+              {activeBuyerCount > 0 && (
                 <>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Initial purchase capital</span>

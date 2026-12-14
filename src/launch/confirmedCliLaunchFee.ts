@@ -1,9 +1,10 @@
+import {launchPlatformFeeLamports} from './launchPricing';
 /**
  * Unified CLI token/pool launch fee settlement.
  * Never charge before the original mint/pool is confirmed, and never retry
  * an unknown transaction under a new signature.
  */
-import {Connection,Keypair,PublicKey,SystemProgram,Transaction,LAMPORTS_PER_SOL} from '@solana/web3.js';
+import {Connection,Keypair,PublicKey,SystemProgram,Transaction} from '@solana/web3.js';
 import {swapConfig} from '../swapConfig';
 import {submitCustodyTransfer} from '../custodySettlement';
 
@@ -13,11 +14,9 @@ export interface ConfirmedCliLaunchFeeResult {
   note?:string;
 }
 export async function settleConfirmedCliLaunchFee(
-  connection:Connection,adminKeypair:Keypair,sessionId:string,
+  connection:Connection,adminKeypair:Keypair,sessionId:string,additionalWallets=0,
 ):Promise<ConfirmedCliLaunchFeeResult> {
-  const sol=swapConfig.LAUNCH_PLATFORM_FEE_SOL;
-  if(!Number.isFinite(sol)||sol<0)throw Error('LAUNCH_FEE_INVALID_AMOUNT');
-  const lamports=Math.floor(sol*LAMPORTS_PER_SOL);
+  const lamports=launchPlatformFeeLamports('pumpfun',additionalWallets);
   if(!Number.isSafeInteger(lamports)||lamports<0)
     throw Error('LAUNCH_FEE_INVALID_LAMPORTS');
   if(lamports===0)return {status:'not-requested'};

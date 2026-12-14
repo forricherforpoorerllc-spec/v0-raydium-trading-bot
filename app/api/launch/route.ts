@@ -1,3 +1,4 @@
+import {launchPlatformFeeLamports} from '@/src/launch/launchPricing'
 import { NextRequest, NextResponse } from 'next/server'
 import {
   type Connection,
@@ -693,8 +694,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ok:false,error:'AMMV4_INVALID_BUY_LAMPORTS'},{status:400})
       if(!Number.isSafeInteger(jitoTip)||jitoTip<1000||jitoTip>5_000_000)
         return NextResponse.json({ok:false,error:'AMMV4_INVALID_JITO_TIP_LAMPORTS'},{status:400})
-      const feeLamports=Math.floor(
-        Math.max(0.01,liquiditySol*0.01)*LAMPORTS_PER_SOL)
+      const feeLamports=launchPlatformFeeLamports('raydium-amm-v4',snipeCount)
       if(!Number.isSafeInteger(feeLamports)||feeLamports<=0)
         return NextResponse.json({ok:false,error:'AMMV4_INVALID_PLATFORM_FEE'},{status:400})
       const platformFeeRecipient=new PublicKey(
@@ -857,8 +857,7 @@ export async function POST(req: NextRequest) {
     // No Jito bundle needed: all requested actions fit in the same tx.
     if(mode==='launchlab'){
       const amount=Math.floor((body.devBuySol||0)*LAMPORTS_PER_SOL)
-      const feeLamports=Math.floor(
-        Math.max(0.01,(body.devBuySol||0)*0.01)*LAMPORTS_PER_SOL)
+      const feeLamports=launchPlatformFeeLamports('launchlab')
       if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(feeLamports))
         throw Error('LAUNCHLAB_INVALID_CREATOR_BUY_OR_PLATFORM_FEE')
       const minimum=BigInt(amount+feeLamports)+120_000_000n
@@ -989,7 +988,7 @@ export async function POST(req: NextRequest) {
       const amount=body.initialLiquiditySol!,pct=body.liquidityTokenPct!
       const liquidity=exactCpmmPoolAmounts(
         BigInt(token.supply.toString()),pct,amount)
-      const feeLamports=Math.floor(Math.max(0.01,amount*0.01)*LAMPORTS_PER_SOL)
+      const feeLamports=launchPlatformFeeLamports('pumpswap')
       if(!Number.isSafeInteger(feeLamports)||feeLamports<1)
         throw Error('PUMPSWAP_INVALID_ATOMIC_PLATFORM_FEE')
       const recipient=new PublicKey(
@@ -1519,7 +1518,7 @@ export async function POST(req: NextRequest) {
       {
         const adminBalanceLamports = await connection.getBalance(adminKeypair.publicKey, 'confirmed')
         const liquidityForCheck = shouldCreatePool ? initialLiquiditySol : 0
-        const launchFeeLamports = Math.floor(Math.max(0.01, liquidityForCheck * 0.01) * LAMPORTS_PER_SOL)
+        const launchFeeLamports = shouldCreatePool ? launchPlatformFeeLamports('raydium-cpmm') : Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
         const mintRentLamports = body.existingMintAddress ? 0 : await getMinimumBalanceForRentExemptMint(connection)
         // Extra conservative PDA rent, before charging any platform fee.
         const metadataRentReserveLamports=body.existingMintAddress ? 0 : await connection.getMinimumBalanceForRentExemption(1000)
@@ -1776,13 +1775,12 @@ export async function POST(req: NextRequest) {
 
       // Phase 2: Use the SAME signed CPMM adapter verified against Raydium's
       // actual program in Stance. The user-facing dashboard fee is calculated
-      // from the original 1% / 0.01 SOL minimum rule (unchanged pricing).
+      // from the approved fixed service fee (independent of liquidity).
       // The fee instruction is INSIDE the pool-create transaction, so there
       // must never be a second post-launch service-fee transfer.
       const poolAmounts=exactCpmmPoolAmounts(
         poolTokenSupplyUnits,liquidityTokenPct,initialLiquiditySol)
-      const dashboardPoolFeeLamports=Math.floor(
-        Math.max(0.01,initialLiquiditySol*0.01)*LAMPORTS_PER_SOL)
+      const dashboardPoolFeeLamports=launchPlatformFeeLamports('raydium-cpmm')
       if(!Number.isSafeInteger(dashboardPoolFeeLamports)||dashboardPoolFeeLamports<0)
         throw Error('CPMM_DASHBOARD_INVALID_ATOMIC_FEE_LAMPORTS')
       const dashboardPoolFeeWallet=new PublicKey(

@@ -1,3 +1,4 @@
+import {launchPlatformFeeLamports} from './launchPricing'
 /**
  * Pre-submit launch budget for the Pump.fun dashboard.
  * An unfunded owner must fail BEFORE uploading metadata, paying a platform
@@ -45,7 +46,7 @@ export function calculatePumpLaunchBudget(input:PumpLaunchBudgetInput):PumpLaunc
  const perSnipeLamports=solToLamports(input.snipeSolPerWallet ?? 0.1,'SNIPE')
  if(count>0 && perSnipeLamports<10_000)
   throw new Error('PUMPFUN_SNIPE_WALLET_AMOUNT_TOO_SMALL')
- const platformFeeLamports=Math.ceil(Math.max(0.01,devBuySol*0.01)*LAMPORTS_PER_SOL)
+ const platformFeeLamports=launchPlatformFeeLamports('pumpfun',count)
  const snipeFundingLamports=count*perSnipeLamports
  const estimatedRentAndGasReserveLamports=BUFFER_LAMPORTS+count*SNIPE_RESERVE_PER_WALLET
  const requiredLamports=platformFeeLamports+devBuyLamports+snipeFundingLamports+

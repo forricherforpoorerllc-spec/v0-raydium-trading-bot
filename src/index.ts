@@ -1,3 +1,4 @@
+import {launchPlatformFeeSol} from './launch/launchPricing';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Connection, PublicKey } from '@solana/web3.js';
@@ -679,9 +680,9 @@ async function main() {
       const launchCosts = mode === 'raydium'
         ? launchConfig.INITIAL_LIQUIDITY_SOL+snipeTotal+snipeGas+
           0.15+0.05+ // paid pool creation and pool/vault rent
-          Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)+0.05+launchTips
+          launchPlatformFeeSol('raydium-cpmm')+0.05+launchTips
         : launchConfig.PUMPFUN_DEV_BUY_SOL+snipeTotal+snipeGas+
-          Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)+0.02+launchTips;
+          launchPlatformFeeSol('pumpfun',launchConfig.SNIPE_WALLET_COUNT)+0.02+launchTips;
       if (adminSolBal < launchCosts) {
         log(`Warning: admin has ${adminSolBal.toFixed(4)} SOL but launch needs ~${launchCosts.toFixed(4)} SOL`, 'red');
         if (!swapConfig.DRY_RUN) {

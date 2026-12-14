@@ -1,5 +1,7 @@
 "use client"
 
+import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
+
 import { useEffect, useState, useRef } from "react"
 import {
   Rocket, Flame, ChevronRight, CheckCircle, AlertCircle, Loader2,
@@ -230,7 +232,7 @@ export default function PumpfunLaunchPage() {
   useEffect(() => {
     const devBuy = parseFloat(devBuySol) || 0
     const totalVolumeSol = tradingWalletCount * (parseFloat(tradingSol) || 0)
-    const launchFeeSol = Math.max(0.01, devBuy * 0.01)
+    const launchFeeSol = launchPlatformFeeSol('pumpfun',snipeCount)
     const autoTradeRequiredSol = mode === "launch+volume"
       ? totalVolumeSol + (totalVolumeSol * 0.015) + 0.02
       : 0
@@ -906,6 +908,9 @@ export default function PumpfunLaunchPage() {
             </div>
           </div>
 
+          <div className="rounded-lg border border-border bg-card p-3 flex justify-between text-sm">
+            <span>Platform service fee</span><strong className="font-mono">{launchPlatformFeeSol('pumpfun',snipeCount).toFixed(3)} SOL</strong>
+          </div>
           {/* Volume summary (launch+volume only) */}
           {mode === "launch+volume" && (
             <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">

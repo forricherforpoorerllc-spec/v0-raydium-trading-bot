@@ -223,7 +223,7 @@ export async function launchPumpfun(
   // Fee uncertainty must not cause a second token creation.
   const launchFee=bundleResult.status==='landed'
     ? await settleConfirmedCliLaunchFee(
-      connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_pumpfun_'+mintAddress,
+      connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_pumpfun_'+mintAddress,snipeWallets.length,
     )
     : undefined;
   if(launchFee?.status==='requires-reconciliation')

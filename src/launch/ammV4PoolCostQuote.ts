@@ -1,3 +1,4 @@
+import {launchPlatformFeeLamports} from './launchPricing'
 /**
  * Read-only AMM v4 fresh-pool cost quote. Does not construct or submit transactions.
  * Layout references: raydium-io/raydium-amm program/src/state.rs and processor.rs,
@@ -101,7 +102,7 @@ export async function quoteAmmV4WalletBudget(
   // Reuse the existing exact decimal-to-lamport parser.
   const liquidityLamports=exactCpmmPoolAmounts(1n,100,input.liquiditySol).solLamports
   const spend=Math.floor(input.buyerSol*LAMPORTS_PER_SOL)
-  const platformFee=Math.floor(Math.max(0.01,input.liquiditySol*0.01)*LAMPORTS_PER_SOL)
+  const platformFee=launchPlatformFeeLamports('raydium-amm-v4',input.buyerCount)
   if(!Number.isSafeInteger(spend)||spend<=0||
      !Number.isSafeInteger(platformFee)||platformFee<=0)
     throw Error('AMMV4_INVALID_WALLET_BUDGET_AMOUNT')

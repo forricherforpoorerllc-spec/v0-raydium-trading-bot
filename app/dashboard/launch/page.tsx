@@ -1,5 +1,7 @@
 "use client"
 
+import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
+
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import * as api from "@/lib/api-client"
@@ -297,23 +299,25 @@ export default function LaunchPage() {
     },
   })
 
+  const activeBuyerCount = mode === "pumpfun" || raydiumExistingSnipe ? snipeCount : 0
+  const platformFeeSol = launchPlatformFeeSol(mode === "raydium" ? (raydiumExistingSnipe ? 'raydium-amm-v4' : 'raydium-cpmm') : mode, activeBuyerCount)
   const estimatedRequiredSol = (() => {
     const jitoTipSol = (parseInt(jitoTip) || 100_000) / 1e9
-    const pumpSnipeSol = (parseFloat(snipeSolPerWallet) || 0) * snipeCount
+    const pumpSnipeSol = (parseFloat(snipeSolPerWallet) || 0) * activeBuyerCount
     if (mode === "pumpfun") {
-      return (parseFloat(devBuySol) || 0) + pumpSnipeSol + jitoTipSol + 0.1
+      return (parseFloat(devBuySol) || 0) + pumpSnipeSol + jitoTipSol + platformFeeSol + 0.09 + activeBuyerCount * 0.005
     }
     if(mode==="launchlab"){
       const buy=parseFloat(devBuySol)||0
-      return buy+Math.max(0.01,buy*0.01)+0.12
+      return buy+platformFeeSol+0.12
     }
     if(mode==="pumpswap"){
       const quote=parseFloat(initialLiquiditySol)||0
-      return quote+Math.max(0.01,quote*0.01)+0.2
+      return quote+platformFeeSol+0.2
     }
-    const raydiumSnipeBufferSol = snipeCount * 0.005
+    const raydiumSnipeBufferSol = activeBuyerCount * 0.005
     const initialLiquidity = parseFloat(initialLiquiditySol) || 0
-    const launchFeeSol = Math.max(0.01, initialLiquidity * 0.01)
+    const launchFeeSol = platformFeeSol
     const mintRentSol = raydiumExistingSnipe ? 0 : 0.0021
     const metadataRentSol = raydiumExistingSnipe ? 0 : 0.02
     const cpmmCreateSol = 0.15
@@ -987,6 +991,10 @@ export default function LaunchPage() {
         </div>
       </Section>
 
+      <div className="rounded-lg border border-border bg-card p-3 flex justify-between text-sm">
+        <span>Platform service fee (excludes protocol/network fees)</span>
+        <strong className="font-mono">{platformFeeSol.toFixed(3)} SOL</strong>
+      </div>
       {/* Jito bundle */}
       <Section title={mode==="pumpfun"||raydiumExistingSnipe?"Jito Bundle":"Direct Launch Submission"} icon={Zap}
         sub={mode==="pumpfun"?"An atomic Jito bundle contains create and requested purchases."

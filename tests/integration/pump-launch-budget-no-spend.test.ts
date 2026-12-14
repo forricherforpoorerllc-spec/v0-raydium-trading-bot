@@ -23,7 +23,7 @@ test.describe('Pump.fun live API — reject unsafe launches before spending SOL'
   expect(json.error).toMatch(/Insufficient SOL for Pump.fun launch/)
   expect(json.details.requiredSol).toBeGreaterThan(0.03)
   expect(json.details.balanceSol).toBeLessThan(json.details.requiredSol)
-  expect(json.details.platformFeeSol).toBe(0.01)
+  expect(json.details.platformFeeSol).toBe(0.045)
  })
  test('invalid launch inputs fail closed without reaching an upload or a trade',async({request})=>{
   const res=await request.post(`${BASE_URL}/api/launch`,{
