@@ -19,6 +19,7 @@ import { swapConfig } from './swapConfig';
 import { createHash } from 'crypto';
 import { prepareTradeJournal, markTradeJournal } from './tradeJournal';
 import {prepareVerifiedLaunchJitoEnvelope} from './launch/verifiedJitoLaunchEnvelope';
+import {verifySignedPumpCreatorBundle,VerifiedPumpCreatorBundleContext} from './launch/verifiedPumpCreatorBundle';
 
 const MIN_TIP_LAMPORTS = 1_000;
 const MAX_TIP_LAMPORTS = 5_000_000;
@@ -123,13 +124,13 @@ async function currentTipAccount(url: string): Promise<PublicKey> {
   return addresses[Math.floor(Math.random()*addresses.length)]!;
 }
 
-function requireSignedSwaps(txs: VersionedTransaction[]): string[] {
+function requireSignedSwaps(txs: VersionedTransaction[], allowOneCreatorRepeat=false): string[] {
   if (txs.length === 0 || txs.length > MAX_SWAP_TRANSACTIONS) {
     throw Error('JITO_INVALID_BUNDLE_SIZE: only 1-4 signed trades plus one tip are supported');
   }
   const signatures: string[] = [];
   const walletOwners = new Set<string>();
-  for (const tx of txs) {
+  for (const [index,tx] of txs.entries()) {
     const keys = tx.message.staticAccountKeys;
     const requiredSignatures = tx.message.header.numRequiredSignatures;
     if (requiredSignatures < 1 || !keys[0] ||
@@ -138,7 +139,8 @@ function requireSignedSwaps(txs: VersionedTransaction[]): string[] {
       throw Error('JITO_UNEXPECTED_SIGNING_ENVELOPE');
     }
     const payer = keys[0].toBase58();
-    if (walletOwners.has(payer)) throw Error('JITO_DUPLICATE_TRADING_WALLET');
+    if(walletOwners.has(payer)&&!(allowOneCreatorRepeat&&txs.length===2&&index===1))
+      throw Error('JITO_DUPLICATE_TRADING_WALLET');
     walletOwners.add(payer);
     if (tx.signatures.some(sig => sig.every(byte => byte === 0))) {
       throw Error('JITO_SWAP_MISSING_SIGNATURE');
@@ -280,22 +282,28 @@ export async function sendJitoBundle(
   tipPayer: Keypair,
   tipLamportsOverride?: number,
   journalSessionId?: string,
-  verifiedAmmV4Launch?: VerifiedAmmV4JitoLaunchContext,
+  verifiedAmmV4Launch?: VerifiedAmmV4JitoLaunchContext | VerifiedPumpCreatorBundleContext,
 ): Promise<BundleResult> {
   // This transport serves dashboard, CLI, launch, and standard Jito routes.
   // Server-wide DRY_RUN is authoritative regardless of caller configuration.
   // Do not probe tip accounts, sign a tip, or contact the block engine.
   if(process.env.DRY_RUN==='true')
     throw Error('JITO_DRY_RUN_BROADCAST_FORBIDDEN');
-  const tradeSignatures = requireSignedSwaps(transactions);
-  if(verifiedAmmV4Launch){
-    if(verifiedAmmV4Launch.venue!=='raydium-amm-v4'||
+  const ammV4Launch=verifiedAmmV4Launch?.venue==='raydium-amm-v4'
+    ?verifiedAmmV4Launch:undefined;
+  const pumpCreatorLaunch=verifiedAmmV4Launch?.venue==='pumpfun-creator-buy'
+    ?verifiedAmmV4Launch:undefined;
+  const tradeSignatures=requireSignedSwaps(transactions,!!pumpCreatorLaunch);
+  if(pumpCreatorLaunch)
+    verifySignedPumpCreatorBundle(transactions,tipPayer.publicKey,pumpCreatorLaunch);
+  if(ammV4Launch){
+    if(ammV4Launch.venue!=='raydium-amm-v4'||
        transactions.length<2||transactions.length>4 ||
        !transactions[0].message.staticAccountKeys[0]?.equals(tipPayer.publicKey))
       throw Error('JITO_LAUNCH_INVALID_CREATOR_OR_BUYER_COUNT');
-    if(!verifiedAmmV4Launch.platformFee ||
-       !Number.isSafeInteger(verifiedAmmV4Launch.platformFee.lamports) ||
-       verifiedAmmV4Launch.platformFee.lamports<=0)
+    if(!ammV4Launch.platformFee ||
+       !Number.isSafeInteger(ammV4Launch.platformFee.lamports) ||
+       ammV4Launch.platformFee.lamports<=0)
       throw Error('JITO_LAUNCH_INVALID_PLATFORM_FEE_EXPECTATION');
   }
   const tipLamports = Number(tipLamportsOverride ?? swapConfig.JITO_TIP_LAMPORTS);
@@ -330,12 +338,12 @@ export async function sendJitoBundle(
         await wait(350*(attempt+1))
       }
     }
-    if(verifiedAmmV4Launch){
+    if(ammV4Launch){
       const envelope = prepareVerifiedLaunchJitoEnvelope({
         create:transactions[0],buys:transactions.slice(1),
         targetProgramId:RAYDIUM_AMM_V4_PROGRAM,
-        targetPoolId:verifiedAmmV4Launch.poolId,
-        launchFee:verifiedAmmV4Launch.platformFee,
+        targetPoolId:ammV4Launch.poolId,
+        launchFee:ammV4Launch.platformFee,
         tipPayer,tipRecipient:tipAccount,tipLamports,
       });
       const actualTip=Buffer.from(tipTx.serialize());
