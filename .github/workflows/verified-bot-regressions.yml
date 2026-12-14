@@ -8,6 +8,7 @@ on:
       - qa/authorized-trade-fees-2026-12-12
       - qa/unified-trading-engine-2026-12-12
       - fix/volume-bot-audit-p0-2026-12-13
+      - feature/verified-launch-suite-2026-12-14
     paths:
       - 'app/**'
       - 'lib/**'
