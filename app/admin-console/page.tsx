@@ -24,7 +24,7 @@ interface WalletRow {
   _selected?: boolean
   ownerRecoveryReview?: {
     status: 'not_applicable' | 'active_or_interrupted' | 'not_archived' |
-      'archival_date_unverified' | 'under_48_hours' | 'review_due'
+      'archival_date_unverified' | 'under_12_hours' | 'review_due'
     archivedAt: string | null
     reviewDueAt: string | null
     reviewDue: boolean
@@ -367,13 +367,13 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
                 {/* Totals */}
                 <span className="text-white/40 text-xs ml-auto">
-                  {reviewDueCount} flagged for 48h archival recovery · {nonEmpty} non-empty · {totalSOL.toFixed(6)} SOL total
+                  {reviewDueCount} flagged for 12h archival recovery · {nonEmpty} non-empty · {totalSOL.toFixed(6)} SOL total
                 </span>
               </div>
 
               {inventoryError && <div role="alert" className="px-4 py-2 text-xs text-red-300 bg-red-500/10 border-b border-red-500/20">{inventoryError}</div>}
               <div className="px-4 py-2 text-xs text-white/50 border-b border-white/10">
-                Each retired trading wallet starts its own 48-hour recovery countdown at archival. Later trading laps continue normally. Active, holder, and admin wallets are excluded. Authorized residuals are held separately from platform fees.
+                Each retired trading wallet starts its own 12-hour recovery countdown at archival. Later trading laps continue normally. Active, holder, and admin wallets are excluded. Authorized residuals are held separately from platform fees.
               </div>
               {/* Wallet table */}
               <div className="flex-1 overflow-y-auto">
@@ -445,8 +445,8 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           </td>
                           <td className="px-4 py-2 text-[11px]">
                             {w.ownerRecoveryReview?.status === 'review_due' ? (
-                              <span className="text-amber-400">48h archived wallet review due</span>
-                            ) : w.ownerRecoveryReview?.status === 'under_48_hours' ? (
+                              <span className="text-amber-400">12h archived wallet review due</span>
+                            ) : w.ownerRecoveryReview?.status === 'under_12_hours' ? (
                               <span className="text-white/50">Review after {new Date(w.ownerRecoveryReview.reviewDueAt!).toLocaleString()}</span>
                             ) : w.ownerRecoveryReview?.status === 'archival_date_unverified' ? (
                               <span className="text-orange-300">Archive time unverified</span>
@@ -465,10 +465,10 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                 )}
               </div>
 
-              {/* Existing explicit owner recovery action; separate from the 48h archived-wallet scheduler. */}
+              {/* Existing explicit owner recovery action; separate from the 12h archived-wallet scheduler. */}
               {/* Sweep bar */}
               <div className="border-t border-white/10 px-4 py-3 space-y-3">
-                <p className="text-xs text-white/40">Manual recovery transfer remains an owner action. The separate automated 48-hour archive workflow runs only for eligible retired trading wallets.</p>
+                <p className="text-xs text-white/40">Manual recovery transfer remains an owner action. The separate automated 12-hour archive workflow runs only for eligible retired trading wallets.</p>
                 {sweepResult && (
                   <div className={`text-xs px-3 py-2 rounded ${sweepResult.ok ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'}`}>
                     {sweepResult.ok ? (
