@@ -1209,12 +1209,21 @@ export async function POST(req: NextRequest) {
             throw Error('PUMP_NATIVE_CREATOR_BUY_TRANSACTION_MISSING')
           verifySignedVersionedTransaction(creatorBuyTransaction)
           transport='jito'
-          const outcome=await sendJitoBundle(
-            [built.transaction,creatorBuyTransaction],connection,
-            adminKeypair,jitoTip,launchRecoveryId,{
-              venue:'pumpfun-creator-buy',mint:mintKeypair.publicKey,
-              platformFee:{recipient,lamports:feeLamports}
-            })
+          let outcome:Awaited<ReturnType<typeof sendJitoBundle>>
+          try{
+            outcome=await sendJitoBundle(
+              [built.transaction,creatorBuyTransaction],connection,
+              adminKeypair,jitoTip,launchRecoveryId,{
+                venue:'pumpfun-creator-buy',mint:mintKeypair.publicKey,
+                platformFee:{recipient,lamports:feeLamports}
+              })
+          }catch(error){
+            // This exception can only originate BEFORE the Jito journal
+            // or transport. Do not hold funds behind an unsubmitted launch.
+            if(error instanceof JitoLaunchPreSubmissionError)
+              possibleOnChainActivity=false
+            throw error
+          }
           bundleId=outcome.bundleId
           landed=outcome.status==='landed'
         }else{
@@ -2123,6 +2132,32 @@ export async function POST(req: NextRequest) {
         },
       },{status:recovered?200:202})
     }
+    if(mode==='pumpfun'&&attemptReserved&&possibleOnChainActivity){
+      let original=findLaunchAttempt(launchUserId,launchRecoveryId)
+      if(original?.platformFeeMode==='atomic-create'){
+        try{
+          if(connection)
+            await reconcileSavedLaunchAttempt(connection,launchUserId,original)
+          original=findLaunchAttempt(launchUserId,launchRecoveryId)||original
+        }catch{/* Original signed receipts remain durable. */}
+        const complete=original?.state==='confirmed'&&
+          original.platformFeeStatus==='confirmed'&&
+          !!original.mintAddress&&!!original.poolId
+        return NextResponse.json({
+          ok:complete,
+          ...(complete?{}:{pending:true,retryBlocked:true,
+            error:'Your original Pump.fun token and first purchase are being verified.'}),
+          data:{
+            recoveryId:launchRecoveryId,mintAddress:original?.mintAddress,
+            poolId:original?.poolId,bundleId:original?.bundleId,
+            bundleStatus:complete?'landed':'pending',
+            submissionTransport:original?.nativePumpCreatorBuy?'jito':'rpc-direct',
+            platformFeeStatus:original?.platformFeeStatus,
+            platformFeeSignature:original?.platformFeeSignature,
+          }
+        },{status:complete?200:202})
+      }
+    }
     if(err instanceof JitoLaunchPreSubmissionError&&!possibleOnChainActivity){
       return NextResponse.json({
         ok:false,retryBlocked:false,
@@ -2251,6 +2286,7 @@ export async function GET(req: NextRequest) {
       lpBurnStatus:attempt.lpBurnStatus,
       lpBurnSignature:attempt.lpBurnSignature,
       platformFeeStatus:attempt.platformFeeStatus,
+      platformFeeMode:attempt.platformFeeMode,
       platformFeeSignature:attempt.platformFeeSignature,
       postLaunchTxs:attempt.postLaunchTxs,
       postLaunchErrors:attempt.postLaunchErrors,
