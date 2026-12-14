@@ -9,7 +9,7 @@ import 'dotenv/config';
 export const launchConfig = {
   // ── Launch mode ─────────────────────────────────────────────────────────
   // 'pumpfun' — Create on pump.fun, bundled snipe, wait for graduation, then volume trade
-  // 'raydium' — Create SPL token + Raydium CPMM pool, bundled snipe, then volume trade
+  // 'raydium' — Mint SPL token, confirm Raydium CPMM pool, then optional separate Jito buy bundle.
   LAUNCH_MODE: (process.env.LAUNCH_MODE || 'pumpfun') as 'pumpfun' | 'raydium',
 
   // ── Token metadata ──────────────────────────────────────────────────────
@@ -42,9 +42,9 @@ export const launchConfig = {
   PUMPFUN_DEV_BUY_SOL: parseFloat(process.env.LAUNCH_PUMPFUN_DEV_BUY_SOL || '0'),
 
   // ── Snipe configuration ─────────────────────────────────────────────────
-  // Number of wallets that will snipe-buy in the same Jito bundle as the
-  // create/pool tx. Max 3 for pump.fun (1 create + 3 buys + 1 tip = 5 slots).
-  // Max 3 for Raydium (1 pool create + 3 buys + 1 tip = 5 slots).
+  // Pump.fun: up to 3 buys in the create+buy+tip Jito bundle.
+  // Raydium: up to 3 buys in a follow-up Jito bundle AFTER the pool is
+  // confirmed in a separate transaction (dashboard Jito, CLI direct RPC).
   SNIPE_WALLET_COUNT: parseInt(process.env.LAUNCH_SNIPE_WALLET_COUNT || '3', 10),
 
   // SOL each snipe wallet spends on the bundled buy.
@@ -90,7 +90,7 @@ export function validateLaunchConfig(): string[] {
       errors.push('LAUNCH_INITIAL_LIQUIDITY_TOKEN_PERCENT must be between 1 and 100');
     }
     if (c.SNIPE_WALLET_COUNT > 3) {
-      errors.push('LAUNCH_SNIPE_WALLET_COUNT max is 3 for Raydium (5-slot Jito limit: 1 pool + 3 buys + 1 tip)');
+      errors.push('LAUNCH_SNIPE_WALLET_COUNT max is 3 for Raydium (follow-up Jito buys + tip; pool creation is separate)');
     }
     if (!c.TOKEN_IMAGE_URI) {
       errors.push('LAUNCH_TOKEN_IMAGE_URI is required for Raydium launches (pre-upload to arweave/IPFS)');
