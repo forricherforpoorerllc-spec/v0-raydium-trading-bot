@@ -49,6 +49,7 @@ import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
+import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import { randomBytes } from 'crypto'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -1109,89 +1110,37 @@ export async function POST(req: NextRequest) {
         poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
       }
 
-      // Phase 2: Build CPMM pool creation tx via raydium-sdk-v2
-      // @ts-ignore — types resolve after npm install (raydium-sdk-v2 + bn.js)
-      const { Raydium, TxVersion, CREATE_CPMM_POOL_PROGRAM, CREATE_CPMM_POOL_FEE_ACC } =
-         await import('@raydium-io/raydium-sdk-v2') as {
-           Raydium: any; TxVersion: any;
-           CREATE_CPMM_POOL_PROGRAM: PublicKey; CREATE_CPMM_POOL_FEE_ACC: PublicKey
-         }
-      // @ts-ignore
-      const { default: BN } = await import('bn.js') as { default: new (...args: any[]) => any }
-
-      const WSOL = new PublicKey('So11111111111111111111111111111111111111112')
-      // SDK v2 constants follow the actual mainnet CPMM deployment.
-      // The previous hardcoded fee receiver disagreed with this SDK's
-      // CREATE_CPMM_POOL_FEE_ACC and would reject real pool initialization.
-      const CPMM_PROGRAM = CREATE_CPMM_POOL_PROGRAM
-      const CPMM_FEE_RECV = CREATE_CPMM_POOL_FEE_ACC
-
-      const raydium = await Raydium.load({
-        owner: adminKeypair,
-        connection,
-        cluster: 'mainnet',
-        disableFeatureCheck: true,
-        disableLoadToken: true,
-        blockhashCommitment: 'confirmed',
-      })
-
-      const cpmmConfigs = await raydium.api.getCpmmConfigs()
-      if (!cpmmConfigs.length) throw new Error('No CPMM configs returned from Raydium API')
-      // Pick Raydium's standard index-0, 0.25%-trade-fee tier explicitly.
-      // "Lowest fee" is not the advertised default and varies by newly
-      // published AmmConfig entries.
-      const feeConfig = cpmmConfigs.find((c: any) => Number(c.index) === 0)
-      if (!feeConfig) throw new Error('Standard CPMM index-0 fee tier is unavailable')
-
-      // Keep exact u64 amounts even when an existing mint exceeds JS Number precision.
+      // Phase 2: Use the SAME signed CPMM adapter verified against Raydium's
+      // actual program in Stance. The user-facing dashboard fee is calculated
+      // from the original 1% / 0.01 SOL minimum rule (unchanged pricing).
+      // The fee instruction is INSIDE the pool-create transaction, so there
+      // must never be a second post-launch service-fee transfer.
       const poolAmounts=exactCpmmPoolAmounts(
         poolTokenSupplyUnits,liquidityTokenPct,initialLiquiditySol)
-      const mintAAmount = new BN(poolAmounts.tokenUnits.toString())
-      const mintBAmount = new BN(poolAmounts.solLamports.toString())
-
-      const poolCreateResult = await raydium.cpmm.createPool({
-        programId: CPMM_PROGRAM,
-        poolFeeAccount: CPMM_FEE_RECV,
-        mintA: { address: mintAddress, decimals: poolTokenDecimals, programId: TOKEN_PROGRAM_ID.toBase58() },
-        mintB: { address: WSOL.toBase58(), decimals: 9, programId: TOKEN_PROGRAM_ID.toBase58() },
-        mintAAmount,
-        mintBAmount,
-        startTime: new BN(0),
-        feeConfig,
-        associatedOnly: true,
-        ownerInfo: { useSOLBalance: true },
-        txVersion: TxVersion.V0,
-        computeBudgetConfig: { units: 600_000, microLamports: 50_000 },
+      const dashboardPoolFeeLamports=Math.floor(
+        Math.max(0.01,initialLiquiditySol*0.01)*LAMPORTS_PER_SOL)
+      if(!Number.isSafeInteger(dashboardPoolFeeLamports)||dashboardPoolFeeLamports<0)
+        throw Error('CPMM_DASHBOARD_INVALID_ATOMIC_FEE_LAMPORTS')
+      const dashboardPoolFeeWallet=new PublicKey(
+        process.env.PLATFORM_FEE_WALLET||
+        '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+      const verifiedPool=await buildVerifiedCpmmPoolOnly({
+        owner:adminKeypair,connection,mint:new PublicKey(mintAddress),
+        mintDecimals:poolTokenDecimals,
+        tokenUnits:poolAmounts.tokenUnits,solLamports:poolAmounts.solLamports,
+        fee:{recipient:dashboardPoolFeeWallet,lamports:dashboardPoolFeeLamports},
       })
-
-      const poolId =
-        (poolCreateResult as any).extInfo?.address?.poolId?.toBase58?.() ||
-        (poolCreateResult as any).address?.poolId?.toBase58?.() ||
-        'unknown'
-      const lpMint =
-        (poolCreateResult as any).extInfo?.address?.lpMint?.toBase58?.() ||
-        (poolCreateResult as any).address?.lpMint?.toBase58?.() ||
-        'unknown'
-
-      const poolTx = (poolCreateResult as any).transaction as VersionedTransaction
-      if (!(poolTx instanceof VersionedTransaction)) {
-        throw new Error('Raydium SDK did not return a V0 transaction from CPMM createPool')
-      }
-      if (!poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey)) {
-        throw new Error('CPMM_CREATE_UNEXPECTED_FEE_PAYER')
-      }
-      // createPool() builds a transaction; unlike execute(), it is NOT a
-      // guarantee the fee payer has signed. Explicitly sign all SDK-supplied
-      // account signers and check the complete signing envelope BEFORE Jito.
-      const sdkSigners: Keypair[] = Array.isArray((poolCreateResult as any).signers)
-        ? (poolCreateResult as any).signers
-        : []
-      poolTx.sign([adminKeypair, ...sdkSigners.filter(kp =>
-        !kp.publicKey.equals(adminKeypair.publicKey))])
-      if (poolTx.signatures.length !== poolTx.message.header.numRequiredSignatures ||
-          poolTx.signatures.some(sig => sig.every(byte => byte === 0))) {
-        throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE')
-      }
+      const poolId=verifiedPool.poolId.toBase58()
+      const lpMint=verifiedPool.lpMint.toBase58()
+      const poolTx=verifiedPool.transaction
+      if(!(poolTx instanceof VersionedTransaction) ||
+        !poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey))
+        throw Error('CPMM_DASHBOARD_SIGNED_POOL_TRANSACTION_INVALID')
+      if(verifiedPool.feeAmountLamports!==dashboardPoolFeeLamports ||
+        verifiedPool.feeRecipient!==dashboardPoolFeeWallet.toBase58())
+        throw Error('CPMM_DASHBOARD_ATOMIC_FEE_INSTRUCTION_MISMATCH')
+      if(poolTx.signatures.some(sig=>sig.every(byte=>byte===0)))
+        throw Error('CPMM_DASHBOARD_MISSING_REQUIRED_SIGNATURE')
 
       // Phase 3: Jito bundle [poolCreateTx, tipTx]. Persist pool identity
       // before submission so an interrupted browser response can be recovered.
@@ -1206,38 +1155,21 @@ export async function POST(req: NextRequest) {
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
         state:bundleStatus==='landed'?'confirmed':'needs_review',
         mintAddress,poolId:poolId==='unknown'?undefined:poolId,bundleId,
-        platformFeeStatus:bundleStatus==='landed'?'needs_review':'not-charged',
+        platformFeeStatus:bundleStatus==='landed'&&dashboardPoolFeeLamports>0
+          ?'confirmed':'not-charged',
         note:bundleStatus==='landed'
           ? 'Raydium pool confirmed by on-chain bundle receipts'
           : 'Pool outcome not confirmed; original transaction must be reconciled',
       })
 
-      // Pool-creation fee is due ONLY after the exact bundle has landed and
-      // its signed transactions have verified on chain. Preserve a confirmed
-      // pool even when the fee transfer's acknowledgement is uncertain.
-      let platformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
-      let platformFeeSignature:string|undefined
-      let platformFeeNote:string|undefined
-      if(bundleStatus==='landed'){
-        const feeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
-        if(feeLamports>0){
-          const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
-            '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
-          const feeTx=new Transaction().add(SystemProgram.transfer({
-            fromPubkey:adminKeypair.publicKey,toPubkey:feeWallet,lamports:feeLamports,
-          }))
-          try{
-            platformFeeSignature=await submitCustodyTransfer(
-              connection,feeTx,adminKeypair,[],{sessionId:launchRecoveryId,purpose:'launch-fee'},
-            )
-            platformFeeStatus='confirmed'
-          }catch(error:any){
-            platformFeeStatus='needs_review'
-            platformFeeNote='Pool is confirmed; platform fee outcome requires custody receipt reconciliation. '
-              +String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,140)
-          }
-        }
-      }
+      // Verified Jito pool-creation signature is ALSO the fee receipt.
+      // A fee failure cannot be silently repaired by sending a second payment.
+      const platformFeeStatus:'confirmed'|'needs_review'|'not-charged'=
+        bundleStatus==='landed'&&dashboardPoolFeeLamports>0?'confirmed':'not-charged'
+      const platformFeeSignature=bundleStatus==='landed'&&dashboardPoolFeeLamports>0
+        ? launched.signatures?.[0]
+        : undefined
+      const platformFeeNote=undefined as string|undefined
 
       // Optional Raydium launch snipe: run immediately after pool bundle lands.
       // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
