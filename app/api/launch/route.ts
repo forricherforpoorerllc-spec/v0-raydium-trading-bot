@@ -1189,7 +1189,8 @@ export async function POST(req: NextRequest) {
         const poolId=curve.toBase58()
         updateLaunchAttempt(launchUserId,launchRecoveryId,{
           state:'possible_submission',mintAddress,poolId,metadataUri,
-          snipeCount:0,platformFeeMode:'atomic-create',
+          snipeCount:0,nativePumpCreatorBuy:devBuyLamports>0,
+          platformFeeMode:'atomic-create',
           platformFeeLamports:feeLamports,
           platformFeeRecipient:recipient.toBase58(),
           platformFeeSignature:createSignature,platformFeeStatus:'needs_review',
