@@ -216,7 +216,7 @@ export async function launchRaydium(
   // Fail before minting or pool creation. No fallback to sequential
   // RPC pool creation and later Jito purchases is permitted.
   if(snipeWallets.length>0)
-    throw Error('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: requested pool and purchases cannot currently fit a verified one-transaction launch');
+    throw Error('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: requested pool and initial purchases cannot currently be composed as one verified ordered Jito bundle');
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
 
   console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
