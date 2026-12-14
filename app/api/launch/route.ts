@@ -1202,12 +1202,15 @@ export async function POST(req: NextRequest) {
         let bundleId:string
         let landed=false
         if(devBuyLamports>0){
-          if(!('creatorBuyTransaction' in built))
+          const creatorBuyTransaction=(built as {
+            creatorBuyTransaction?:VersionedTransaction
+          }).creatorBuyTransaction
+          if(!creatorBuyTransaction)
             throw Error('PUMP_NATIVE_CREATOR_BUY_TRANSACTION_MISSING')
-          verifySignedVersionedTransaction(built.creatorBuyTransaction)
+          verifySignedVersionedTransaction(creatorBuyTransaction)
           transport='jito'
           const outcome=await sendJitoBundle(
-            [built.transaction,built.creatorBuyTransaction],connection,
+            [built.transaction,creatorBuyTransaction],connection,
             adminKeypair,jitoTip,launchRecoveryId,{
               venue:'pumpfun-creator-buy',mint:mintKeypair.publicKey,
               platformFee:{recipient,lamports:feeLamports}
