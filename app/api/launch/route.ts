@@ -613,7 +613,7 @@ export async function POST(req: NextRequest) {
       try{
         reserveLaunchAttempt(launchUserId,body.requestId,adminKeypair.publicKey.toBase58(),'pumpfun')
         attemptReserved=true
-        updateLaunchAttempt(launchUserId,launchRecoveryId,{snipeCount})
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'reserved',snipeCount})
       }catch(error:any){
         if(error instanceof LaunchAttemptConflict){
           return NextResponse.json({ok:false,
@@ -926,7 +926,7 @@ export async function POST(req: NextRequest) {
         reserveLaunchAttempt(launchUserId,launchRecoveryId,adminKeypair.publicKey.toBase58(),newMintOnly?'mint-only':'raydium-pool')
         attemptReserved=true
         // Persist requested wallet count before any paid mint or pool transaction.
-        updateLaunchAttempt(launchUserId,launchRecoveryId,{snipeCount:shouldCreatePool?snipeCount:0})
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{state:'reserved',snipeCount:shouldCreatePool?snipeCount:0})
       } catch(error:any) {
         if(error instanceof LaunchAttemptConflict)
           return NextResponse.json({ok:false,
