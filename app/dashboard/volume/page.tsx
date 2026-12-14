@@ -147,6 +147,10 @@ function VolumeBotPageInner() {
   const [buyCount, setBuyCount] = useState(0)
   const [sellCount, setSellCount] = useState(0)
   const [volHistory, setVolHistory] = useState<{ i: number; v: number }[]>([])
+  // All hooks must precede the setup/starting conditional returns. Creating
+  // this state only when entering the cockpit crashes the dashboard with
+  // "Rendered more hooks than during the previous render."
+  const [chartTab, setChartTab] = useState<"chart" | "trades">("chart")
   const [startingStep, setStartingStep] = useState(0) // 0=idle, 1=creating, 2=distributing, 3=launching
   const sseRef = useRef<EventSource | null>(null)
 
@@ -1149,8 +1153,6 @@ function VolumeBotPageInner() {
   }
 
   // ── Cockpit (State B) ────────────────────────────────────────────────────────
-  const [chartTab, setChartTab] = useState<"chart" | "trades">("chart")
-
   const isStarting = activeSession?.status === "starting"
   const isRunning = activeSession?.status === "running"
   const isPaused = activeSession?.status === "paused"
