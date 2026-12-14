@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import {
   Search, AlertCircle, CheckCircle, ChevronRight, Loader2, Info, Eye, EyeOff,
   ArrowRight, Zap, TrendingUp, Copy, ExternalLink, Wallet, Users, Coins,
@@ -20,7 +20,7 @@ const STEPS: { id: Step; label: string }[] = [
   { id: "strategy", label: "Strategy" },
   { id: "wallets",  label: "Wallets"  },
   { id: "fund",     label: "Funding"  },
-  { id: "confirm",  label: "Launch"   },
+  { id: "confirm",  label: "Create"   },
 ]
 
 interface TokenData {
@@ -271,24 +271,37 @@ export default function NewSessionPage() {
     }
   }
 
-  // Fund step — live balance preflight
-  const [preflightBal, setPreflightBal] = useState<{ sol: number; sufficient: boolean } | null>(null)
+  // Fund step — the same integer-lamport budget as the distribution API.
+  const [preflightBal, setPreflightBal] = useState<{sol:number;required:number;sufficient:boolean}|null>(null)
   const [preflightLoading, setPreflightLoading] = useState(false)
-
+  const preflightGeneration = useRef(0)
   const checkAdminBalance = () => {
-    if (!adminKey) return
-    setPreflightLoading(true)
+    const generation=++preflightGeneration.current
+    const requested=Number(solToDistribute)
     setPreflightBal(null)
-    api.walletPreflight(adminKey, parseFloat(solToDistribute) || 0)
-      .then((res) => { if (res.data) setPreflightBal({ sol: res.data.balanceSol, sufficient: res.data.sufficient }) })
-      .catch(() => {})
-      .finally(() => setPreflightLoading(false))
+    if(!adminKey||!Number.isFinite(requested)||requested<=0){
+      setPreflightLoading(false);return
+    }
+    setPreflightLoading(true)
+    api.walletPreflight(adminKey,{
+      solToDistribute:requested,walletCount,distributeTokens,
+    }).then(res=>{
+      if(generation===preflightGeneration.current&&res.data)
+        setPreflightBal({sol:res.data.balanceSol,
+          required:res.data.requiredSol,sufficient:res.data.sufficient})
+    }).catch(()=>{
+      if(generation===preflightGeneration.current)setPreflightBal(null)
+    }).finally(()=>{
+      if(generation===preflightGeneration.current)setPreflightLoading(false)
+    })
   }
-
-  useEffect(() => {
-    if (step === "fund") checkAdminBalance()
+  useEffect(()=>{
+    setPreflightBal(null)
+    if(step!=="fund"){++preflightGeneration.current;return}
+    const timer=setTimeout(checkAdminBalance,300)
+    return ()=>{clearTimeout(timer);++preflightGeneration.current}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step])
+  },[step,adminKey,solToDistribute,walletCount,distributeTokens])
 
   // Confirm step — pre-submit error
   const [submitError, setSubmitError] = useState("")
@@ -803,7 +816,7 @@ export default function NewSessionPage() {
                   <span className={`font-mono font-semibold ${preflightBal.sufficient ? "text-buy" : "text-destructive"}`}>
                     {preflightBal.sol.toFixed(4)} SOL
                   </span>
-                  <span className="text-muted-foreground">in wallet / {solToDistribute} SOL required</span>
+                  <span className="text-muted-foreground">in wallet / {preflightBal.required.toFixed(4)} SOL required (including reserves)</span>
                   {preflightBal.sufficient
                     ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
                     : <AlertCircle className="w-3.5 h-3.5 text-destructive" />
@@ -875,8 +888,8 @@ export default function NewSessionPage() {
       {step === "confirm" && (
         <div className="flex flex-col gap-6">
           <div>
-            <h2 className="text-lg font-semibold mb-1">Confirm &amp; Launch</h2>
-            <p className="text-sm text-muted-foreground">Review all parameters before the bot starts trading.</p>
+            <h2 className="text-lg font-semibold mb-1">Confirm &amp; Create Session</h2>
+            <p className="text-sm text-muted-foreground">This step creates and funds the session. Starting the saved session is a separate action on the Sessions page.</p>
           </div>
 
           {/* Session summary */}
@@ -905,13 +918,13 @@ export default function NewSessionPage() {
             </div>
             <div className="flex flex-col gap-1.5">
               {[
-                { ok: true,  text: "Token validated via Dexscreener" },
+                { ok: true,  text: "Token identity and read-only market routes checked" },
                 { ok: true,  text: `${poolData?.poolType || "Supported Solana"} market located` },
                 { ok: true,  text: `Admin wallet ${adminKeyMode === "generate" ? "generated" : "imported"}` },
                 { ok: false, text: `Deposit SOL → admin wallet (confirm on dashboard)` },
                 { ok: false, text: `distributeSol() → ${walletCount} wallets × ${perWalletSol} SOL` },
                 { ok: false, text: distributeTokens ? "distributeTokens() → split token balance" : "Skip token distribution" },
-                { ok: false, text: `dynamicTrade() with ${selectedStrategy.label}` },
+                { ok: false, text: "Start the saved session separately after verifying funding" },
               ].map((item, i) => (
                 <div key={i} className="flex items-start gap-2 text-xs">
                   <span className={item.ok ? "text-buy" : "text-muted-foreground"}>
@@ -963,10 +976,10 @@ export default function NewSessionPage() {
                 setCreatedWalletBalances(null)
                 try {
                   // Preflight — ensure admin wallet has enough SOL before creating session
-                  const pre = await api.walletPreflight(adminKey, parseFloat(solToDistribute) || 0)
+                  const pre = await api.walletPreflight(adminKey, { solToDistribute: Number(solToDistribute), walletCount, distributeTokens })
                   if (!pre.data?.sufficient) {
                     setSubmitError(
-                      `Admin wallet only has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${solToDistribute} SOL. Fund the wallet then try again.`
+                      `Admin wallet only has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${pre.data?.requiredSol?.toFixed(4) ?? "unknown"} SOL including reserves. Fund the wallet then try again.`
                     )
                     setLaunching(false)
                     setCreatePhase("")
@@ -1024,7 +1037,7 @@ export default function NewSessionPage() {
                 }
               }}
             >
-              <Zap className="w-4 h-4" /> {launching ? (createPhase || "Creating...") : "Launch Session"}
+              <Zap className="w-4 h-4" /> {launching ? (createPhase || "Creating...") : "Create & Fund Session"}
             </button>
           </div>
         </div>
