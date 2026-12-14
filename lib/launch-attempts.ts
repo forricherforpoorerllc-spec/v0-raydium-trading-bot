@@ -7,7 +7,7 @@ import fs from 'fs'
 import path from 'path'
 import {createHash,randomBytes} from 'crypto'
 
-export type LaunchOperation = 'pumpfun' | 'mint-only' | 'raydium-pool'
+export type LaunchOperation = 'pumpfun' | 'mint-only' | 'raydium-pool' | 'pumpswap-pool'
 export type LaunchAttemptState = 'reserved' | 'prepared' | 'possible_submission' |
   'needs_review' | 'confirmed' | 'rejected_before_submission'
 
