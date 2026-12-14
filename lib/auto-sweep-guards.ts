@@ -14,7 +14,7 @@ import { userRecoveredSession } from './recovery-window';
  * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
  * generations (including admin and active wallets), not only abandoned ones.
  * Only irreversibly retired archived trading wallets are candidates once
- * twelve hours have elapsed since that WALLET's archivedAt timestamp.
+ * forty-eight hours have elapsed since that WALLET's archivedAt timestamp.
  */
 export function getEligibleSweepDestination(
   record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string },
