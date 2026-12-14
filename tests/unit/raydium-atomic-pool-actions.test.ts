@@ -26,7 +26,7 @@ describe('strict Raydium pool action and LP burn defaults',()=>{
   test('backend rejects unavailable ordered Jito bundle purchase flow before any other side effects',()=>{
     const s=read('app/api/launch/route.ts');
     const guard=s.indexOf("const poolRoute=selectPoolLaunchRoute(body.snipeCount ?? 0)");
-    const dryRun=s.indexOf('// ─── DRY RUN');
+    const dryRun=s.indexOf('if (dryRun) {');
     const mint=s.indexOf('// ── Raydium CPMM launch');
     expect(guard).toBeGreaterThan(0);
     expect(dryRun).toBeGreaterThan(guard);
