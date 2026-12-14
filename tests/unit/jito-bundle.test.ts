@@ -4,7 +4,7 @@
  */
 import * as http from 'http';
 import {
-  Keypair, TransactionMessage, SystemProgram, VersionedTransaction,
+  Keypair, PublicKey, TransactionInstruction, TransactionMessage, SystemProgram, VersionedTransaction,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
 
@@ -210,4 +210,69 @@ describe('Jito real-source HTTP and signed bundle regression',()=>{
       .rejects.toThrow('JITO_ONCHAIN_INCONSISTENT_BUNDLE_RECEIPTS');
     expect(c.sendTransaction).not.toHaveBeenCalled();
   },20000);
+
+  test('AMM v4 verified launch submits only the exact signed ordered create+buyer+same-blockhash tip',async()=>{
+    // Real sender and signed bytes go to a loopback JSON-RPC server only.
+    // This is a transport test, NOT a landed Jito-mainnet or onchain test.
+    const program=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8');
+    const pool=Keypair.generate().publicKey,feeRecipient=Keypair.generate().publicKey;
+    const owner=Keypair.generate();
+    const buyers=[Keypair.generate(),Keypair.generate(),Keypair.generate()];
+    const instruction=()=>new TransactionInstruction({
+      programId:program,
+      keys:[{pubkey:pool,isSigner:false,isWritable:true}],
+      data:Buffer.from([1]),
+    });
+    const signedLaunch=(payer:Keypair,isCreate=false)=>{
+      const ix=[instruction()];
+      if(isCreate)ix.push(SystemProgram.transfer({
+        fromPubkey:payer.publicKey,toPubkey:feeRecipient,lamports:123456,
+      }));
+      const tx=new VersionedTransaction(new TransactionMessage({
+        payerKey:payer.publicKey,recentBlockhash:blockhash,
+        instructions:ix,
+      }).compileToV0Message());
+      tx.sign([payer]);return tx;
+    };
+    const txs=[signedLaunch(owner,true),...buyers.map(k=>signedLaunch(k))];
+    const c=rpc();
+    c.getSignatureStatuses.mockImplementation(async(sigs:string[])=>({
+      value:sigs.map(()=>({slot:420,err:null,confirmationStatus:'finalized'})),
+    }));
+    let submitted:VersionedTransaction[]=[];
+    reply=(method,path,params)=>{
+      if(method==='sendBundle'){
+        expect(path).toBe('/api/v1/bundles');
+        submitted=params[0].map((x:string)=>
+          VersionedTransaction.deserialize(Buffer.from(x,'base64')));
+        expect(submitted).toHaveLength(5);
+        submitted.slice(0,4).forEach((tx,i)=>
+          expect(Buffer.from(tx.serialize()).equals(Buffer.from(txs[i].serialize()))).toBe(true));
+        submitted.forEach(tx=>expect(tx.message.recentBlockhash).toBe(blockhash));
+        const tip=submitted[4];
+        expect(tip.message.staticAccountKeys[0].equals(owner.publicKey)).toBe(true);
+        expect(tip.signatures[0].some(b=>b!==0)).toBe(true);
+        return {result:'verified-ammv4-loopback-transport'};
+      }
+      return {result:{value:[{status:'Landed'}]}};
+    };
+    const strict={venue:'raydium-amm-v4' as const,poolId:pool,
+      platformFee:{recipient:feeRecipient,lamports:123456}};
+    const result=await sendJitoBundle(txs,c as any,owner,10_000,undefined,strict);
+    expect(result.status).toBe('landed');
+    expect(submitted).toHaveLength(5);
+    expect(c.getLatestBlockhash).not.toHaveBeenCalled();
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+    calls=[];
+    await expect(sendJitoBundle(txs,c as any,owner,10_000,undefined,{
+      ...strict,platformFee:{recipient:feeRecipient,lamports:123457}
+    })).rejects.toThrow('JITO_LAUNCH_ATOMIC_PLATFORM_FEE_NOT_EXACTLY_ONCE');
+    expect(calls.some(x=>x.method==='sendBundle')).toBe(false);
+    calls=[];
+    await expect(sendJitoBundle(txs,c as any,owner,10_000,undefined,{
+      ...strict,poolId:Keypair.generate().publicKey
+    })).rejects.toThrow('JITO_LAUNCH_WRONG_POOL_OR_VENUE');
+    expect(calls.some(x=>x.method==='sendBundle')).toBe(false);
+  },30000);
+
 });
