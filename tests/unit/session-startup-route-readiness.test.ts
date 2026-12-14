@@ -37,12 +37,37 @@ describe('dashboard worker startup: prepared route BEFORE running, no broadcast'
 
   test('Jito startup checks its own delivery adapter, not a standard quote',async()=>{
     const prepare=jest.fn(async (req:any)=>validPlan(req.inputAmountBaseUnits,'jito-build'));
-    const result=await verifyStartupPreparedRoute({...intent,delivery:'jito'},
-      {readBuyBudget:async()=>0.03,prepare,now:()=>now});
+    const adminTipPayer=new PublicKey('So11111111111111111111111111111111111111112');
+    const result=await verifyStartupPreparedRoute({
+      ...intent,delivery:'jito',adminTipPayer,
+    },{
+      readBuyBudget:async()=>0.03,
+      readAdminTipBalance:async()=>100000,
+      prepare,now:()=>now,
+    });
     expect(prepare.mock.calls[0][3]).toBe('jito');
+    expect(prepare.mock.calls[0][4].toBase58()).toBe(adminTipPayer.toBase58());
     expect(result.kind).toBe('jito-build');
   });
 
+  test('Jito without a verified admin tip wallet refuses readiness',async()=>{
+    const prepare=jest.fn();
+    await expect(verifyStartupPreparedRoute({...intent,delivery:'jito'},{
+      readBuyBudget:async()=>0.03,prepare,now:()=>now,
+    })).rejects.toThrow('SESSION_START_JITO_ADMIN_TIP_PAYER_REQUIRED_NO_SEND');
+    expect(prepare).not.toHaveBeenCalled();
+  });
+  test('Jito with an unfunded admin tip wallet refuses readiness',async()=>{
+    const prepare=jest.fn();
+    await expect(verifyStartupPreparedRoute({
+      ...intent,delivery:'jito',
+      adminTipPayer:new PublicKey('So11111111111111111111111111111111111111112'),
+    },{
+      readBuyBudget:async()=>0.03,readAdminTipBalance:async()=>1,
+      prepare,now:()=>now,
+    })).rejects.toThrow('SESSION_START_JITO_ADMIN_TIP_UNFUNDED_NO_SEND');
+    expect(prepare).not.toHaveBeenCalled();
+  });
   test('no budget refuses readiness before asking for any route',async()=>{
     const prepare=jest.fn();
     await expect(verifyStartupPreparedRoute(intent,{
