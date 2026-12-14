@@ -7,13 +7,13 @@ import {getEligibleSweepDestination,assertSweepAccountsEmpty} from '@/lib/auto-s
 import {recordUserRecoveryCompleted} from '@/lib/recovery-window'
 import {issueCustodyConsent} from '@/lib/residual-custody-policy'
 const fake=()=>Keypair.generate().publicKey.toBase58()
-describe('48-hour per-archive custody eligibility',()=>{
+describe('12-hour per-archive custody eligibility',()=>{
   const original={...process.env}
   let dir:string
   const id='archived-session',user='anonymous-trader'
   const admin=fake(),retired=fake(),active=fake(),holder=fake(),payee=fake(),fees=fake()
   const rec=(role:string,publicKey:string)=>({sessionId:id,userId:user,role,publicKey,createdAt:'2024-01-01T00:00:00Z'})
-  function save(hours=49,consent=true,rotation='complete') {
+  function save(hours=13,consent=true,rotation='complete') {
     const agreed=consent?issueCustodyConsent(true,new Date(Date.now()-100*3600_000)):null
     fs.writeFileSync(path.join(dir,id+'_session.json'),JSON.stringify({
       userId:user,admin:{address:admin,generatedForSession:true},
@@ -37,24 +37,24 @@ describe('48-hour per-archive custody eligibility',()=>{
     expect((await POST(req('Bearer qa-secret'))).status).toBe(503)
     expect((await POST(req('Bearer incorrect'))).status).toBe(401)
   })
-  test('retired wallet qualifies independently 48h after archive, even while newer lap is running',()=>{
+  test('retired wallet qualifies independently 12h after archive, even while newer lap is running',()=>{
     fs.writeFileSync(path.join(dir,id+'.pid'),'99999')
     expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
     expect(getEligibleSweepDestination(rec('trading',active),dir)).toBeNull()
     expect(getEligibleSweepDestination(rec('trading',holder),dir)).toBeNull()
     expect(getEligibleSweepDestination(rec('admin',admin),dir)).toBeNull()
   })
-  test('47h59m is not due; 48h exactly is due',()=>{
-    save(47+59/60)
+  test('11h59m is not due; 12h exactly is due',()=>{
+    save(11+59/60)
     expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
     // Give a small time margin to account for test execution latency.
-    save(48+0.001)
+    save(12+0.001)
     expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
   })
   test('incomplete rotation blocks archived collection until confirmed complete',()=>{
-    save(49,true,'sol-funded')
+    save(13,true,'sol-funded')
     expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
-    save(49,true,'complete')
+    save(13,true,'complete')
     expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
   })
   test('manual sweep completion supersedes scheduled collection',()=>{
@@ -66,7 +66,7 @@ describe('48-hour per-archive custody eligibility',()=>{
     expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
     fs.unlinkSync(path.join(dir,id+'.interrupted'))
     expect(getEligibleSweepDestination({...rec('trading',retired),userId:'wrong'},dir)).toBeNull()
-    save(49,false)
+    save(13,false)
     expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
   })
   test('empty SPL and Token-2022 accounts can be inventoried',async()=>{
