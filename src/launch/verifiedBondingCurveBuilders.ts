@@ -11,7 +11,7 @@ import {
   TransactionMessage, VersionedTransaction,
 } from '@solana/web3.js'
 import {NATIVE_MINT, TOKEN_PROGRAM_ID} from '@solana/spl-token'
-import {Raydium,TxVersion,LaunchpadConfig,LAUNCHPAD_PROGRAM,getPdaLaunchpadConfigId} from '@raydium-io/raydium-sdk-v2'
+import {Raydium,TxVersion,LaunchpadConfig,LAUNCHPAD_PROGRAM,getPdaLaunchpadConfigId,getPdaLaunchpadPoolId} from '@raydium-io/raydium-sdk-v2'
 import {PUMP_SDK,PUMP_PROGRAM_ID} from '@pump-fun/pump-sdk'
 import BN from 'bn.js'
 import {
@@ -59,6 +59,11 @@ export async function buildPumpFunCreateV2WithAtomicFee(params:{
   return appendAtomicLaunchFee(tx,params.owner,[params.mint],params.fee)
 }
 
+export interface VerifiedLaunchLabPrepared extends LaunchFeeAdjustedTransaction{
+  poolId:PublicKey
+  baseMint:PublicKey
+  quoteMint:PublicKey
+}
 export async function buildLaunchLabInitializeV2WithAtomicFee(params:{
   owner:Keypair
   mint:Keypair
@@ -67,7 +72,7 @@ export async function buildLaunchLabInitializeV2WithAtomicFee(params:{
   fee:AtomicLaunchFee|null
   creatorBuyLamports:number
   decimals:number
-}):Promise<LaunchFeeAdjustedTransaction>{
+}):Promise<VerifiedLaunchLabPrepared>{
   validateMetadata(params.metadata)
   if(LAUNCHPAD_PROGRAM.toBase58()!==VERIFIED_LAUNCHLAB_MAINNET_PROGRAM)
     throw Error('LAUNCHLAB_DEPLOYED_PROGRAM_ID_CHANGED')
@@ -103,5 +108,9 @@ export async function buildLaunchLabInitializeV2WithAtomicFee(params:{
   const transaction=(built.transactions[0] as any).transaction||built.transactions[0]
   if(!(transaction instanceof VersionedTransaction))
     throw Error('LAUNCHLAB_BUILDER_DID_NOT_PRODUCE_V0')
-  return appendAtomicLaunchFee(transaction,params.owner,[params.mint],params.fee)
+  const signed=appendAtomicLaunchFee(transaction,params.owner,[params.mint],params.fee)
+  return {...signed,
+    poolId:getPdaLaunchpadPoolId(LAUNCHPAD_PROGRAM,params.mint.publicKey,NATIVE_MINT).publicKey,
+    baseMint:params.mint.publicKey,quoteMint:NATIVE_MINT
+  }
 }
