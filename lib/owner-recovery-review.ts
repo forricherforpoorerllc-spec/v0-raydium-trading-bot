@@ -1,16 +1,16 @@
-/** Review retired trading wallets forty-eight hours after their own archival.
+/** Review retired trading wallets twelve hours after their own archival.
  * A lap archive is final for that wallet, irrespective of later laps.
  * Review alone never transfers funds; payee eligibility is a separate check.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-export const ARCHIVED_WALLET_RECOVERY_MS = 48 * 60 * 60 * 1000
+export const ARCHIVED_WALLET_RECOVERY_MS = 12 * 60 * 60 * 1000
 export type RecoveryReviewStatus =
   | 'not_applicable'
   | 'active_or_interrupted'
   | 'not_archived'
   | 'archival_date_unverified'
-  | 'under_48_hours'
+  | 'under_12_hours'
   | 'review_due'
 export interface OwnerRecoveryReview {
   status: RecoveryReviewStatus
@@ -76,5 +76,5 @@ export function assessOwnerRecoveryReview(
   const dueAt=new Date(ms+ARCHIVED_WALLET_RECOVERY_MS).toISOString()
   return now-ms>=ARCHIVED_WALLET_RECOVERY_MS
     ? result('review_due',iso,dueAt)
-    : result('under_48_hours',iso,dueAt)
+    : result('under_12_hours',iso,dueAt)
 }
