@@ -774,8 +774,8 @@ export default function LaunchPage() {
       </Section>
 
       {/* Jito bundle */}
-      <Section title="Jito Bundle" icon={Zap} sub="All launch transactions submitted as a single atomic Jito bundle">
-        <Field label="Jito Tip (lamports)" tooltip="Tip paid to Jito block engine for bundle inclusion. Higher tip = higher priority. Default: 100,000 (0.0001 SOL).">
+      <Section title={mode==="pumpfun"?"Jito Bundle":"Direct Pool Submission"} icon={Zap} sub={mode==="pumpfun"?"An atomic Jito bundle contains create and requested purchases.":"Pool-only creation uses one signed Solana transaction; no Jito tip."}>
+        {mode==="pumpfun"&&<Field label="Jito Tip (lamports)" tooltip="Pump.fun bundle tip; default 100000 lamports">
           <div className="flex items-center gap-3">
             <input type="number" min={1000} step={10000} value={jitoTip}
               onChange={(e) => setJitoTip(e.target.value)}
@@ -784,7 +784,7 @@ export default function LaunchPage() {
               = {(parseInt(jitoTip) / 1e9).toFixed(6) || "0"} SOL
             </span>
           </div>
-        </Field>
+        </Field>}
         <Toggle checked={dryRun} onChange={setDryRun}
           label="Dry Run Mode"
           sub="DRY_RUN=true — simulates the full launch without sending any real transactions" />
