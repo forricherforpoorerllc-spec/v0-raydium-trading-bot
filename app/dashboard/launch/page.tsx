@@ -370,7 +370,7 @@ export default function LaunchPage() {
       <div>
         <h2 className="text-lg font-semibold">Launch Token</h2>
         <p className="text-sm text-muted-foreground">
-          Deploy a new token on pump.fun or Raydium CPMM with optional sniper wallets, authority revocation, and Jito bundle submission.
+          Launch on Pump.fun, create a Raydium CPMM pool, or provide an existing SPL mint for a PumpSwap direct pool. Pool-only launches use direct RPC.
         </p>
       </div>
 
@@ -385,11 +385,11 @@ export default function LaunchPage() {
       )}
 
       {/* Mode selector */}
-      <div className="grid grid-cols-2 gap-3">
-        {(["pumpfun", "raydium"] as const).map((m) => (
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {(["pumpfun", "raydium", "pumpswap"] as const).map((m) => (
           <button
             key={m}
-            onClick={() => { setMode(m); if(m === "raydium") {setRaydiumAction("pool-only"); setSnipeCount(0)} else setSnipeCount(2) }}
+            onClick={() => { setMode(m); if(m === "pumpfun") setSnipeCount(2); else {setRaydiumAction("pool-only"); setSnipeCount(0)}; if(m === "pumpswap"){setRevokeMint(false);setRevokeFreeze(false);setBurnLp(false)} }}
             className={`p-4 rounded-lg border text-left transition-colors ${
               mode === m ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"
             }`}
@@ -398,20 +398,20 @@ export default function LaunchPage() {
               <div className={`w-7 h-7 rounded flex items-center justify-center ${mode === m ? "bg-primary/20" : "bg-secondary"}`}>
                 {m === "pumpfun" ? <Flame className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} /> : <Rocket className={`w-3.5 h-3.5 ${mode === m ? "text-primary" : "text-muted-foreground"}`} />}
               </div>
-              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : "Raydium CPMM"}</span>
+              <span className="text-sm font-semibold">{m === "pumpfun" ? "pump.fun" : m==="raydium"?"Raydium CPMM":"PumpSwap"}</span>
               {mode === m && <div className="w-2 h-2 rounded-full bg-primary ml-auto" />}
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
               {m === "pumpfun"
                 ? "Launch on Pump.fun's bonding curve; when it graduates, liquidity moves to PumpSwap."
-                : "Create a Raydium pool; initial purchases, if requested, must execute in the same atomic Jito bundle on a compatible pool type."}
+                : m==="raydium"?"Create a Raydium CPMM pool without launch purchases.": "Create a PumpSwap pool for a classic SPL mint you already own; SOL wraps automatically."}
             </p>
           </button>
         ))}
       </div>
 
-      {/* Token metadata */}
-      <Section title="Token Metadata" icon={Rocket} sub="These fields are uploaded to pump.fun IPFS or set on-chain">
+      {/* Token metadata — not required for an existing PumpSwap token */}
+      {mode!=="pumpswap" && <Section title="Token Metadata" icon={Rocket} sub="These fields are uploaded to pump.fun IPFS or set on-chain">
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Token Name" required tooltip="Full token name, e.g. 'Bonk Inu'. Max 32 chars for pump.fun.">
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32}
@@ -447,7 +447,7 @@ export default function LaunchPage() {
             className="text-sm text-muted-foreground file:mr-3 file:rounded file:border file:border-border file:bg-secondary file:px-3 file:py-1 file:text-foreground" />
           {imageFile && <p className="text-xs text-muted-foreground">Selected image: {imageFile.name}</p>}
         </Field>
-      </Section>
+      </Section>}
 
       {/* Social links */}
       <Section title="Social Links" icon={Globe} sub="Optional — appear on Dexscreener and pump.fun token page">
