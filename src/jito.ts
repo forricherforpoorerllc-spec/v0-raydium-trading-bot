@@ -48,8 +48,11 @@ export interface VerifiedAmmV4JitoLaunchContext {
 // This exception is ONLY raised before a launch transaction has been
 // journaled or sent to Jito. The caller may safely release its reservation.
 export class JitoLaunchPreSubmissionError extends Error {
-  constructor() {
-    super('JITO_AMMV4_PRE_SUBMISSION_NO_BROADCAST');
+  constructor(reason?:string) {
+    // Preserve recognized structural preflight codes for existing tests and
+    // internal diagnostics, never expose raw RPC URLs or provider responses.
+    super(reason && /^JITO_LAUNCH_[A-Z0-9_]+$/.test(reason)
+      ? reason : 'JITO_AMMV4_PRE_SUBMISSION_NO_BROADCAST');
     this.name='JitoLaunchPreSubmissionError';
   }
 }
@@ -333,7 +336,8 @@ export async function sendJitoBundle(
   }catch(error){
     // None of the original pool/buyer packets can have been broadcast yet.
     // Do not apply this classification to existing spot trading.
-    if(verifiedAmmV4Launch)throw new JitoLaunchPreSubmissionError();
+    if(verifiedAmmV4Launch)
+      throw new JitoLaunchPreSubmissionError(error instanceof Error?error.message:undefined);
     throw error;
   }
   const signatures = [...tradeSignatures,bs58.encode(Buffer.from(tipTx.signatures[0]))];
