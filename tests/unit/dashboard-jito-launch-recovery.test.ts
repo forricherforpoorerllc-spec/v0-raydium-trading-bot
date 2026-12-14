@@ -92,17 +92,23 @@ describe('dashboard -> Pump create -> Jito -> receipt recovery (NO BROADCAST)',(
   expect(buildSharedPumpCreateTx).not.toHaveBeenCalled()
   expect(sendJitoBundle).not.toHaveBeenCalled()
  })
- test('Raydium pool plus purchases cannot fall back to a two-stage launch or create a paid pool',async()=>{
+ test('AMM v4 combined route rejects previews and missing real buy budget before any transfer',async()=>{
   const combined={...body,mode:'raydium',createPool:true,
     existingMintAddress:Keypair.generate().publicKey.toBase58(),snipeCount:2};
-  for(const dryRun of [false,true]){
-    const response=await POST(req({...combined,dryRun}))
-    expect(response.status).toBe(422)
-    const data=await response.json()
-    expect(data.ok).toBe(false)
-    expect(data.error).toContain('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION')
-    expect(data.retryAllowed).toBe(true)
-  }
+  const liveInvalid=await POST(req({...combined,dryRun:false}))
+  expect(liveInvalid.status).toBe(400)
+  expect((await liveInvalid.json()).error).toContain('AMMV4_INVALID_BUY_SOL_AMOUNT')
+  const preview=await POST(req({...combined,dryRun:true,snipeSolPerWallet:0.1}))
+  expect(preview.status).toBe(422)
+  expect((await preview.json()).error).toContain('AMMV4_ATOMIC_LAUNCH_REQUIRES_REAL_ONCHAIN_TEST')
+  const extraOptions=await POST(req({...combined,dryRun:false,
+    snipeSolPerWallet:0.1,burnLp:true}))
+  expect(extraOptions.status).toBe(422)
+  expect((await extraOptions.json()).error).toContain('AMMV4_UNVERIFIED_POST_LAUNCH_OPTION')
+  const newMint=await POST(req({...combined,dryRun:false,
+    existingMintAddress:undefined,snipeSolPerWallet:0.1}))
+  expect(newMint.status).toBe(422)
+  expect((await newMint.json()).error).toContain('AMMV4_EXISTING_CLASSIC_SPL_MINT_REQUIRED')
   expect(getConnection).not.toHaveBeenCalled()
   expect(uploadPumpMetadata).not.toHaveBeenCalled()
   expect(buildSharedPumpCreateTx).not.toHaveBeenCalled()
