@@ -823,8 +823,15 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // Pump.fun launch has the same Jito atomicity requirement as Raydium.
+      // Do not claim a successful launch from mere bundle acceptance.
+      const pumpLaunchFinalized=bundleStatus==='landed'
       return NextResponse.json({
-        ok: true,
+        ok:pumpLaunchFinalized,
+        ...(pumpLaunchFinalized?{}:{
+          pending:true,retryBlocked:true,
+          error:'Pump.fun launch bundle has not finalized. Reconcile its original creation and purchase signatures before retrying.',
+        }),
         data: {
           adminWallet: adminKeypair.publicKey.toBase58(),
           generatedPrivateKey: adminPrivateKey ? undefined : bs58.encode(adminKeypair.secretKey),
@@ -842,7 +849,7 @@ export async function POST(req: NextRequest) {
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
         },
-      },{status:launchFinalized?200:202})
+      },{status:pumpLaunchFinalized?200:202})
     }
 
     // ── Raydium CPMM launch ───────────────────────────────────────────────────
