@@ -52,6 +52,7 @@ import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
 import {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM} from '@/src/launch/verifiedBondingCurveBuilders'
+import {readLaunchLabGraduation,readPumpfunGraduation} from '@/src/launch/graduationStatus'
 import {submitVerifiedCpmmPoolOnly,submitVerifiedDirectPoolOnly} from '@/src/launch/verifiedDirectCpmmSettlement'
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
@@ -1826,6 +1827,25 @@ export async function GET(req: NextRequest) {
       signature:entry.signature,state:entry.state,
       source:'custody',
     }))
+    // Graduation is purely an RPC read: Raydium's protocol-designated
+    // migration crank is NOT an owner action and pump curve completion is
+    // NOT itself proof of a PumpSwap pool. Never broadcast from status GET.
+    let graduation:Awaited<ReturnType<typeof readLaunchLabGraduation>>|undefined
+    let graduationNote:string|undefined
+    if(req.nextUrl.searchParams.get('refresh')==='1'&&attempt.mintAddress&&
+      (attempt.operation==='pumpfun'||attempt.operation==='launchlab-standard')){
+      try{
+        const mint=new PublicKey(attempt.mintAddress)
+        if(attempt.operation==='pumpfun')
+          graduation=await readPumpfunGraduation(getConnection(),mint)
+        else if(attempt.poolId)
+          graduation=await readLaunchLabGraduation(
+            getConnection(),mint,new PublicKey(attempt.poolId))
+        else graduationNote='Original LaunchLab curve address not yet known'
+      }catch{
+        graduationNote='Graduation state unavailable; no migration or tradable pool can be inferred'
+      }
+    }
     return NextResponse.json({ok:true,data:{
       recoveryId:attempt.requestId,
       state:attempt.state,
@@ -1849,6 +1869,7 @@ export async function GET(req: NextRequest) {
       tradingSessionId:attempt.tradingSessionId,
       note:attempt.note,
       chainCheck,
+      graduation,graduationNote,
       signatures:[...receipts,...custody],
       retryBlocked:attempt.state!=='confirmed' && attempt.state!=='rejected_before_submission',
     }})
