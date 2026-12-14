@@ -13,7 +13,7 @@ describe('Volume Bot setup -> starting -> cockpit React hook order',()=>{
     expect(hook).toBeGreaterThan(0);
     expect(firstReturn).toBeGreaterThan(hook);
     expect(component.slice(firstReturn)).not.toMatch(
-      /\\b(?:useState|useRef|useEffect|useCallback|useMemo)\\s*(?:<[^>]*>)?\\s*\\(/,
+      /\b(?:useState|useRef|useEffect|useCallback|useMemo)\s*(?:<[^>]*>)?\s*\(/,
     );
   });
   test('202 Starting leaves original ID recoverable until the worker is ready',()=>{
