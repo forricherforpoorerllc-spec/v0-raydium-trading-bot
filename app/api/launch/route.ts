@@ -607,6 +607,110 @@ export async function POST(req: NextRequest) {
     const snipeCount = Math.min(body.snipeCount ?? 0, 3) // Jito max 5 slots: 1 create + 3 snipes + 1 tip
 
     // ── pump.fun launch ───────────────────────────────────────────────────────
+    // PumpSwap DIRECT pool on a token already owned by this SPL wallet.
+    // No initial buys, no Jito tip, no separate prepaid WSOL transfer.
+    if(mode==='pumpswap'){
+      const mint=new PublicKey(body.existingMintAddress!.trim())
+      const token=await getMint(connection,mint,'confirmed',TOKEN_PROGRAM_ID)
+      const amount=body.initialLiquiditySol!,pct=body.liquidityTokenPct!
+      const liquidity=exactCpmmPoolAmounts(
+        BigInt(token.supply.toString()),pct,amount)
+      const feeLamports=Math.floor(Math.max(0.01,amount*0.01)*LAMPORTS_PER_SOL)
+      if(!Number.isSafeInteger(feeLamports)||feeLamports<1)
+        throw Error('PUMPSWAP_INVALID_ATOMIC_PLATFORM_FEE')
+      const recipient=new PublicKey(
+        process.env.PLATFORM_FEE_WALLET||
+        '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
+      const balance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
+      // Conservative buffer covers WSOL ATA, PumpSwap accounts and tx rent.
+      const needed=liquidity.solLamports+BigInt(feeLamports)+200_000_000n
+      if(BigInt(balance)<needed)
+        return NextResponse.json({ok:false,
+          error:'Insufficient SOL for PumpSwap quote liquidity, platform fee and pool rent.',
+          details:{balanceSol:balance/LAMPORTS_PER_SOL,
+            requiredSol:Number(needed)/LAMPORTS_PER_SOL}
+        },{status:400})
+      try{
+        reserveLaunchAttempt(launchUserId,launchRecoveryId,
+          adminKeypair.publicKey.toBase58(),'pumpswap-pool')
+        attemptReserved=true
+        updateLaunchAttempt(launchUserId,launchRecoveryId,{
+          state:'prepared',mintAddress:mint.toBase58(),snipeCount:0
+        })
+      }catch(error:any){
+        if(error instanceof LaunchAttemptConflict)
+          return NextResponse.json({ok:false,
+            error:'Existing PumpSwap launch must be reconciled before another pool.',
+            recoveryId:error.existingRequestId,state:error.state,retryBlocked:true
+          },{status:409})
+        return NextResponse.json({ok:false,
+          error:'PumpSwap request registry unavailable: '+String(error?.message||error).slice(0,160)
+        },{status:503})
+      }
+      const built=await buildVerifiedPumpSwapDirectPool({
+        connection,owner:adminKeypair,baseMint:mint,
+        baseUnits:liquidity.tokenUnits,solLamports:liquidity.solLamports,
+        poolIndex:body.poolIndex,fee:{recipient,lamports:feeLamports}
+      })
+      verifySignedVersionedTransaction(built.transaction)
+      if(built.feeAmountLamports!==feeLamports||
+        built.feeRecipient!==recipient.toBase58())
+        throw Error('PUMPSWAP_ATOMIC_SIGNED_PLATFORM_FEE_MISMATCH')
+      const signature=bs58.encode(Buffer.from(built.transaction.signatures[0]))
+      const poolId=built.poolId.toBase58()
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:'possible_submission',mintAddress:mint.toBase58(),poolId,
+        platformFeeMode:'atomic-create',platformFeeSignature:signature,
+        platformFeeRecipient:recipient.toBase58(),platformFeeLamports:feeLamports,
+        platformFeeStatus:'needs_review',
+        note:'Signed PumpSwap pool, atomic WSOL wrap and fee; original RPC receipt pending'
+      })
+      possibleOnChainActivity=true
+      const outcome=await submitVerifiedDirectPoolOnly(
+        built.transaction,connection,launchRecoveryId)
+      const finalized=outcome.status==='landed'
+      if(finalized){
+        const pool=await connection.getAccountInfo(built.poolId,'finalized')
+        if(!pool?.owner.equals(PUMPSWAP_PROGRAM_ID))
+          throw Error('PUMPSWAP_FINALIZED_POOL_PROGRAM_MISMATCH')
+      }
+      let feeProven=false
+      if(finalized){
+        try{
+          const receipt=await verifyFinalizedAtomicLaunchFee(
+            connection,signature,adminKeypair.publicKey.toBase58(),
+            recipient.toBase58(),feeLamports)
+          feeProven=receipt.proven
+        }catch{/* original fee remains needs_review without a second send */}
+      }
+      updateLaunchAttempt(launchUserId,launchRecoveryId,{
+        state:finalized?'confirmed':'needs_review',
+        mintAddress:mint.toBase58(),poolId,bundleId:outcome.bundleId,
+        platformFeeStatus:feeProven?'confirmed':'needs_review',
+        platformFeeSignature:signature,
+        note:finalized
+          ?'PumpSwap direct pool finalized; platform fee '+(feeProven?'confirmed':'needs review')
+          :'Original direct PumpSwap pool outcome unresolved; do not retry',
+      })
+      return NextResponse.json({
+        ok:finalized,
+        ...(finalized?{}:{
+          pending:true,retryBlocked:true,
+          error:'PumpSwap pool creation not finalized; reconcile the original signed transaction.'
+        }),
+        data:{
+          adminWallet:adminKeypair.publicKey.toBase58(),
+          mintAddress:mint.toBase58(),poolId,recoveryId:launchRecoveryId,
+          bundleId:outcome.bundleId,bundleStatus:finalized?'landed':outcome.status,
+          submissionTransport:'rpc-direct',
+          platformFeeStatus:feeProven?'confirmed':'needs_review',
+          platformFeeSignature:signature,
+          wrappedSolLamports:built.wsolTopUpLamports.toString(),
+          snipeCount:0,note:'PumpSwap direct pool created for existing SPL token.'
+        }
+      },{status:finalized?200:202})
+    }
+
     if (mode === 'pumpfun') {
       if (!body.imageUri) {
         return NextResponse.json({ ok: false, error: 'imageUri is required for pump.fun launch' }, { status: 400 })
