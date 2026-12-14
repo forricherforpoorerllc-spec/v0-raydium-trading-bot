@@ -205,7 +205,8 @@ export default function LaunchPage() {
           ". Keep the original recovery reference for the next receipt check.")
       }
     } catch (e: any) {
-      setLaunchError(e?.message || "Could not retrieve the original launch status.")
+      if(recoveringAmmV4)setLaunchError("")
+      else setLaunchError(e?.message || "Could not retrieve the original launch status.")
     } finally { setCheckingRecovery(false) }
   }
 
