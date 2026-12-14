@@ -50,7 +50,8 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
-import {submitVerifiedCpmmPoolOnly} from '@/src/launch/verifiedDirectCpmmSettlement'
+import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
+import {submitVerifiedCpmmPoolOnly,submitVerifiedDirectPoolOnly} from '@/src/launch/verifiedDirectCpmmSettlement'
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
@@ -357,7 +358,7 @@ async function revokeAuthority(
 // ── Main handler ──────────────────────────────────────────────────────────────
 
 interface LaunchBody {
-  mode: 'pumpfun' | 'raydium'
+  mode: 'pumpfun' | 'raydium' | 'pumpswap'
   /** Stable browser-generated UUID, required for funded Pump.fun launch. */
   requestId?: string
   adminPrivateKey?: string
@@ -384,6 +385,7 @@ interface LaunchBody {
   burnLp?: boolean
   createPool?: boolean
   existingMintAddress?: string
+  poolIndex?:number
   // Post-launch
   revokeMint?: boolean
   revokeFreeze?: boolean
@@ -418,10 +420,10 @@ export async function POST(req: NextRequest) {
       ok:false,error:'DRY_RUN_LIVE_LAUNCH_DISABLED: request a preview explicitly',
     },{status:409})
 
-  if (!mode || !name || !symbol) {
+  if (!mode || (mode!=='pumpswap' && (!name || !symbol))) {
     return NextResponse.json({ ok: false, error: 'mode, name, and symbol are required' }, { status: 400 })
   }
-  if(!['pumpfun','raydium'].includes(mode))
+  if(!['pumpfun','raydium','pumpswap'].includes(mode))
     return NextResponse.json({ok:false,error:'Unknown launch mode'},{status:400})
   // An existing mint is not a new mint-only operation. Do not create a
   // durable launch reservation that can never be terminally confirmed.
