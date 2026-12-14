@@ -2,7 +2,11 @@
  * Moving customer assets for safekeeping is not platform fee collection.
  */
 import { PublicKey } from '@solana/web3.js'
-export const RESIDUAL_CUSTODY_POLICY_VERSION = 'residual-custody-12h-archived-v3' as const
+import { ARCHIVED_WALLET_RECOVERY_MS } from './owner-recovery-review'
+export const RESIDUAL_CUSTODY_POLICY_VERSION = 'residual-custody-48h-archived-v4' as const
+// Existing, explicitly accepted v3 consents remain valid, but NEVER allow
+// the former 12-hour transfer threshold under the new 48-hour policy.
+const LEGACY_EXPLICIT_CUSTODY_CONSENT_VERSION = 'residual-custody-12h-archived-v3' as const
 export type CustodyConsent = {
   version: typeof RESIDUAL_CUSTODY_POLICY_VERSION
   acceptedAt: string
@@ -34,13 +38,14 @@ export function verifiedCustodyConsent(
 ): PublicKey | null {
   if (!consent || typeof consent !== 'object' || !archivedAt) return null
   const c = consent as Partial<CustodyConsent>
-  if (c.version !== RESIDUAL_CUSTODY_POLICY_VERSION ||
+  if ((c.version !== RESIDUAL_CUSTODY_POLICY_VERSION &&
+       c.version !== LEGACY_EXPLICIT_CUSTODY_CONSENT_VERSION) ||
       typeof c.acceptedAt !== 'string' || typeof c.payeeAddress !== 'string') return null
   const acceptedAt = Date.parse(c.acceptedAt)
   const archived = Date.parse(archivedAt)
   if (!Number.isFinite(acceptedAt) || !Number.isFinite(archived) ||
       acceptedAt > archived || archived > now ||
-      now - archived < 12 * 3600_000) return null
+      now - archived < ARCHIVED_WALLET_RECOVERY_MS) return null
   try {
     const configured = configuredCustodyPayee(env)
     return configured.toBase58() === c.payeeAddress ? configured : null
