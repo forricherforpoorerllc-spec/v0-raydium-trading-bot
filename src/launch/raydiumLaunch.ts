@@ -217,7 +217,7 @@ export async function launchRaydium(
   // Fail before minting or pool creation. No fallback to sequential
   // RPC pool creation and later Jito purchases is permitted.
   const poolRoute=selectPoolLaunchRoute(snipeWallets.length);
-  if(!poolRoute.ok)
+  if('code' in poolRoute)
     throw Error(poolRoute.code+': no AMM v4/CLMM atomic launch adapter has passed validation; no mint or pool was submitted');
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
 
