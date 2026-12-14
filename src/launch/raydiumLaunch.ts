@@ -272,17 +272,20 @@ export async function launchRaydium(
     throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE');
   }
   const poolTxSig = bs58.encode(Buffer.from(poolTx.signatures[0]));
+  // Use an immutable per-mint receipt namespace, never the shared 'standalone'
+  // journal. The signer and mint remain tied to this original pool signature.
+  const poolJournalSession='cli_raydium_'+mintAddress;
   // Persist signed transaction identity BEFORE its only RPC broadcast.
-  prepareTradeJournal(poolTx,poolTxSig,'pool-create');
+  prepareTradeJournal(poolTx,poolTxSig,'pool-create',poolJournalSession);
   let ack: string|undefined;
   try {
     ack = await connection.sendTransaction(poolTx,{
       skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,
     });
     if(ack!==poolTxSig)throw Error('CPMM_CREATE_RPC_SIGNATURE_MISMATCH');
-    markTradeJournal(poolTxSig,'submitted',undefined,'Pool creation submitted');
+    markTradeJournal(poolTxSig,'submitted',poolJournalSession,'Pool creation submitted');
   }catch(error:any){
-    markTradeJournal(poolTxSig,'unknown',undefined,
+    markTradeJournal(poolTxSig,'unknown',poolJournalSession,
       'RPC submission unknown; reconcile signed pool receipt');
     throw Error('CPMM_CREATE_SUBMISSION_OUTCOME_UNKNOWN '+poolTxSig+
       '; reconcile original signature and pool ID, do not retry');
@@ -294,19 +297,19 @@ export async function launchRaydium(
       searchTransactionHistory:true,
     });
     if(status.value?.err){
-      markTradeJournal(poolTxSig,'failed',undefined,JSON.stringify(status.value.err));
+      markTradeJournal(poolTxSig,'failed',poolJournalSession,JSON.stringify(status.value.err));
       throw Error('CPMM_CREATE_ONCHAIN_FAILED '+poolTxSig);
     }
     if(status.value?.confirmationStatus==='confirmed' ||
        status.value?.confirmationStatus==='finalized'){
-      markTradeJournal(poolTxSig,'confirmed',undefined,
+      markTradeJournal(poolTxSig,'confirmed',poolJournalSession,
         'Signed pool creation receipt verified',status.value.slot);
       landed=true;break;
     }
     if(attempt<39)await new Promise(r=>setTimeout(r,1300));
   }
   if(!landed){
-    markTradeJournal(poolTxSig,'unknown',undefined,'Receipt unavailable, no resend');
+    markTradeJournal(poolTxSig,'unknown',poolJournalSession,'Receipt unavailable, no resend');
     throw Error('CPMM_CREATE_OUTCOME_UNKNOWN '+poolTxSig+'; reconcile before any new launch');
   }
   const createdPool=await connection.getAccountInfo(new PublicKey(poolId),'confirmed');
