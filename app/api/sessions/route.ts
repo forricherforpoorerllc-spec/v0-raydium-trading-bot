@@ -119,12 +119,9 @@ export async function POST(req: NextRequest) {
       residualCustodyAccepted: body.residualCustodyAccepted === true,
       adminWalletGeneratedForSession: body.adminWalletGeneratedForSession === true,
       userId,
-      poolInfo: body.poolInfo || {
-        poolId: '',
-        poolType: 'AMM',
-        baseMint: body.tokenAddress,
-        quoteMint: 'So11111111111111111111111111111111111111112',
-      },
+      // Null means a quoted Jupiter route but no independently verified direct
+      // pool. Never fabricate a Raydium AMM identity from the quote.
+      poolInfo: body.poolInfo ?? null,
     })
 
     return NextResponse.json({
