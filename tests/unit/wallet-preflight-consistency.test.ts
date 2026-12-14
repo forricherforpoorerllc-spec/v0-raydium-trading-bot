@@ -45,6 +45,18 @@ describe('wallet preflight — dry-run and live balance semantics',()=>{
     const response=await POST(req({privateKey:signer,requiredSol:0}));
     expect((await response.json()).data.sufficient).toBe(true);
   });
+  test('wallet funding preflight matches zero-fee distribution, not the trading fee',async()=>{
+    process.env.SIM_INITIAL_SOL='1.00025';
+    const res=await POST(req({privateKey:signer,solToDistribute:1,walletCount:20,distributeTokens:false}));
+    expect(res.status).toBe(200);
+    const {data}=await res.json();
+    expect(data.distributionBudget.requestedLamports).toBe(1_000_000_000);
+    expect(data.distributionBudget.feeLamports).toBe(0);
+    expect(data.distributionBudget.txFeeBufferLamports).toBe(210_000);
+    expect(data.requiredSol).toBe(1.00021);
+    expect(data.sufficient).toBe(true);
+    expect(rpc).not.toHaveBeenCalled();
+  });
   test('live preflight compares actual RPC SOL, not simulated balance',async()=>{
     process.env.DRY_RUN='false';
     rpc.mockResolvedValue({getBalance:jest.fn(async()=>200_000_000)});
