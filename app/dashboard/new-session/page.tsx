@@ -82,7 +82,7 @@ function PoolDetectionStatus({ done }: { done: boolean }) {
     <div className="p-3 rounded-md bg-background border border-border">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-mono text-muted-foreground">
-          {done ? "Pool identified" : `Scanning Solana trading venues... (${attempt}/${MAX})`}
+          {done ? "Market route identified" : `Scanning Solana trading venues... (${attempt}/${MAX})`}
         </span>
         {done
           ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
@@ -138,6 +138,7 @@ export default function NewSessionPage() {
 
   // Pool data from lookup
   const [poolData, setPoolData] = useState<PoolData | null>(null)
+  const [jupiterDiscovery, setJupiterDiscovery] = useState<{router:string;venues:string[]} | null>(null)
 
   // Launch state
   const [launching, setLaunching] = useState(false)
@@ -214,6 +215,7 @@ export default function NewSessionPage() {
     setTokenData(null)
     setPoolFound(false)
     setPoolData(null)
+    setJupiterDiscovery(null)
     setTokenLoading(true)
 
     try {
@@ -233,15 +235,17 @@ export default function NewSessionPage() {
           sells24h: p?.txns?.sells ?? 0,
         })
 
-        // Pool detection
+        // Direct DEX or Jupiter-aggregated market discovery
         setPoolLoading(true)
         await new Promise((r) => setTimeout(r, 800))
         setPoolLoading(false)
-        if (p?.poolId) {
+        if (p?.routeEligible === true && (p.poolId || p.jupiterRouteAvailable)) {
+          // Aggregator-only routes have no direct pool ID. Never fabricate one
+          // or claim the quote proves a signed swap will succeed.
           setPoolFound(true)
           setPoolData({
-            poolId: p.poolId,
-            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : p.poolType,
+            poolId: p.poolId || "",
+            poolType: p.poolId ? (p.poolType === "bonding-curve" ? "PumpSwap" : p.poolType) : "JUPITER",
             pumpStage: p.pumpStage,
             baseMint: p.baseMint || tokenAddress,
             quoteMint: p.quoteMint || "So11111111111111111111111111111111111111112",
@@ -251,8 +255,14 @@ export default function NewSessionPage() {
             liquidity: p.liquidity,
             fdv: p.fdv,
           })
+          if (p.jupiterRouteAvailable && typeof p.jupiterRouter === "string") {
+            setJupiterDiscovery({
+              router: p.jupiterRouter,
+              venues: Array.isArray(p.jupiterVenues) ? p.jupiterVenues : [],
+            })
+          }
         } else {
-          setTokenError("Mint found, but no supported SOL-quoted trading pool is available yet.")
+          setTokenError("No verified SOL-quoted direct pool or Jupiter market quote is available yet.")
         }
       }
     } catch (err: any) {
@@ -379,7 +389,7 @@ export default function NewSessionPage() {
           <div>
             <h2 className="text-lg font-semibold mb-1">Enter Token Address</h2>
             <p className="text-sm text-muted-foreground">
-              Paste your Solana mint address. We query Dexscreener to confirm token metadata, then scan Raydium V4 on-chain to find the liquidity pool.
+              Paste your Solana token mint. Discovery checks on-chain mint identity, Raydium/Pump markets and Jupiter-aggregated routes, even before DexScreener indexes a token.
             </p>
           </div>
 
@@ -389,7 +399,7 @@ export default function NewSessionPage() {
                 className="flex-1 bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
                 placeholder="8NA9qCzenHTb1mp85yCazu5iMzZgUpXZUeufxFBWRu9t"
                 value={tokenAddress}
-                onChange={(e) => { setTokenAddress(e.target.value); setTokenError(""); setTokenData(null); setPoolFound(false) }}
+                onChange={(e) => { setTokenAddress(e.target.value); setTokenError(""); setTokenData(null); setPoolFound(false); setPoolData(null); setJupiterDiscovery(null) }}
               />
               <button
                 onClick={handleValidate}
@@ -413,7 +423,7 @@ export default function NewSessionPage() {
               {/* Token confirmed header */}
               <div className="flex items-center gap-2 px-4 py-3 bg-buy/5 border-b border-buy/20">
                 <CheckCircle className="w-4 h-4 text-buy" />
-                <span className="text-sm font-semibold text-buy">Token Confirmed via Dexscreener</span>
+                <span className="text-sm font-semibold text-buy">Token Mint Verified</span>
               </div>
               <div className="p-4 flex flex-col gap-4">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -440,7 +450,15 @@ export default function NewSessionPage() {
                 {poolFound && (
                   <div className="flex items-start gap-2 p-3 rounded-md bg-background border border-border text-xs text-muted-foreground">
                     <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-primary" />
-                    Pool keys cached in session file. The bot will scan <span className="font-mono text-foreground">675kPX9...</span> (Raydium V4 AMM) using getProgramAccounts.
+                    {poolData?.poolId
+                      ? <>Direct <span className="font-mono text-foreground">{poolData.poolType}</span> pool discovered. Execution will independently re-quote and validate the market.</>
+                      : <>Jupiter route discovered without a direct pool ID. The saved session will not invent a Raydium pool; executable routing is rechecked before each transaction.</>}
+                    {jupiterDiscovery && (
+                      <span className="block mt-1">Jupiter quote: {jupiterDiscovery.router}
+                        {jupiterDiscovery.venues.length ? " / " + jupiterDiscovery.venues.join(", ") : ""}.
+                        Quote only; not proof of executable liquidity.
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
