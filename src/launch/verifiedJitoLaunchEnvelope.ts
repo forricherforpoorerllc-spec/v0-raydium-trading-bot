@@ -100,10 +100,17 @@ export function prepareVerifiedLaunchJitoEnvelope(params:{
     try{return [SystemInstruction.decodeTransfer(ix)]}catch{return []}
   })
   if(launchFee&&launchFee.lamports>0){
-    const matches=transfers.filter(t=>
+    // Exactly one platform-directed transfer must exist, not merely one
+    // correctly sized transfer alongside an extra incorrectly sized charge.
+    // A missing or duplicate platform charge must reject the whole launch
+    // envelope before any signed bytes are broadcast.
+    const toPlatform=transfers.filter(t=>
+      t.toPubkey.equals(launchFee.recipient))
+    const matches=toPlatform.filter(t=>
       t.fromPubkey.equals(create.message.staticAccountKeys[0])&&
-      t.toPubkey.equals(launchFee.recipient)&&t.lamports===BigInt(launchFee.lamports))
-    if(matches.length!==1)throw Error('JITO_LAUNCH_ATOMIC_PLATFORM_FEE_NOT_EXACTLY_ONCE')
+      t.lamports===BigInt(launchFee.lamports))
+    if(toPlatform.length!==1||matches.length!==1)
+      throw Error('JITO_LAUNCH_ATOMIC_PLATFORM_FEE_NOT_EXACTLY_ONCE')
   }
   const tipIx=SystemProgram.transfer({
     fromPubkey:tipPayer.publicKey,toPubkey:tipRecipient,lamports:tipLamports
