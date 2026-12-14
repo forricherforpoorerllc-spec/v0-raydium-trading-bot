@@ -1440,7 +1440,7 @@ export async function POST(req: NextRequest) {
           note,
           failedSnipeWallets: failedSnipeWallets.length > 0 ? failedSnipeWallets : undefined,
         },
-      })
+      },{status:launchFinalized?200:202})
     }
 
     return NextResponse.json({ ok: false, error: 'Unknown mode' }, { status: 400 })
