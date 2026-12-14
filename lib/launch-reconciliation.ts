@@ -13,6 +13,7 @@ import {reconcileTradeJournal,listTradeJournal,TradeJournalEntry} from '@/src/tr
 import {reconcileCustodyJournal,listCustodyJournal} from '@/src/custodyJournal'
 import {swapConfig} from '@/src/swapConfig'
 import {LaunchAttempt,updateLaunchAttempt,recordConfirmedLaunchOutcome} from '@/lib/launch-attempts'
+import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 
 type ChainCheck={
   refreshed:boolean
@@ -24,7 +25,9 @@ type ChainCheck={
   reason:string
 }
 
-function earliestVerifiedBundle(entries:TradeJournalEntry[]):boolean {
+function earliestVerifiedBundle(
+  entries:TradeJournalEntry[],requiredCreateSignature?:string
+):boolean {
   const groups=new Map<string,TradeJournalEntry[]>()
   for(const entry of entries){
     if(entry.kind!=='jito-bundle'||!entry.bundleKey)continue
@@ -38,6 +41,7 @@ function earliestVerifiedBundle(entries:TradeJournalEntry[]):boolean {
   const n=first[0]?.bundleSize
   if(!Number.isSafeInteger(n)||!n||first.length!==n)return false
   if(new Set(first.map(e=>e.signature)).size!==n)return false
+  if(requiredCreateSignature&&!first.some(e=>e.signature===requiredCreateSignature))return false
   if(first.some(e=>e.state!=='confirmed'||!Number.isSafeInteger(e.slot)))return false
   return new Set(first.map(e=>e.slot)).size===1
 }
@@ -58,6 +62,27 @@ export async function reconcileSavedLaunchAttempt(
   if(attempt.state==='confirmed'){
     if(attempt.platformFeeStatus!=='needs_review')
       return fallback('Confirmed launch and recorded fee status already final')
+    if(attempt.platformFeeMode==='atomic-create'){
+      if(!attempt.platformFeeSignature||!attempt.platformFeeRecipient||
+        !attempt.platformFeeLamports)
+        return fallback('Original atomic fee expectation incomplete; do not resend')
+      try{
+        const check=await verifyFinalizedAtomicLaunchFee(
+          connection,attempt.platformFeeSignature,attempt.ownerWallet,
+          attempt.platformFeeRecipient,attempt.platformFeeLamports)
+        if(!check.proven)return fallback(
+          'Original atomic fee receipt still unresolved: '+check.reason+'; do not resend')
+        recordConfirmedLaunchOutcome(userId,id,{
+          platformFeeStatus:'confirmed',
+          platformFeeSignature:check.signature,
+          note:'Original finalized pool-create transaction contains exactly one expected platform fee'
+        })
+        return {...fallback('Original atomic platform fee reconciled'),
+          refreshed:true,creationProven:true}
+      }catch{
+        return fallback('Original atomic platform fee RPC unavailable; do not resend')
+      }
+    }
     try{
       await reconcileCustodyJournal(connection,id)
       const records=listCustodyJournal(id)
@@ -127,23 +152,63 @@ export async function reconcileSavedLaunchAttempt(
           new PublicKey(attempt.poolId),'confirmed')
         checked.creationProven=!!poolAccount &&
           poolAccount.owner.equals(new PublicKey(swapConfig.RAYDIUM_CPMM)) &&
-          earliestVerifiedBundle(trades)
+          earliestVerifiedBundle(
+            trades,
+            attempt.platformFeeMode==='atomic-create'
+              ?attempt.platformFeeSignature||'ORIGINAL_CREATE_SIGNATURE_MISSING'
+              :undefined)
       }
     }
     if(!checked.creationProven){
       checked.reason='Creation receipts or requested pool not yet fully verified'
       return checked
     }
-    // The mint/pool is proven. Ancillary fees, LP operations or optional
-    // second bundles are reflected in journals rather than replayed.
+    // For NEW CPMM atomic-fee attempts, inspect the original finalized
+    // signed create transaction. A landed bundle alone does not prove the
+    // intended amount/recipient in that transaction.
+    let verifiedAtomicFee=false
+    let feeReason=''
+    if(attempt.operation==='raydium-pool'&&attempt.platformFeeMode==='atomic-create'){
+      if(!attempt.platformFeeSignature||!attempt.platformFeeRecipient||
+        !Number.isSafeInteger(attempt.platformFeeLamports)||
+        (attempt.platformFeeLamports||0)<=0){
+        feeReason='Original atomic fee expectation incomplete; manual review'
+      }else{
+        try{
+          const fee=await verifyFinalizedAtomicLaunchFee(
+            connection,attempt.platformFeeSignature,attempt.ownerWallet,
+            attempt.platformFeeRecipient,attempt.platformFeeLamports!)
+          verifiedAtomicFee=fee.proven
+          if(!fee.proven)feeReason=fee.reason
+        }catch{
+          feeReason='Original atomic fee RPC receipt unavailable'
+        }
+      }
+    }
+    // The pool and its original group are fully verified: release the
+    // idempotency lock without ever creating a new platform payment.
+    // Uncertain atomic fees remain visible for a separate read-only refresh.
+    const atomic=attempt.operation==='raydium-pool'&&
+      attempt.platformFeeMode==='atomic-create'
     updateLaunchAttempt(userId,id,{
       state:'confirmed',
       mintAddress:attempt.mintAddress,
       poolId:attempt.poolId,
       bundleId:attempt.bundleId,
-      note:'Original mint/pool confirmed by refreshed on-chain receipts; review ancillary steps separately',
+      ...(atomic?{
+        platformFeeStatus:verifiedAtomicFee?'confirmed' as const:'needs_review' as const,
+        platformFeeSignature:attempt.platformFeeSignature
+      }:{}),
+      note:atomic
+        ?(verifiedAtomicFee
+          ?'Original pool and exact atomic platform-fee transfer confirmed on chain'
+          :'Pool creation confirmed; platform fee requires read-only reconciliation: '+feeReason)
+        :'Original mint/pool confirmed by refreshed on-chain receipts; review ancillary steps separately',
     })
-    checked.reason='Original mint/pool confirmed from on-chain receipts'
+    checked.reason=atomic
+      ?(verifiedAtomicFee?'Original pool and exact atomic fee confirmed':
+         'Original pool confirmed; platform fee receipt requires further review')
+      :'Original mint/pool confirmed from on-chain receipts'
     return checked
   }catch(error:any){
     // Preserve known receipt state and the active recovery reference on RPC
