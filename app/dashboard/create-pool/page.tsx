@@ -293,7 +293,12 @@ function CreatePoolInner() {
           (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
           ". Preserve this recovery reference before any further deployment.")
       }
-    } catch (error:any) { setDeployError(error?.message || "Could not inspect original pool creation") }
+    } catch (error:any) {
+      // Automatic AMM v4 status polling survives temporary RPC outages.
+      // Never turn an unavailable status read into a visible launch failure.
+      if(mode==="pool+snipe")setDeployError("")
+      else setDeployError(error?.message || "Could not inspect original pool creation")
+    }
     finally { setCheckingDeployRecovery(false) }
   }
 
