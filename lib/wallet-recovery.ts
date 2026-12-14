@@ -180,7 +180,9 @@ export function readRecoveryFile(safeUserId: string): WalletRecord[] {
       sessionId,
       userId,
       lap: parseInt(lapStr, 10) || 0,
-      role: role === 'admin' ? 'admin' : 'trading',
+      role:role === 'admin'?'admin':role==='trading'?'trading':role==='mint'?'mint':(()=>{
+        throw new Error('RECOVERY_UNKNOWN_WALLET_ROLE')
+      })(),
       publicKey,
       privateKey: decryptValue(encKey),
       tokenAddress,
