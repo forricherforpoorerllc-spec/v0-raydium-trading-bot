@@ -31,13 +31,7 @@ import {
   getMinimumBalanceForRentExemptMint,
   MINT_SIZE,
 } from '@solana/spl-token';
-import {
-  Raydium,
-  TxVersion,
-  CREATE_CPMM_POOL_PROGRAM,
-  CREATE_CPMM_POOL_FEE_ACC,
-} from '@raydium-io/raydium-sdk-v2';
-import BN from 'bn.js';
+import {CREATE_CPMM_POOL_PROGRAM} from '@raydium-io/raydium-sdk-v2';
 import bs58 from 'bs58';
 import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
@@ -48,7 +42,10 @@ import {verifyFungibleMetadataAccount} from './metaplexMetadata';
 import {submitCustodyTransfer} from '../custodySettlement';
 import { sendJitoBundle, BundleResult } from '../jito';
 import { selectPoolLaunchRoute } from './poolRoutePolicy';
-import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
+import type { ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
+import {buildVerifiedCpmmPoolOnly} from './verifiedCpmmPoolBuilder';
+import {exactCpmmPoolAmounts} from './cpmmLiquidityUnits';
+import {exactSplMintSupply} from './splMintWithMetadata';
 import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
 import RaydiumSwap from '../RaydiumSwap';
@@ -70,7 +67,6 @@ export interface RaydiumLaunchResult {
 // Previously the hardcoded fee receiver was WRONG for mainnet and would
 // make pool initialization fail when the fee transfer checks its accounts.
 const RAYDIUM_CPMM_PROGRAM = CREATE_CPMM_POOL_PROGRAM;
-const CPMM_FEE_RECEIVER = CREATE_CPMM_POOL_FEE_ACC;
 
 // ── Phase 1: Create the SPL token ─────────────────────────────────────────────
 async function createSPLToken(
@@ -100,78 +96,37 @@ async function createSPLToken(
 
 // ── Phase 2: Build CPMM pool creation tx (signed and sent once by RPC) ────
 async function buildCreateCpmmPoolTx(
-  adminKeypair: Keypair,
-  mintKeypair: Keypair,
-  connection: Connection,
-): Promise<{ poolCreateResult: any; poolId: string; lpMint: string }> {
-  const raydium = await Raydium.load({
-    owner: adminKeypair,
-    connection,
-    cluster: 'mainnet',
-    disableFeatureCheck: true,
-    disableLoadToken: true,
-    blockhashCommitment: 'confirmed',
+  adminKeypair:Keypair,mintKeypair:Keypair,connection:Connection
+):Promise<{poolCreateResult:{transaction:VersionedTransaction;signers:Keypair[]};poolId:string;lpMint:string}>{
+  const decimals=launchConfig.TOKEN_DECIMALS;
+  const totalUnits=exactSplMintSupply(launchConfig.TOKEN_TOTAL_SUPPLY,decimals);
+  const amounts=exactCpmmPoolAmounts(
+    totalUnits,launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT,launchConfig.INITIAL_LIQUIDITY_SOL
+  );
+  const feeSol=swapConfig.LAUNCH_PLATFORM_FEE_SOL;
+  if(!Number.isFinite(feeSol)||feeSol<0)throw Error('CPMM_PLATFORM_FEE_INVALID_SOL');
+  const feeLamports=Math.floor(feeSol*LAMPORTS_PER_SOL);
+  if(!Number.isSafeInteger(feeLamports)||feeLamports<0)
+    throw Error('CPMM_PLATFORM_FEE_INVALID_LAMPORTS');
+  // The platform transfer is signed inside the SAME on-chain CPMM creation
+  // transaction. No second payment is ever sent after pool confirmation.
+  const built=await buildVerifiedCpmmPoolOnly({
+    owner:adminKeypair,connection,mint:mintKeypair.publicKey,mintDecimals:decimals,
+    tokenUnits:amounts.tokenUnits,solLamports:amounts.solLamports,
+    fee:feeLamports>0?{
+      recipient:new PublicKey(swapConfig.PLATFORM_FEE_WALLET),lamports:feeLamports
+    }:null
   });
-
-  // Fetch CPMM fee configs from Raydium API
-  const cpmmConfigs = await raydium.api.getCpmmConfigs();
-
-  // Raydium's standard tier is AmmConfig index 0 (0.25%). It is NOT
-  // the lowest-fee tier in mainnet's 26 active configs.
-  if (!cpmmConfigs || cpmmConfigs.length === 0) {
-    throw new Error('No CPMM configs returned from Raydium API');
-  }
-  const feeConfig = cpmmConfigs.find(c => Number(c.index) === 0);
-  if (!feeConfig) throw new Error('Standard CPMM fee tier index 0 is unavailable');
-  console.log(chalk.gray(`    CPMM fee config: id=${feeConfig.id}, tradeFee=${feeConfig.tradeFeeRate}, createFee=${feeConfig.createPoolFee}`));
-
-  const decimals = launchConfig.TOKEN_DECIMALS;
-  const tokenForPool = launchConfig.TOKEN_TOTAL_SUPPLY * (launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT / 100);
-  const mintAAmount = new BN(Math.floor(tokenForPool * Math.pow(10, decimals)).toString());
-  const mintBAmount = new BN(Math.floor(launchConfig.INITIAL_LIQUIDITY_SOL * LAMPORTS_PER_SOL).toString());
-
-  const pricePerToken = launchConfig.INITIAL_LIQUIDITY_SOL / tokenForPool;
-  console.log(chalk.cyan(`  Pool parameters:`));
-  console.log(chalk.gray(`    Token side:     ${tokenForPool.toLocaleString()} tokens (${launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT}% of supply)`));
-  console.log(chalk.gray(`    SOL side:       ${launchConfig.INITIAL_LIQUIDITY_SOL} SOL`));
-  console.log(chalk.gray(`    Launch price:   ${pricePerToken.toExponential(4)} SOL/token`));
-
-  const WSOL = new PublicKey(swapConfig.WSOL_ADDRESS);
-
-  const poolCreateResult = await raydium.cpmm.createPool({
-    programId: RAYDIUM_CPMM_PROGRAM,
-    poolFeeAccount: CPMM_FEE_RECEIVER,
-    mintA: {
-      address: mintKeypair.publicKey.toBase58(),
-      decimals,
-      programId: TOKEN_PROGRAM_ID.toBase58(),
-    },
-    mintB: {
-      address: WSOL.toBase58(),
-      decimals: 9,
-      programId: TOKEN_PROGRAM_ID.toBase58(),
-    },
-    mintAAmount,
-    mintBAmount,
-    startTime: new BN(0),  // immediately tradable
-    feeConfig,
-    associatedOnly: true,
-    ownerInfo: { useSOLBalance: true },
-    txVersion: TxVersion.V0,
-    computeBudgetConfig: { units: 600_000, microLamports: 50_000 },
-  });
-
-  const poolId = (poolCreateResult as any).extInfo?.address?.poolId?.toBase58?.()
-    || (poolCreateResult as any).address?.poolId?.toBase58?.()
-    || 'unknown';
-  const lpMint = (poolCreateResult as any).extInfo?.address?.lpMint?.toBase58?.()
-    || (poolCreateResult as any).address?.lpMint?.toBase58?.()
-    || 'unknown';
-
-  console.log(chalk.green(`  ✓ Pool creation tx built — poolId: ${poolId}`));
-  console.log(chalk.green(`    LP mint: ${lpMint}`));
-
-  return { poolCreateResult, poolId, lpMint };
+  const poolId=built.poolId.toBase58(),lpMint=built.lpMint.toBase58();
+  console.log(chalk.green('  ✓ Verified CPMM pool create + atomic platform fee signed: '+poolId));
+  console.log(chalk.gray('    Liquidity: '+amounts.tokenUnits.toString()+
+    ' token units / '+amounts.solLamports.toString()+' lamports'));
+  console.log(chalk.gray('    Raydium creation fee: '+built.protocolFeeLamports.toString()+' lamports'));
+  console.log(chalk.gray('    Platform fee inside same signed tx: '+built.feeAmountLamports+' lamports'));
+  return {
+    poolCreateResult:{transaction:built.transaction,signers:[]},
+    poolId,lpMint
+  };
 }
 
 // ── Build snipe buy txs via RaydiumSwap ───────────────────────────────────────
@@ -400,14 +355,14 @@ export async function launchRaydium(
     bundleResult = { bundleId: `NO_SNIPE_${Date.now().toString(36)}`, status: 'landed' };
   }
 
-  // Pool creation is independently confirmed on chain above. A launch fee
-  // must never precede that receipt. Journal it with the same CLI session;
-  // uncertain payments are never retried from this invocation.
-  const launchFee=await settleConfirmedCliLaunchFee(
-    connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_raydium_'+mintAddress,
-  );
-  if(launchFee.status==='requires-reconciliation')
-    console.log(chalk.yellow('  Platform fee unresolved: '+launchFee.note));
+  // The already-confirmed pool creation transaction included the platform
+  // fee instruction. The original pool signature is therefore also its fee
+  // receipt. NEVER submit a separate post-launch fee or double-charge.
+  const includedFeeLamports=Math.floor(
+    swapConfig.LAUNCH_PLATFORM_FEE_SOL*LAMPORTS_PER_SOL);
+  const launchFee:ConfirmedCliLaunchFeeResult=includedFeeLamports>0
+    ?{status:'confirmed',signature:poolTxSig}
+    :{status:'not-requested'};
 
   // ── Report result ───────────────────────────────────────────────────────
   const poolLanded = true; // pool was confirmed above
