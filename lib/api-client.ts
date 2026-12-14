@@ -47,6 +47,14 @@ async function apiFetch<T>(
         json.pending===true && json.retryBlocked===true &&
         typeof json.data?.recoveryId==='string') return json
     if (!json.ok) {
+      // Attach machine-readable failure state without altering existing
+      // user-visible messages. Pool recovery must distinguish a proven
+      // no-send error from a possibly submitted Jito transaction.
+      const makeError=(message:string)=>Object.assign(new Error(message),{
+        httpStatus:res.status,
+        retryBlocked:json.retryBlocked,
+        recordedRecoveryId:typeof json.recoveryId==='string'?json.recoveryId:undefined,
+      })
       const recoveryHint = typeof json.recoveryId === 'string'
         ? ' Recovery reference: ' + json.recoveryId + '. Do not submit a new token launch until it is reconciled.'
         : ''
@@ -55,9 +63,9 @@ async function apiFetch<T>(
         const msg = details.requiredSol && details.balanceSol
           ? `${json.error || 'API error'} (balance: ${Number(details.balanceSol).toFixed(4)} SOL, required: ${Number(details.requiredSol).toFixed(4)} SOL)`
           : (json.error || 'API error')
-        throw new Error(msg + recoveryHint)
+        throw makeError(msg + recoveryHint)
       }
-      throw new Error((json.error || 'API error') + recoveryHint)
+      throw makeError((json.error || 'API error') + recoveryHint)
     }
     return json
   } catch (e: any) {
