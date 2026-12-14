@@ -257,6 +257,31 @@ class SessionManager {
     }
   }
 
+  // The first launch marker must be durable before an OS child is spawned.
+  // Never rewrite live wallet identities in-place: a crash during truncation
+  // would destroy recovery data. Replace the saved file atomically instead.
+  private persistFirstStart(fileName: string): void {
+    const dir=getSessionDir()
+    const target=path.join(dir,fileName)
+    const raw=JSON.parse(fs.readFileSync(target,'utf8'))
+    if(raw.everStarted!==false)return // legacy or previously attempted session
+    raw.everStarted=true
+    const entropy=require('crypto').randomBytes(4).toString('hex')
+    const temp=path.join(dir,'.'+fileName+'.first-start-'+entropy+'.tmp')
+    let renamed=false
+    try {
+      const fd=fs.openSync(temp,'wx',0o600)
+      try {fs.writeFileSync(fd,JSON.stringify(raw,null,2));fs.fsyncSync(fd)}
+      finally {fs.closeSync(fd)}
+      fs.renameSync(temp,target)
+      renamed=true
+      const dfd=fs.openSync(dir,'r')
+      try {fs.fsyncSync(dfd)}finally{fs.closeSync(dfd)}
+    } finally {
+      if(!renamed){try{fs.unlinkSync(temp)}catch{/* not created */}}
+    }
+  }
+
   // Load all session files from disk, filtered by userId
   async listSessions(userId?: string): Promise<SessionSummary[]> {
     const dir = getSessionDir()
@@ -281,7 +306,8 @@ class SessionManager {
           symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
           tokenAddress: raw.tokenAddress || '',
           strategy: live?.strategy || persistedStrategy(raw.strategy),
-          status: live?.status || (this.interruptedSessionIds.has(file.replace('_session.json', '')) ? 'error' : 'completed'),
+          status: live?.status || (this.interruptedSessionIds.has(file.replace('_session.json', ''))
+            ? 'error' : raw.everStarted===false ? 'idle' : 'completed'),
           walletCount: raw.wallets?.length || 0,
           lap: live?.lap || 0,
           buys: live?.buys || 0,
@@ -345,7 +371,8 @@ class SessionManager {
         symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
         tokenAddress: raw.tokenAddress || '',
         strategy: live?.strategy || persistedStrategy(raw.strategy),
-        status: live?.status || (this.interruptedSessionIds.has(sessionId) ? 'error' : 'completed'),
+        status: live?.status || (this.interruptedSessionIds.has(sessionId)
+          ? 'error' : raw.everStarted===false ? 'idle' : 'completed'),
         walletCount: (raw.wallets || []).length,
         lap: live?.lap || 0,
         buys: live?.buys || 0,
@@ -470,6 +497,9 @@ class SessionManager {
         privateKey: encryptKey(bs58.encode(adminKeypair.secretKey)),
       },
       solToDistribute: params.solToDistribute,
+      // Explicitly distinguish "created but never started" from a previously
+      // completed worker when a later request rehydrates from disk.
+      everStarted: false,
       wallets: wallets.map(w => ({
         number: w.number,
         address: w.address,
@@ -619,6 +649,7 @@ class SessionManager {
         live.lap = Math.floor(checkpoint as number)
       }
 
+      this.persistFirstStart(live.fileName)
       clearUserRecoveryCompleted(live.id, getSessionDir())
       this.interruptedSessionIds.delete(live.id)
       live.status = 'starting'
@@ -891,7 +922,8 @@ class SessionManager {
         id: fileName.replace('_session.json', ''),
         fileName,
         userId: raw.userId || '',
-        status: 'idle',
+        status: this.interruptedSessionIds.has(fileName.replace('_session.json',''))
+          ? 'error' : raw.everStarted===false ? 'idle' : 'completed',
         strategy: persistedStrategy(raw.strategy),
         token: raw.tokenName || '',
         symbol: raw.tokenSymbol || (raw.tokenName || '').toUpperCase().slice(0, 6),
