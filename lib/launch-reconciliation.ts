@@ -8,7 +8,7 @@
  * Older ambiguous registry entries remain visible for manual inspection.
  */
 import {Connection,PublicKey} from '@solana/web3.js'
-import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token'
+import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,getAssociatedTokenAddressSync,getAccount} from '@solana/spl-token'
 import {reconcileTradeJournal,listTradeJournal,TradeJournalEntry} from '@/src/tradeJournal'
 import {reconcileCustodyJournal,listCustodyJournal} from '@/src/custodyJournal'
 import {swapConfig} from '@/src/swapConfig'
@@ -26,7 +26,8 @@ type ChainCheck={
 }
 
 function earliestVerifiedBundle(
-  entries:TradeJournalEntry[],requiredCreateSignature?:string
+  entries:TradeJournalEntry[],requiredCreateSignature?:string,
+  expectedBundleSize?:number,requiredBuyers?:string[]
 ):boolean {
   const groups=new Map<string,TradeJournalEntry[]>()
   for(const entry of entries){
@@ -36,12 +37,26 @@ function earliestVerifiedBundle(
     groups.set(entry.bundleKey,group)
   }
   if(groups.size===0)return false
+  // New single-bundle AMM v4 launches never permit multiple signed attempts.
+  if(expectedBundleSize!==undefined && groups.size!==1)return false
   const first=[...groups.values()].sort((a,b)=>
     a.map(e=>e.createdAt).sort()[0].localeCompare(b.map(e=>e.createdAt).sort()[0]))[0]
   const n=first[0]?.bundleSize
   if(!Number.isSafeInteger(n)||!n||first.length!==n)return false
   if(new Set(first.map(e=>e.signature)).size!==n)return false
+  if(expectedBundleSize!==undefined&&n!==expectedBundleSize)return false
   if(requiredCreateSignature&&!first.some(e=>e.signature===requiredCreateSignature))return false
+  if(requiredBuyers){
+    if(!requiredCreateSignature||!Array.isArray(requiredBuyers)||
+       requiredBuyers.length!==n-2||
+       new Set(requiredBuyers).size!==requiredBuyers.length)return false
+    const creator=first.find(e=>e.signature===requiredCreateSignature)?.payer
+    if(!creator||requiredBuyers.includes(creator)||
+       first.filter(e=>e.payer===creator).length!==2)return false
+    for(const buyer of requiredBuyers){
+      if(first.filter(e=>e.payer===buyer).length!==1)return false
+    }
+  }
   if(first.some(e=>e.state!=='confirmed'||!Number.isSafeInteger(e.slot)))return false
   return new Set(first.map(e=>e.slot)).size===1
 }
@@ -146,7 +161,7 @@ export async function reconcileSavedLaunchAttempt(
       checked.creationProven=custody.some(e=>e.state==='confirmed')
     }else if(attempt.operation==='pumpfun'){
       checked.creationProven=earliestVerifiedBundle(trades)
-    }else if(attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard'){
+    }else if(attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard'){
       if(attempt.poolId){
         const poolAccount=await connection.getAccountInfo(
           new PublicKey(attempt.poolId),'confirmed')
@@ -155,7 +170,9 @@ export async function reconcileSavedLaunchAttempt(
             ?new PublicKey('pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA')
             :attempt.operation==='launchlab-standard'
               ?new PublicKey('LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj')
-              :new PublicKey(swapConfig.RAYDIUM_CPMM))
+              :attempt.operation==='raydium-amm-v4'
+                ?new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')
+                :new PublicKey(swapConfig.RAYDIUM_CPMM))
         // A CPMM pool-only launch does not need Jito. Its one finalized
         // direct-RPC signature is the atomic pool+platform-fee transaction.
         // Do not require a nonexistent Jito bundle, but never mistake a
@@ -168,14 +185,36 @@ export async function reconcileSavedLaunchAttempt(
           trades[0].state==='confirmed'&&
           Number.isSafeInteger(trades[0].slot)&&
           attempt.bundleId==='RPC_DIRECT_'+original
-        checked.creationProven=poolOwnerProven&&
+        let buyersVerified=true
+        if(attempt.operation==='raydium-amm-v4'){
+          // The persisted buyers must have received the requested token.
+          // A finalized tip and pool alone cannot certify three purchases.
+          const count=attempt.snipeCount
+          if(!Array.isArray(attempt.buyerWallets)||
+             typeof count!=='number'||!Number.isSafeInteger(count)||
+             count<1||count>3||attempt.buyerWallets.length!==count)
+            return {...checked,reason:'AMM v4 initial buyer identities incomplete'}
+          for(const address of attempt.buyerWallets){
+            try{
+              const buyer=new PublicKey(address)
+              const ata=getAssociatedTokenAddressSync(mint,buyer)
+              const account=await getAccount(connection,ata,'confirmed')
+              if(!account.mint.equals(mint)||!account.owner.equals(buyer)||
+                 account.amount<=0n){buyersVerified=false;break}
+            }catch{buyersVerified=false;break}
+          }
+        }
+        checked.creationProven=poolOwnerProven&&buyersVerified&&
           (isDirect
             ?Boolean(directReceipt)
             :earliestVerifiedBundle(
               trades,
               attempt.platformFeeMode==='atomic-create'
                 ?original||'ORIGINAL_CREATE_SIGNATURE_MISSING'
-                :undefined))
+                :undefined,
+              attempt.operation==='raydium-amm-v4'
+                ?(attempt.snipeCount||0)+2:undefined,
+              attempt.operation==='raydium-amm-v4'?attempt.buyerWallets:undefined))
       }
     }
     if(!checked.creationProven){
@@ -187,7 +226,7 @@ export async function reconcileSavedLaunchAttempt(
     // intended amount/recipient in that transaction.
     let verifiedAtomicFee=false
     let feeReason=''
-    if((attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&attempt.platformFeeMode==='atomic-create'){
+    if((attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&attempt.platformFeeMode==='atomic-create'){
       if(!attempt.platformFeeSignature||!attempt.platformFeeRecipient||
         !Number.isSafeInteger(attempt.platformFeeLamports)||
         (attempt.platformFeeLamports||0)<=0){
@@ -207,7 +246,7 @@ export async function reconcileSavedLaunchAttempt(
     // The pool and its original group are fully verified: release the
     // idempotency lock without ever creating a new platform payment.
     // Uncertain atomic fees remain visible for a separate read-only refresh.
-    const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&
+    const atomic=(attempt.operation==='raydium-pool'||attempt.operation==='raydium-amm-v4'||attempt.operation==='pumpswap-pool'||attempt.operation==='launchlab-standard')&&
       attempt.platformFeeMode==='atomic-create'
     updateLaunchAttempt(userId,id,{
       state:'confirmed',
