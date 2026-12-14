@@ -6,7 +6,7 @@
  * transaction (or accepted atomic transaction group) as the launch.
  */
 import {
-  Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage,
+  Keypair, PublicKey, SystemProgram, SystemInstruction, TransactionInstruction, TransactionMessage,
   VersionedTransaction, LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 
@@ -51,6 +51,18 @@ export function appendAtomicLaunchFee(
   // signed creation transaction, so reruns must reconcile this same signature.
   const nextInstructions:TransactionInstruction[]=[...decoded.instructions]
   if(fee && fee.lamports>0){
+    for(const ix of nextInstructions){
+      if(!ix.programId.equals(SystemProgram.programId))continue
+      try{
+        const t=SystemInstruction.decodeTransfer(ix)
+        if(t.fromPubkey.equals(payer.publicKey)&&t.toPubkey.equals(fee.recipient))
+          throw Error('LAUNCH_ATOMIC_FEE_DUPLICATE_RECIPIENT_TRANSFER')
+      }catch(e:any){
+        if(String(e?.message||e).includes('LAUNCH_ATOMIC_FEE_DUPLICATE_RECIPIENT_TRANSFER'))
+          throw e
+        // Other standard System instructions are not platform fee transfers.
+      }
+    }
     nextInstructions.push(SystemProgram.transfer({
       fromPubkey:payer.publicKey,toPubkey:fee.recipient,lamports:fee.lamports
     }))
