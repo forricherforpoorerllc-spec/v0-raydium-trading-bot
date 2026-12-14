@@ -69,6 +69,7 @@ const POOL_COLORS: Record<string, string> = {
   CLMM: "text-purple-400 bg-purple-400/10 border-purple-400/20",
   CPMM: "text-blue-400 bg-blue-400/10 border-blue-400/20",
   PumpSwap: "text-orange-400 bg-orange-400/10 border-orange-400/20",
+  JUPITER: "text-emerald-400 bg-emerald-400/10 border-emerald-400/20",
   "bonding-curve": "text-amber-400 bg-amber-400/10 border-amber-400/20",
   OTHER: "text-muted-foreground bg-muted/40 border-border",
 }
@@ -76,7 +77,7 @@ const POOL_COLORS: Record<string, string> = {
 function PoolBadge({ type }: { type: string }) {
   return (
     <span className={`text-xs px-1.5 py-0.5 rounded border font-medium ${POOL_COLORS[type] || POOL_COLORS.OTHER}`}>
-      {type === "bonding-curve" ? "Bonding Curve" : `Raydium ${type}`}
+      {type === "bonding-curve" ? "Bonding Curve" : type === "JUPITER" ? "Jupiter Route (Quote Only)" : type === "PumpSwap" ? "PumpSwap" : `Raydium ${type}`}
     </span>
   )
 }
@@ -120,6 +121,9 @@ interface TokenCard {
   logoUrl?: string | null
   poolType: string
   poolId: string
+  jupiterQuoteOnly?: boolean
+  jupiterRouter?: string | null
+  jupiterVenues?: string[]
   priceUsd: string
   volume24h: number
   liquidity: number
@@ -273,17 +277,30 @@ function VolumeBotPageInner() {
       const res = await api.lookupToken(addr)
       if (generation !== lookupGeneration.current) return
       const d = res.data as any
-      if(!d.pool?.poolEligible || !d.pool?.poolId){
-        throw Error("No supported SOL-quoted trading pool was discovered. Create a pool or use a token with a compatible market.")
+      // Jupiter discovery can predate any direct pool index. A quote is
+      // discovery only: the worker checks an executable route before readiness.
+      const directReady = d.pool?.poolEligible === true && !!d.pool.poolId
+      const jupiterQuoted = d.pool?.jupiterRouteAvailable === true &&
+        typeof d.pool?.jupiterRouter === "string"
+      if(d.pool?.routeEligible !== true || (!directReady && !jupiterQuoted)) {
+        throw Error("No direct pool or Jupiter-quoted SOL market is currently available. No session was started.")
       }
-      const isPumpFun = d.pool?.poolType === "PumpSwap"
+      if(d.token?.address !== addr) {
+        throw Error("Token lookup returned a different mint address. Recheck the token before creating a session.")
+      }
+      const isPumpFun = directReady && d.pool?.poolType === "PumpSwap"
+      const jupiterOnly = !directReady && jupiterQuoted
       setTokenCard({
         name: d.token?.name || "",
         symbol: d.token?.symbol || "",
         address: d.token?.address || addr,
         logoUrl: d.token?.logoUrl,
-        poolType: d.pool?.poolType,
-        poolId: d.pool?.poolId,
+        poolType: jupiterOnly ? "JUPITER" : d.pool?.poolType,
+        poolId: directReady ? d.pool.poolId : "",
+        jupiterQuoteOnly: jupiterOnly,
+        jupiterRouter: jupiterQuoted ? d.pool.jupiterRouter : null,
+        jupiterVenues: jupiterQuoted && Array.isArray(d.pool?.jupiterVenues)
+          ? d.pool.jupiterVenues : [],
         priceUsd: d.pool?.priceUsd || "0",
         volume24h: d.pool?.volume24h || 0,
         liquidity: d.pool?.liquidity || 0,
@@ -442,7 +459,9 @@ function VolumeBotPageInner() {
         residualCustodyAccepted: recoveryTermsAccepted,
         adminWalletGeneratedForSession: adminKeyMode === 'generate',
         solToDistribute: parseFloat(solAmount) || 1,
-        poolInfo: {
+        // A Jupiter-only quote is NOT a Raydium pool. Persist null rather
+        // than manufacturing a pool ID/type that could misroute a worker.
+        poolInfo: tokenCard.jupiterQuoteOnly ? null : {
           poolId: tokenCard.poolId,
           poolType: tokenCard.poolType === "bonding-curve" ? "PumpSwap" : tokenCard.poolType,
           baseMint: tokenCard.address,
@@ -779,6 +798,14 @@ function VolumeBotPageInner() {
                 <p className="text-sm text-muted-foreground">Liquidity</p>
               </div>
             </div>
+            {tokenCard.jupiterQuoteOnly && (
+              <div role="status" className="border-t border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-xs text-muted-foreground">
+                Jupiter market quote detected{tokenCard.jupiterRouter ? " via " + tokenCard.jupiterRouter : ""}.
+                {tokenCard.jupiterVenues?.length ? " Venues: " + tokenCard.jupiterVenues.join(", ") + "." : ""}
+                {" "}This is read-only market discovery, not a guaranteed executable trade;
+                the worker must independently verify an approved route before it reports ready.
+              </div>
+            )}
             {tokenCard.isPumpFun && tokenCard.bondingCurvePct !== undefined && (
               <div className="px-4 py-3 border-t border-border bg-amber-400/5">
                 <div className="flex items-center justify-between text-xs mb-1.5">
