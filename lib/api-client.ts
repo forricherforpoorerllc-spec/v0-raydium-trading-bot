@@ -40,6 +40,12 @@ async function apiFetch<T>(
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
       return apiFetch<T>(path, opts, _attempt + 1)
     }
+    // A 202 from the verified AMM v4 launch is NOT success or a reason to
+    // broadcast again. Preserve its recovery ID so the UI can automatically
+    // reconcile the original signed transactions via read-only GET requests.
+    if (path==='/api/launch' && res.status===202 &&
+        json.pending===true && json.retryBlocked===true &&
+        typeof json.data?.recoveryId==='string') return json
     if (!json.ok) {
       const recoveryHint = typeof json.recoveryId === 'string'
         ? ' Recovery reference: ' + json.recoveryId + '. Do not submit a new token launch until it is reconciled.'
