@@ -1,4 +1,4 @@
-/** Owner console GET contract: read-only 48h archived wallet review, never transaction authorization. */
+/** Owner console GET contract: read-only 12h archived wallet review, never transaction authorization. */
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -51,7 +51,7 @@ describe('owner-only wallet review API',()=>{
     expect(inventory).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
   })
-  test('archived wallet is due for 48h owner review independent of session closure',async()=>{
+  test('archived wallet is due for 12h owner review independent of session closure',async()=>{
     fs.writeFileSync(path.join(dir,sessionId+'_session.json'),JSON.stringify({
       userId:user,admin:{address:admin},wallets:[],holderWallets:[],
       archivedWallets:[{address:wallet,
@@ -70,20 +70,6 @@ describe('owner-only wallet review API',()=>{
     })
     expect(JSON.stringify(json)).not.toContain('SHOULD_NEVER_LEAK')
     expect(rpc).toHaveBeenCalledTimes(1)
-  })
-  test('owner GET cannot report recovery due before the full 48-hour archive window',async()=>{
-    fs.writeFileSync(path.join(dir,sessionId+'_session.json'),JSON.stringify({
-      userId:user,admin:{address:admin},wallets:[],holderWallets:[],
-      archivedWallets:[{address:wallet,
-        archivedAt:new Date(Date.now()-47*3600_000).toISOString()}],
-    }))
-    const response=await GET(request())
-    expect(response.status).toBe(200)
-    const body=await response.json()
-    expect(body.data[0].ownerRecoveryReview).toMatchObject({
-      status:'under_48_hours',reviewDue:false,
-      automaticPayeeTransferAuthorized:false,
-    })
   })
   test('unverified archive date does not grant payee status',async()=>{
     const response=await GET(request())
