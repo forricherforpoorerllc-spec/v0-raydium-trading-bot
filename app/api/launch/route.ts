@@ -872,7 +872,10 @@ export async function POST(req: NextRequest) {
         // Extra conservative PDA rent, before charging any platform fee.
         const metadataRentReserveLamports=body.existingMintAddress ? 0 : await connection.getMinimumBalanceForRentExemption(1000)
         const safetyBufferLamports = Math.floor(0.03 * LAMPORTS_PER_SOL)
-        const jitoTipLamports = shouldCreatePool ? (body.jitoTipLamports ?? 100_000) : 0
+        // Current Raydium route is CPMM pool-only over direct RPC.
+        // It has no Jito tip transaction. Snipe routes fail closed before
+        // preflight until their atomic source adapter is fully integrated.
+        const jitoTipLamports = 0
         const snipeFundingLamports = shouldCreatePool && snipeCount > 0
           ? Math.floor((body.snipeSolPerWallet ?? 0.1) * LAMPORTS_PER_SOL) * snipeCount
           : 0
