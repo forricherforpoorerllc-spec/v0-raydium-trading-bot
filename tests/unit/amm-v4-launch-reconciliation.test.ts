@@ -105,6 +105,28 @@ describe('AMM v4 bundle recovery only after complete finalized buyer receipts',(
     })
     expect(feeReceipt).toHaveBeenCalledTimes(1)
   })
+  test.each(['unproven','rpc unavailable'])('original atomic fee %s retains lock until receipt is proven',async(failure)=>{
+    if(failure==='unproven')
+      feeReceipt.mockResolvedValueOnce({proven:false,reason:'Original fee not proven'})
+    else feeReceipt.mockRejectedValueOnce(Error('RPC unavailable'))
+    const checked=await reconcileSavedLaunchAttempt(connection(),user,
+      findLaunchAttempt(user,uuid)!)
+    expect(checked.creationProven).toBe(true)
+    expect(checked.reason).toContain('retry remains blocked')
+    expect(findLaunchAttempt(user,uuid)).toMatchObject({
+      state:'needs_review',platformFeeStatus:'needs_review',
+    })
+    const nextRequest='cc8f19c2-b6d0-4f7e-a645-730e3f123c67'
+    expect(()=>reserveLaunchAttempt(user,nextRequest,owner,'raydium-amm-v4')).toThrow()
+    const refreshed=await reconcileSavedLaunchAttempt(connection(),user,
+      findLaunchAttempt(user,uuid)!)
+    expect(refreshed.creationProven).toBe(true)
+    expect(findLaunchAttempt(user,uuid)).toMatchObject({
+      state:'confirmed',platformFeeStatus:'confirmed',
+    })
+    expect(feeReceipt).toHaveBeenCalledTimes(2)
+    expect(()=>reserveLaunchAttempt(user,nextRequest,owner,'raydium-amm-v4')).not.toThrow()
+  })
   test('changed buyer signer never confirms or unlocks retry',async()=>{
     entries[1].payer=newAddress()
     const checked=await reconcileSavedLaunchAttempt(connection(),user,
