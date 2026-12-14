@@ -436,6 +436,34 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ok:false,
       error:'SNIPE_WALLET_COUNT_OUT_OF_RANGE: expected an integer between 0 and 3',
     },{status:400})
+  // Direct PumpSwap is a pool on an EXISTING classic SPL token, not a
+  // Pump.fun bonding-curve creation or Raydium initial-buy snipe.
+  // Reject unsupported options before any wallet operation.
+  if(mode==='pumpswap'){
+    if(dryRun)return NextResponse.json({ok:false,
+      error:'PumpSwap direct pool preview is not an execution proof. Run the funded pool creation when ready.'},{status:422})
+    if(!body.existingMintAddress||typeof body.existingMintAddress!=='string')
+      return NextResponse.json({ok:false,error:'PumpSwap requires an existing classic SPL token mint.'},{status:400})
+    try{new PublicKey(body.existingMintAddress.trim())}
+    catch{return NextResponse.json({ok:false,error:'Invalid PumpSwap existing token mint.'},{status:400})}
+    if((body.snipeCount??0)!==0)
+      return NextResponse.json({ok:false,error:'PUMPSWAP_INITIAL_BUY_NOT_VERIFIED_NO_SUBMISSION'},{status:422})
+    if(body.tokenStandard==='token2022'||body.token2022TransferFee||body.createPool===false)
+      return NextResponse.json({ok:false,error:'PumpSwap direct pool needs classic SPL mint and pool creation.'},{status:422})
+    if(body.burnLp||body.revokeMint||body.revokeFreeze||body.startTrading)
+      return NextResponse.json({ok:false,
+        error:'PumpSwap direct pool post-launch LP burn, authority change or auto-trading is not enabled on this route.'},{status:422})
+    const amount=body.initialLiquiditySol,pct=body.liquidityTokenPct
+    if(typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||
+      typeof pct!=='number'||!Number.isFinite(pct)||pct<=0||pct>100)
+      return NextResponse.json({ok:false,error:'PumpSwap liquidity SOL and token percent must be positive.'},{status:400})
+    if(body.poolIndex!==undefined&&
+      (!Number.isSafeInteger(body.poolIndex)||body.poolIndex<0||body.poolIndex>65535))
+      return NextResponse.json({ok:false,error:'PumpSwap pool index out of range.'},{status:400})
+    if(!body.requestId||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.requestId))
+      return NextResponse.json({ok:false,error:'Stable UUID requestId required for PumpSwap.'},{status:400})
+  }
   // A Raydium pool and initial purchases must be prepared for ONE ordered
   // Jito bundle, not submitted as two independent stages. The current
   // CPMM builder requires an already-confirmed pool to construct swaps,
