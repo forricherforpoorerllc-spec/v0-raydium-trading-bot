@@ -1,0 +1,39 @@
+/**
+ * Read-only AMM v4 fresh-pool cost quote. Does not construct or submit transactions.
+ * Layout references: raydium-io/raydium-amm program/src/state.rs and processor.rs,
+ * Initialize2 (post OpenBook-removal). Protocol fee is read from AmmConfig.
+ * Account rent is a fresh-account upper bound, not a final transaction quote.
+ */
+import {Connection,PublicKey} from '@solana/web3.js'
+
+const PROGRAM=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')
+const CONFIG_SIZE=536
+const FEE_OFFSET=528
+const SIZES={pool:752,targetOrders:2208,lpMint:82,tokenAccount:165} as const
+
+function rentLamports(value:number):bigint {
+  if(!Number.isSafeInteger(value)||value<0)throw Error('AMMV4_INVALID_RENT_QUOTE')
+  return BigInt(value)
+}
+
+export async function quoteAmmV4FreshPoolCosts(
+  connection:Pick<Connection,'getAccountInfo'|'getMinimumBalanceForRentExemption'>
+){
+  const [config]=PublicKey.findProgramAddressSync([Buffer.from('amm_config_account_seed')],PROGRAM)
+  const [account,pool,targetOrders,lpMint,tokenAccount]=await Promise.all([
+    connection.getAccountInfo(config,'confirmed'),
+    connection.getMinimumBalanceForRentExemption(SIZES.pool,'confirmed'),
+    connection.getMinimumBalanceForRentExemption(SIZES.targetOrders,'confirmed'),
+    connection.getMinimumBalanceForRentExemption(SIZES.lpMint,'confirmed'),
+    connection.getMinimumBalanceForRentExemption(SIZES.tokenAccount,'confirmed'),
+  ])
+  if(!account||!account.owner.equals(PROGRAM)||account.data.length!==CONFIG_SIZE||account.executable)
+    throw Error('AMMV4_POOL_FEE_CONFIG_UNVERIFIED')
+  const protocolFeeLamports=account.data.readBigUInt64LE(FEE_OFFSET)
+  // Two pool vaults and the owner's LP token account; owner WSOL is separate.
+  const poolAccountRentLamports=rentLamports(pool)+rentLamports(targetOrders)+
+    rentLamports(lpMint)+3n*rentLamports(tokenAccount)
+  return {protocolFeeLamports,poolAccountRentLamports,
+    tokenAccountRentLamports:rentLamports(tokenAccount),
+    freshPoolSubtotalLamports:protocolFeeLamports+poolAccountRentLamports}
+}
