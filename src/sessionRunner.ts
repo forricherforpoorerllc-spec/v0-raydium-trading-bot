@@ -37,6 +37,7 @@ import { waitForDurableParentStart } from './parentStartGate';
 import { journalSessionIds } from './sessionIdentity';
 import { requireResolvedForwardWallets } from './authorizedSpotForward';
 import { verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
+import { verifyStartupPreparedRoute } from './sessionStartupRouteReadiness';
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -284,9 +285,34 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // This is the authoritative child-ready event. Never emit it merely
-  // because the operating system successfully started the process.
-  emitEvent('status', { status: 'running' });
+  // A no-taker Jupiter quote cannot prove that the approved engine can
+  // prepare a real route for a funded wallet. Before the parent acknowledges
+  // readiness, validate an independent, fresh unsigned candidate using the
+  // SAME standard/Jito delivery selector used by the actual engine.
+  // This prepares/simulates only; it never signs, submits or charges fees.
+  let routeReadiness: Awaited<ReturnType<typeof verifyStartupPreparedRoute>> | null = null;
+  if (!swapConfig.DRY_RUN) {
+    routeReadiness = await verifyStartupPreparedRoute({
+      connection,
+      owner: tradingWallets[0].keypair.publicKey,
+      tokenMint: sessionData.tokenAddress,
+      sessionId,
+      delivery: swapConfig.JITO_ENABLED ? 'jito' : 'standard',
+    });
+  }
+  if (shutdownInProgress) {
+    throw Error('SESSION_START_INTERRUPTED_BEFORE_ROUTE_READY_NO_SEND');
+  }
+  // Child readiness acknowledges journal reconciliation, custody-key checks,
+  // and a fresh approved route candidate (synthetic only in DRY_RUN).
+  // Actual swaps always re-quote; this does not guarantee future liquidity.
+  emitEvent('status', {
+    status: 'running',
+    routePrepared: routeReadiness !== null,
+    routeVenue: routeReadiness?.venue ?? null,
+    routeCheckedAt: routeReadiness?.inspectedAt ?? null,
+    simulated: swapConfig.DRY_RUN,
+  });
   try {
     await dynamicTrade(
       adminWallet,
