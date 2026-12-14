@@ -684,8 +684,14 @@ export async function POST(req: NextRequest) {
       const platformFeeRecipient=new PublicKey(
         process.env.PLATFORM_FEE_WALLET||
         '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
-      const ataRent=await connection.getMinimumBalanceForRentExemption(165,'confirmed')
-      const buyerFundingPerWallet=BigInt(buyLamports)+2n*BigInt(ataRent)+50_000n
+      const [ataRent,buyerPayerRent]=await Promise.all([
+        connection.getMinimumBalanceForRentExemption(165,'confirmed'),
+        connection.getMinimumBalanceForRentExemption(0,'confirmed'),
+      ])
+      // Match the source builder's atomic funding exactly, including rent
+      // exemption for the buyer's SYSTEM fee-payer after its first purchase.
+      const buyerFundingPerWallet=BigInt(buyLamports)+2n*BigInt(ataRent)+
+        BigInt(buyerPayerRent)+50_000n
       const minimumOwnerLamports=amounts.solLamports+
         buyerFundingPerWallet*BigInt(snipeCount)+
         BigInt(feeLamports+jitoTip)+100_000_000n
