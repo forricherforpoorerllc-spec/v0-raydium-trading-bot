@@ -366,6 +366,9 @@ function VolumeBotPageInner() {
         } else if (event.kind === "status") {
           const d = event.data as any
           setActiveSession((s) => s ? { ...s, status: d.status } : s)
+          // 202 Starting is not verified route readiness. Release the
+          // duplicate-funding guard ONLY when the child reports running.
+          if (d.status === "running") setUnreconciledSessionId(null)
         } else if (event.kind === "error") {
           const d = event.data as { message?: string; feeSettlementStatus?: string }
           // Only expose the verified fee-recovery message through the existing
@@ -391,6 +394,7 @@ function VolumeBotPageInner() {
           setSessionDetail(res.data)
           const d = res.data as any
           setActiveSession((s) => s ? { ...s, ...d } : d)
+          if (d?.status === "running") setUnreconciledSessionId(null)
           if (d?.restartCount !== undefined) setRestartCount(d.restartCount)
         }
       } catch { /* ignore */ }
@@ -505,7 +509,8 @@ function VolumeBotPageInner() {
         timestamp: new Date().toISOString(),
       })
       setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0); setVolHistory([])
-      setUnreconciledSessionId(null)
+      // The server returns 202 for an unverified child. Preserve the original
+      // session ID and its recovery fence until authoritative readiness.
       setView("cockpit")
     } catch (e: any) {
       setStartError(e.message || "Failed to start session")
@@ -1149,6 +1154,9 @@ function VolumeBotPageInner() {
   const isStarting = activeSession?.status === "starting"
   const isRunning = activeSession?.status === "running"
   const isPaused = activeSession?.status === "paused"
+  const needsCustodyReview = isStarting ||
+    activeSession?.status === "stopping" ||
+    activeSession?.status === "error"
   const tokenSymbol = activeSession?.symbol || "—"
   const tokenName = activeSession?.token || "—"
   const pairId = (sessionDetail as any)?.poolInfo?.poolId || activeSession?.tokenAddress || ""
@@ -1188,9 +1196,11 @@ function VolumeBotPageInner() {
         <div className="ml-auto">
           <button
             onClick={() => { setActiveSession(null); setView("setup"); setTokenCard(null); setTokenAddress("") }}
-            className="text-sm text-muted-foreground hover:text-foreground border border-border px-3 py-2 rounded-md transition-colors"
+            disabled={needsCustodyReview}
+            title={needsCustodyReview ? "Reconcile the original session before creating another" : "Create a new session"}
+            className="text-sm text-muted-foreground hover:text-foreground border border-border px-3 py-2 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            ← New session
+            {needsCustodyReview ? "Resolve session first" : "← New session"}
           </button>
         </div>
       </div>
@@ -1198,6 +1208,20 @@ function VolumeBotPageInner() {
       {isStarting && (
         <div role="status" className="rounded-lg border border-yellow-400/30 bg-yellow-400/10 px-3 py-2 text-sm text-yellow-400">
           Worker starting — verifying wallet inventory, transaction journals, and a fresh approved market route. Trading is not yet confirmed ready.
+        </div>
+      )}
+
+      {(activeSession?.status === "error" || activeSession?.status === "stopping") && (
+        <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-3 text-sm">
+          <p className="font-semibold">Existing session needs custody reconciliation</p>
+          <p className="mt-1 text-muted-foreground">
+            Session <span className="font-mono break-all">{activeSession?.id}</span> has not been confirmed fully settled.
+            Review its original transaction receipts and wallet balances before creating another session.
+          </p>
+          <div className="flex gap-4 mt-2">
+            <a className="text-primary underline" href="/dashboard/sessions">Original session</a>
+            <a className="text-primary underline" href="/dashboard/recover">Fund recovery</a>
+          </div>
         </div>
       )}
 
