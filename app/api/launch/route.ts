@@ -50,6 +50,7 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
+import {submitVerifiedCpmmPoolOnly} from '@/src/launch/verifiedDirectCpmmSettlement'
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
@@ -1154,7 +1155,7 @@ export async function POST(req: NextRequest) {
       if(poolTx.signatures.some(sig=>sig.every(byte=>byte===0)))
         throw Error('CPMM_DASHBOARD_MISSING_REQUIRED_SIGNATURE')
 
-      // PRE-JITO: durably bind the intended exact fee to this ORIGINAL
+      // PRE-SUBMISSION: durably bind the intended exact fee to this ORIGINAL
       // signed pool-creation signature. After an HTTP timeout recovery must
       // inspect these bytes, not create a second platform payment.
       const poolCreateSignature=bs58.encode(Buffer.from(poolTx.signatures[0]))
@@ -1165,15 +1166,19 @@ export async function POST(req: NextRequest) {
         platformFeeRecipient:dashboardPoolFeeWallet.toBase58(),
         platformFeeSignature:poolCreateSignature,
         platformFeeStatus:'needs_review',
-        note:'Raydium pool and atomic fee signed; awaiting original bundle receipts',
+        note:'Raydium CPMM direct pool create and atomic fee signed; awaiting original RPC receipt',
       })
-      // From this exact point Jito could receive the signed packet, even if
-      // its HTTP acknowledgement is lost. NEVER release the single-flight
-      // request lock in the outer catch after a transport error.
+      // From this exact point the RPC may receive the original signed
+      // create+fee packet. Never unlock or retry on an ambiguous outcome.
       possibleOnChainActivity=true
-      const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
+      // CPMM pool-only is ONE atomic on-chain operation: pool init and fee.
+      // No buyer transactions exist, so use signed direct RPC settlement and
+      // do NOT spend a Jito tip or fabricate a "landed bundle" receipt.
+      const launched=await submitVerifiedCpmmPoolOnly(
+        poolTx,connection,launchRecoveryId)
       const bundleId=launched.bundleId
       const bundleStatus=launched.status
+      const poolSubmissionTransport=launched.transport
       if(bundleStatus==='landed' && launched.signatures?.[0]!==poolCreateSignature)
         throw Error('CPMM_ATOMIC_FEE_ORIGINAL_BUNDLE_SIGNATURE_MISMATCH')
       // A finalized same-slot bundle plus the exact successful onchain
@@ -1203,7 +1208,7 @@ export async function POST(req: NextRequest) {
         mintAddress,poolId,bundleId,
         platformFeeStatus,platformFeeSignature,
         note:bundleStatus==='landed'
-          ?(platformFeeNote||'Raydium pool and atomic fee verified from original finalized onchain receipts')
+          ?(platformFeeNote||'Raydium CPMM direct RPC pool and atomic fee finalized from original onchain receipt')
           :'Pool outcome unresolved; original pool signature and exact expected fee require reconciliation',
       })
 
@@ -1418,6 +1423,7 @@ export async function POST(req: NextRequest) {
           recoveryId:launchRecoveryId,
           bundleId,
           bundleStatus,
+          submissionTransport:poolSubmissionTransport,
           platformFeeStatus,
           platformFeeSignature,
           snipeCount,
