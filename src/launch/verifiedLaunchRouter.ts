@@ -62,6 +62,7 @@ export type VerifiedLaunchRequest=
       marketProgramPlaceholder:PublicKey
       buyers:Array<{payer:Keypair;solLamports:bigint}>
       slippageBps:number
+      fundBuyersInsideCreate?:boolean
     })
   | (Common&{
       venue:'raydium-launchlab-custom'
@@ -138,6 +139,7 @@ export async function prepareVerifiedLaunchRoute(
       marketId:input.marketSeed,
       marketProgramId:input.marketProgramPlaceholder,
       buyers:input.buyers,slippageBps:input.slippageBps,
+      fundBuyersInsideCreate:input.fundBuyersInsideCreate,
       fee:input.fee
     })
     tx=built.create.transaction
