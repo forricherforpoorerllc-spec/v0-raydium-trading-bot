@@ -142,7 +142,7 @@ export interface CreateSessionRequest {
   distributeTokens?: boolean
   residualCustodyAccepted?: boolean
   adminWalletGeneratedForSession?: boolean
-  poolInfo: PoolInfo
+  poolInfo: PoolInfo | null
 }
 
 export interface ApiResponse<T = unknown> {
