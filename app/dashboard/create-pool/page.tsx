@@ -263,10 +263,10 @@ function CreatePoolInner() {
     setDeploying(true); setDeployError("")
     let stablePoolRequestId=""
     try {
-      // No Raydium pool + buy composer has passed a one-transaction check.
+      // No compatible pool-and-purchase atomic Jito adapter has passed validation.
       // Reject locally, BEFORE private-key preflight or any custody action.
       if(mode === "pool+snipe") {
-        setDeployError("Atomic pool creation + purchases is not yet executable: the current builder cannot place both into one signed Solana transaction. No mint, pool, or purchase was submitted. You can retry when the atomic builder is validated.")
+        setDeployError("Create Pool & Snipe is not yet enabled: the available CPMM builder does not support one ordered atomic Jito bundle. No mint, pool, or purchase was submitted.")
         return
       }
       const liq = Number(initialLiquiditySol)
@@ -360,7 +360,7 @@ function CreatePoolInner() {
           {mode === "pool+volume"
             ? "Deploy pool and immediately start volume trading — all in one flow."
             : mode === "pool+snipe"
-            ? "Pool and purchases must fit one signed transaction. This is not yet available for Raydium; the flow will fail before submission."
+            ? "Pool and buys must execute in one ordered atomic Jito bundle. This flow is disabled until a compatible Raydium adapter is verified."
             : mode === "pool"
             ? "Deploy a Raydium CPMM pool for your token."
             : "Choose your flow below, or "}
@@ -419,8 +419,8 @@ function CreatePoolInner() {
               <div>
                 <p className="font-semibold text-sm mb-1">Create Pool &amp; Snipe</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Requires one signed Solana transaction containing pool initialization and every selected purchase.
-                  Unavailable until an atomic transaction builder passes validation; no separate Jito fallback.
+                  Requires one ordered atomic Jito bundle: pool initialization followed by all selected buys.
+                  Unavailable until a supported pool adapter is validated; no sequential fallback.
                 </p>
               </div>
             </div>
@@ -492,7 +492,7 @@ function CreatePoolInner() {
               className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
           </Field>
 
-          {mode === "pool+snipe" && <Field label="Snipe Wallets" tip="Number of purchases that must be included in the SAME signed transaction as pool creation. No separate Jito bundle.">
+          {mode === "pool+snipe" && <Field label="Snipe Wallets" tip="Number of initial purchases to include after pool creation in ONE atomic Jito bundle.">
             <div className="flex gap-2">
               {[0, 1, 2, 3].map((n) => (
                 <button key={n} type="button" onClick={() => setRaydiumSnipeCount(n)}
@@ -663,7 +663,7 @@ function CreatePoolInner() {
             <p className="text-sm">SOL liquidity: <span className="font-mono">{initialLiquiditySol} SOL</span></p>
             <p className="text-sm">Token allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
             <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>
-            <p className="text-sm">Launch mode: <span className="font-mono">{mode === "pool+snipe" ? "Pool + snipes (one transaction required)" : "Pool only"}</span></p>
+            <p className="text-sm">Launch mode: <span className="font-mono">{mode === "pool+snipe" ? "Pool + initial buys (one Jito bundle required)" : "Pool only"}</span></p>
             {mode === "pool+snipe" && <p className="text-sm">Purchases: <span className="font-mono">{raydiumSnipeCount} × {snipeSolPerWalletNum.toFixed(2)} SOL (not available yet)</span></p>}
             {priceHint && <p className="text-xs text-muted-foreground">Price ref: ${Number(priceHint).toFixed(6)}</p>}
           </div>
