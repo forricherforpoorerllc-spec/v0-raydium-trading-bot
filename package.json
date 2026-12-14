@@ -18,6 +18,7 @@
     "preflight:release": "node scripts/check-release-readiness.cjs"
   },
   "dependencies": {
+    "@pump-fun/pump-swap-sdk": "2.1.0",
     "@raydium-io/raydium-sdk-v2": "0.2.88-alpha",
     "@solana/spl-token": "^0.4.9",
     "@solana/spl-token-metadata": "0.1.6",
