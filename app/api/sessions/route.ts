@@ -65,6 +65,32 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Never silently substitute or partially fund a mismatched client wallet
+    // inventory. Validate identities before creating recovery files.
+    if (body.tradingWallets !== undefined) {
+      if (!Array.isArray(body.tradingWallets) ||
+          body.tradingWallets.length !== (body.walletCount ?? 10)) {
+        return NextResponse.json({ok:false,
+          error:'Trading wallet inventory must exactly match the requested wallet count'},
+          {status:400})
+      }
+      const numbers = new Set<number>()
+      const addresses = new Set<string>()
+      for (const wallet of body.tradingWallets) {
+        if (!wallet || !Number.isSafeInteger(wallet.number) ||
+            wallet.number < 1 || wallet.number > body.tradingWallets.length ||
+            typeof wallet.address !== 'string' || !wallet.address.trim() ||
+            typeof wallet.privateKey !== 'string' || !wallet.privateKey.trim() ||
+            numbers.has(wallet.number) || addresses.has(wallet.address)) {
+          return NextResponse.json({ok:false,
+            error:'Trading wallet inventory contains invalid or duplicate wallets'},
+            {status:400})
+        }
+        numbers.add(wallet.number)
+        addresses.add(wallet.address)
+      }
+    }
+
     if (body.adminKeyMode === 'import') {
       if (typeof body.adminPrivateKey!=='string' || !body.adminPrivateKey.trim()) {
         return NextResponse.json({ ok: false, error: 'adminPrivateKey required for import mode' }, { status: 400 })
