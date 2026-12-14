@@ -12,7 +12,7 @@ import {
 } from '@solana/web3.js'
 import {NATIVE_MINT, TOKEN_PROGRAM_ID} from '@solana/spl-token'
 import {Raydium,TxVersion,LaunchpadConfig,LAUNCHPAD_PROGRAM,getPdaLaunchpadConfigId,getPdaLaunchpadPoolId} from '@raydium-io/raydium-sdk-v2'
-import {PUMP_SDK,PUMP_PROGRAM_ID,OnlinePumpSdk,getBuyTokenAmountFromSolAmount} from '@pump-fun/pump-sdk'
+import {PUMP_SDK,PUMP_PROGRAM_ID,OnlinePumpSdk,bondingCurvePda,getBuyTokenAmountFromSolAmount} from '@pump-fun/pump-sdk'
 import BN from 'bn.js'
 import {
   appendAtomicLaunchFee,AtomicLaunchFee,LaunchFeeAdjustedTransaction
@@ -20,6 +20,7 @@ import {
 
 export const VERIFIED_LAUNCHLAB_MAINNET_PROGRAM='LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj'
 export const VERIFIED_PUMP_MAINNET_PROGRAM='6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P'
+export const verifiedPumpCurveAddress=(mint:PublicKey):PublicKey=>bondingCurvePda(mint)
 
 export interface VerifiedTokenMetadata {
   name:string;symbol:string;uri:string
