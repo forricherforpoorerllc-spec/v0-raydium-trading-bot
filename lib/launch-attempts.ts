@@ -32,6 +32,10 @@ export interface LaunchAttempt {
  lpBurnSignature?:string
  platformFeeStatus?:'confirmed'|'needs_review'|'not-charged'
  platformFeeSignature?:string
+ /** Immutable pre-submission fee accounting; absent on historical separate-fee launches. */
+ platformFeeMode?:'atomic-create'
+ platformFeeLamports?:number
+ platformFeeRecipient?:string
  postLaunchErrors?:string[]
  postLaunchTxs?:string[]
  snipeBundleStatus?:string
@@ -126,13 +130,30 @@ export function reserveLaunchAttempt(userId:string,id:string,ownerWallet:string,
  return value
 }
 export function updateLaunchAttempt(
- userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'>,
+ userId:string,id:string,updates:Pick<LaunchAttempt,'state'|'mintAddress'|'mintSignature'|'tokenStandard'|'metadataUri'|'authorityErrors'|'postLaunchTxs'|'poolId'|'bundleId'|'snipeCount'|'snipeBundleId'|'note'|'platformFeeStatus'|'platformFeeSignature'|'platformFeeMode'|'platformFeeLamports'|'platformFeeRecipient'>,
 ):LaunchAttempt {
  const folder=userFolder(userId),file=recordPath(folder,id)
  const previous=read(file)
  if(!previous)throw new Error('LAUNCH_ATTEMPT_NOT_FOUND')
  if(previous.state==='confirmed'||previous.state==='rejected_before_submission')
   throw new Error('LAUNCH_ATTEMPT_TERMINAL')
+ if(previous.platformFeeMode==='atomic-create'){
+   if(updates.platformFeeMode!==undefined&&updates.platformFeeMode!==previous.platformFeeMode)
+     throw Error('LAUNCH_ATOMIC_FEE_MODE_IMMUTABLE')
+   if(updates.platformFeeLamports!==undefined&&updates.platformFeeLamports!==previous.platformFeeLamports)
+     throw Error('LAUNCH_ATOMIC_FEE_AMOUNT_IMMUTABLE')
+   if(updates.platformFeeRecipient!==undefined&&updates.platformFeeRecipient!==previous.platformFeeRecipient)
+     throw Error('LAUNCH_ATOMIC_FEE_RECIPIENT_IMMUTABLE')
+   if(updates.platformFeeSignature!==undefined&&
+      previous.platformFeeSignature&&updates.platformFeeSignature!==previous.platformFeeSignature)
+     throw Error('LAUNCH_ATOMIC_FEE_SIGNATURE_IMMUTABLE')
+ }
+ if(updates.platformFeeMode==='atomic-create'){
+   if(!Number.isSafeInteger(updates.platformFeeLamports)||
+     (updates.platformFeeLamports||0)<1||
+     !updates.platformFeeRecipient||!updates.platformFeeSignature)
+     throw Error('LAUNCH_ATOMIC_FEE_RECEIPT_EXPECTATION_INCOMPLETE')
+ }
  const next:LaunchAttempt={...previous,...updates,updatedAt:new Date().toISOString()}
  durableWrite(file,next)
  // Only definitive confirmations or rejects before any possible submission
