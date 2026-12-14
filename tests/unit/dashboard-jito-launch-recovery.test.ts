@@ -41,7 +41,9 @@ describe('dashboard -> Pump create -> Jito -> receipt recovery (NO BROADCAST)',(
   description:'No-send dashboard orchestration',
   imageUri:'data:image/png;base64,aGVsbG8=',
   adminPrivateKey:bs58.encode(admin.secretKey),
-  devBuySol:0,snipeCount:0,requestConfirmed:true,dryRun:false,
+  // This suite specifically validates the historical classic SPL/PumpPortal
+  // path. The new Token-2022 CreateV2 route has separate native acceptance.
+  devBuySol:0,snipeCount:0,tokenStandard:'spl',requestConfirmed:true,dryRun:false,
  }
  const req=(data:any)=>({json:async()=>data}) as any
  const statusReq=()=>({
