@@ -61,7 +61,7 @@ test('Create Pool & Snipe submits AMM v4 native SOL request exactly once and pre
   expect(submitted.requestId).toMatch(/^[a-f0-9-]{36}$/)
   expect(submitted).not.toHaveProperty('wsolAccount')
   await expect(page.getByText(/Finalizing your pool and initial buys/i)).toBeVisible()
-  await expect(page.getByRole('button',{name:'Create Pool & Buy (Jito)'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:/Finalizing original launch/})).toBeDisabled()
   await expect(page.getByText(/Original pool attempt: needs_review/)).toHaveCount(0)
   expect(posts).toBe(1)
   await expect(page.getByText('Pool Deployed',{exact:true})).toHaveCount(0)
