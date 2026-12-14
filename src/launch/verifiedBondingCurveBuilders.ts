@@ -93,12 +93,12 @@ export async function buildPumpFunCreateV2WithCreatorBuyAndAtomicFee(params:{
   })
   if(!amount||amount.lte(new BN(0)))
     throw Error('PUMP_CREATOR_BUY_ZERO_TOKEN_QUOTE')
-  const instructions=await PUMP_SDK.createV2AndBuyInstructions({
+  const instructions=await PUMP_SDK.createV2AndBuyV2Instructions({
     global,mint:params.mint.publicKey,
     user:params.owner.publicKey,creator:params.owner.publicKey,
     name:params.metadata.name,symbol:params.metadata.symbol,
     uri:params.metadata.uri,
-    amount,solAmount,mayhemMode:false,
+    amount,quoteAmount:solAmount,mayhemMode:false,
   })
   if(!Array.isArray(instructions)||instructions.length<2||
     !instructions.some(ix=>ix.programId.equals(PUMP_PROGRAM_ID)))
