@@ -10,6 +10,7 @@
 import { Connection, PublicKey } from '@solana/web3.js';
 import { getLapBuyBudgetSol } from './lapFeeBalance';
 import { prepareUnifiedSpotPlan, UnifiedSpotDelivery } from './unifiedSpotRouter';
+import { swapConfig } from './swapConfig';
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const MIN_BUY_LAMPORTS = 10_000;
@@ -21,11 +22,13 @@ export interface StartupRouteRequest {
   tokenMint: string;
   sessionId: string;
   delivery: UnifiedSpotDelivery;
+  adminTipPayer?: PublicKey;
 }
 export interface StartupRouteDeps {
   readBuyBudget?: typeof getLapBuyBudgetSol;
   prepare?: typeof prepareUnifiedSpotPlan;
   now?: () => number;
+  readAdminTipBalance?: (owner: PublicKey) => Promise<number>;
 }
 export interface StartupRouteResult {
   venue: string;
@@ -55,6 +58,23 @@ export async function verifyStartupPreparedRoute(
   } catch {
     throw Error('SESSION_START_ROUTE_INTENT_INVALID_NO_SEND');
   }
+  let separateTipPayer: PublicKey | undefined;
+  if (req.delivery === 'jito') {
+    // Grouped Jito buys pay exactly one tip from the admin wallet, not from
+    // every child. Verify the original admin's identity and available funds.
+    try {
+      const admin = req.adminTipPayer?.toBase58();
+      if (!admin || new PublicKey(admin).toBase58() !== admin) throw Error('INVALID_ADMIN');
+      separateTipPayer = new PublicKey(admin);
+    } catch {
+      throw Error('SESSION_START_JITO_ADMIN_TIP_PAYER_REQUIRED_NO_SEND');
+    }
+    const balance = await (deps.readAdminTipBalance ??
+      ((owner: PublicKey) => req.connection.getBalance(owner,'confirmed')))(separateTipPayer);
+    const minTip = swapConfig.JITO_TIP_LAMPORTS + 5_000;
+    if(!Number.isSafeInteger(balance) || balance < minTip)
+      throw Error('SESSION_START_JITO_ADMIN_TIP_UNFUNDED_NO_SEND');
+  }
   const budgetSol = await (deps.readBuyBudget ?? getLapBuyBudgetSol)(
     req.connection,req.owner,req.sessionId,
   );
@@ -76,7 +96,7 @@ export async function verifyStartupPreparedRoute(
     direction:'buy',
     inputAmountBaseUnits:String(plannedLamports),
     tokenDecimals:9,
-  },req.connection,{},req.delivery);
+  },req.connection,{},req.delivery,separateTipPayer);
   const inspectedAt=(deps.now ?? Date.now)();
   if(!plan || plan.request?.owner!==owner ||
      plan.request?.tokenMint!==req.tokenMint ||
