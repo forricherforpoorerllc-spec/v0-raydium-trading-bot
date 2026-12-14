@@ -332,4 +332,68 @@ describe('Jito real-source HTTP and signed bundle regression',()=>{
     expect(c.sendTransaction).not.toHaveBeenCalled();
   },25000);
 
+  test('Pump creator CreateV2 fee + first buy use one ordered Jito request with same owner payer only in verified scope',async()=>{
+    const pump=new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
+    const owner=Keypair.generate(),mint=Keypair.generate(),
+      fee=Keypair.generate().publicKey;
+    const createIx=new TransactionInstruction({
+      programId:pump,
+      keys:[{pubkey:mint.publicKey,isSigner:true,isWritable:true}],
+      data:Buffer.from([1])
+    });
+    const buyIx=new TransactionInstruction({
+      programId:pump,
+      keys:[{pubkey:mint.publicKey,isSigner:false,isWritable:true}],
+      data:Buffer.from([2])
+    });
+    const create=new VersionedTransaction(new TransactionMessage({
+      payerKey:owner.publicKey,recentBlockhash:blockhash,
+      instructions:[createIx,SystemProgram.transfer({
+        fromPubkey:owner.publicKey,toPubkey:fee,lamports:123456
+      })]
+    }).compileToV0Message());
+    create.sign([owner,mint]);
+    const buy=new VersionedTransaction(new TransactionMessage({
+      payerKey:owner.publicKey,recentBlockhash:blockhash,
+      instructions:[buyIx]
+    }).compileToV0Message());
+    buy.sign([owner]);
+    const ctx={
+      venue:'pumpfun-creator-buy' as const,
+      mint:mint.publicKey,
+      platformFee:{recipient:fee,lamports:123456}
+    };
+    const c=rpc();
+    c.getSignatureStatuses.mockImplementation(async(signatures:string[])=>({
+      value:signatures.map(()=>({slot:2026,err:null,confirmationStatus:'finalized'}))
+    }));
+    let bundleCount=0,submitted:VersionedTransaction[]=[];
+    reply=(method,path,params)=>{
+      if(method==='sendBundle'){
+        bundleCount++;
+        submitted=params[0].map((encoded:string)=>
+          VersionedTransaction.deserialize(Buffer.from(encoded,'base64')));
+        return {result:'pump-creator-local-jito-capture'};
+      }
+      return {result:{value:[]}};
+    };
+    const response=await sendJitoBundle([create,buy],c as any,owner,10000,
+      'pump-creator-'+Keypair.generate().publicKey.toBase58(),ctx);
+    expect(response.status).toBe('landed');
+    expect(bundleCount).toBe(1);
+    expect(submitted).toHaveLength(3);
+    expect(submitted[0].serialize()).toEqual(create.serialize());
+    expect(submitted[1].serialize()).toEqual(buy.serialize());
+    expect(submitted[2].message.recentBlockhash).toBe(blockhash);
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+    calls=[];
+    await expect(sendJitoBundle([create,buy],c as any,owner,10000))
+      .rejects.toThrow('JITO_DUPLICATE_TRADING_WALLET');
+    expect(calls.some(x=>x.method==='sendBundle')).toBe(false);
+    await expect(sendJitoBundle([create,buy],c as any,owner,10000,
+      undefined,{...ctx,platformFee:{recipient:fee,lamports:123457}}))
+      .rejects.toThrow('PUMP_CREATOR_BUNDLE_PLATFORM_FEE_AMOUNT_MISMATCH');
+    expect(calls.some(x=>x.method==='sendBundle')).toBe(false);
+  },25000);
+
 });
