@@ -18,7 +18,7 @@ test('Create Pool & Snipe submits AMM v4 native SOL request exactly once and pre
     await route.fulfill({status:200,contentType:'application/json',
       body:JSON.stringify({ok:true,data:{
         recoveryId:new URL(route.request().url()).searchParams.get('requestId'),
-        state:'needs_review',retryBlocked:true,
+        operation:'raydium-amm-v4',state:'needs_review',retryBlocked:true,
         chainCheck:{creationProven:false,reason:'Same-slot original bundle not yet verified'},
       }})})
   })
@@ -60,10 +60,9 @@ test('Create Pool & Snipe submits AMM v4 native SOL request exactly once and pre
   })
   expect(submitted.requestId).toMatch(/^[a-f0-9-]{36}$/)
   expect(submitted).not.toHaveProperty('wsolAccount')
-  await expect(page.getByText(/Original recovery reference:/i)).toBeVisible()
-  await expect(page.getByText(/Do not resubmit/)).toBeVisible()
-  await page.getByRole('button',{name:'Check pool status'}).click()
-  await expect(page.getByText(/Original pool attempt: needs_review/)).toBeVisible()
+  await expect(page.getByText(/Finalizing your pool and initial buys/i)).toBeVisible()
+  await expect(page.getByRole('button',{name:'Create Pool & Buy (Jito)'})).toBeDisabled()
+  await expect(page.getByText(/Original pool attempt: needs_review/)).toHaveCount(0)
   expect(posts).toBe(1)
   await expect(page.getByText('Pool Deployed',{exact:true})).toHaveCount(0)
 })
@@ -81,7 +80,7 @@ test('Raydium Launch page posts the same existing-mint AMM v4 route and never re
   await page.route('**/api/launch?requestId=*',async route=>{
     await route.fulfill({status:200,contentType:'application/json',
       body:JSON.stringify({ok:true,data:{
-        state:'needs_review',retryBlocked:true,
+        operation:'raydium-amm-v4',state:'needs_review',retryBlocked:true,
         chainCheck:{reason:'Original bundle still has no same-slot receipts'},
       }})})
   })
@@ -116,9 +115,9 @@ test('Raydium Launch page posts the same existing-mint AMM v4 route and never re
     dryRun:false,
   })
   expect(payload).not.toHaveProperty('prewrappedWsol')
-  await expect(page.getByText(/Original recovery reference:/)).toBeVisible()
-  await page.getByRole('button',{name:'Check original launch status'}).click()
-  await expect(page.getByText(/Original launch status: needs_review/)).toBeVisible()
+  await expect(page.getByText(/Finalizing pool and initial buys; checking automatically/i)).toBeVisible()
+  await expect(page.getByRole('button',{name:/Finalizing original launch/})).toBeDisabled()
+  await expect(page.getByText(/Original launch status: needs_review/)).toHaveCount(0)
   expect(launches).toBe(1)
   await expect(page.getByText('Launch Confirmed',{exact:true})).toHaveCount(0)
 })
