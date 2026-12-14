@@ -378,7 +378,7 @@ function CreatePoolInner() {
       })
       // HTTP 202 means the signed creation remains under read-only recovery;
       // never render a success screen or re-POST a second launch.
-      if(mode==="pool+snipe"&&json.pending===true){
+      if(mode==="pool+snipe"&&(json as {pending?:boolean}).pending===true){
         setDeployError("")
         return
       }
