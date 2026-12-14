@@ -1,0 +1,153 @@
+name: QA CPMM real pool creation - manual mainnet proof
+
+on:
+  push:
+    branches:
+      - qa/cpmm-mainnet-pool-proof-2026-12-14
+    paths:
+      - 'src/qaCpmmPoolCreate.ts'
+      - 'src/launch/raydiumLaunch.ts'
+      - '.github/workflows/qa-cpmm-real-pool.yml'
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Exact phrase CREATE_CPMM_POOL_ON_MAINNET; spends real SOL'
+        type: string
+        required: true
+      mint_address:
+        description: 'Existing classic SPL token mint owned/funded by the QA wallet'
+        type: string
+        required: true
+      qa_wallet_public_key:
+        description: 'Dedicated QA wallet public address (must match GitHub secret)'
+        type: string
+        required: true
+      quote_sol:
+        description: 'Actual SOL liquidity: 0.01 to 0.03'
+        type: string
+        default: '0.01'
+        required: true
+      token_percent:
+        description: 'Percent of mint supply seeded, 1 to 80; QA wallet must own it'
+        type: string
+        default: '80'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-cpmm-real-pool-${{ github.event.inputs.mint_address || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  no-broadcast-source-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DRY_RUN: 'true'
+      JITO_ENABLED: 'false'
+      LAUNCH_BURN_LP: 'false'
+      LAUNCH_SNIPE_WALLET_COUNT: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: qa/cpmm-mainnet-pool-proof-2026-12-14
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned app and transaction source dependencies
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Check QA script syntax without executing it
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const ts=require('typescript');
+          const fs=require('fs');
+          const p='src/qaCpmmPoolCreate.ts';
+          const result=ts.transpileModule(fs.readFileSync(p,'utf8'),{
+            fileName:p,reportDiagnostics:true,
+            compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
+          });
+          if((result.diagnostics||[]).some(d=>d.category===ts.DiagnosticCategory.Error))
+            throw Error('QA TypeScript syntax invalid');
+          console.log('QA source syntax: passed; no blockchain writes');
+          NODE
+      - name: Test existing pool-route and production launch safety invariants
+        run: |
+          set -euo pipefail
+          test "$DRY_RUN" = true
+          test "$JITO_ENABLED" = false
+          test "$LAUNCH_BURN_LP" = false
+          test "$LAUNCH_SNIPE_WALLET_COUNT" = 0
+          ./node_modules/.bin/jest --config jest.config.js --runInBand --silent \
+            tests/unit/pool-launch-route-policy.test.ts \
+            tests/unit/raydium-atomic-pool-actions.test.ts \
+            tests/unit/cpmm-exact-liquidity-amounts.test.ts
+      - name: Confirm mainnet QA cannot run from push or PR
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo 'Push source gate only. No keys, RPC submission, or Jito.'
+          fi
+
+  real-mainnet-pool:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirmation == 'CREATE_CPMM_POOL_ON_MAINNET' }}
+    needs: no-broadcast-source-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: qa-mainnet-pool
+    env:
+      CI: 'true'
+      DRY_RUN: 'false'
+      JITO_ENABLED: 'false'
+      LAUNCH_BURN_LP: 'false'
+      LAUNCH_SNIPE_WALLET_COUNT: '0'
+      QA_CPMM_CONFIRMATION: ${{ inputs.confirmation }}
+      QA_MINT_ADDRESS: ${{ inputs.mint_address }}
+      QA_WALLET_PUBLIC_KEY: ${{ inputs.qa_wallet_public_key }}
+      QA_QUOTE_SOL: ${{ inputs.quote_sol }}
+      QA_TOKEN_PERCENT: ${{ inputs.token_percent }}
+      QA_POOL_WALLET_SECRET_B58: ${{ secrets.QA_POOL_WALLET_SECRET_B58 }}
+      RPC_URL: ${{ secrets.QA_SOLANA_RPC_URL }}
+      BOT_SESSION_ID: qa_cpmm_mainnet
+      TRADE_JOURNAL_DIR: ${{ runner.temp }}/qa-cpmm-trade-journal
+      QA_REPORT_PATH: ${{ runner.temp }}/qa-cpmm-proof.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: qa/cpmm-mainnet-pool-proof-2026-12-14
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned SDK versions
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd src && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Require dedicated signer and RPC secrets before any action
+        run: |
+          set -euo pipefail
+          test -n "$QA_POOL_WALLET_SECRET_B58" || { echo 'Missing QA_POOL_WALLET_SECRET_B58'; exit 1; }
+          test -n "$RPC_URL" || { echo 'Missing QA_SOLANA_RPC_URL'; exit 1; }
+          test "$QA_CPMM_CONFIRMATION" = CREATE_CPMM_POOL_ON_MAINNET
+      - name: Submit ONE real pool creation and verify finalized on-chain state
+        working-directory: src
+        run: |
+          set -euo pipefail
+          node -r ts-node/register/transpile-only qaCpmmPoolCreate.ts
+      - name: Preserve public receipt and signed-transaction recovery journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-cpmm-mainnet-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/qa-cpmm-proof.json
+            ${{ runner.temp }}/qa-cpmm-trade-journal/
+          if-no-files-found: warn
+          retention-days: 90
