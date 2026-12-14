@@ -1,0 +1,82 @@
+/**
+ * CPMM pool-ONLY direct RPC settlement. No initial buys -> no reason to
+ * require a Jito bundle or spend an additional Jito tip. This is a single,
+ * pre-signed, atomic Solana pool-create + platform-fee transaction.
+ *
+ * The ORIGINAL signature is recorded on the persistent trade journal before
+ * the first send. On any ambiguous submission/status no retry or replacement
+ * transaction is attempted; read-only recovery owns the next decision.
+ */
+import {Connection,VersionedTransaction} from '@solana/web3.js'
+import bs58 from 'bs58'
+import {prepareTradeJournal,markTradeJournal} from '../tradeJournal'
+import {verifySignedVersionedTransaction} from './verifiedJitoLaunchEnvelope'
+
+export type VerifiedDirectCpmmOutcome={
+  status:'landed'|'failed'|'timeout'
+  bundleId:string // Legacy dashboard field; explicitly prefixed RPC_DIRECT
+  signatures:[string]
+  transport:'rpc-direct'
+}
+
+const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))
+
+export async function submitVerifiedCpmmPoolOnly(
+  transaction:VersionedTransaction,
+  connection:Connection,
+  sessionId:string,
+  timeoutMs=45000,
+):Promise<VerifiedDirectCpmmOutcome>{
+  if(process.env.DRY_RUN==='true')
+    throw Error('CPMM_DIRECT_DRY_RUN_BROADCAST_FORBIDDEN')
+  if(!/^[a-zA-Z0-9_.-]{1,128}$/.test(sessionId))
+    throw Error('CPMM_DIRECT_INVALID_SESSION_ID')
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>120000)
+    throw Error('CPMM_DIRECT_INVALID_RECEIPT_TIMEOUT')
+  verifySignedVersionedTransaction(transaction)
+  const signature=bs58.encode(Buffer.from(transaction.signatures[0]))
+  const bundleId='RPC_DIRECT_'+signature
+  // This durable record precedes any network submission.
+  prepareTradeJournal(transaction,signature,'pool-create',sessionId)
+  let sentSignature:string
+  try{
+    sentSignature=await connection.sendRawTransaction(transaction.serialize(),{
+      skipPreflight:false,preflightCommitment:'confirmed',maxRetries:0
+    })
+  }catch(error:any){
+    markTradeJournal(signature,'unknown',sessionId,'Original pool-create transport outcome ambiguous; do not resend')
+    throw Error('CPMM_DIRECT_SEND_OUTCOME_UNKNOWN: '+String(error?.message||error).slice(0,260))
+  }
+  if(sentSignature!==signature){
+    markTradeJournal(signature,'unknown',sessionId,'RPC returned a different signature; reconcile original only')
+    throw Error('CPMM_DIRECT_RPC_SIGNATURE_MISMATCH')
+  }
+  markTradeJournal(signature,'submitted',sessionId,'Original signed pool-create accepted by RPC')
+  const deadline=Date.now()+timeoutMs
+  while(Date.now()<deadline){
+    let status
+    try{
+      const reply=await connection.getSignatureStatus(signature,{searchTransactionHistory:true})
+      status=reply.value
+    }catch{
+      // Provider outage does not prove that a transaction failed. Keep
+      // checking original signature without submitting any new transaction.
+      await sleep(800)
+      continue
+    }
+    if(status?.confirmationStatus==='finalized'){
+      if(status.err){
+        markTradeJournal(signature,'failed',sessionId,'Original pool-create finalized with execution error')
+        return {status:'failed',bundleId,signatures:[signature],transport:'rpc-direct'}
+      }
+      markTradeJournal(signature,'confirmed',sessionId,
+        'Original pool-create and its in-transaction platform fee finalized',
+        status.slot)
+      return {status:'landed',bundleId,signatures:[signature],transport:'rpc-direct'}
+    }
+    await sleep(800)
+  }
+  markTradeJournal(signature,'unknown',sessionId,
+    'Original pool-create not finalized by deadline; never assume fee unpaid or retry')
+  return {status:'timeout',bundleId,signatures:[signature],transport:'rpc-direct'}
+}
