@@ -10,6 +10,7 @@ import {getLaunchStatus} from '@/lib/api-client'
 
 export interface AmmV4RecoveryView {
   operation?:string
+  platformFeeMode?:string
   state:string
   retryBlocked?:boolean
   mintAddress?:string
@@ -27,9 +28,11 @@ export interface AmmV4RecoveryView {
 
 export function useAmmV4LaunchRecovery({
   recoveryId,enabled,onConfirmed,onRejected,onPending,
+  expectedOperation='raydium-amm-v4',
 }:{
   recoveryId:string
   enabled:boolean
+  expectedOperation?:'raydium-amm-v4'|'pumpfun'
   onConfirmed:(attempt:AmmV4RecoveryView)=>void
   onRejected:()=>void
   onPending?:(attempt:AmmV4RecoveryView)=>void
@@ -47,8 +50,11 @@ export function useAmmV4LaunchRecovery({
         const result=await getLaunchStatus(recoveryId)
         if(cancelled)return
         const attempt=result.data as AmmV4RecoveryView|undefined
-        // Do not alter Pump.fun, LaunchLab, CPMM pool-only or other routes.
-        if(attempt?.operation!=='raydium-amm-v4')return
+        // Recover only the explicitly requested venue. Legacy Pump.fun and
+        // all other routes retain their existing independent behavior.
+        if(attempt?.operation!==expectedOperation)return
+        if(expectedOperation==='pumpfun'&&attempt.platformFeeMode!=='atomic-create')
+          return
         if(attempt.state==='confirmed'&&attempt.mintAddress&&attempt.poolId&&
            attempt.platformFeeStatus==='confirmed'){
           callbacks.current.onConfirmed(attempt)
@@ -71,5 +77,5 @@ export function useAmmV4LaunchRecovery({
     }
     timer=setTimeout(poll,500)
     return()=>{cancelled=true;if(timer)clearTimeout(timer)}
-  },[recoveryId,enabled])
+  },[recoveryId,enabled,expectedOperation])
 }
