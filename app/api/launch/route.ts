@@ -42,7 +42,7 @@ import {reserveLaunchAttempt,updateLaunchAttempt,findLaunchAttempt,recordConfirm
 import {reconcileSavedLaunchAttempt} from '@/lib/launch-reconciliation'
 import {listTradeJournal} from '@/src/tradeJournal'
 import {listCustodyJournal} from '@/src/custodyJournal'
-import { sendJitoBundle } from '@/src/jito'
+import { sendJitoBundle,JitoLaunchPreSubmissionError } from '@/src/jito'
 import { selectPoolLaunchRoute } from '@/src/launch/poolRoutePolicy'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
@@ -771,12 +771,21 @@ export async function POST(req: NextRequest) {
         note:'Original signed AMM v4 create includes 1-3 buyer native SOL funding and atomic fee; same-slot Jito receipts required',
       })
       possibleOnChainActivity=true
-      const result=await sendJitoBundle(
-        [signed.create.transaction,...signed.buys],
-        connection,adminKeypair,jitoTip,launchRecoveryId,{
-          venue:'raydium-amm-v4',poolId:signed.poolId,
-          platformFee:{recipient:platformFeeRecipient,lamports:feeLamports},
-        })
+      let result:Awaited<ReturnType<typeof sendJitoBundle>>
+      try {
+        result=await sendJitoBundle(
+          [signed.create.transaction,...signed.buys],
+          connection,adminKeypair,jitoTip,launchRecoveryId,{
+            venue:'raydium-amm-v4',poolId:signed.poolId,
+            platformFee:{recipient:platformFeeRecipient,lamports:feeLamports},
+          })
+      }catch(error){
+        if(error instanceof JitoLaunchPreSubmissionError){
+          // Verified failure occurred BEFORE Jito journal or transport.
+          possibleOnChainActivity=false
+        }
+        throw error
+      }
       if(result.signatures?.length!==snipeCount+1||
         result.signatures[0]!==createSig)
         throw Error('AMMV4_ORIGINAL_CREATE_OR_BUY_SIGNATURE_MISMATCH')
@@ -1984,6 +1993,13 @@ export async function POST(req: NextRequest) {
           submissionTransport:'jito',
         },
       },{status:recovered?200:202})
+    }
+    if(err instanceof JitoLaunchPreSubmissionError&&!possibleOnChainActivity){
+      return NextResponse.json({
+        ok:false,retryBlocked:false,
+        recoveryId:attemptReserved?launchRecoveryId:undefined,
+        error:'Pool preparation paused safely before submission. No transaction or launch fee was sent.',
+      },{status:503})
     }
     if(err instanceof AmmV4NativeBudgetError&&!possibleOnChainActivity){
       return NextResponse.json({ok:false,error:'AMMV4_INSUFFICIENT_OWNER_SOL_FOR_POOL_AND_ATOMIC_BUYER_FUNDING',
