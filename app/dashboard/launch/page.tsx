@@ -504,6 +504,21 @@ export default function LaunchPage() {
             Token decimals: 6 (pump.fun standard). Supply: 1,000,000,000. When the bonding curve completes, trading migrates to PumpSwap automatically.
           </div>
         </Section>
+      ) : mode==="launchlab" ? (
+        <Section title="Raydium LaunchLab Standard Bonding Curve" icon={Rocket}
+          sub="Creates a new classic SPL token and LaunchLab curve; optional creator buy occurs in the same signed transaction.">
+          <Field label="Creator Purchase (SOL)" tooltip="This is your own initial purchase built inside the same creation transaction. Set 0 to create only.">
+            <div className="flex items-center gap-2">
+              <input type="number" min={0} max={10} step={0.01} value={devBuySol}
+                onChange={(e)=>setDevBuySol(e.target.value)}
+                className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
+              <span className="text-sm text-muted-foreground">SOL</span>
+            </div>
+          </Field>
+          <p className="text-sm text-muted-foreground">
+            Standard LaunchLab curve uses 6 decimals, SOL quote and a Raydium CPMM graduation setting. This route creates the token and optional creator purchase together; automatic graduation and custom bonding-curve settings remain separate acceptance gates.
+          </p>
+        </Section>
       ) : mode==="pumpswap" ? (
         <Section title="PumpSwap Direct Pool" icon={Rocket}
           sub="For an existing classic SPL mint. Atomic WSOL wrapping, pool creation and launch fee; no Jito tip.">
@@ -612,7 +627,7 @@ export default function LaunchPage() {
       )}
 
       {/* Post-launch actions */}
-      {mode!=="pumpswap"&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
+      {mode!=="pumpswap"&&mode!=="launchlab"&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
         <Toggle checked={revokeMint} onChange={setRevokeMint}
           label="Revoke Mint Authority"
           sub="setAuthority(mintAddress, null) — prevents anyone from minting new tokens" />
@@ -771,6 +786,7 @@ export default function LaunchPage() {
           <div className="text-xs text-muted-foreground">
             {mode === "pumpfun"
               ? `Estimate includes dev buy, ${snipeCount} snipe wallet(s), Jito tip, and launch buffer.`
+              :mode==="launchlab"?"Estimate includes optional creator buy, standard LaunchLab token/curve rent and the platform fee. No Jito tip."
               :mode==="pumpswap"?"Estimate includes quote SOL, the platform fee and pool rent. No Jito tip or separate WSOL payment.":"Estimate includes initial liquidity, Raydium pool creation, platform fee, rent, and buffer. Pool-only uses direct RPC, no Jito tip."}
           </div>
           {walletStatus && !walletStatus.sufficient && (
@@ -783,7 +799,7 @@ export default function LaunchPage() {
       </Section>
 
       {/* Jito bundle */}
-      <Section title={mode==="pumpfun"?"Jito Bundle":"Direct Pool Submission"} icon={Zap} sub={mode==="pumpfun"?"An atomic Jito bundle contains create and requested purchases.":"Pool-only creation uses one signed Solana transaction; no Jito tip."}>
+      <Section title={mode==="pumpfun"?"Jito Bundle":"Direct Launch Submission"} icon={Zap} sub={mode==="pumpfun"?"An atomic Jito bundle contains create and requested purchases.":mode==="launchlab"?"Standard bonding curve and optional creator purchase are one signed Solana transaction; no Jito tip.":"Pool-only creation uses one signed Solana transaction; no Jito tip."}>
         {mode==="pumpfun"&&<Field label="Jito Tip (lamports)" tooltip="Pump.fun bundle tip; default 100000 lamports">
           <div className="flex items-center gap-3">
             <input type="number" min={1000} step={10000} value={jitoTip}
@@ -794,9 +810,9 @@ export default function LaunchPage() {
             </span>
           </div>
         </Field>}
-        <Toggle checked={dryRun} onChange={setDryRun}
+        {mode!=="launchlab"&&mode!=="pumpswap"&&<Toggle checked={dryRun} onChange={setDryRun}
           label="Dry Run Mode"
-          sub="DRY_RUN=true — simulates the full launch without sending any real transactions" />
+          sub="DRY_RUN=true — simulates the full launch without sending any real transactions" />}
       </Section>
 
       {/* Validation errors */}
@@ -916,7 +932,7 @@ export default function LaunchPage() {
             {launching ? (
               <><Loader2 className="w-4 h-4 animate-spin" /> Launching...</>
             ) : (
-              <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : `Launch on ${mode === "pumpfun" ? "pump.fun" : "Raydium"}`}</>
+              <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : `Launch on ${mode === "pumpfun" ? "pump.fun" : mode==="pumpswap"?"PumpSwap":mode==="launchlab"?"LaunchLab":"Raydium"}`}</>
             )}
           </button>
         </div>
