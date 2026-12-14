@@ -355,6 +355,7 @@ export default function LaunchPage() {
     setLaunching(true)
     setLaunchError("")
     let stableRequestId: string | undefined
+    let poolPostStarted=false
     if (!dryRun) {
       try {
         stableRequestId = sessionStorage.getItem("general-launch-current-id") || crypto.randomUUID()
@@ -381,11 +382,17 @@ export default function LaunchPage() {
               `Wallet has ${pre.data?.balanceSol?.toFixed(4) ?? "0"} SOL — needs ${(pre.data?.requiredSol??estSol).toFixed(4)} SOL ` +
               `(${mode === "pumpfun" ? "dev buy + snipes" : "liquidity + snipes"} + fees). Fund the wallet and try again.`
             )
+            if(raydiumExistingSnipe){
+              try{sessionStorage.removeItem("general-launch-current-id")}catch{}
+              setLaunchRecoveryId("")
+            }
             setLaunching(false)
             return
           }
         } catch(e:any) {
           if(raydiumExistingSnipe){
+            try{sessionStorage.removeItem("general-launch-current-id")}catch{}
+            setLaunchRecoveryId("")
             setLaunchError(e?.message||"Current funding quote unavailable")
             return
           }
@@ -403,6 +410,7 @@ export default function LaunchPage() {
         try{sessionStorage.setItem("general-launch-current-ammv4","1")}catch{}
         setRecoveringAmmV4(true)
       }
+      poolPostStarted=true
       const res = await api.launchToken({
         mode,
         existingMintAddress:mode==="pumpswap"||raydiumExistingSnipe?existingMintAddress.trim():undefined,
@@ -461,8 +469,19 @@ export default function LaunchPage() {
         }
       }
     } catch (e: any) {
-      if(raydiumExistingSnipe&&stableRequestId&&
-         String(e?.message||"").startsWith("Connection lost or request timed out")){
+      const knownNoSend=raydiumExistingSnipe&&stableRequestId&&
+        (!poolPostStarted||e?.retryBlocked===false||
+         ((e?.httpStatus===400||e?.httpStatus===422)&&!e?.recordedRecoveryId))
+      if(knownNoSend){
+        try{
+          sessionStorage.removeItem("general-launch-current-id")
+          sessionStorage.removeItem("general-launch-current-ammv4")
+        }catch{}
+        setLaunchRecoveryId("")
+        setRecoveringAmmV4(false)
+        setLaunchError("No pool transaction was submitted. Review the settings before trying again.")
+      }else if(raydiumExistingSnipe&&stableRequestId&&
+              (!e?.httpStatus||e?.retryBlocked===true)){
         setLaunchError("")
       }else setLaunchError((e?.message || "Launch response unavailable") +
         (stableRequestId ? " Original recovery reference: " + stableRequestId +
