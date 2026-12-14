@@ -603,7 +603,7 @@ async function main() {
     } else if (sessionOpt === 3) {
       // ── OPTION 3: Launch a new token ──────────────────────────────────────
       console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
-      console.log(chalk.bold.white('║  TOKEN LAUNCH — CREATE + BUNDLED SNIPE + VOLUME TRADE       ║'));
+      console.log(chalk.bold.white('║  TOKEN LAUNCH — MARKET-SPECIFIC CREATE, OPTIONAL JITO BUYS  ║'));
       console.log(chalk.bold.white('╚══════════════════════════════════════════════════════════════╝\n'));
 
       // Validate launch config
@@ -627,6 +627,12 @@ async function main() {
         console.log(chalk.cyan(`  LP:             ${launchConfig.INITIAL_LIQUIDITY_SOL} SOL + ${launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT}% of supply`));
       }
       console.log(chalk.cyan(`  Jito tip:       ${launchConfig.LAUNCH_TIP_LAMPORTS} lamports`));
+      if (mode === 'raydium') {
+        log('Raydium CLI: mint first, confirm pool via direct RPC; optional buys use a separate Jito bundle.', 'yellow');
+        log('The dashboard uses Jito for pool creation instead; neither path is atomic with later buys.', 'yellow');
+      } else {
+        log('Pump.fun CLI: create + requested buys + tip are submitted in ONE Jito bundle.', 'cyan');
+      }
       console.log(chalk.cyan(`  Revoke mint:    ${launchConfig.REVOKE_MINT_AUTHORITY}`));
       console.log(chalk.cyan(`  Revoke freeze:  ${launchConfig.REVOKE_FREEZE_AUTHORITY}`));
       if (mode === 'raydium') {
@@ -709,7 +715,13 @@ async function main() {
         log(`Funding snipe wallets: ${totalFunding.toFixed(4)} SOL total...`, 'yellow');
         const { successWallets } = await distributeSol(adminWallet, snipeWallets, totalFunding, connection);
         if (successWallets.length < snipeWallets.length) {
-          log(`Warning: only ${successWallets.length}/${snipeWallets.length} wallets funded`, 'red');
+          // Some wallets may hold SOL. Do not mint a token or create a pool
+          // using an incomplete funding set. The encrypted LaunchRecovery file
+          // was written above: inspect the original transfers before any retry.
+          throw new Error(
+            `LAUNCH_SNIPE_PREFUND_PARTIAL_NO_CREATE: ${successWallets.length}/${snipeWallets.length} funded; ` +
+            'original encrypted launch recovery file retained for reconciliation'
+          );
         }
       }
 
