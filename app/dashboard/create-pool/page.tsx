@@ -285,6 +285,9 @@ function CreatePoolInner() {
           setDeployRecoveryId("")
           setDeployError("Original request was rejected before submission. No new transaction was sent. Review the budget before trying again.")
         }
+      } else if(attempt.operation==="raydium-amm-v4"){
+        setMode("pool+snipe")
+        setDeployError("")
       } else {
         setDeployError("Original pool attempt: "+attempt.state+
           (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
@@ -399,9 +402,19 @@ function CreatePoolInner() {
       }
       setStep(successStep)
     } catch (e: any) {
-      if(mode==="pool+snipe"&&stablePoolRequestId&&
-         String(e?.message||"").startsWith("Connection lost or request timed out")){
-        // The server may have received the first POST. Poll its original ID.
+      const knownNoSend=mode==="pool+snipe"&&stablePoolRequestId&&
+        (e?.retryBlocked===false ||
+         ((e?.httpStatus===400||e?.httpStatus===422)&&!e?.recordedRecoveryId))
+      if(knownNoSend){
+        // Only the server can certify a no-send result. Clear the abandoned
+        // browser ID so a corrected submission gets its own stable UUID.
+        try{sessionStorage.removeItem("raydium-pool-current-id")}catch{}
+        setDeployRecoveryId("")
+        setDeployError("No pool transaction was submitted. Review the launch details and try again.")
+      }else if(mode==="pool+snipe"&&stablePoolRequestId&&
+         (!e?.httpStatus||e?.retryBlocked===true)){
+        // Timeout or ambiguous transport: keep the ID and poll original
+        // signatures without another transaction or a technical error.
         setDeployError("")
       }else setDeployError((e.message || "Pool deployment response unavailable") +
         (stablePoolRequestId ? " Original recovery reference: "+stablePoolRequestId+
