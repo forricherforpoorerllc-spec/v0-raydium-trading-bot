@@ -302,7 +302,7 @@ function CreatePoolInner() {
         initialLiquiditySol: liq,
         liquidityTokenPct: pct,
         burnLp,
-        snipeCount: mode === "pool+snipe" ? raydiumSnipeCount : 0,
+        snipeCount: 0, // Pool-only API path; combined route is blocked before this call.
         snipeSolPerWallet: snipeSolPerWalletNum || 0.1,
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
