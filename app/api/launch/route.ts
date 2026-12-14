@@ -438,7 +438,7 @@ export async function POST(req: NextRequest) {
   // Never substitute a pool-only launch when purchases were requested.
   if(mode==='raydium'){
     const poolRoute=selectPoolLaunchRoute(body.snipeCount ?? 0)
-    if(!poolRoute.ok)
+    if('code' in poolRoute)
       return NextResponse.json({ok:false,
         error:poolRoute.code+': an AMM v4/CLMM ordered Jito create+buy adapter has not yet passed verification. No pool or purchases were submitted.',
         candidatePoolTypes:poolRoute.candidateFamilies,
