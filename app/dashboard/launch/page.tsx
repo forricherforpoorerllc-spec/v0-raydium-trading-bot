@@ -248,7 +248,7 @@ export default function LaunchPage() {
     if (!dryRun && !imageUri.trim() && !imageFile) errs.push("A token image file or URL is required for both pump.fun and Raydium minting")
     if (mode === "raydium") {
       if (raydiumAction === "pool-and-snipe") {
-        errs.push("Atomic pool creation + purchases is not yet available. One signed transaction must contain both; no two-stage fallback will be submitted.")
+        errs.push("Create Pool & Snipe needs one ordered atomic Jito bundle with pool creation followed by purchases; no compatible route is validated yet.")
       }
       const liq = parseFloat(initialLiquiditySol)
       if (isNaN(liq) || liq <= 0) errs.push("Initial liquidity SOL must be > 0")
@@ -387,7 +387,7 @@ export default function LaunchPage() {
             <p className="text-sm text-muted-foreground leading-relaxed">
               {m === "pumpfun"
                 ? "Launch on bonding curve via pumpportal. Auto-graduates to Raydium when market cap threshold is hit."
-                : "Create SPL token, then a Raydium CPMM pool via Jito. Pool creation and purchases are separate unless a one-transaction composer is verified."}
+                : "Create a Raydium pool; initial purchases, if requested, must execute in the same atomic Jito bundle on a compatible pool type."}
             </p>
           </button>
         ))}
@@ -489,7 +489,7 @@ export default function LaunchPage() {
             <button type="button" onClick={() => {setRaydiumAction("pool-and-snipe");setSnipeCount(1)}}
               className={`p-3 text-left text-sm border rounded-lg ${raydiumAction === "pool-and-snipe" ? "border-amber-400 bg-amber-400/5" : "border-border"}`}>
               <strong className="block">Create Pool &amp; Snipe</strong>
-              <span className="text-xs text-muted-foreground">One signed transaction required. Not available until validated.</span>
+              <span className="text-xs text-muted-foreground">One ordered Jito bundle required. Not available until validated.</span>
             </button>
           </div>
           <div className="grid sm:grid-cols-2 gap-4">
@@ -517,10 +517,10 @@ export default function LaunchPage() {
         icon={Zap}
         sub={mode === "pumpfun"
           ? "Fresh wallets that buy immediately after launch in the same Jito bundle (max 3)"
-          : "Pool initialization and every selected purchase must share ONE signed Solana transaction. Not currently supported by the Raydium builder."}
+          : "Pool initialization followed by initial buys must execute in ONE atomic Jito bundle. No compatible pool adapter is verified yet."}
       >
         <div className="grid sm:grid-cols-2 gap-4">
-          <Field label="Snipe Wallet Count" tooltip="Requested launch purchase wallets. For Raydium they must fit in one signed transaction with pool initialization; the current Raydium builder cannot yet do this.">
+          <Field label="Snipe Wallet Count" tooltip="Requested initial purchase wallets. For Raydium they must be in the same ordered Jito bundle as pool initialization.">
             <div className="flex gap-2">
               {[0, 1, 2, 3].map((n) => (
                 <button key={n} onClick={() => setSnipeCount(n)}
