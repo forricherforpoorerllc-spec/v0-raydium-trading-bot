@@ -159,10 +159,12 @@ export default function LaunchPage() {
   const [launchRecoveryId, setLaunchRecoveryId] = useState("")
   const [checkingRecovery, setCheckingRecovery] = useState(false)
   const [recoveringAmmV4,setRecoveringAmmV4]=useState(false)
+  const [recoveringNativePump,setRecoveringNativePump]=useState(false)
   useEffect(() => {
     try {
       setLaunchRecoveryId(sessionStorage.getItem("general-launch-current-id") || "")
       setRecoveringAmmV4(sessionStorage.getItem("general-launch-current-ammv4")==="1")
+      setRecoveringNativePump(sessionStorage.getItem("general-launch-current-nativepump")==="1")
     } catch { /* Browser storage may be unavailable. */ }
   }, [])
 
@@ -195,7 +197,8 @@ export default function LaunchPage() {
           setLaunchRecoveryId("")
           setLaunchError("Original request was rejected before submission. No new transaction was sent. Review the budget before trying again.")
         }
-      } else if(attempt.operation==="raydium-amm-v4"){
+      } else if(attempt.operation==="raydium-amm-v4"||
+                (attempt.operation==="pumpfun"&&attempt.platformFeeMode==="atomic-create")){
         // Pending is not a failure requiring user intervention. GET polling
         // continues automatically; it does not resubmit the launch.
         setLaunchError("")
@@ -205,7 +208,7 @@ export default function LaunchPage() {
           ". Keep the original recovery reference for the next receipt check.")
       }
     } catch (e: any) {
-      if(recoveringAmmV4)setLaunchError("")
+      if(recoveringAmmV4||recoveringNativePump)setLaunchError("")
       else setLaunchError(e?.message || "Could not retrieve the original launch status.")
     } finally { setCheckingRecovery(false) }
   }
@@ -248,6 +251,48 @@ export default function LaunchPage() {
       try{
         sessionStorage.removeItem("general-launch-current-id")
         sessionStorage.removeItem("general-launch-current-ammv4")
+      }catch{}
+    },
+  })
+
+  // Recover native Pump CreateV2 and optional creator-first buy by checking
+  // the SAME original signatures, never by resending an expired bundle.
+  useAmmV4LaunchRecovery({
+    expectedOperation:'pumpfun',recoveryId:launchRecoveryId,
+    enabled:recoveringNativePump&&!!launchRecoveryId,
+    onPending:()=>{
+      setMode("pumpfun")
+      setLaunchError("")
+    },
+    onConfirmed:attempt=>{
+      setMode("pumpfun")
+      setResult({
+        mintAddress:attempt.mintAddress!,
+        poolId:attempt.poolId!,
+        bundleStatus:"landed",snipeCount:0,
+        bundleId:attempt.bundleId,
+        submissionTransport:attempt.bundleId?.startsWith("RPC_DIRECT_")
+          ?"rpc-direct":"jito",
+        recoveryId:launchRecoveryId,
+        platformFeeStatus:attempt.platformFeeStatus,
+        platformFeeSignature:attempt.platformFeeSignature,
+        note:attempt.note,
+      })
+      setLaunchError("")
+      setLaunchRecoveryId("")
+      setRecoveringNativePump(false)
+      try{
+        sessionStorage.removeItem("general-launch-current-id")
+        sessionStorage.removeItem("general-launch-current-nativepump")
+      }catch{}
+    },
+    onRejected:()=>{
+      setLaunchRecoveryId("")
+      setRecoveringNativePump(false)
+      setLaunchError("No token transaction was submitted. Review your launch settings before retrying.")
+      try{
+        sessionStorage.removeItem("general-launch-current-id")
+        sessionStorage.removeItem("general-launch-current-nativepump")
       }catch{}
     },
   })
@@ -353,6 +398,8 @@ export default function LaunchPage() {
 
   const handleLaunch = async () => {
     if (!validate()) return
+    const nativePumpCreation=mode==="pumpfun"&&snipeCount===0&&
+      !revokeMint&&!revokeFreeze&&!dryRun
     setLaunching(true)
     setLaunchError("")
     let stableRequestId: string | undefined
@@ -411,6 +458,10 @@ export default function LaunchPage() {
         try{sessionStorage.setItem("general-launch-current-ammv4","1")}catch{}
         setRecoveringAmmV4(true)
       }
+      if(nativePumpCreation){
+        try{sessionStorage.setItem("general-launch-current-nativepump","1")}catch{}
+        setRecoveringNativePump(true)
+      }
       poolPostStarted=true
       const res = await api.launchToken({
         mode,
@@ -437,7 +488,8 @@ export default function LaunchPage() {
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
-      if(raydiumExistingSnipe&&(res as {pending?:boolean}).pending===true){
+      if((raydiumExistingSnipe||nativePumpCreation)&&
+         (res as {pending?:boolean}).pending===true){
         // One signed launch is already being verified. Never treat this as
         // success, show a technical Jito error, or POST a second launch.
         setLaunchError("")
@@ -463,25 +515,30 @@ export default function LaunchPage() {
         try {
           sessionStorage.removeItem("general-launch-current-id")
           if(raydiumExistingSnipe)sessionStorage.removeItem("general-launch-current-ammv4")
+          if(nativePumpCreation)sessionStorage.removeItem("general-launch-current-nativepump")
         }catch{}
-        if(raydiumExistingSnipe){
-          setRecoveringAmmV4(false)
+        if(raydiumExistingSnipe||nativePumpCreation){
+          if(raydiumExistingSnipe)setRecoveringAmmV4(false)
+          if(nativePumpCreation)setRecoveringNativePump(false)
           setLaunchRecoveryId("")
         }
       }
     } catch (e: any) {
-      const knownNoSend=raydiumExistingSnipe&&stableRequestId&&
+      const knownNoSend=(raydiumExistingSnipe||nativePumpCreation)&&
+        stableRequestId&&
         (!poolPostStarted||e?.retryBlocked===false||
          ((e?.httpStatus===400||e?.httpStatus===422)&&!e?.recordedRecoveryId))
       if(knownNoSend){
         try{
           sessionStorage.removeItem("general-launch-current-id")
           sessionStorage.removeItem("general-launch-current-ammv4")
+          sessionStorage.removeItem("general-launch-current-nativepump")
         }catch{}
         setLaunchRecoveryId("")
         setRecoveringAmmV4(false)
+        setRecoveringNativePump(false)
         setLaunchError("No pool transaction was submitted. Review the settings before trying again.")
-      }else if(raydiumExistingSnipe&&stableRequestId&&
+      }else if((raydiumExistingSnipe||nativePumpCreation)&&stableRequestId&&
               (!e?.httpStatus||e?.retryBlocked===true)){
         setLaunchError("")
       }else setLaunchError((e?.message || "Launch response unavailable") +
@@ -504,7 +561,7 @@ export default function LaunchPage() {
 
       {launchRecoveryId && !dryRun && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
-          <span>{recoveringAmmV4?"Finalizing pool and initial buys; checking automatically.":"Original launch reference:"} <code className="break-all">{launchRecoveryId}</code></span>
+          <span>{recoveringAmmV4?"Finalizing pool and initial buys; checking automatically.":recoveringNativePump?"Finalizing your Pump.fun token and creator purchase; checking automatically.":"Original launch reference:"} <code className="break-all">{launchRecoveryId}</code></span>
           <button type="button" onClick={checkOriginalLaunch} disabled={checkingRecovery}
             className="rounded border border-border px-3 py-1 hover:bg-secondary">
             {checkingRecovery ? "Checking..." : "Check original launch status"}
@@ -1078,11 +1135,11 @@ export default function LaunchPage() {
           </p>
           <button
             onClick={handleLaunch}
-            disabled={launching || (recoveringAmmV4&&!!launchRecoveryId) || (!dryRun && walletStatus?.sufficient === false) || (adminKeyMode === "generate" && !!genPrivkey && !keySaved)}
+            disabled={launching || ((recoveringAmmV4||recoveringNativePump)&&!!launchRecoveryId) || (!dryRun && walletStatus?.sufficient === false) || (adminKeyMode === "generate" && !!genPrivkey && !keySaved)}
             className="flex items-center gap-2 bg-primary text-primary-foreground px-5 py-2.5 rounded-md text-sm font-bold hover:bg-primary/90 transition-colors glow-cyan-sm disabled:opacity-50 shrink-0"
           >
-            {launching || (recoveringAmmV4&&!!launchRecoveryId) ? (
-              <><Loader2 className="w-4 h-4 animate-spin" /> {recoveringAmmV4&&!!launchRecoveryId?"Finalizing original launch...":"Launching..."}</>
+            {launching || ((recoveringAmmV4||recoveringNativePump)&&!!launchRecoveryId) ? (
+              <><Loader2 className="w-4 h-4 animate-spin" /> {(recoveringAmmV4||recoveringNativePump)&&!!launchRecoveryId?"Finalizing original launch...":"Launching..."}</>
             ) : (
               <><Rocket className="w-4 h-4" /> {dryRun ? "Simulate Launch" : `Launch on ${mode === "pumpfun" ? "pump.fun" : mode==="pumpswap"?"PumpSwap":mode==="launchlab"?"LaunchLab":"Raydium"}`}</>
             )}
