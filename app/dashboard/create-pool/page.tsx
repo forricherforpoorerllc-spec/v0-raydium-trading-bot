@@ -51,10 +51,11 @@ function Field({ label, tip, required, children }: { label: string; tip?: string
 
 const INPUT_CLS = "bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors w-full"
 
-type FlowMode = "pool" | "pool+volume"
+type FlowMode = "pool" | "pool+snipe" | "pool+volume"
 
 const STEP_MAP: Record<FlowMode, string[]> = {
   "pool":        ["Token", "Pool Config", "Review", "Done"],
+  "pool+snipe":  ["Token", "Atomic Pool + Snipe", "Review", "Done"],
   "pool+volume": ["Token", "Pool Config", "Volume Config", "Review", "Live"],
 }
 
@@ -97,7 +98,7 @@ function CreatePoolInner() {
   const prefilledMode = searchParams.get("mode") as FlowMode | null
 
   // Flow mode: chosen before wizard starts
-  const [mode, setMode] = useState<FlowMode | null>(prefilledMode === "pool+volume" || prefilledMode === "pool" ? prefilledMode : null)
+  const [mode, setMode] = useState<FlowMode | null>(prefilledMode === "pool+volume" || prefilledMode === "pool" || prefilledMode === "pool+snipe" ? prefilledMode : null)
   const [step, setStep] = useState(prefilledMode ? 1 : 0) // 0 = mode picker
 
   // Step 1 — Token
@@ -262,6 +263,12 @@ function CreatePoolInner() {
     setDeploying(true); setDeployError("")
     let stablePoolRequestId=""
     try {
+      // No Raydium pool + buy composer has passed a one-transaction check.
+      // Reject locally, BEFORE private-key preflight or any custody action.
+      if(mode === "pool+snipe") {
+        setDeployError("Atomic pool creation + purchases is not yet executable: the current builder cannot place both into one signed Solana transaction. No mint, pool, or purchase was submitted. You can retry when the atomic builder is validated.")
+        return
+      }
       const liq = Number(initialLiquiditySol)
       const pct = Number(liquidityTokenPct)
       const name = tokenCard?.token?.name || "Token"
@@ -295,7 +302,7 @@ function CreatePoolInner() {
         initialLiquiditySol: liq,
         liquidityTokenPct: pct,
         burnLp,
-        snipeCount: raydiumSnipeCount,
+        snipeCount: mode === "pool+snipe" ? raydiumSnipeCount : 0,
         snipeSolPerWallet: snipeSolPerWalletNum || 0.1,
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
@@ -346,12 +353,14 @@ function CreatePoolInner() {
         <div className="flex items-center gap-2 mb-1">
           <Droplets className="w-4 h-4 text-primary" />
           <h1 className="text-sm font-semibold">
-            {mode === "pool+volume" ? "Create Pool + Volume" : mode === "pool" ? "Create Liquidity Pool" : "Raydium Pool Creator"}
+{mode === "pool+volume" ? "Create Pool + Volume" : mode === "pool+snipe" ? "Create Pool & Snipe" : mode === "pool" ? "Create Liquidity Pool" : "Raydium Pool Creator"}
           </h1>
         </div>
         <p className="text-xs text-muted-foreground">
           {mode === "pool+volume"
             ? "Deploy pool and immediately start volume trading — all in one flow."
+            : mode === "pool+snipe"
+            ? "Pool and purchases must fit one signed transaction. This is not yet available for Raydium; the flow will fail before submission."
             : mode === "pool"
             ? "Deploy a Raydium CPMM pool for your token."
             : "Choose your flow below, or "}
@@ -365,7 +374,7 @@ function CreatePoolInner() {
           <p className="text-xs text-muted-foreground uppercase tracking-wide font-semibold">What do you want to do?</p>
 
           <button
-            onClick={() => { setMode("pool+volume"); setStep(1) }}
+            onClick={() => { setMode("pool+volume"); setRaydiumSnipeCount(0); setStep(1) }}
             className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all"
           >
             <div className="absolute top-3 right-3">
@@ -385,7 +394,7 @@ function CreatePoolInner() {
           </button>
 
           <button
-            onClick={() => { setMode("pool"); setStep(1) }}
+            onClick={() => { setMode("pool"); setRaydiumSnipeCount(0); setStep(1) }}
             className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all"
           >
             <div className="flex items-start gap-3">
@@ -396,6 +405,22 @@ function CreatePoolInner() {
                 <p className="font-semibold text-sm mb-1">Create Pool Only</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   Just deploy the CPMM liquidity pool. You can start the volume bot later from the dashboard.
+                </p>
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode("pool+snipe"); setRaydiumSnipeCount(1); setStep(1) }}
+            className="group text-left rounded-xl border border-amber-400/40 bg-amber-400/5 hover:border-amber-400/60 p-5 transition-all"
+          >
+            <div className="flex items-start gap-3">
+              <Zap className="w-5 h-5 text-amber-400 shrink-0 mt-1" />
+              <div>
+                <p className="font-semibold text-sm mb-1">Create Pool &amp; Snipe</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Requires one signed Solana transaction containing pool initialization and every selected purchase.
+                  Unavailable until an atomic transaction builder passes validation; no separate Jito fallback.
                 </p>
               </div>
             </div>
@@ -467,7 +492,7 @@ function CreatePoolInner() {
               className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
           </Field>
 
-          <Field label="Snipe Wallets" tip="Fresh wallets funded from admin wallet and launched right after pool bundle lands. 0–3.">
+          {mode === "pool+snipe" && <Field label="Snipe Wallets" tip="Number of purchases that must be included in the SAME signed transaction as pool creation. No separate Jito bundle.">
             <div className="flex gap-2">
               {[0, 1, 2, 3].map((n) => (
                 <button key={n} type="button" onClick={() => setRaydiumSnipeCount(n)}
@@ -478,9 +503,9 @@ function CreatePoolInner() {
                 </button>
               ))}
             </div>
-          </Field>
+          </Field>}
 
-          {raydiumSnipeCount > 0 && (
+          {mode === "pool+snipe" && raydiumSnipeCount > 0 && (
             <Field label="SOL per Snipe Wallet" tip="Each snipe wallet buys with this SOL amount; a small fee buffer is added automatically.">
               <div className="flex items-center gap-2">
                 <input type="number" min={0.01} step={0.1} value={raydiumSnipeSolPerWallet} onChange={(e) => setRaydiumSnipeSolPerWallet(e.target.value)}
@@ -638,7 +663,8 @@ function CreatePoolInner() {
             <p className="text-sm">SOL liquidity: <span className="font-mono">{initialLiquiditySol} SOL</span></p>
             <p className="text-sm">Token allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
             <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>
-            <p className="text-sm">Launch snipes: <span className="font-mono">{raydiumSnipeCount} wallet{raydiumSnipeCount !== 1 ? "s" : ""} × {snipeSolPerWalletNum.toFixed(2)} SOL</span></p>
+            <p className="text-sm">Launch mode: <span className="font-mono">{mode === "pool+snipe" ? "Pool + snipes (one transaction required)" : "Pool only"}</span></p>
+            {mode === "pool+snipe" && <p className="text-sm">Purchases: <span className="font-mono">{raydiumSnipeCount} × {snipeSolPerWalletNum.toFixed(2)} SOL (not available yet)</span></p>
             {priceHint && <p className="text-xs text-muted-foreground">Price ref: ${Number(priceHint).toFixed(6)}</p>}
           </div>
 
