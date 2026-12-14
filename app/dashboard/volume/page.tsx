@@ -175,6 +175,9 @@ function VolumeBotPageInner() {
   const [genBalanceLoading, setGenBalanceLoading] = useState(false)
   const [stealthOpen, setStealthOpen] = useState(false)
   const [startError, setStartError] = useState("")
+  // A created session can hold funded child wallets even if the browser
+  // loses the distribution acknowledgement. Keep its original ID visible.
+  const [unreconciledSessionId, setUnreconciledSessionId] = useState<string | null>(null)
 
   const generateVolWallet = () => {
     const kp = Keypair.generate()
@@ -363,6 +366,10 @@ function VolumeBotPageInner() {
   // Start session
   const handleStart = async () => {
     if (!tokenCard) return
+    if (unreconciledSessionId) {
+      setStartError("The earlier session may already contain funded wallets. Reconcile it in Sessions or Recovery before creating another session.")
+      return
+    }
     if (!recoveryTermsAccepted) { setStartError("Accept the 12-hour archived-wallet recovery terms to continue."); return }
     if (adminKeyMode === "import" && !adminPrivKey.trim()) {
       setStartError("Enter admin wallet private key or choose Generate")
@@ -425,6 +432,8 @@ function VolumeBotPageInner() {
       const created = createRes.data as any
       const sessionId = created?.id || created?.sessionId
       if (!sessionId) throw new Error("Session created but no session ID returned")
+      // Do not discard a session ID on a partial funding or start failure.
+      setUnreconciledSessionId(sessionId)
 
       // Distribute admin SOL to trading wallets before starting the bot.
       // sessionRunner.ts calls dynamicTrade() directly with no pre-distribution,
@@ -457,6 +466,7 @@ function VolumeBotPageInner() {
         timestamp: new Date().toISOString(),
       })
       setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0); setVolHistory([])
+      setUnreconciledSessionId(null)
       setView("cockpit")
     } catch (e: any) {
       setStartError(e.message || "Failed to start session")
@@ -1030,6 +1040,20 @@ function VolumeBotPageInner() {
           </div>
         )}
 
+        {unreconciledSessionId && (
+          <div role="alert" className="p-3 rounded-md border border-destructive/40 bg-destructive/10 text-sm flex flex-col gap-2">
+            <p className="font-semibold text-destructive">Existing session requires reconciliation</p>
+            <p className="text-muted-foreground">
+              Session <span className="font-mono break-all">{unreconciledSessionId}</span> was created, but funding or worker readiness was not confirmed.
+              Some child wallets may already hold funds. Do not create or fund replacement wallets until the original receipts and balances are checked.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <a href="/dashboard/sessions" className="underline text-primary">Open original session</a>
+              <a href="/dashboard/recover" className="underline text-primary">Open fund recovery</a>
+            </div>
+          </div>
+        )}
+
         {/* Launch summary */}
         {tokenCard && (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2.5 rounded-md bg-secondary/40 border border-border text-xs text-muted-foreground">
@@ -1061,7 +1085,8 @@ function VolumeBotPageInner() {
           onClick={handleStart}
           disabled={
             !tokenCard ||
-            preflightLoading
+            preflightLoading ||
+            !!unreconciledSessionId
           }
           className="flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
