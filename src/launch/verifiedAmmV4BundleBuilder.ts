@@ -106,6 +106,33 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   ])
   if(baseAccount.amount<baseLiquidityUnits||quoteAccount.amount<quoteLiquidityLamports)
     throw Error('AMMV4_UNDERFUNDED_INITIAL_LIQUIDITY')
+  // SwapBaseInV2 only transfers between existing token accounts. It does NOT
+  // create the buyer's WSOL/source ATA or token/destination ATA, or wrap SOL.
+  // These accounts must already exist, be owned by the correct buyer, and hold
+  // the quoted WSOL before any create+buys bundle is signed. The UI/API must
+  // provision them separately BEFORE attempting a launch; a failed preflight
+  // must never fall back to a pool-only submission.
+  await Promise.all(buyers.map(async (buyer,i)=>{
+    const buyerWsol=getAssociatedTokenAddressSync(NATIVE_MINT,buyer.payer.publicKey)
+    const buyerBase=getAssociatedTokenAddressSync(baseMint,buyer.payer.publicKey)
+    let source
+    try{source=await getAccount(connection,buyerWsol)}
+    catch{throw Error('AMMV4_BUYER_'+i+'_FUNDED_WSOL_ACCOUNT_REQUIRED')}
+    if(!source.mint.equals(NATIVE_MINT)||
+       !source.owner.equals(buyer.payer.publicKey)||source.isFrozen)
+      throw Error('AMMV4_BUYER_'+i+'_INVALID_WSOL_ACCOUNT')
+    if(source.amount<buyer.solLamports)
+      throw Error('AMMV4_BUYER_'+i+'_INSUFFICIENT_WRAPPED_SOL')
+    let destination
+    try{destination=await getAccount(connection,buyerBase)}
+    catch{throw Error('AMMV4_BUYER_'+i+'_DESTINATION_TOKEN_ACCOUNT_REQUIRED')}
+    if(!destination.mint.equals(baseMint)||
+       !destination.owner.equals(buyer.payer.publicKey)||destination.isFrozen)
+      throw Error('AMMV4_BUYER_'+i+'_INVALID_DESTINATION_TOKEN_ACCOUNT')
+    const gas=await connection.getBalance(buyer.payer.publicKey,'confirmed')
+    if(gas<10_000)
+      throw Error('AMMV4_BUYER_'+i+'_INSUFFICIENT_SOL_TRANSACTION_FEES')
+  }))
   const init=createPoolV4InstructionV2({
     programId:AMM_V4,ammId:keys.id,ammAuthority:keys.authority,
     ammOpenOrders:keys.openOrders,lpMint:keys.lpMint,
