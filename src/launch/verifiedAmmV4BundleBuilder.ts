@@ -4,6 +4,8 @@
  * Source-level acceptance: Stance executes the ACTUAL AMM v4 mainnet BPF on
  * a LOCAL validator. It does NOT establish public market discoverability or
  * a landed Jito mainnet bundle; both are distinct release requirements.
+ * The July 2026 AMM v4 upgrade REMOVED OpenBook program dependencies.
+ * marketId is a unique pool-PDA seed, not an OpenBook market to fund.
  *
  * No broadcast, funding, minting, or auto-trading from this builder.
  */
@@ -33,7 +35,10 @@ export interface PreparedAmmV4PoolWithPurchases{
   mint:PublicKey
   buyerMinimumTokenUnits:bigint[]
   transactionBytes:number[]
+  /** Deprecated legacy reference, no OpenBook market is needed by 2026 V2. */
   onchainMarketVerified:boolean
+  requiresOpenBookMarket:false
+  marketIdIsPdaSeed:true
   mainnetSubmitReady:boolean
 }
 
@@ -53,7 +58,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   buyers:Buyer[]
   slippageBps:number
   fee:AtomicLaunchFee|null
-  /** Only testing against a private loopback validator can disable market verification. */
+  /** Backward-compatible local test flag; OpenBook market accounts are no longer required. */
   allowUnverifiedLocalMarketForQA?:boolean
 }):Promise<PreparedAmmV4PoolWithPurchases>{
   const {connection,owner,baseMint,baseDecimals,baseLiquidityUnits,
@@ -76,16 +81,14 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
   const actualProgram=await connection.getAccountInfo(AMM_V4,'confirmed')
   if(!actualProgram?.executable)
     throw Error('AMMV4_DEPLOYED_PROGRAM_REQUIRED')
-  const localUrl=connection.rpcEndpoint
-  const localQA=Boolean(params.allowUnverifiedLocalMarketForQA)
-  if(localQA&&!(process.env.DRY_RUN==='true'&&
-    /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}(?:\/|$)/.test(localUrl)))
-    throw Error('AMMV4_UNVERIFIED_MARKET_ALLOWED_ONLY_ON_LOCAL_VALIDATOR')
-  const marketAccount=await connection.getAccountInfo(marketId,'confirmed')
-  const marketProgram=await connection.getAccountInfo(marketProgramId,'confirmed')
-  const marketReady=Boolean(marketAccount?.owner.equals(marketProgramId)&&marketProgram?.executable)
-  if(!marketReady&&!localQA)
-    throw Error('AMMV4_VERIFIED_OPENBOOK_MARKET_REQUIRED_FOR_MAINNET')
+  // Raydium's actual upgraded July 2026 AMM v4 BPF does not read or validate
+  // OpenBook market/program accounts. The market key is a unique PDA seed only.
+  // Official primary source: raydium-io/raydium-docs-v1/products/amm-v4/accounts.mdx
+  // and raydium-io/raydium-amm/program/src/processor.rs (amm.market_program=default).
+  // Do not require an expensive OpenBook market or claim public indexing from a
+  // successful local test. The market key and derived pool must be persisted.
+  const legacyMarketAccount=await connection.getAccountInfo(marketId,'confirmed')
+  const onchainMarketVerified=Boolean(legacyMarketAccount)
   const mintData=await connection.getAccountInfo(baseMint,'confirmed')
   if(!mintData?.owner.equals(TOKEN_PROGRAM_ID))
     throw Error('AMMV4_CLASSIC_SPL_BASE_MINT_REQUIRED')
@@ -158,6 +161,7 @@ export async function buildVerifiedAmmV4CreateAndInitialBuys(params:{
     quoteVault:keys.quoteVault,marketId,create,buys,mint:baseMint,
     buyerMinimumTokenUnits:minOuts,
     transactionBytes:[create.sizeBytes,...buys.map(x=>x.serialize().length)],
-    onchainMarketVerified:marketReady,mainnetSubmitReady:marketReady
+    onchainMarketVerified,requiresOpenBookMarket:false,
+    marketIdIsPdaSeed:true,mainnetSubmitReady:false
   }
 }
