@@ -275,4 +275,61 @@ describe('Jito real-source HTTP and signed bundle regression',()=>{
     expect(calls.some(x=>x.method==='sendBundle')).toBe(false);
   },30000);
 
+  function oneBuyerLaunch(){
+    const program=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8');
+    const pool=Keypair.generate().publicKey,feeRecipient=Keypair.generate().publicKey;
+    const owner=Keypair.generate(),buyer=Keypair.generate();
+    const tx=(payer:Keypair,create=false)=>{
+      const instructions=[new TransactionInstruction({
+        programId:program,
+        keys:[{pubkey:pool,isSigner:false,isWritable:true}],
+        data:Buffer.from([1]),
+      })];
+      if(create)instructions.push(SystemProgram.transfer({
+        fromPubkey:payer.publicKey,toPubkey:feeRecipient,lamports:123456,
+      }));
+      const t=new VersionedTransaction(new TransactionMessage({
+        payerKey:payer.publicKey,recentBlockhash:blockhash,instructions,
+      }).compileToV0Message());
+      t.sign([payer]);return t;
+    };
+    return {owner,txs:[tx(owner,true),tx(buyer)],
+      strict:{venue:'raydium-amm-v4' as const,poolId:pool,
+        platformFee:{recipient:feeRecipient,lamports:123456}}};
+  }
+
+  test('AMM v4 recovers a transient pre-journal RPC tip read with ONE Jito send',async()=>{
+    const {owner,txs,strict}=oneBuyerLaunch();
+    const c=rpc();
+    c.getBalance.mockRejectedValueOnce(Error('temporary read-only RPC failure'));
+    let sends=0;
+    reply=(method)=>{
+      if(method==='sendBundle'){sends++;return {result:'recovered-qa-bundle'};}
+      return {result:{value:[]}};
+    };
+    c.getSignatureStatuses.mockImplementation(async(signatures:string[])=>({
+      value:signatures.map(()=>({slot:741,err:null,confirmationStatus:'finalized'})),
+    }));
+    const result=await sendJitoBundle(txs,c as any,owner,10_000,
+      'ammv4-once-'+Keypair.generate().publicKey.toBase58(),strict);
+    expect(result.status).toBe('landed');
+    expect(c.getBalance).toHaveBeenCalledTimes(2);
+    expect(sends).toBe(1);
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+  },25000);
+
+  test('persistent AMM v4 pre-journal failure proves ZERO broadcasts and no signature journals',async()=>{
+    const {owner,txs,strict}=oneBuyerLaunch();
+    const c=rpc();c.getBalance.mockRejectedValue(Error('RPC unavailable'));
+    const session='ammv4-nosend-'+Keypair.generate().publicKey.toBase58();
+    await expect(sendJitoBundle(txs,c as any,owner,10_000,session,strict))
+      .rejects.toMatchObject({name:'JitoLaunchPreSubmissionError',
+        message:'JITO_AMMV4_PRE_SUBMISSION_NO_BROADCAST'});
+    expect(c.getBalance).toHaveBeenCalledTimes(3);
+    expect(calls.some(x=>x.method==='sendBundle')).toBe(false);
+    const {listTradeJournal}=require('../../src/tradeJournal');
+    expect(listTradeJournal(session)).toEqual([]);
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+  },25000);
+
 });
