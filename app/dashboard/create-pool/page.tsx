@@ -212,6 +212,18 @@ function CreatePoolInner() {
     if (!adminPrivateKey.trim()) { setDeployError("Admin private key is required"); return false }
     const liq = Number(initialLiquiditySol)
     if (!Number.isFinite(liq) || liq <= 0) { setDeployError("SOL liquidity must be > 0"); return false }
+    if (mode === "pool+snipe") {
+      const amount=Number(raydiumSnipeSolPerWallet)
+      if (!Number.isSafeInteger(raydiumSnipeCount)||raydiumSnipeCount<1||raydiumSnipeCount>3) {
+        setDeployError("Choose 1–3 initial buyer wallets."); return false
+      }
+      if (!Number.isFinite(amount)||amount<=0) {
+        setDeployError("Each initial buyer needs a positive SOL amount."); return false
+      }
+      if (burnLp) {
+        setDeployError("LP burning is not available in the atomic AMM v4 pool-and-buy flow."); return false
+      }
+    }
     setDeployError(""); return true
   }
 
@@ -238,7 +250,7 @@ function CreatePoolInner() {
       const response=await api.getLaunchStatus(deployRecoveryId)
       const attempt=response.data
       if (attempt.state==='confirmed' && attempt.poolId && attempt.mintAddress) {
-        setMode("pool")
+        setMode((attempt.snipeCount||0)>0 ? "pool+snipe" : "pool")
         setResult({
           mintAddress:attempt.mintAddress,poolId:attempt.poolId,
           bundleStatus:"landed",recoveryId:deployRecoveryId,note:attempt.note,
@@ -246,6 +258,7 @@ function CreatePoolInner() {
           platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
           postLaunchErrors:attempt.postLaunchErrors,
           snipeBundleStatus:attempt.snipeBundleStatus,
+          snipeCount:attempt.snipeCount,
         })
         setStep(4)
         setDeployError("")
@@ -263,12 +276,6 @@ function CreatePoolInner() {
     setDeploying(true); setDeployError("")
     let stablePoolRequestId=""
     try {
-      // No compatible pool-and-purchase atomic Jito adapter has passed validation.
-      // Reject locally, BEFORE private-key preflight or any custody action.
-      if(mode === "pool+snipe") {
-        setDeployError("Create Pool & Snipe is not yet enabled: the available CPMM builder does not support one ordered atomic Jito bundle. No mint, pool, or purchase was submitted.")
-        return
-      }
       const liq = Number(initialLiquiditySol)
       const pct = Number(liquidityTokenPct)
       const name = tokenCard?.token?.name || "Token"
@@ -301,9 +308,12 @@ function CreatePoolInner() {
         description: `${name} Raydium pool launch`,
         initialLiquiditySol: liq,
         liquidityTokenPct: pct,
-        burnLp,
-        snipeCount: 0, // Pool-only API path; combined route is blocked before this call.
-        snipeSolPerWallet: snipeSolPerWalletNum || 0.1,
+        burnLp:mode==="pool+snipe"?false:burnLp,
+        snipeCount:mode==="pool+snipe"?raydiumSnipeCount:0,
+        snipeSolPerWallet:mode==="pool+snipe"?snipeSolPerWalletNum:0.1,
+        jitoTipLamports:mode==="pool+snipe"?100_000:undefined,
+        revokeMint:false,revokeFreeze:false,
+        tokenStandard:"spl",
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
         tradingWalletCount: startTrading ? tradingWalletCount : undefined,
@@ -360,7 +370,7 @@ function CreatePoolInner() {
           {mode === "pool+volume"
             ? "Deploy pool and immediately start volume trading — all in one flow."
             : mode === "pool+snipe"
-            ? "Pool and buys must execute in one ordered atomic Jito bundle. This flow is disabled until a compatible Raydium adapter is verified."
+            ? "Creates an AMM v4 pool and 1–3 initial buys in one Jito bundle. A pending or unverified bundle is never reported as a successful launch."
             : mode === "pool"
             ? "Deploy a Raydium CPMM pool for your token."
             : "Choose your flow below, or "}
@@ -411,7 +421,7 @@ function CreatePoolInner() {
           </button>
           <button
             type="button"
-            onClick={() => { setMode("pool+snipe"); setRaydiumSnipeCount(1); setStep(1) }}
+            onClick={() => { setMode("pool+snipe"); setBurnLp(false); setRaydiumSnipeCount(1); setStep(1) }}
             className="group text-left rounded-xl border border-amber-400/40 bg-amber-400/5 hover:border-amber-400/60 p-5 transition-all"
           >
             <div className="flex items-start gap-3">
@@ -419,8 +429,8 @@ function CreatePoolInner() {
               <div>
                 <p className="font-semibold text-sm mb-1">Create Pool &amp; Snipe</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Requires one ordered atomic Jito bundle: pool initialization followed by all selected buys.
-                  Unavailable until a supported pool adapter is validated; no sequential fallback.
+                  Existing SPL token → AMM v4 pool + 1–3 initial buys, with native SOL wrapped automatically.
+                  Requires all transactions to finalize together in a Jito bundle; no sequential fallback or first-fill guarantee.
                 </p>
               </div>
             </div>
@@ -480,12 +490,12 @@ function CreatePoolInner() {
             </div>
           </Field>
 
-          <Field label="Burn LP" tip="Burn LP tokens after launch so liquidity cannot be removed.">
+          {mode !== "pool+snipe" && <Field label="Burn LP" tip="Burn LP tokens after launch so liquidity cannot be removed.">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={burnLp} onChange={(e) => setBurnLp(e.target.checked)} className="accent-primary" />
               Burn LP tokens after pool creation
             </label>
-          </Field>
+          </Field>}
 
           <Field label="Liquidity Token %" tip="Percent of token supply allocated to initial pool liquidity.">
             <input type="number" min={1} max={100} value={liquidityTokenPct} onChange={(e) => setLiquidityTokenPct(e.target.value)}
@@ -494,7 +504,7 @@ function CreatePoolInner() {
 
           {mode === "pool+snipe" && <Field label="Snipe Wallets" tip="Number of initial purchases to include after pool creation in ONE atomic Jito bundle.">
             <div className="flex gap-2">
-              {[0, 1, 2, 3].map((n) => (
+              {[1, 2, 3].map((n) => (
                 <button key={n} type="button" onClick={() => setRaydiumSnipeCount(n)}
                   className={`px-3.5 py-2 rounded-md text-sm font-mono font-semibold border transition-colors ${
                     raydiumSnipeCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"
@@ -662,9 +672,9 @@ function CreatePoolInner() {
             <p className="text-sm">Mint: <span className="font-mono text-xs break-all">{tokenAddress}</span></p>
             <p className="text-sm">SOL liquidity: <span className="font-mono">{initialLiquiditySol} SOL</span></p>
             <p className="text-sm">Token allocation: <span className="font-mono">{liquidityTokenPct}%</span></p>
-            <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>
+            {mode !== "pool+snipe" && <p className="text-sm">Burn LP: <span className="font-mono">{burnLp ? "Yes" : "No"}</span></p>}
             <p className="text-sm">Launch mode: <span className="font-mono">{mode === "pool+snipe" ? "Pool + initial buys (one Jito bundle required)" : "Pool only"}</span></p>
-            {mode === "pool+snipe" && <p className="text-sm">Purchases: <span className="font-mono">{raydiumSnipeCount} × {snipeSolPerWalletNum.toFixed(2)} SOL (not available yet)</span></p>}
+            {mode === "pool+snipe" && <p className="text-sm">Purchases: <span className="font-mono">{raydiumSnipeCount} × {snipeSolPerWalletNum.toFixed(2)} SOL (native SOL automatically wrapped)</span></p>}
             {priceHint && <p className="text-xs text-muted-foreground">Price ref: ${Number(priceHint).toFixed(6)}</p>}
           </div>
 
@@ -690,7 +700,7 @@ function CreatePoolInner() {
                 <span className="font-mono">{initialLiquiditySol} SOL</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Raydium CPMM creation fee</span>
+                <span className="text-muted-foreground">{mode === "pool+snipe" ? "AMM v4 creation reserve" : "Raydium CPMM creation fee"}</span>
                 <span className="font-mono">0.15 SOL</span>
               </div>
               <div className="flex justify-between">
@@ -704,7 +714,7 @@ function CreatePoolInner() {
               {raydiumSnipeCount > 0 && (
                 <>
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">Launch snipe capital</span>
+                    <span className="text-muted-foreground">Initial purchase capital</span>
                     <span className="font-mono">{totalSnipeSol.toFixed(2)} SOL</span>
                   </div>
                   <div className="flex justify-between">
@@ -748,7 +758,7 @@ function CreatePoolInner() {
               {deploying ? (
                 <><Loader2 className="w-4 h-4 animate-spin" /> {mode === "pool+volume" ? "Deploying + Starting Bot..." : "Deploying..."}</>
               ) : (
-                <><Zap className="w-4 h-4" /> {mode === "pool+volume" ? "Deploy Pool & Start Volume" : "Deploy Pool"}</>
+                <><Zap className="w-4 h-4" /> {mode === "pool+volume" ? "Deploy Pool & Start Volume" : mode === "pool+snipe" ? "Create Pool & Buy (Jito)" : "Deploy Pool"}</>
               )}
             </button>
           </div>
@@ -769,7 +779,7 @@ function CreatePoolInner() {
                 ? "Pool creation has not been verified. Check the original recovery reference."
                 : result.tradingSession
                   ? "The Raydium pool was confirmed and its trading session started."
-                  : "Your Raydium CPMM pool is live on Solana."}
+                  : mode==="pool+snipe" ? "Your AMM v4 pool and initial buys were confirmed on Solana." : "Your Raydium CPMM pool is live on Solana."}
             </p>
             {typeof result.snipeCount === "number" && result.snipeCount > 0 && (
               <p className="text-xs text-muted-foreground mt-1">
