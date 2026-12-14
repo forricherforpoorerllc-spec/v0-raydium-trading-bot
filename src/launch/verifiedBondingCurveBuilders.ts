@@ -60,21 +60,28 @@ export async function buildPumpFunCreateV2WithAtomicFee(params:{
 }
 
 /**
- * Native 2026 Pump.fun create_v2 plus the CREATOR's first curve purchase,
- * with exactly one platform fee in the SAME signed transaction.
+ * Native CreateV2 plus the creator's FIRST purchase, PREPARED as a signed
+ * ordered Jito group. Create + platform fee remains ONE atomic transaction;
+ * the next signed transaction buys tokens on the just-created bonding curve.
  *
- * The online SDK reads only the official, current global/fee state. The
- * pre-creation quote uses protocol virtual reserves, not a nonexistent new
- * bonding-curve account. This does not build independent sniper-wallet buys.
+ * We intentionally never pretend the combined create+fee+buy can fit into a
+ * single 1232-byte Solana packet: it exceeds Solana's packet limit. Building
+ * each signed packet separately permits an actual ordered Jito submission.
+ *
+ * This function performs only reads/signing. Its two original signatures
+ * must be durably journaled and submitted TOGETHER by an authorized caller.
  */
-export async function buildPumpFunCreateV2WithCreatorBuyAndAtomicFee(params:{
+export async function buildPumpFunCreateV2AndCreatorBuyBundleWithAtomicFee(params:{
   owner:Keypair
   mint:Keypair
   connection:Connection
   metadata:VerifiedTokenMetadata
   creatorBuyLamports:number
   fee:AtomicLaunchFee|null
-}):Promise<LaunchFeeAdjustedTransaction & {creatorTokenUnits:bigint}>{
+}):Promise<LaunchFeeAdjustedTransaction & {
+  creatorBuyTransaction:VersionedTransaction
+  creatorTokenUnits:bigint
+}>{
   validateMetadata(params.metadata)
   if(PUMP_PROGRAM_ID.toBase58()!==VERIFIED_PUMP_MAINNET_PROGRAM)
     throw Error('PUMP_DEPLOYED_PROGRAM_ID_CHANGED')
@@ -86,10 +93,10 @@ export async function buildPumpFunCreateV2WithCreatorBuyAndAtomicFee(params:{
   const [global,feeConfig]=await Promise.all([
     online.fetchGlobal(),online.fetchFeeConfig()
   ])
-  const solAmount=new BN(params.creatorBuyLamports.toString())
+  const quoteAmount=new BN(params.creatorBuyLamports.toString())
   const amount=getBuyTokenAmountFromSolAmount({
     global,feeConfig,mintSupply:null,bondingCurve:null,
-    quoteMint:NATIVE_MINT,amount:solAmount
+    quoteMint:NATIVE_MINT,amount:quoteAmount
   })
   if(!amount||amount.lte(new BN(0)))
     throw Error('PUMP_CREATOR_BUY_ZERO_TOKEN_QUOTE')
@@ -98,23 +105,38 @@ export async function buildPumpFunCreateV2WithCreatorBuyAndAtomicFee(params:{
     user:params.owner.publicKey,creator:params.owner.publicKey,
     name:params.metadata.name,symbol:params.metadata.symbol,
     uri:params.metadata.uri,
-    amount,quoteAmount:solAmount,mayhemMode:false,
+    amount,quoteAmount,mayhemMode:false,
   })
-  if(!Array.isArray(instructions)||instructions.length<2||
-    !instructions.some(ix=>ix.programId.equals(PUMP_PROGRAM_ID)))
+  if(!Array.isArray(instructions)||instructions.length<2)
     throw Error('PUMP_CREATE_AND_CREATOR_BUY_INSTRUCTIONS_INVALID')
-  const pumpInstructions=instructions.filter(ix=>ix.programId.equals(PUMP_PROGRAM_ID))
-  if(pumpInstructions.length!==2)
-    throw Error('PUMP_EXPECTED_EXACTLY_ONE_CREATE_AND_ONE_CREATOR_BUY')
+  const pumpIndexes=instructions.map((ix,index)=>
+    ix.programId.equals(PUMP_PROGRAM_ID)?index:-1).filter(i=>i>=0)
+  if(pumpIndexes.length!==2||pumpIndexes[0]!==0 ||
+    pumpIndexes[1]!==instructions.length-1)
+    throw Error('PUMP_EXPECTED_CREATE_THEN_EXACTLY_ONE_CREATOR_BUY')
+  const [createInstruction,...buyInstructions]=instructions
   const {blockhash}=await params.connection.getLatestBlockhash('confirmed')
-  const tx=new VersionedTransaction(new TransactionMessage({
+  const create=new VersionedTransaction(new TransactionMessage({
     payerKey:params.owner.publicKey,recentBlockhash:blockhash,
-    instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:850000}),...instructions]
+    instructions:[
+      ComputeBudgetProgram.setComputeUnitLimit({units:550000}),
+      createInstruction
+    ]
   }).compileToV0Message())
-  const signed=appendAtomicLaunchFee(tx,params.owner,[params.mint],params.fee)
-  if(signed.transaction.serialize().length>1232)
-    throw Error('PUMP_CREATE_CREATOR_BUY_PACKET_EXCEEDS_LIMIT')
-  return {...signed,creatorTokenUnits:BigInt(amount.toString())}
+  const signed=appendAtomicLaunchFee(create,params.owner,[params.mint],params.fee)
+  const creatorBuyTransaction=new VersionedTransaction(new TransactionMessage({
+    payerKey:params.owner.publicKey,recentBlockhash:blockhash,
+    instructions:[
+      ComputeBudgetProgram.setComputeUnitLimit({units:650000}),
+      ...buyInstructions
+    ]
+  }).compileToV0Message())
+  creatorBuyTransaction.sign([params.owner])
+  if(creatorBuyTransaction.serialize().length>1232)
+    throw Error('PUMP_CREATOR_BUY_TRANSACTION_EXCEEDS_SOLANA_PACKET')
+  if(creatorBuyTransaction.message.header.numRequiredSignatures!==1)
+    throw Error('PUMP_CREATOR_BUY_UNEXPECTED_SIGNER')
+  return {...signed,creatorBuyTransaction,creatorTokenUnits:BigInt(amount.toString())}
 }
 
 export interface VerifiedLaunchLabPrepared extends LaunchFeeAdjustedTransaction{
