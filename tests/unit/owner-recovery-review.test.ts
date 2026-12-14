@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {assessOwnerRecoveryReview,ARCHIVED_WALLET_RECOVERY_MS} from '../../lib/owner-recovery-review'
-describe('12-hour individual archived trading-wallet review',()=>{
+describe('48-hour individual archived trading-wallet review',()=>{
   const id='owner-archive-qa',user='owner-user'
   const admin='admin-wallet',archived='archived-wallet',active='active-wallet',holder='holder-wallet'
   const now=Date.parse('2026-12-13T20:00:00Z')
@@ -16,23 +16,23 @@ describe('12-hour individual archived trading-wallet review',()=>{
       rotation:{stage:'complete'},...extra,
     }))
   }
-  beforeEach(()=>{dir=fs.mkdtempSync(path.join(os.tmpdir(),'archived-review-'));save(13)})
+  beforeEach(()=>{dir=fs.mkdtempSync(path.join(os.tmpdir(),'archived-review-'));save(49)})
   afterEach(()=>fs.rmSync(dir,{recursive:true,force:true}))
-  test('review is due at 12h exactly from individual archive, not session stop',()=>{
-    expect(ARCHIVED_WALLET_RECOVERY_MS).toBe(12*3600_000)
-    save(12)
+  test('review is due at 48h exactly from individual archive, not session stop',()=>{
+    expect(ARCHIVED_WALLET_RECOVERY_MS).toBe(48*3600_000)
+    save(48)
     const result=assessOwnerRecoveryReview(rec(),now,dir)
     expect(result).toMatchObject({
       status:'review_due',reviewDue:true,sessionEndedAt:null,
-      archivedAt:new Date(now-12*3600_000).toISOString(),
+      archivedAt:new Date(now-48*3600_000).toISOString(),
       reviewDueAt:new Date(now).toISOString(),
       automaticPayeeTransferAuthorized:false,
     })
   })
-  test('11h59m is too early, even when wallet was created years ago',()=>{
+  test('47h59m is too early, even when wallet was created years ago',()=>{
     save(0.0001)
-    expect(assessOwnerRecoveryReview(rec(),now,dir).status).toBe('under_12_hours')
-    save(11+59/60)
+    expect(assessOwnerRecoveryReview(rec(),now,dir).status).toBe('under_48_hours')
+    save(47+59/60)
     expect(assessOwnerRecoveryReview(rec(),now,dir).reviewDue).toBe(false)
   })
   test('active NEW lap PID does not change archived eligibility',()=>{
