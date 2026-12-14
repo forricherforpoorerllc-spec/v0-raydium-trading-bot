@@ -10,6 +10,7 @@ import {
   TrendingUp, Zap,
 } from "lucide-react"
 import * as api from "@/lib/api-client"
+import { selectActiveTradingSession } from "@/lib/trading-session-selection"
 import { toast } from "@/lib/components"
 import type { SessionSummary, SessionEvent, SwapEvent, LapEvent } from "@/lib/types"
 import { Keypair } from "@solana/web3.js"
@@ -235,15 +236,19 @@ function VolumeBotPageInner() {
   // must never activate an old mint after the user has selected a new one.
   const lookupGeneration = useRef(0)
   const searchParams = useSearchParams()
+  const requestedToken = searchParams.get("token")?.trim() || ""
 
-  // Seed token address from ?token= query param and auto-trigger lookup
+  // A launch handoff must select its own mint, even if this page previously
+  // displayed a different token. Never retain a stale lookup for another mint.
   useEffect(() => {
-    const t = searchParams.get("token")
-    if (t && !tokenAddress) {
-      setTokenAddress(t)
-      doLookup(t, ++lookupGeneration.current)
-    }
-  }, [searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!requestedToken || requestedToken === tokenAddress.trim()) return
+    if (lookupTimeout.current) clearTimeout(lookupTimeout.current)
+    const generation = ++lookupGeneration.current
+    setTokenAddress(requestedToken)
+    setTokenCard(null)
+    setLookupError("")
+    doLookup(requestedToken, generation)
+  }, [requestedToken]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load active session on mount
   useEffect(() => {
@@ -251,10 +256,14 @@ function VolumeBotPageInner() {
     api.listSessions().then((res) => {
       if (!alive) return
       const sessions: SessionSummary[] = res.data || []
-      const active = sessions.find((s) => s.status === "starting" || s.status === "running" || s.status === "paused")
+      const active = selectActiveTradingSession(sessions, requestedToken)
       if (active) {
         setActiveSession(active)
         setView("cockpit")
+      } else if (requestedToken) {
+        // An explicit token handoff must never switch to another token's bot.
+        setActiveSession(null)
+        setView("setup")
       }
     }).catch((e: any) => {
       if (!alive) return
@@ -265,7 +274,7 @@ function VolumeBotPageInner() {
     return () => {
       alive = false
     }
-  }, [])
+  }, [requestedToken])
 
   // Token lookup (debounced)
   const doLookup = useCallback(async (addr: string, generation: number) => {

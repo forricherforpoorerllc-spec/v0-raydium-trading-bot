@@ -1422,7 +1422,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ── Auto-trade after pumpfun launch ─────────────────────────────────
-      let tradingSession: { sessionId: string } | undefined
+      let tradingSession: { sessionId: string; status: 'created' | 'starting' } | undefined
       let note: string | undefined = feeNote
       if (body.startTrading && bundleStatus === 'landed') {
         try {
@@ -1438,17 +1438,18 @@ export async function POST(req: NextRequest) {
             adminPrivateKey: bs58.encode(adminKeypair.secretKey),
             solToDistribute: body.tradingSolToDistribute ?? 1,
             userId,
-            poolInfo: {
-              poolId: '',
-              poolType: 'PumpSwap',
-              baseMint: mintAddress,
-              quoteMint: 'So11111111111111111111111111111111111111112',
-            },
+            // A new Pump.fun token has no confirmed PumpSwap pool yet.
+            // The worker independently discovers and prepares a real market route.
+            poolInfo: null,
           })
+          // Preserve the created session even if funding or startup fails.
+          tradingSession = { sessionId: result.sessionId, status: 'created' }
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
           await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection, launchRecoveryId)
-          await mgr.startSession(result.sessionId)
-          tradingSession = { sessionId: result.sessionId }
+          if (!(await mgr.startSession(result.sessionId)))
+            throw Error('TRADING_SESSION_START_NOT_ACCEPTED')
+          // A 202/start acknowledgement is not proof the worker is running.
+          tradingSession = { sessionId: result.sessionId, status: 'starting' }
         } catch (err: any) {
           note = [note,`Token launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`].filter(Boolean).join(' ')
         }
@@ -1995,7 +1996,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ── Auto-trade after raydium launch ────────────────────────────────
-      let tradingSession: { sessionId: string } | undefined
+      let tradingSession: { sessionId: string; status: 'created' | 'starting' } | undefined
       let note: string | undefined = platformFeeNote
       if (body.startTrading && bundleStatus === 'landed') {
         try {
@@ -2018,10 +2019,14 @@ export async function POST(req: NextRequest) {
               quoteMint: 'So11111111111111111111111111111111111111112',
             },
           })
+          // Preserve the created session even if funding or startup fails.
+          tradingSession = { sessionId: result.sessionId, status: 'created' }
           // Distribute admin SOL to trading wallets before starting — wallets start at 0 SOL
           await distributeToTradingWallets(adminKeypair, result.wallets, body.tradingSolToDistribute ?? 1, connection, launchRecoveryId)
-          await mgr.startSession(result.sessionId)
-          tradingSession = { sessionId: result.sessionId }
+          if (!(await mgr.startSession(result.sessionId)))
+            throw Error('TRADING_SESSION_START_NOT_ACCEPTED')
+          // A 202/start acknowledgement is not proof the worker is running.
+          tradingSession = { sessionId: result.sessionId, status: 'starting' }
         } catch (err: any) {
           note = `Pool launched, but auto-trading did not start: ${err?.message || 'unknown funding/start error'}`
         }

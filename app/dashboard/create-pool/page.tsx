@@ -144,7 +144,7 @@ function CreatePoolInner() {
     platformFeeSignature?: string
     postLaunchErrors?: string[]
     snipeBundleStatus?: string
-    tradingSession?: { sessionId: string }
+    tradingSession?: { sessionId: string; status?: 'created' | 'starting' | 'recorded' }
     note?: string
   } | null>(null)
   const [fromPipeline, setFromPipeline] = useState(false)
@@ -279,6 +279,7 @@ function CreatePoolInner() {
           postLaunchErrors:attempt.postLaunchErrors,
           snipeBundleStatus:attempt.snipeBundleStatus,
           snipeCount:attempt.snipeCount,
+          tradingSession:attempt.tradingSessionId?{sessionId:attempt.tradingSessionId,status:'recorded'}:undefined,
         })
         setStep(4)
         setDeployError("")
@@ -943,15 +944,15 @@ function CreatePoolInner() {
           {result.tradingSession && (
             <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
               <div className="flex items-center gap-2 mb-2">
-                <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
-                <span className="text-sm font-semibold text-buy">Volume Bot Active</span>
+                <div className="w-2 h-2 rounded-full bg-primary" />
+                <span className="text-sm font-semibold text-buy">{result.tradingSession.status === 'starting' ? 'Trading Session Starting' : 'Trading Session Saved'}</span>
               </div>
               <p className="text-xs text-muted-foreground mb-3">
                 {tradingWalletCount} wallets × {tradingSol} SOL each — {tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"} strategy
               </p>
               <Link href="/dashboard/sessions"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-buy text-white font-semibold text-sm hover:bg-buy/90 transition-colors">
-                <BarChart3 className="w-4 h-4" /> View Live Session →
+                <BarChart3 className="w-4 h-4" /> View Session →
               </Link>
             </div>
           )}

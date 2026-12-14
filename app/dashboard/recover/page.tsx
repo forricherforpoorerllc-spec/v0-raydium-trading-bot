@@ -57,7 +57,22 @@ export default function RecoverPage() {
   // Load sessions list on mount
   useEffect(() => {
     api.listSessions()
-      .then((res) => setSessions(res.data || []))
+      .then((res) => {
+        const list: SessionSummary[] = res.data || []
+        setSessions(list)
+        // A session-linked recovery action opens the ORIGINAL session.
+        const requested = new URLSearchParams(window.location.search).get("session")
+        if (requested) {
+          const found = list.find((session) => session.id === requested)
+          if (found) {
+            setSelectedId(found.id)
+            setSessionData(found)
+            setLoadError("")
+          } else {
+            setLoadError("Session not found")
+          }
+        }
+      })
       .catch((e: any) => setLoadError(e.message || "Failed to load sessions"))
       .finally(() => setSessionsLoading(false))
   }, [])

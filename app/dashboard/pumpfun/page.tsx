@@ -20,7 +20,7 @@ interface LaunchResult {
   bundleId?: string
   adminWallet?: string
   note?: string
-  tradingSession?: { sessionId: string }
+  tradingSession?: { sessionId: string; status?: 'created' | 'starting' | 'recorded' }
   generatedPrivateKey?: string
   failedSnipeWallets?: Array<{ publicKey: string; privateKey: string }>
   recoveryId?: string
@@ -314,7 +314,7 @@ export default function PumpfunLaunchPage() {
           bundleId:d.bundleId,note:d.note,
           platformFeeStatus:d.platformFeeStatus,
           platformFeeSignature:d.platformFeeSignature,
-          tradingSession:d.tradingSessionId?{sessionId:d.tradingSessionId}:undefined,
+          tradingSession:d.tradingSessionId?{sessionId:d.tradingSessionId,status:'recorded'}:undefined,
         })
         setStep(4)
         setLaunchError('')
@@ -1165,8 +1165,8 @@ export default function PumpfunLaunchPage() {
           {bundleLanded && result.tradingSession && (
             <div className="rounded-lg border border-buy/20 bg-buy/5 p-4">
               <div className="flex items-center gap-2 mb-2">
-                <div className="w-2 h-2 rounded-full bg-buy animate-pulse" />
-                <span className="text-sm font-semibold text-buy">Volume Bot Active</span>
+                <div className="w-2 h-2 rounded-full bg-primary" />
+                <span className="text-sm font-semibold text-buy">{result.tradingSession.status === 'starting' ? 'Trading Session Starting' : 'Trading Session Saved'}</span>
               </div>
               <p className="text-xs text-muted-foreground mb-3">
                 {tradingWalletCount} wallets × {tradingSol} SOL each — {tradingStrategy === "INCREASE_HOLDERS" ? "Holders + Makers + Volume" : tradingStrategy === "INCREASE_MAKERS_VOLUME" ? "Makers + Volume" : "Volume Only"} strategy
@@ -1175,7 +1175,7 @@ export default function PumpfunLaunchPage() {
                 href="/dashboard/sessions"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-buy text-white font-semibold text-sm hover:bg-buy/90 transition-colors"
               >
-                <BarChart3 className="w-4 h-4" /> View Live Session →
+                <BarChart3 className="w-4 h-4" /> View Session →
               </a>
             </div>
           )}

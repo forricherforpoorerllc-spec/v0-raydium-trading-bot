@@ -5,7 +5,7 @@ import {
   Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
   PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
   TrendingUp, TrendingDown, PauseCircle, StopCircle, XCircle, X,
-  AlertTriangle, Coins, RotateCcw, Droplets, Loader2,
+  AlertTriangle, Coins, Droplets, Loader2,
 } from "lucide-react"
 import Link from "next/link"
 import { useSessions, useEventStream } from "@/lib/hooks"
@@ -88,7 +88,7 @@ function LapCycleIndicator() {
 }
 
 function SessionCard({
-  session, actionLoading, onPause, onResume, onStop, onClose, onResumeCrashed,
+  session, actionLoading, onPause, onResume, onStop, onClose,
 }: {
   session: SessionSummary
   actionLoading: string | null
@@ -96,7 +96,6 @@ function SessionCard({
   onResume: () => void
   onStop: () => void
   onClose: () => void
-  onResumeCrashed: () => void
 }) {
   const [showChart, setShowChart] = useState(false)
   const [showWallets, setShowWallets] = useState(false)
@@ -189,14 +188,13 @@ function SessionCard({
         ))}
       </div>
 
-      {/* Crashed: resume from checkpoint */}
+      {/* An interrupted session must reconcile before restart. */}
       {session.status === 'error' && (
         <div className="px-4 pb-3">
-          <button onClick={onResumeCrashed} disabled={anyBusy}
-            className="w-full flex items-center justify-center gap-2 text-xs py-2 rounded-md border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary transition-colors disabled:opacity-40">
-            {busy('resume_crashed') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-            Resume from checkpoint (lap {session.lap})
-          </button>
+          <Link href={`/dashboard/recover?session=${encodeURIComponent(session.id)}`}
+            className="w-full flex items-center justify-center gap-2 text-xs py-2 rounded-md border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary">
+            Review session recovery
+          </Link>
         </div>
       )}
 
@@ -471,7 +469,6 @@ export default function DashboardOverview() {
                 onResume={() => sessionAction(() => api.resumeSession(s.id), s.id + '_resume')}
                 onStop={() => sessionAction(() => api.stopSession(s.id), s.id + '_stop')}
                 onClose={() => setConfirmClose(s)}
-                onResumeCrashed={() => sessionAction(() => api.startSession(s.id, s.lap), s.id + '_resume_crashed')}
               />
             ))}
           </div>
