@@ -50,6 +50,7 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
+import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -1142,34 +1143,54 @@ export async function POST(req: NextRequest) {
       if(poolTx.signatures.some(sig=>sig.every(byte=>byte===0)))
         throw Error('CPMM_DASHBOARD_MISSING_REQUIRED_SIGNATURE')
 
-      // Phase 3: Jito bundle [poolCreateTx, tipTx]. Persist pool identity
-      // before submission so an interrupted browser response can be recovered.
+      // PRE-JITO: durably bind the intended exact fee to this ORIGINAL
+      // signed pool-creation signature. After an HTTP timeout recovery must
+      // inspect these bytes, not create a second platform payment.
+      const poolCreateSignature=bs58.encode(Buffer.from(poolTx.signatures[0]))
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
-        state:'possible_submission',mintAddress,
-        poolId:poolId==='unknown'?undefined:poolId,
-        note:'Raydium pool transaction signed; awaiting bundle receipts',
+        state:'possible_submission',mintAddress,poolId,
+        platformFeeMode:'atomic-create',
+        platformFeeLamports:dashboardPoolFeeLamports,
+        platformFeeRecipient:dashboardPoolFeeWallet.toBase58(),
+        platformFeeSignature:poolCreateSignature,
+        platformFeeStatus:'needs_review',
+        note:'Raydium pool and atomic fee signed; awaiting original bundle receipts',
       })
       const launched = await sendJitoBundle([poolTx],connection,adminKeypair,jitoTip,launchRecoveryId)
-      const bundleId = launched.bundleId
-      const bundleStatus = launched.status
+      const bundleId=launched.bundleId
+      const bundleStatus=launched.status
+      if(bundleStatus==='landed' && launched.signatures?.[0]!==poolCreateSignature)
+        throw Error('CPMM_ATOMIC_FEE_ORIGINAL_BUNDLE_SIGNATURE_MISMATCH')
+      // A finalized same-slot bundle plus the exact successful onchain
+      // fee instruction is required before calling this platform fee paid.
+      // Receipt temporarily unavailable? The POOL can still be confirmed,
+      // but fee status remains needs_review and no transfer is retried.
+      let verifiedFee=false
+      let platformFeeNote:string|undefined
+      if(bundleStatus==='landed'){
+        try{
+          const receipt=await verifyFinalizedAtomicLaunchFee(
+            connection,poolCreateSignature,adminKeypair.publicKey.toBase58(),
+            dashboardPoolFeeWallet.toBase58(),dashboardPoolFeeLamports)
+          verifiedFee=receipt.proven
+          if(!receipt.proven)platformFeeNote=
+            'Pool confirmed; original atomic platform-fee receipt requires reconciliation: '+receipt.reason
+        }catch{
+          platformFeeNote=
+            'Pool confirmed; atomic fee receipt RPC unavailable. Reconcile original signature; do not resend.'
+        }
+      }
+      const platformFeeStatus:'confirmed'|'needs_review'|'not-charged'=
+        bundleStatus==='landed'&&verifiedFee?'confirmed':'needs_review'
+      const platformFeeSignature=poolCreateSignature
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
         state:bundleStatus==='landed'?'confirmed':'needs_review',
-        mintAddress,poolId:poolId==='unknown'?undefined:poolId,bundleId,
-        platformFeeStatus:bundleStatus==='landed'&&dashboardPoolFeeLamports>0
-          ?'confirmed':'not-charged',
+        mintAddress,poolId,bundleId,
+        platformFeeStatus,platformFeeSignature,
         note:bundleStatus==='landed'
-          ? 'Raydium pool confirmed by on-chain bundle receipts'
-          : 'Pool outcome not confirmed; original transaction must be reconciled',
+          ?(platformFeeNote||'Raydium pool and atomic fee verified from original finalized onchain receipts')
+          :'Pool outcome unresolved; original pool signature and exact expected fee require reconciliation',
       })
-
-      // Verified Jito pool-creation signature is ALSO the fee receipt.
-      // A fee failure cannot be silently repaired by sending a second payment.
-      const platformFeeStatus:'confirmed'|'needs_review'|'not-charged'=
-        bundleStatus==='landed'&&dashboardPoolFeeLamports>0?'confirmed':'not-charged'
-      const platformFeeSignature=bundleStatus==='landed'&&dashboardPoolFeeLamports>0
-        ? launched.signatures?.[0]
-        : undefined
-      const platformFeeNote=undefined as string|undefined
 
       // Optional Raydium launch snipe: run immediately after pool bundle lands.
       // We cannot safely build CPMM swap txs until the pool account is visible from RPC.
