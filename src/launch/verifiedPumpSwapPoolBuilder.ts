@@ -8,10 +8,11 @@
  */
 import {
   Connection,Keypair,PublicKey,VersionedTransaction,TransactionMessage,
-  ComputeBudgetProgram
+  ComputeBudgetProgram,SystemProgram,TransactionInstruction
 } from '@solana/web3.js'
 import {
-  NATIVE_MINT,TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,getAccount,getMint
+  NATIVE_MINT,TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,getAccount,getMint,
+  createAssociatedTokenAccountIdempotentInstruction,createSyncNativeInstruction
 } from '@solana/spl-token'
 import {OnlinePumpAmmSdk,PUMP_AMM_SDK} from '@pump-fun/pump-swap-sdk'
 import BN from 'bn.js'
@@ -32,6 +33,8 @@ export interface VerifiedPumpSwapPoolCreation extends LaunchFeeAdjustedTransacti
   quoteVault:PublicKey
   baseDepositedUnits:bigint
   quoteDepositedLamports:bigint
+  wsolTopUpLamports:bigint
+  wsolAtaCreated:boolean
 }
 
 export async function buildVerifiedPumpSwapDirectPool(params:{
@@ -63,12 +66,42 @@ export async function buildVerifiedPumpSwapDirectPool(params:{
     getAssociatedTokenAddressSync(baseMint,owner.publicKey,false,TOKEN_PROGRAM_ID),
     getAssociatedTokenAddressSync(NATIVE_MINT,owner.publicKey,false,TOKEN_PROGRAM_ID)
   ]
-  const [baseAccount,quoteAccount]=await Promise.all([
-    getAccount(connection,baseATA,'confirmed',TOKEN_PROGRAM_ID),
-    getAccount(connection,quoteATA,'confirmed',TOKEN_PROGRAM_ID)
-  ])
-  if(baseAccount.amount<baseUnits||quoteAccount.amount<solLamports)
-    throw Error('PUMPSWAP_UNDERFUNDED_OWNER_LIQUIDITY_ACCOUNTS')
+  const baseAccount=await getAccount(connection,baseATA,'confirmed',TOKEN_PROGRAM_ID)
+  if(baseAccount.amount<baseUnits)
+    throw Error('PUMPSWAP_UNDERFUNDED_OWNER_BASE_TOKENS')
+  // A user funding a freshly generated wallet has SOL, not pre-wrapped
+  // WSOL. Include ATA creation and wrap instructions INSIDE the exact
+  // same signed pool-create transaction so a failed pool cannot strand
+  // SOL in an earlier independent funding transaction.
+  const existingQuote=await connection.getAccountInfo(quoteATA,'confirmed')
+  if(existingQuote&&!existingQuote.owner.equals(TOKEN_PROGRAM_ID))
+    throw Error('PUMPSWAP_WSOL_ACCOUNT_HAS_WRONG_OWNER')
+  const quoteAccount=existingQuote
+    ?await getAccount(connection,quoteATA,'confirmed',TOKEN_PROGRAM_ID)
+    :null
+  const heldWsol=quoteAccount?.amount??0n
+  const wsolTopUpLamports=solLamports>heldWsol?solLamports-heldWsol:0n
+  if(wsolTopUpLamports>BigInt(Number.MAX_SAFE_INTEGER))
+    throw Error('PUMPSWAP_WSOL_TOPUP_EXCEEDS_SAFE_LAMPORTS')
+  const rent=existingQuote?0:
+    await connection.getMinimumBalanceForRentExemption(165,'confirmed')
+  const fees=BigInt(fee?.lamports||0)
+  const ownerLamports=await connection.getBalance(owner.publicKey,'confirmed')
+  if(BigInt(ownerLamports)<wsolTopUpLamports+BigInt(rent)+fees+15_000_000n)
+    throw Error('PUMPSWAP_OWNER_UNDERFUNDED_FOR_ATOMIC_WSOL_WRAP_AND_FEE')
+  const wsolPrep:TransactionInstruction[]=[]
+  if(!existingQuote){
+    wsolPrep.push(createAssociatedTokenAccountIdempotentInstruction(
+      owner.publicKey,quoteATA,owner.publicKey,NATIVE_MINT,
+      TOKEN_PROGRAM_ID))
+  }
+  if(wsolTopUpLamports>0n){
+    wsolPrep.push(SystemProgram.transfer({
+      fromPubkey:owner.publicKey,toPubkey:quoteATA,
+      lamports:Number(wsolTopUpLamports)
+    }))
+    wsolPrep.push(createSyncNativeInstruction(quoteATA,TOKEN_PROGRAM_ID))
+  }
   const sdk=new OnlinePumpAmmSdk(connection)
   const state=await sdk.createPoolSolanaState(
     poolIndex,owner.publicKey,baseMint,NATIVE_MINT)
@@ -82,7 +115,7 @@ export async function buildVerifiedPumpSwapDirectPool(params:{
   const {blockhash}=await connection.getLatestBlockhash('confirmed')
   const tx=new VersionedTransaction(new TransactionMessage({
     payerKey:owner.publicKey,recentBlockhash:blockhash,
-    instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:850000}),...ixs]
+    instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:850000}),...wsolPrep,...ixs]
   }).compileToV0Message())
   const signed=appendAtomicLaunchFee(tx,owner,[],fee)
   return {
@@ -91,6 +124,7 @@ export async function buildVerifiedPumpSwapDirectPool(params:{
     baseMint,quoteMint:NATIVE_MINT,
     baseVault:state.poolBaseTokenAccount,
     quoteVault:state.poolQuoteTokenAccount,
-    baseDepositedUnits:baseUnits,quoteDepositedLamports:solLamports
+    baseDepositedUnits:baseUnits,quoteDepositedLamports:solLamports,
+    wsolTopUpLamports,wsolAtaCreated:!existingQuote
   }
 }
