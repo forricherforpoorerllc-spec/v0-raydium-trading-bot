@@ -386,7 +386,7 @@ export default function LaunchPage() {
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
               {m === "pumpfun"
-                ? "Launch on bonding curve via pumpportal. Auto-graduates to Raydium when market cap threshold is hit."
+                ? "Launch on Pump.fun's bonding curve; when it graduates, liquidity moves to PumpSwap."
                 : "Create a Raydium pool; initial purchases, if requested, must execute in the same atomic Jito bundle on a compatible pool type."}
             </p>
           </button>
@@ -475,7 +475,7 @@ export default function LaunchPage() {
           </Field>
           <div className="flex items-start gap-2 p-3 rounded-md bg-primary/5 border border-primary/15 text-sm text-muted-foreground">
             <Info className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
-            Token decimals: 6 (pump.fun standard). Supply: 1,000,000,000. Token auto-graduates to Raydium CPMM when the bonding curve market cap threshold is reached.
+            Token decimals: 6 (pump.fun standard). Supply: 1,000,000,000. When the bonding curve completes, trading migrates to PumpSwap automatically.
           </div>
         </Section>
       ) : (
