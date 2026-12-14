@@ -50,6 +50,7 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
+import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
 
@@ -988,11 +989,10 @@ export async function POST(req: NextRequest) {
           state:'prepared',mintAddress,
         })
       }
-      possibleOnChainActivity=true
-      updateLaunchAttempt(launchUserId,launchRecoveryId,{
-        state:'possible_submission',mintAddress,
-      })
-
+      // An existing mint has NOT initiated any spend at this point.
+      // Only the new-mint constructor above marked possible onchain activity.
+      // Keep existing-mint pool SDK/preflight failures retryable; the first
+      // possible pool broadcast is explicitly fenced immediately before Jito.
       // Mint-only: preserve the confirmed mint result even if an independent,
       // irreversible post-mint authority instruction later fails.
       if (!shouldCreatePool) {
@@ -1134,9 +1134,13 @@ export async function POST(req: NextRequest) {
       const poolId=verifiedPool.poolId.toBase58()
       const lpMint=verifiedPool.lpMint.toBase58()
       const poolTx=verifiedPool.transaction
-      if(!(poolTx instanceof VersionedTransaction) ||
-        !poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey))
+      // app/ and src/ can load different copies of @solana/web3.js from
+      // their immutable npm locks. Do not compare cross-package constructors.
+      // Validate the actual Solana v0 message, payer and Ed25519 signatures.
+      if(!poolTx || typeof poolTx.serialize!=='function' ||
+        !poolTx.message?.staticAccountKeys?.[0]?.equals(adminKeypair.publicKey))
         throw Error('CPMM_DASHBOARD_SIGNED_POOL_TRANSACTION_INVALID')
+      verifySignedVersionedTransaction(poolTx)
       if(verifiedPool.feeAmountLamports!==dashboardPoolFeeLamports ||
         verifiedPool.feeRecipient!==dashboardPoolFeeWallet.toBase58())
         throw Error('CPMM_DASHBOARD_ATOMIC_FEE_INSTRUCTION_MISMATCH')
