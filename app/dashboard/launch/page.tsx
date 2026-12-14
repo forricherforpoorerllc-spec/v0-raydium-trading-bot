@@ -203,7 +203,7 @@ export default function LaunchPage() {
     const cpmmCreateSol = 0.15
     const cpmmPoolRentSol = 0.05
     const bufferSol = 0.03
-    return initialLiquidity + launchFeeSol + jitoTipSol + mintRentSol +
+    return initialLiquidity + launchFeeSol + mintRentSol +
       metadataRentSol + cpmmCreateSol + cpmmPoolRentSol +
       bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
   })()
@@ -716,7 +716,7 @@ export default function LaunchPage() {
           <div className="text-xs text-muted-foreground">
             {mode === "pumpfun"
               ? `Estimate includes dev buy, ${snipeCount} snipe wallet(s), Jito tip, and launch buffer.`
-              : "Estimate includes initial liquidity, launch fee, Jito tip, mint rent, and safety buffer."}
+              : "Estimate includes initial liquidity, Raydium pool creation, platform fee, rent, and buffer. Pool-only uses direct RPC, no Jito tip."}
           </div>
           {walletStatus && !walletStatus.sufficient && (
             <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
