@@ -42,6 +42,7 @@ import {reconcileSavedLaunchAttempt} from '@/lib/launch-reconciliation'
 import {listTradeJournal} from '@/src/tradeJournal'
 import {listCustodyJournal} from '@/src/custodyJournal'
 import { sendJitoBundle } from '@/src/jito'
+import { selectPoolLaunchRoute } from '@/src/launch/poolRoutePolicy'
 import { backupWalletsVerified } from '@/lib/wallet-recovery'
 import { getUserId } from '@/lib/user'
 import { liveLaunchPersistenceIssue } from '@/lib/launch-runtime'
@@ -435,12 +436,16 @@ export async function POST(req: NextRequest) {
   // which cannot satisfy the requested initial-purchase ordering.
   // Block before metadata, funding, minting or any on-chain submission.
   // Never substitute a pool-only launch when purchases were requested.
-  if(mode==='raydium' && (body.snipeCount ?? 0)>0)
-    return NextResponse.json({ok:false,
-      error:'RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION: pool initialization and purchases are not yet supported by one verified ordered Jito bundle on a compatible pool type. No pool or purchases were submitted.',
-      retryAllowed:true,
-      retryRequires:'Verified atomic-bundle adapter and reconciliation of earlier bundle signatures',
-    },{status:422})
+  if(mode==='raydium'){
+    const poolRoute=selectPoolLaunchRoute(body.snipeCount ?? 0)
+    if(!poolRoute.ok)
+      return NextResponse.json({ok:false,
+        error:poolRoute.code+': an AMM v4/CLMM ordered Jito create+buy adapter has not yet passed verification. No pool or purchases were submitted.',
+        candidatePoolTypes:poolRoute.candidateFamilies,
+        retryAllowed:true,
+        retryRequires:'Verified atomic-bundle adapter; if an earlier attempt was submitted, reconcile its original signatures before another attempt',
+      },{status:422})
+  }
   if(body.tokenStandard && !['spl','token2022'].includes(body.tokenStandard))
     return NextResponse.json({ok:false,error:'Unknown token program'},{status:400})
   if(body.token2022TransferFee){
