@@ -18,10 +18,12 @@ import fetch from 'node-fetch';
 import { swapConfig } from './swapConfig';
 import { createHash } from 'crypto';
 import { prepareTradeJournal, markTradeJournal } from './tradeJournal';
+import {prepareVerifiedLaunchJitoEnvelope} from './launch/verifiedJitoLaunchEnvelope';
 
 const MIN_TIP_LAMPORTS = 1_000;
 const MAX_TIP_LAMPORTS = 5_000_000;
 const MAX_SWAP_TRANSACTIONS = 4;
+const RAYDIUM_AMM_V4_PROGRAM = new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8');
 const JITO_RATE_LIMIT_MS = 1_100; // default is one HTTP request per second per IP/region
 const STATUS_POLL_MS = 2_000;
 const STATUS_TIMEOUT_MS = 45_000;
@@ -32,6 +34,15 @@ export interface BundleResult {
   status: BundleStatus;
   /** Actual transaction signatures in the same order as the caller's swap txs. */
   signatures?: string[];
+}
+
+/** Strict extra preflight for a single new AMM v4 pool with 1-3 initial buyers.
+ * Optional so existing spot-trade transport and its blockhash behavior stay unchanged.
+ */
+export interface VerifiedAmmV4JitoLaunchContext {
+  venue:'raydium-amm-v4';
+  poolId:PublicKey;
+  platformFee:{recipient:PublicKey;lamports:number};
 }
 
 interface JsonRpcReply {
@@ -135,11 +146,12 @@ function validateTip(tipLamports: number): void {
 }
 
 async function buildTipTransaction(
-  tipAccount: PublicKey, payer: Keypair, connection: Connection, tipLamports: number
+  tipAccount: PublicKey, payer: Keypair, connection: Connection, tipLamports: number,
+  existingBlockhash?: string,
 ): Promise<VersionedTransaction> {
   const balance = await connection.getBalance(payer.publicKey,'confirmed');
   if (balance < tipLamports + 5_000) throw Error('JITO_TIP_PAYER_INSUFFICIENT_SOL');
-  const {blockhash} = await connection.getLatestBlockhash('confirmed');
+  const blockhash = existingBlockhash || (await connection.getLatestBlockhash('confirmed')).blockhash;
   const message = new TransactionMessage({
     payerKey:payer.publicKey,
     recentBlockhash:blockhash,
@@ -256,6 +268,7 @@ export async function sendJitoBundle(
   tipPayer: Keypair,
   tipLamportsOverride?: number,
   journalSessionId?: string,
+  verifiedAmmV4Launch?: VerifiedAmmV4JitoLaunchContext,
 ): Promise<BundleResult> {
   // This transport serves dashboard, CLI, launch, and standard Jito routes.
   // Server-wide DRY_RUN is authoritative regardless of caller configuration.
@@ -263,11 +276,44 @@ export async function sendJitoBundle(
   if(process.env.DRY_RUN==='true')
     throw Error('JITO_DRY_RUN_BROADCAST_FORBIDDEN');
   const tradeSignatures = requireSignedSwaps(transactions);
+  if(verifiedAmmV4Launch){
+    if(verifiedAmmV4Launch.venue!=='raydium-amm-v4'||
+       transactions.length<2||transactions.length>4 ||
+       !transactions[0].message.staticAccountKeys[0]?.equals(tipPayer.publicKey))
+      throw Error('JITO_LAUNCH_INVALID_CREATOR_OR_BUYER_COUNT');
+    if(!verifiedAmmV4Launch.platformFee ||
+       !Number.isSafeInteger(verifiedAmmV4Launch.platformFee.lamports) ||
+       verifiedAmmV4Launch.platformFee.lamports<=0)
+      throw Error('JITO_LAUNCH_INVALID_PLATFORM_FEE_EXPECTATION');
+  }
   const tipLamports = Number(tipLamportsOverride ?? swapConfig.JITO_TIP_LAMPORTS);
   validateTip(tipLamports);
   const url = swapConfig.JITO_BLOCK_ENGINE_URL.replace(/\/$/,'') + '/api/v1/bundles';
   const tipAccount = await currentTipAccount(url);
-  const tipTx = await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports);
+  // The verified creation path uses ONE common recent blockhash across all
+  // members, including the tip. Ordinary spot trading retains its original
+  // per-transaction blockhash behavior.
+  const tipTx = await buildTipTransaction(tipAccount,tipPayer,connection,tipLamports,
+    verifiedAmmV4Launch?transactions[0].message.recentBlockhash:undefined);
+  if(verifiedAmmV4Launch){
+    // This checks authentic Ed25519 signatures, the exact pool in ALL slots,
+    // expected program, creator payer, single exact platform fee, shared
+    // blockhash and 5-slot limit against the ACTUAL Jito tip destination.
+    // Nothing has been journaled or submitted when this validation fails.
+    const envelope = prepareVerifiedLaunchJitoEnvelope({
+      create:transactions[0],buys:transactions.slice(1),
+      targetProgramId:RAYDIUM_AMM_V4_PROGRAM,
+      targetPoolId:verifiedAmmV4Launch.poolId,
+      launchFee:verifiedAmmV4Launch.platformFee,
+      tipPayer,tipRecipient:tipAccount,tipLamports,
+    });
+    const actualTip=Buffer.from(tipTx.serialize());
+    const validatedTip=Buffer.from(envelope.transactions[envelope.transactions.length-1].serialize());
+    if(!actualTip.equals(validatedTip))
+      throw Error('JITO_LAUNCH_VERIFIED_TIP_DIFFERS_FROM_SIGNED_TRANSPORT');
+    if(envelope.totalSlots!==transactions.length+1)
+      throw Error('JITO_LAUNCH_VERIFIED_ENVELOPE_SIZE_MISMATCH');
+  }
   const signatures = [...tradeSignatures,bs58.encode(Buffer.from(tipTx.signatures[0]))];
   const bundle = [...transactions,tipTx];
   // base64 is Jito's recommended representation; base58 is deprecated.
