@@ -1086,8 +1086,20 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode === 'pumpfun') {
-      if (!body.imageUri) {
-        return NextResponse.json({ ok: false, error: 'imageUri is required for pump.fun launch' }, { status: 400 })
+      // A previously uploaded HTTPS JSON URI is valid for native CreateV2.
+      // Old PumpPortal launches retain their existing image upload contract.
+      const useNativePumpCurve=snipeCount===0&&!body.startTrading&&
+        !body.revokeMint&&!body.revokeFreeze&&
+        body.tokenStandard!=='spl'&&!body.token2022TransferFee
+      const directMetadata=useNativePumpCurve&&
+        typeof body.metadataUri==='string'?body.metadataUri.trim():''
+      if(directMetadata&&(!/^https:\/\//i.test(directMetadata)||
+        directMetadata.length>200))
+        return NextResponse.json({ok:false,
+          error:'Native Pump metadata URI must be valid HTTPS JSON, at most 200 characters'
+        },{status:400})
+      if (!body.imageUri && !directMetadata) {
+        return NextResponse.json({ ok: false, error: 'imageUri or native metadataUri required for pump.fun launch' }, { status: 400 })
       }
 
       let launchBudget: ReturnType<typeof calculatePumpLaunchBudget>
@@ -1139,10 +1151,10 @@ export async function POST(req: NextRequest) {
       backupLaunchKeys(launchUserId,launchRecoveryId,'pending-launch',[adminKeypair],'admin')
 
       // 1. Upload metadata
-      const metadataUri = await uploadToIPFS({
+      const metadataUri = directMetadata || await uploadToIPFS({
         name, symbol,
         description: body.description || `${name} on Solana`,
-        imageUri: body.imageUri,
+        imageUri: body.imageUri!,
         twitter: body.twitter,
         telegram: body.telegram,
         website: body.website,
@@ -1161,9 +1173,6 @@ export async function POST(req: NextRequest) {
       // creator-first purchase. Other existing customer choices retain their
       // older working route until each variant passes real-program acceptance.
       // NEVER silently disregard requested authority or trading actions.
-      const useNativePumpCurve=snipeCount===0&&!body.startTrading&&
-        !body.revokeMint&&!body.revokeFreeze&&
-        body.tokenStandard!=='spl'&&!body.token2022TransferFee
       if(useNativePumpCurve){
         const feeLamports=launchBudget.platformFeeLamports
         const recipient=new PublicKey(process.env.PLATFORM_FEE_WALLET ||
