@@ -7,8 +7,9 @@
 import {Connection,PublicKey} from '@solana/web3.js'
 
 const PROGRAM=new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')
-const CONFIG_SIZE=536
-const FEE_OFFSET=528
+// 2 Pubkeys + 28 u64 + 31 u64 + one u64 fee in the packed Rust layout.
+const FEE_OFFSET=2*32+(28+31)*8
+const CONFIG_SIZE=FEE_OFFSET+8
 const SIZES={pool:752,targetOrders:2208,lpMint:82,tokenAccount:165} as const
 
 function rentLamports(value:number):bigint {
