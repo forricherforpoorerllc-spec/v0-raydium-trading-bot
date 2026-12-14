@@ -389,7 +389,7 @@ export default function LaunchPage() {
         {(["pumpfun", "raydium", "pumpswap"] as const).map((m) => (
           <button
             key={m}
-            onClick={() => { setMode(m); if(m === "pumpfun") setSnipeCount(2); else {setRaydiumAction("pool-only"); setSnipeCount(0)}; if(m === "pumpswap"){setRevokeMint(false);setRevokeFreeze(false);setBurnLp(false)} }}
+            onClick={() => { setMode(m); if(m === "pumpfun") setSnipeCount(2); else {setRaydiumAction("pool-only"); setSnipeCount(0)}; if(m === "pumpswap"){setRevokeMint(false);setRevokeFreeze(false);setBurnLp(false);setAdminKeyMode("import");setDryRun(false)} }}
             className={`p-4 rounded-lg border text-left transition-colors ${
               mode === m ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/20"
             }`}
@@ -603,7 +603,7 @@ export default function LaunchPage() {
       )}
 
       {/* Post-launch actions */}
-      <Section title="Post-Launch Actions" icon={ShieldCheck} sub="runPostLaunch() — executed after bundle confirmation">
+      {mode!=="pumpswap"&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
         <Toggle checked={revokeMint} onChange={setRevokeMint}
           label="Revoke Mint Authority"
           sub="setAuthority(mintAddress, null) — prevents anyone from minting new tokens" />
@@ -617,14 +617,14 @@ export default function LaunchPage() {
               sub="burnLPTokens() — permanently locks liquidity by burning all LP mint tokens" />
           </div>
         )}
-      </Section>
+      </Section>}
 
       {/* Admin wallet */}
-      <Section title="Admin Wallet" icon={Wallet} sub="Signs all transactions and pays for liquidity, snipe wallets, and Jito tip">
+      <Section title="Admin Wallet" icon={Wallet} sub={mode==="pumpswap"?"Import the wallet that owns this SPL mint and funds quote SOL, rent and fees.":"Signs all transactions and pays launch costs"}>
 
         {/* Generate / Import toggle */}
         <div className="flex gap-2">
-          {(["generate", "import"] as const).map((m) => (
+          {(mode==="pumpswap"?["import"] as const:["generate","import"] as const).map((m) => (
             <button key={m} type="button" onClick={() => setAdminKeyMode(m)}
               className={`px-3.5 py-2 rounded-md text-sm font-semibold border transition-colors ${adminKeyMode === m ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}>
               {m === "generate" ? "Generate New Wallet" : "Import Existing Wallet"}
@@ -762,7 +762,7 @@ export default function LaunchPage() {
           <div className="text-xs text-muted-foreground">
             {mode === "pumpfun"
               ? `Estimate includes dev buy, ${snipeCount} snipe wallet(s), Jito tip, and launch buffer.`
-              : "Estimate includes initial liquidity, Raydium pool creation, platform fee, rent, and buffer. Pool-only uses direct RPC, no Jito tip."}
+              :mode==="pumpswap"?"Estimate includes quote SOL, the platform fee and pool rent. No Jito tip or separate WSOL payment.":"Estimate includes initial liquidity, Raydium pool creation, platform fee, rent, and buffer. Pool-only uses direct RPC, no Jito tip."}
           </div>
           {walletStatus && !walletStatus.sufficient && (
             <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
