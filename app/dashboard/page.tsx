@@ -5,7 +5,7 @@ import {
   Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
   PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
   TrendingUp, TrendingDown, PauseCircle, StopCircle, XCircle, X,
-  AlertTriangle, Coins, Droplets, Loader2,
+  AlertTriangle, Coins, Droplets, Loader2, Rocket,
 } from "lucide-react"
 import Link from "next/link"
 import { useSessions, useEventStream } from "@/lib/hooks"
@@ -354,6 +354,14 @@ export default function DashboardOverview() {
               iconCls: "text-orange-400 bg-orange-500/10",
             },
             {
+              href: "/dashboard/launch",
+              icon: Rocket,
+              title: "LaunchLab / PumpSwap",
+              desc: "Create a LaunchLab bonding-curve token or a PumpSwap pool for an existing token.",
+              accent: "border-primary/30 hover:bg-primary/5",
+              iconCls: "text-primary bg-primary/10",
+            },
+            {
               href: "/dashboard/create-token",
               icon: Droplets,
               title: "Raydium Pool",
@@ -604,6 +612,7 @@ export default function DashboardOverview() {
           { href: "/dashboard/pumpfun",     icon: Flame,     label: "New pump.fun Launch", desc: "Launch on bonding curve" },
           { href: "/dashboard/volume",      icon: Activity,  label: "New Volume Bot",       desc: "Multi-wallet volume" },
           { href: "/dashboard/create-pool", icon: Droplets,  label: "Create Pool",          desc: "Raydium CPMM deploy" },
+          { href: "/dashboard/launch",      icon: Rocket,    label: "LaunchLab / PumpSwap", desc: "Curve token or direct pool" },
         ].map((item) => (
           <Link key={item.href} href={item.href}
             className="p-4 rounded-lg border border-border bg-card hover:border-primary/30 hover:bg-primary/5 transition-colors group flex flex-col gap-2">

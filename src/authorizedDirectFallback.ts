@@ -19,10 +19,23 @@ const SOL='So11111111111111111111111111111111111111112';
 const MAX_U64=(1n<<64n)-1n;
 const APPROVAL_MAX_AGE_MS=12000;
 const DIRECT_SLIPPAGE_FRACTION=0.02;
+const PUMP_MAX_SLIPPAGE_PERCENT=6; // fits the existing 9% gross-buy cap
 const NATIVE_FEE_AND_RENT_CEILING=16000000n;
 
 export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
   'pump-bonding-curve'|'pumpswap-amm'|'launchlab-curve';
+/** The existing worker's configured slippage applies to PumpSwap/LaunchLab.
+ * These venues were previously fixed at 2% even when the dashboard had 5%.
+ * Keep the independently approved 9% SOL buy ceiling unchanged.
+ */
+export function approvedDirectSlippageFraction(venue:DirectSpotVenue):number {
+  const pump=venue==='pumpswap-amm'||venue==='pump-bonding-curve'||venue==='launchlab-curve';
+  if(!pump)return DIRECT_SLIPPAGE_FRACTION;
+  const percent=swapConfig.SLIPPAGE_PERCENT;
+  if(!Number.isFinite(percent)||percent<=0||percent>PUMP_MAX_SLIPPAGE_PERCENT)
+    throw Error('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
+  return percent/100;
+}
 export interface DirectFallbackPlan {
   owner:string;tokenMint:string;direction:'buy'|'sell';
   inputAmountBaseUnits:string;tokenDecimals:number;checkedAt:number;
@@ -115,7 +128,7 @@ export async function prepareAuthorizedDirectFallback(
   return {owner:request.owner,tokenMint:request.tokenMint,
     direction:request.direction,inputAmountBaseUnits:request.inputAmountBaseUnits,
     tokenDecimals:request.tokenDecimals,checkedAt:Date.now(),pool,venue,
-    slippageFraction:DIRECT_SLIPPAGE_FRACTION};
+    slippageFraction:approvedDirectSlippageFraction(venue)};
 }
 async function checkFinalizedDirectReceipt(
   conn:Connection,plan:DirectFallbackPlan,signature:string,
@@ -184,7 +197,7 @@ export async function executeAuthorizedDirectFallback(
     ((units(plan.inputAmountBaseUnits)*10000n)/10900n).toString():
     plan.inputAmountBaseUnits;
   const amount=finiteExactDecimal(effectiveUnits,decimals);
-  if(plan.slippageFraction!==DIRECT_SLIPPAGE_FRACTION)
+  if(plan.slippageFraction!==approvedDirectSlippageFraction(plan.venue))
     throw Error('DIRECT_SPOT_SLIPPAGE_POLICY_CHANGED');
   canonical(plan.tokenMint);
   const mapped=plan.pool.poolType==='AMM'?'raydium-amm':
