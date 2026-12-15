@@ -9,6 +9,7 @@
  * No scheduled trades, maker/holder/volume strategy or automatic resubmission.
  */
 import {Connection, Keypair, PublicKey, VersionedTransaction} from '@solana/web3.js';
+import {jupiterSlippageBps} from './smartSlippage';
 import {Raydium} from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
 import bs58 from 'bs58';
@@ -120,7 +121,7 @@ async function realJupiterQuote(
     inputMint:p.inputMint,outputMint:p.outputMint,
     inputAmountBaseUnits:request.inputAmountBaseUnits,
     maxInputAmountBaseUnits:request.inputAmountBaseUnits,
-    taker:request.owner,slippageBps:100,maxFeeBps:200,
+    taker:request.owner,slippageBps:jupiterSlippageBps()==='rtse'?undefined:jupiterSlippageBps() as number,maxFeeBps:200,
     excludeRouters:'jupiterz,dflow,okx',priorityFeeLamports:50000,
     broadcastFeeType:'maxCap',timeoutMs:15000,
   });
