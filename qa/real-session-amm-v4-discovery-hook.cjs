@@ -15,7 +15,7 @@ const conn=new Connection(rpc,'confirmed');
 async function verifiedLocalPool(token){
   if(token!==mint)throw Error('LOCAL_SESSION_WRONG_MINT');
   const a=await conn.getAccountInfo(new PublicKey(pool),'confirmed');
-  if(!a||a.owner.toBase58()!=='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'
+  if(!a||a.owner.toBase58()!=='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8')
     throw Error('LOCAL_SESSION_NOT_REAL_RAYDIUM_POOL');
   const sdk=await Raydium.load({
     owner:Keypair.generate(),connection:conn,cluster:'mainnet',
