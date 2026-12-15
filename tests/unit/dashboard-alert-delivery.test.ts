@@ -21,6 +21,7 @@ describe('dashboard alert checkboxes reach actual worker delivery', () => {
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-alert-types-'))
     process.env.USER_SETTINGS_DIR = root
+    process.env.ALERT_WEBHOOK_URL = 'https://alerts.example.invalid/webhook'
     mockFetch.mockReset()
     mockFetch.mockResolvedValue({ok: true} as any)
   })
