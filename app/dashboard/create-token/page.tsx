@@ -4,8 +4,6 @@ import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as api from "@/lib/api-client"
-import { Keypair } from "@solana/web3.js"
-import bs58 from "bs58"
 import {
   AlertCircle,
   CheckCircle,
@@ -116,6 +114,7 @@ export default function CreateTokenPage() {
   // Generate-mode wallet state (client-side keypair generation — mirrors new-session flow)
   const [genPubkey, setGenPubkey] = useState("")
   const [genPrivkey, setGenPrivkey] = useState("")
+  const [genWalletProof, setGenWalletProof] = useState("")
   const [genKeySaved, setGenKeySaved] = useState(false)
   const [genKeyCopied, setGenKeyCopied] = useState(false)
   const [genAddrCopied, setGenAddrCopied] = useState(false)
@@ -146,14 +145,19 @@ export default function CreateTokenPage() {
   const [countdown, setCountdown] = useState(5)
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
 
-  const generateWallet = () => {
-    const kp = Keypair.generate()
-    setGenPubkey(kp.publicKey.toBase58())
-    setGenPrivkey(bs58.encode(kp.secretKey))
-    setGenKeySaved(false)
-    setGenKeyCopied(false)
-    setGenAddrCopied(false)
-    setGenBalance(null)
+  const generateWallet = async () => {
+    try{
+      const response=await api.generatePlatformWallets('admin',1)
+      const wallet=response.data?.wallets[0]
+      if(!wallet?.platformProof)throw Error('Wallet issuance proof unavailable')
+      setGenPubkey(wallet.address)
+      setGenPrivkey(wallet.privateKey)
+      setGenWalletProof(wallet.platformProof)
+      setGenKeySaved(false)
+      setGenKeyCopied(false)
+      setGenAddrCopied(false)
+      setGenBalance(null)
+    }catch(e:any){setMintError(e?.message||'Platform wallet generation failed')}
   }
 
   // Live balance check whenever a generate-mode wallet is available
@@ -296,6 +300,7 @@ export default function CreateTokenPage() {
         // Always pass the private key — in generate mode use the client-generated key so the
         // server signs with the already-funded wallet. In import mode use what the user pasted.
         adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : genPrivkey,
+        adminWalletProof: adminKeyMode === 'generate' ? genWalletProof : undefined,
       })
 
       const mintAddr = json.data?.mintAddress || ""
@@ -547,7 +552,7 @@ export default function CreateTokenPage() {
                 {!genPubkey ? (
                   <>
                     <div className="p-3 rounded-md border border-border bg-background text-xs text-muted-foreground leading-relaxed">
-                      A fresh keypair will be created in your browser. You&apos;ll see the wallet address, fund it with~0.05 SOL for transaction fees, then mint.
+                      A temporary platform wallet will be generated. You&apos;ll see the wallet address, fund it with~0.05 SOL for transaction fees, then mint.
                     </div>
                     <button type="button" onClick={generateWallet}
                       className="w-fit flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
