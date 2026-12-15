@@ -387,7 +387,7 @@ export default function CreateTokenPage() {
         mintAddress: result.mintAddress,
         adminWallet: result.adminWallet || "",
         sourceLaunchRecoveryId:result.mintRecoveryId,
-      ))
+      }))
     } catch { /* ignored */ }
   }, [step, result, adminKeyMode, adminPrivateKey, genPrivkey])
 
