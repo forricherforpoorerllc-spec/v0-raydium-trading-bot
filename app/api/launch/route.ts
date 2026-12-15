@@ -1055,7 +1055,7 @@ export async function POST(req: NextRequest) {
           ?'LaunchLab standard curve and creator buy finalized; atomic fee '+(feeProven?'confirmed':'needs review')
           :'LaunchLab outcome unresolved; reconcile original signature, never retry',
       })
-      let tradingSession:{sessionId:string;status:'created'|'starting'}|undefined
+      let tradingSession:{sessionId:string;status:'created'|'starting';error?:string}|undefined
       let tradingNote:string|undefined
       if(body.startTrading){
         if(!finalized||!feeProven){
@@ -1194,7 +1194,7 @@ export async function POST(req: NextRequest) {
           ?'PumpSwap direct pool finalized; platform fee '+(feeProven?'confirmed':'needs review')
           :'Original direct PumpSwap pool outcome unresolved; do not retry',
       })
-      let tradingSession:{sessionId:string;status:'created'|'starting'}|undefined
+      let tradingSession:{sessionId:string;status:'created'|'starting';error?:string}|undefined
       let tradingNote:string|undefined
       if(body.startTrading){
         if(!finalized||!feeProven)
