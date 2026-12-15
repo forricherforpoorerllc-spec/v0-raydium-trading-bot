@@ -1,3 +1,5 @@
+import {Keypair} from '@solana/web3.js'
+import bs58 from 'bs58'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -40,6 +42,27 @@ describe('durable owner analytics under independent writer processes',()=>{
     expect(report.totalVolumeSol).toBeCloseTo(.39)
     const after=fs.readdirSync(path.join(dir,'.analytics-events'))
     expect(after).toEqual(files)
+  })
+  test('confirmed fee journal restores exact buy/sell and SOL volume after event loss',()=>{
+    const payer=Keypair.generate().publicKey.toBase58()
+    const payee=Keypair.generate().publicKey.toBase58()
+    const signature=bs58.encode(Keypair.generate().secretKey)
+    const folder=path.join(dir,'.lap-trade-fees')
+    fs.mkdirSync(folder)
+    fs.writeFileSync(path.join(folder,'f'.repeat(64)+'.json'),JSON.stringify({
+      version:1,sessionId:'session-ledger',owner:payer,
+      swapSignature:signature,swapSlot:8120,direction:'buy',
+      notionalLamports:'200000000',feeLamports:'1000000',
+      payee,state:'accrued',createdAt:new Date().toISOString(),
+    }))
+    expect(getSessionTradeCounters('session-ledger')).toEqual({
+      buys:1,sells:0,totalVolumeSol:.2,lap:0,
+    })
+    recordVolumeEvent({sessionId:'session-ledger',swapType:'buy',
+      amountSol:.2,signature})
+    expect(getSessionTradeCounters('session-ledger')).toEqual({
+      buys:1,sells:0,totalVolumeSol:.2,lap:0,
+    })
   })
   test('legacy data remains readable and unreceipted old sell token amounts are not misreported as SOL',()=>{
     fs.writeFileSync(path.join(dir,'_analytics.json'),JSON.stringify({
