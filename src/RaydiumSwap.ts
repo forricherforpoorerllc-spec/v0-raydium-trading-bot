@@ -19,6 +19,7 @@ import { assertPumpPortalTradeIntent } from './pumpPortalSafety';
 import { buildDirectPumpCurveTransaction } from './pumpCurveDirect';
 import { prepareTradeJournal, markTradeJournal, recordDirectPreflightRejection } from './tradeJournal';
 import { FinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
+import { FinalizedCpmmSlippageError } from './finalizedCpmmSlippage';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
   if (venue === 'bonding-curve') return 'pump';
@@ -495,7 +496,7 @@ class RaydiumSwap {
       // Do not reclassify CPMM/Pump/CLMM custom-30 errors or unknown RPC.
       const message=error instanceof Error?error.message:'';
       const failed=/^SWAP_ONCHAIN_FAILED: signature ([1-9A-HJ-NP-Za-km-z]{60,100}): (.+)$/.exec(message);
-      if (poolType==='AMM' && failed) {
+      if ((poolType==='AMM'||poolType==='CPMM') && failed) {
         let payload:unknown;
         try {payload=JSON.parse(failed[2]);} catch {payload=null;}
         if(payload && typeof payload==='object' && !Array.isArray(payload)){
@@ -505,8 +506,14 @@ class RaydiumSwap {
             ix[1] && typeof ix[1]==='object' &&
             !Array.isArray(ix[1]) &&
             Object.keys(ix[1]).length===1 &&
-            (ix[1] as {Custom?:unknown}).Custom===30)
+            (ix[1] as {Custom?:unknown}).Custom===30 && poolType==='AMM')
             throw new FinalizedAmmV4SlippageError(failed[1]);
+          if(Array.isArray(ix) && ix.length===2 &&
+            Number.isSafeInteger(ix[0]) &&
+            ix[1] && typeof ix[1]==='object' &&
+            !Array.isArray(ix[1]) && Object.keys(ix[1]).length===1 &&
+            (ix[1] as {Custom?:unknown}).Custom===6005 && poolType==='CPMM')
+            throw new FinalizedCpmmSlippageError(failed[1]);
         }
       }
       throw error;
