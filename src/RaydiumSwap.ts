@@ -17,7 +17,7 @@ import { swapConfig } from './swapConfig';
 import { verifySolQuotedPumpMarket, PumpMarketVenue } from './pumpMarketValidation';
 import { assertPumpPortalTradeIntent } from './pumpPortalSafety';
 import { buildDirectPumpCurveTransaction } from './pumpCurveDirect';
-import { prepareTradeJournal, markTradeJournal } from './tradeJournal';
+import { prepareTradeJournal, markTradeJournal, recordDirectPreflightRejection } from './tradeJournal';
 import { FinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
@@ -741,6 +741,17 @@ class RaydiumSwap {
       submissionError=scrub(error);
       markTradeJournal(txid,'unknown',undefined,
         'RPC submission/acknowledgement error: '+submissionError);
+      // Preserve evidence for later owner-initiated withdrawal only. This
+      // does not change submission, polling, restart or trade retry behavior.
+      if(!accepted){
+        try{
+          recordDirectPreflightRejection(tx,txid,error,
+            Math.max(context.context.slot,validity.context.slot),
+            context.value.lastValidBlockHeight);
+        }catch{
+          console.warn('Owner recovery evidence unavailable; keep original receipt unresolved');
+        }
+      }
     } finally {
       if(submitTimer)clearTimeout(submitTimer);
     }
