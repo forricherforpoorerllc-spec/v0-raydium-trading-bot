@@ -113,9 +113,11 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
         const report = normalizeReport(await response.json())
         success = response.ok && report.ok
         let sweep = null
-        // Only opt-in custodial sessions can be routed to the settlement API.
-        if (success &&
-            env.AUTO_SWEEP_ENABLED === 'true' &&
+        // A blocked review of an unrelated session must not starve other
+        // eligible generated wallets. The sweep endpoint independently
+        // rechecks consent, due times, worker status and original signatures
+        // for EVERY wallet. Keep the review's aggregate failure status.
+        if (env.AUTO_SWEEP_ENABLED === 'true' &&
             env.RECOVERY_CUSTODY_TRANSFERS_ENABLED === 'true' &&
             env.DRY_RUN !== 'true') {
           const sweepResponse = await fetcher(
@@ -136,7 +138,7 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
             walletsSwept: data.walletsSwept, walletsFailed: data.walletsFailed,
             txCount: data.txCount, totalSweptSol: data.totalSweptSol,
           }
-          success = sweepResponse.ok && payload.ok === true && sweep.walletsFailed === 0
+          success = success && sweepResponse.ok && payload.ok === true && sweep.walletsFailed === 0
         }
         writeStatus(file, {
           state: success ? 'complete' : 'incomplete',
