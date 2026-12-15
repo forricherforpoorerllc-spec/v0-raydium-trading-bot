@@ -29,7 +29,7 @@ export async function verifiedLaunchLabPool(
     throw Error('LAUNCHLAB_UNVERIFIED_POOL_PROGRAM');
   const pool=LaunchpadPool.decode(account.data);
   if(!pool.mintA.equals(mint)||!pool.mintB.equals(NATIVE_MINT)||
-     !pool.poolId.equals(id) || Number(pool.migrateType)!==1)
+     Number(pool.migrateType)!==1)
     throw Error('LAUNCHLAB_POOL_MINT_OR_QUOTE_MISMATCH');
   if(Number(pool.status)!==0)
     throw Error('LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION');
