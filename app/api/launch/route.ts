@@ -517,6 +517,16 @@ export async function POST(req: NextRequest) {
     if(body.tradingStrategy!==undefined &&
        !['INCREASE_MAKERS_VOLUME','INCREASE_VOLUME_ONLY','INCREASE_HOLDERS'].includes(body.tradingStrategy))
       return NextResponse.json({ok:false,error:'Invalid existing trading strategy'},{status:400})
+    // The real wallet distribution requires 2M lamports per wallet. Its
+    // jitter may reduce an individual allocation by up to 10%. Detect that
+    // constraint BEFORE any paid, irreversible mint or pool signature.
+    const count=body.tradingWalletCount??20
+    const distribution=body.tradingSolToDistribute??1
+    if(Math.floor(distribution*LAMPORTS_PER_SOL)<
+       count*2_300_000)
+      return NextResponse.json({ok:false,
+        error:'Increase trading SOL or reduce wallet count (minimum funded balance per wallet).'
+      },{status:422})
   }
   // LaunchLab standard uses the on-chain 2026 InitializeV2 curve +
   // optional SAME-transaction creator purchase. No unsupported separate
