@@ -2,10 +2,10 @@ import {SPOT_TRADE_FEE_BPS,quoteSpotTradeFee,
   grossSpotSellProceedsFromReceipt} from '../../src/spotTradeFeePolicy';
 import {swapConfig} from '../../src/swapConfig';
 
-describe('0.5% per finalized swap without a funding fee',()=>{
-  it('uses exactly 50 bps and no funding surcharge',()=>{
+describe('0.5% per finalized swap alongside original 1.5% distribution fee',()=>{
+  it('uses 50 bps per swap and preserves the distinct original 150 bps distribution rate',()=>{
     expect(SPOT_TRADE_FEE_BPS).toBe(50);
-    expect(swapConfig.PLATFORM_FEE_BPS).toBe(0);
+    expect(swapConfig.PLATFORM_FEE_BPS).toBe(150);
     expect(swapConfig.PLATFORM_FEE_WALLET).toMatch(/^[1-9A-HJ-NP-Za-km-z]+$/);
   });
   it('quotes a 0.5% buy fee in lamports without charging it',()=>{
