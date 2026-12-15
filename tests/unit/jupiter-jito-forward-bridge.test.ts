@@ -48,7 +48,7 @@ function candidate(owner:Keypair,venue:'jupiter-build'|'jupiter-order'='jupiter-
   };
   return result;
 }
-function connection():any {
+function connection(receivedTokenUnits='100'):any {
   let signed:VersionedTransaction|null=null;
   const conn:any={
     isBlockhashValid:jest.fn(async()=>({value:true})),
@@ -63,7 +63,7 @@ function connection():any {
           preTokenBalances:[{mint:TOKEN,owner:signed.message.staticAccountKeys[0].toBase58(),
             accountIndex:1,uiTokenAmount:{amount:'0'}}],
           postTokenBalances:[{mint:TOKEN,owner:signed.message.staticAccountKeys[0].toBase58(),
-            accountIndex:1,uiTokenAmount:{amount:'100'}}],
+            accountIndex:1,uiTokenAmount:{amount:receivedTokenUnits}}],
         }};
     }),
   };
@@ -90,6 +90,33 @@ describe('funded-tested Jupiter Build through existing Jito one-swap bundle tran
     expect(saved).toHaveBeenCalledTimes(1);
     expect(mark).toHaveBeenCalledWith(receipt.signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
   });
+  test('Jito landed RTSE swap at 4% price movement uses the protected quoted floor, not the old 2% cutoff',async()=>{
+    const owner=Keypair.generate(),build=candidate(owner),conn=connection('96');
+    build.minOutputBaseUnits='94';
+    const receipt=await executeForwardJupiter(build,owner,conn as Connection,undefined,'jito');
+    expect(receipt.tokenDeltaBaseUnits).toBe('96');
+    expect(jito).toHaveBeenCalledTimes(1);
+    expect(conn.sendRawTransaction).not.toHaveBeenCalled();
+    expect(mark).toHaveBeenCalledWith(receipt.signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
+  });
+  test('Jito RTSE receipt output below signed threshold remains unresolved, never resends',async()=>{
+    const owner=Keypair.generate(),build=candidate(owner),conn=connection('93');
+    build.minOutputBaseUnits='94';
+    await expect(executeForwardJupiter(build,owner,conn as Connection,undefined,'jito'))
+      .rejects.toThrow('FORWARD_FINALIZED_BUY_BALANCE_POLICY');
+    expect(jito).toHaveBeenCalledTimes(1);
+    expect(conn.sendRawTransaction).not.toHaveBeenCalled();
+    expect(mark.mock.calls.some(x=>x[1]==='finalized-verified')).toBe(false);
+  });
+  test('a falsely loose minimum below the 6% policy cap cannot settle a Jito swap',async()=>{
+    const owner=Keypair.generate(),build=candidate(owner),conn=connection('90');
+    build.minOutputBaseUnits='90';
+    await expect(executeForwardJupiter(build,owner,conn as Connection,undefined,'jito'))
+      .rejects.toThrow('FORWARD_JITO_RECEIPT_OUTPUT_FLOOR_INVALID');
+    expect(conn.sendRawTransaction).not.toHaveBeenCalled();
+    expect(mark.mock.calls.some(x=>x[1]==='finalized-verified')).toBe(false);
+  });
+
   test('passes the single approved Jupiter swap and session identity into Jito bundle journal',async()=>{
     const owner=Keypair.generate(),build=candidate(owner),conn=connection();
     const receipt=await executeForwardJupiter(build,owner,conn as Connection,'approved-one-wallet','jito');

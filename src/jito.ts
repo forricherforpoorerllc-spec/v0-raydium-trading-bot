@@ -195,18 +195,16 @@ async function verifyAllSignatures(
   const statuses = answer.value;
   if (statuses.some(x => x?.confirmationStatus === 'finalized' && x.err)) return 'failed';
   const finalized = statuses.filter(x => x?.confirmationStatus === 'finalized' && !x.err).length;
-  const observed = statuses.filter(x => x && (
-    x.confirmationStatus === 'confirmed' || x.confirmationStatus === 'finalized'
-  )).length;
   if (finalized === signatures.length) {
     // All signed swaps AND the tip must finalize in exactly the same slot.
     const slots = statuses.map(s => s?.slot);
     if (slots.some(s => !Number.isSafeInteger(s)) || new Set(slots).size !== 1) return 'partial';
     return 'confirmed';
   }
-  // A complete confirmed-but-not-finalized set is still pending, not landed.
-  // An observed missing member can indicate a partial/uncled bundle.
-  if (observed > 0 && observed < signatures.length) return 'partial';
+  // Observing only some signatures while others are still pending is normal
+  // Solana RPC propagation, NOT proof of an uncled/partially executed bundle.
+  // A finalized error or all-finalized different slots is conclusive; otherwise
+  // preserve the unknown journal until the remaining receipts are known.
   return 'pending';
 }
 
