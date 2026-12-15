@@ -5,7 +5,7 @@ import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
 
 jest.mock('@/lib/auth',()=>({requireAuth:jest.fn(()=>null)}))
-jest.mock('@/lib/user',()=>({getUserId:jest.fn(()=>'qa-durable-mint-only-user')}))
+jest.mock('@/lib/user',()=>({getUserId:jest.fn(()=>'1234567890abcdef1234567890abcdef')}))
 jest.mock('@/lib/rpc',()=>({getConnection:jest.fn()}))
 jest.mock('@/lib/wallet-recovery',()=>({backupWalletsVerified:jest.fn()}))
 jest.mock('@/src/custodySettlement',()=>({
