@@ -2,12 +2,12 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import bs58 from 'bs58'
-import {Keypair, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
-import {prepareTradeJournal, markTradeJournal, listTradeJournal} from '../../src/tradeJournal'
+import {Keypair, SystemProgram, TransactionMessage, VersionedTransaction, SendTransactionError} from '@solana/web3.js'
+import {prepareTradeJournal, markTradeJournal, listTradeJournal, recordDirectPreflightRejection} from '../../src/tradeJournal'
 import {reviewManualRecoveryTradeReceipts} from '../../lib/manual-recovery-trade-receipts'
 
 const session = 'manual_recovery_test'
-function receipt(kind: 'swap' | 'pool-create' = 'swap') {
+function signedReceipt(kind: 'swap' | 'pool-create' = 'swap') {
   const payer = Keypair.generate()
   const tx = new VersionedTransaction(new TransactionMessage({
     payerKey: payer.publicKey,
@@ -17,8 +17,9 @@ function receipt(kind: 'swap' | 'pool-create' = 'swap') {
   tx.sign([payer])
   const sig = bs58.encode(Buffer.from(tx.signatures[0]))
   prepareTradeJournal(tx, sig, kind, session)
-  return sig
+  return {sig,tx}
 }
+function receipt(kind: 'swap' | 'pool-create' = 'swap') { return signedReceipt(kind).sig }
 const failure = {confirmationStatus:'finalized',slot:31,err:{InstructionError:[0,'Custom']}}
 describe('stopped owner withdrawal receipt gate (no broadcast)', () => {
   let dir: string
@@ -73,4 +74,49 @@ describe('stopped owner withdrawal receipt gate (no broadcast)', () => {
     const rpc: any = {getSignatureStatuses:jest.fn(async () => {throw new Error('RPC unavailable')})}
     await expect(reviewManualRecoveryTradeReceipts(rpc,session)).rejects.toThrow('RPC unavailable')
   })
+  function preflightReceipt() {
+    const {sig,tx}=signedReceipt()
+    markTradeJournal(sig,'unknown',session,'rejected')
+    const error=new SendTransactionError({
+      action:'simulate',signature:'',
+      transactionMessage:'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1',
+      logs:['Program 11111111111111111111111111111111 failed: custom program error: 0x1'],
+    })
+    recordDirectPreflightRejection(tx,sig,error,100,200,session)
+    return sig
+  }
+  function expiredRpc(): any {
+    return {
+      getSignatureStatuses:jest.fn(async()=>({context:{slot:400},value:[null]})),
+      getFirstAvailableBlock:jest.fn(async()=>1),
+      getBlockHeight:jest.fn(async()=>400),
+      isBlockhashValid:jest.fn(async()=>({context:{slot:400},value:false})),
+      getTransaction:jest.fn(async()=>null),
+    }
+  }
+  test('verified expired preflight rejection permits only owner recovery; journal stays unknown',async()=>{
+    const sig=preflightReceipt()
+    const rpc=expiredRpc()
+    expect(await reviewManualRecoveryTradeReceipts(rpc,session)).toEqual({allowed:true,unresolved:1,failed:0})
+    expect(listTradeJournal(session)[0].state).toBe('unknown')
+    expect(rpc.getTransaction).toHaveBeenCalledWith(sig,{commitment:'finalized',maxSupportedTransactionVersion:0})
+  })
+  test.each(['valid','height','pruned','stale','landed'])('blocks uncorroborated rejection: %s',async scenario=>{
+    preflightReceipt()
+    const rpc=expiredRpc()
+    if(scenario==='valid')rpc.isBlockhashValid.mockResolvedValue({context:{slot:400},value:true})
+    if(scenario==='height')rpc.getBlockHeight.mockResolvedValue(350)
+    if(scenario==='pruned')rpc.getFirstAvailableBlock.mockResolvedValue(101)
+    if(scenario==='stale')rpc.isBlockhashValid.mockResolvedValue({context:{slot:200},value:false})
+    if(scenario==='landed')rpc.getTransaction.mockResolvedValue({slot:150})
+    expect((await reviewManualRecoveryTradeReceipts(rpc,session)).allowed).toBe(false)
+  })
+  test('plain-text transport errors cannot produce preflight evidence',async()=>{
+    const {sig,tx}=signedReceipt()
+    markTradeJournal(sig,'unknown',session,'rejected')
+    recordDirectPreflightRejection(tx,sig,new Error('Transaction simulation failed: custom program error'),100,200,session)
+    expect(listTradeJournal(session)[0].preflightRejection).toBeUndefined()
+    expect((await reviewManualRecoveryTradeReceipts(expiredRpc(),session)).allowed).toBe(false)
+  })
+
 })
