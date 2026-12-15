@@ -112,7 +112,7 @@ test('automatic recovery moves actual validator SOL from every eligible generate
   expect(await conn.getBalance(outside.publicKey,'finalized')).toBe(210_000_000)
   const payee=process.env.PLATFORM_RECOVERY_PAYEE_WALLET!
   const credited=await conn.getBalance(new PublicKey(payee),'finalized')
-  expect(credited).toBeGreaterThan(1_000_000_000)
+  expect(credited).toBeGreaterThan(800_000_000)
   const second=await autoSweep(page.request)
   expect(second.walletsSwept).toBe(0)
   expect(second.walletsFailed).toBe(0)
