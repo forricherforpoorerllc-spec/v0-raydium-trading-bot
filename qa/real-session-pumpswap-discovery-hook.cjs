@@ -59,8 +59,8 @@ Module._load=function(request,parent,isMain){
       const n=BigInt(whole)*10n**BigInt(decimals)+
         BigInt(dec.padEnd(decimals,'0')||'0');
       const inputs=body.action==='buy'?
-        await PUMP_AMM_SDK.buyQuoteInput(current,new BN(n.toString()),fraction):
-        await PUMP_AMM_SDK.sellBaseInput(current,new BN(n.toString()),fraction);
+        await PUMP_AMM_SDK.buyQuoteInput(current,new BN(n.toString()),fraction,{v2:false}):
+        await PUMP_AMM_SDK.sellBaseInput(current,new BN(n.toString()),fraction,{v2:false});
       const ix=Array.isArray(inputs)?inputs:inputs?.instructions;
       if(!Array.isArray(ix)||!ix.some(x=>
         x.programId.toBase58()==='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA'))
@@ -72,7 +72,7 @@ Module._load=function(request,parent,isMain){
       }).compileToV0Message());
       builderCalls++;
       process.stderr.write('LOCAL_PUMPSWAP_OFFICIAL_SDK_UNSIGNED_BUILDER='+JSON.stringify({
-        count:builderCalls,action:body.action,ixCount:ix.length,
+        count:builderCalls,action:body.action,tradeVersion:'v1',ixCount:ix.length,
         pool,mint,amount:String(body.amount)})+'\n');
       return {ok:true,status:200,arrayBuffer:async()=>tx.serialize(),text:async()=>''};
     };
