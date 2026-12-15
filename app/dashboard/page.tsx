@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import {
   Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
   PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
@@ -14,6 +14,8 @@ import * as api from "@/lib/api-client"
 import type { SessionEvent, SwapEvent, SessionSummary, WalletBalance } from "@/lib/types"
 
 const STATUS: Record<string, string> = {
+  starting:  "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
+  stopping:  "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
   running:   "text-buy   bg-buy/10   border-buy/20",
   completed: "text-muted-foreground bg-muted/40 border-border",
   paused:    "text-yellow-400 bg-yellow-400/10 border-yellow-400/20",
@@ -167,7 +169,7 @@ function SessionCard({
               {busy('stop') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
             </button>
           )}
-          <button onClick={onClose} disabled={anyBusy} title="Close & recover funds"
+          <button onClick={onClose} disabled={anyBusy || ['starting','running','paused','stopping'].includes(session.status)} title="Close & recover funds"
             className="p-1.5 rounded hover:bg-destructive/10 hover:text-destructive text-muted-foreground transition-colors disabled:opacity-40">
             <XCircle className="w-3.5 h-3.5" />
           </button>
@@ -252,12 +254,15 @@ function SessionCard({
 }
 
 export default function DashboardOverview() {
-  const { sessions, loading, refresh } = useSessions()
+  const { sessions, loading, error, refresh } = useSessions()
   const [swapLogs, setSwapLogs] = useState<SwapEvent[]>([])
   const [confirmClose, setConfirmClose] = useState<SessionSummary | null>(null)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const actionBusyRef = useRef(false)
 
-  useEventStream(null, (event: SessionEvent) => {
+  // Undefined subscribes to owner-scoped events; null disables a stream.
+  useEventStream(undefined, (event: SessionEvent) => {
+    if (event.kind === 'status' || event.kind === 'error') void refresh()
     if (event.kind === 'swap') {
       setSwapLogs(prev => [event.data as SwapEvent, ...prev.slice(0, 11)])
     }
@@ -273,17 +278,31 @@ export default function DashboardOverview() {
   const activeSessions = sessions.filter(s => s.status === 'starting' || s.status === 'running' || s.status === 'paused' || s.status === 'stopping' || s.status === 'error')
   const histSessions = sessions.filter(s => s.status !== 'running' && s.status !== 'paused' && s.status !== 'error')
 
-  const sessionAction = useCallback(async (fn: () => Promise<any>, id: string) => {
+  const sessionAction = useCallback(async (fn: () => Promise<any>, id: string): Promise<boolean> => {
+    if (actionBusyRef.current) return false
+    actionBusyRef.current = true
     setActionLoading(id)
-    try { await fn() } catch (e: any) { toast(e.message || "Action failed", "error") } finally {
-      setActionLoading(null)
-      refresh()
+    let succeeded = false
+    try {
+      await fn()
+      succeeded = true
+      if (id.endsWith('_stop')) toast('Stop requested — awaiting wallet settlement', 'success')
+      else if (id.endsWith('_resume')) toast('Resume requested — awaiting worker confirmation', 'success')
+      else if (id.endsWith('_pause')) toast('Pause acknowledged', 'success')
+    } catch (e: any) {
+      toast(e.message || 'Action failed', 'error')
+    } finally {
+      try { await refresh() } finally {
+        actionBusyRef.current = false
+        setActionLoading(null)
+      }
     }
+    return succeeded
   }, [refresh])
 
   const handleClose = async (s: SessionSummary) => {
-    await sessionAction(() => api.closeAndBurnSession(s.id), s.id + '_close')
-    setConfirmClose(null)
+    const closed = await sessionAction(() => api.closeAndBurnSession(s.id), s.id + '_close')
+    if (closed) setConfirmClose(null)
   }
 
   if (loading) {
@@ -298,6 +317,18 @@ export default function DashboardOverview() {
   }
 
   // ── First-visit welcome screen ──────────────────────────────────────────────
+  // Never replace an unavailable session inventory with the welcome screen.
+  if (error && sessions.length === 0) {
+    return (
+      <div className="p-4 sm:p-6">
+        <div role="alert" className="rounded-lg border border-destructive/20 bg-card p-6 flex items-center justify-between gap-3 text-sm text-destructive">
+          <span>{error}. Sessions could not be verified.</span>
+          <button onClick={refresh} className="text-xs border border-border rounded-md px-3 py-1.5 hover:bg-secondary transition-colors">Retry</button>
+        </div>
+      </div>
+    )
+  }
+
   if (!loading && sessions.length === 0) {
     return (
       <div className="p-4 sm:p-8 flex flex-col items-center gap-8 max-w-3xl mx-auto">
@@ -380,6 +411,7 @@ export default function DashboardOverview() {
               </button>
               <button
                 onClick={() => handleClose(confirmClose)}
+                disabled={actionLoading !== null}
                 className="flex-1 text-xs py-2 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 transition-colors font-semibold">
                 Close Session
               </button>
