@@ -148,7 +148,8 @@ export default function NewSessionPage() {
 
   const generateAdminWallet = async () => {
     try {
-      const issued=await api.generatePlatformWallets('admin',1)
+      if(!recoveryTermsAccepted){toast('Authorize temporary-wallet recovery before generating a wallet','error');return}
+      const issued=await api.generatePlatformWallets('admin',1,recoveryTermsAccepted)
       const wallet=issued.data?.wallets[0]
       if(!wallet?.platformProof)throw Error('Platform wallet generation was not verified')
       setNsGenPubkey(wallet.address)
@@ -196,7 +197,8 @@ export default function NewSessionPage() {
   useEffect(() => {
     let cancelled=false
     setPreviewTradingWallets([])
-    api.generatePlatformWallets('trading',walletCount)
+    if(!recoveryTermsAccepted)return ()=>{cancelled=true}
+    api.generatePlatformWallets('trading',walletCount,recoveryTermsAccepted)
       .then(response=>{
         if(cancelled)return
         const issued=response.data?.wallets||[]
@@ -208,7 +210,7 @@ export default function NewSessionPage() {
         if(!cancelled)toast(error?.message||'Unable to prepare trading wallets','error')
       })
     return ()=>{cancelled=true}
-  },[walletCount])
+  },[walletCount,recoveryTermsAccepted])
 
   // Real DexScreener + pool lookup via API
   const handleValidate = async () => {
@@ -533,7 +535,7 @@ export default function NewSessionPage() {
           <input type="checkbox" checked={recoveryTermsAccepted}
             onChange={e => setRecoveryTermsAccepted(e.target.checked)}
             className="mt-0.5 accent-primary" />
-          <span>I authorize remaining funds in each retired, archived trading wallet to transfer to the designated recovery custody wallet 12 hours after that wallet is archived. Active trading, holder, and admin wallets are excluded. Funds remain mine to claim; I must save my keys.</span>
+          <span>I authorize recovery of remaining assets from platform-generated temporary wallets, including generated admin, trading, and unassigned wallets, to the designated recovery custody wallet after their 12-hour expiry. Imported wallets are excluded. Recovered funds remain mine to claim.</span>
         </label>
 
           <div className="flex justify-between">
@@ -1009,6 +1011,7 @@ export default function NewSessionPage() {
                     solToDistribute: parseFloat(solToDistribute) || 0.5,
                     distributeTokens,
                     residualCustodyAccepted: recoveryTermsAccepted,
+                    temporaryRecoveryAccepted: recoveryTermsAccepted,
                     adminWalletGeneratedForSession: adminKeyMode === 'generate',
                     adminWalletProof: adminKeyMode === 'generate' ? nsGenPlatformProof : undefined,
                     // The quote-only Jupiter path has no direct pool identity.
