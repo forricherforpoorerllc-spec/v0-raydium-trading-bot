@@ -1,5 +1,5 @@
 import {test,expect, type Page} from '@playwright/test'
-import {Keypair} from '@solana/web3.js'
+import {Keypair,PublicKey,Connection} from '@solana/web3.js'
 
 // No HTTP interception, no fabricated RPC responses, no mainnet broadcast.
 // The owner inventory reads an actual local-validator account database.
@@ -103,4 +103,34 @@ test('owner console: actual account inventory, fixed session selector, and safe 
   expect(response.status()).toBe(409)
   expect((await response.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
   await expect(page.getByText('DRY_RUN_CUSTODY_BROADCAST_DISABLED')).toBeVisible()
+})
+
+test('generated but unassigned funding wallet is included in owner recovery inventory with real validator funds',async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem('rv:recovery-seen','1'))
+  await page.goto('/dashboard/sessions')
+  const response=await page.request.post('/api/wallet/platform-generate',{data:{role:'admin',count:1}})
+  expect(response.status(),await response.text()).toBe(200)
+  const wallet=(await response.json()).data.wallets[0]
+  expect(wallet.platformProof).toMatch(/^v1\./)
+  const uid=/^v1\.([0-9a-f]{32})\./.exec(
+    (await page.context().cookies()).find(c=>c.name==='uid')?.value||'')?.[1]
+  expect(uid).toBeTruthy()
+  const conn=new Connection('http://127.0.0.1:8899','confirmed')
+  const signature=await conn.requestAirdrop(new PublicKey(wallet.address),200_000_000)
+  await expect.poll(async()=>{
+    const st=(await conn.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0]
+    return st?.confirmationStatus==='finalized'&&!st.err
+  },{timeout:60_000}).toBe(true)
+  const list=await page.request.get('/api/admin/wallets?userId='+uid,{headers:{'x-owner-token':OWNER_SECRET}})
+  expect(list.status(),await list.text()).toBe(200)
+  const pending=(await list.json()).data.find((w:any)=>w.publicKey===wallet.address)
+  expect(pending).toMatchObject({
+    sessionId:'pending_issuance',role:'pending',balanceVerified:true,
+    tokenBalanceVerified:false,
+    temporaryRecovery:{temporarySession:true,origin:'verified_generated',
+      recoveryCandidate:false,transferAuthorized:false}
+  })
+  expect(pending.solBalance).toBe(0.2)
+  expect(JSON.stringify(pending)).not.toContain(wallet.privateKey)
+  console.log('UNASSIGNED_PLATFORM_WALLET_REAL_RPC_INVENTORY_PASS')
 })
