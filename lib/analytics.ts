@@ -123,8 +123,7 @@ function readStore(): AnalyticsStore {
   const events=[...legacy.events]
   let newest=legacy.lastUpdated
   for(const name of names.sort()){
-    if(!/^(?:fee_|volume_|lap_)[0-9a-f]{64}\\.json$/.test(name) &&
-       !/^[0-9a-f-]{36}\\.json$/.test(name))continue
+    if(!name.endsWith('.json') || name.startsWith('.'))continue
     const raw=JSON.parse(fs.readFileSync(path.join(eventDirectory(),name),'utf8'))
     if(!raw || !['fee','volume','lap'].includes(raw.type) ||
        !Number.isFinite(raw.ts) ||
