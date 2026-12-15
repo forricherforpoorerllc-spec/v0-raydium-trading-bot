@@ -14,6 +14,7 @@ const RPC='http://127.0.0.1:8899'
 const conn=new Connection(RPC,'confirmed')
 const dir=process.env.SESSION_DIR||'/tmp/automatic-recovery-validator/sessions'
 const proofFile=path.join(dir,'automatic-recovery-qa.json')
+const rejectedProofFile=path.join(dir,'rejected-transaction-recovery-qa.json')
 const cronHeader={authorization:'Bearer qa-only-automatic-recovery-secret'}
 const ownerHeader={'x-owner-token':'raydiumPump-test-admin-token-12345'}
 const mint='So11111111111111111111111111111111111111112'
@@ -216,6 +217,7 @@ test('failed original signed Solana transaction is finalized before unattended r
   expect(repeat.walletsSwept).toBe(0)
   expect(repeat.walletsFailed).toBe(0)
   expect(await conn.getBalance(payee,'finalized')).toBe(after)
+  write(rejectedProofFile,{payee:payee.toBase58(),before,after,delta:after-before,signature})
   console.log('FINALIZED_REJECTED_TRANSACTION_AUTO_RECOVERY_PASS='+JSON.stringify({
     originalFailedSignature:signature,finalized:true,
     rejectedTransactionRecipientEmpty:true,
@@ -229,7 +231,16 @@ test('restarted application reconciles stored finalized signatures without dupli
   const result=await autoSweep(page.request)
   expect(result.walletsSwept).toBe(0)
   expect(result.walletsFailed).toBe(0)
-  expect(await conn.getBalance(new PublicKey(saved.payee),'finalized')).toBe(saved.payeeBalance)
+  const rejected=fs.existsSync(rejectedProofFile)
+    ?JSON.parse(fs.readFileSync(rejectedProofFile,'utf8')):null
+  if(rejected){
+    expect(rejected.payee).toBe(saved.payee)
+    expect(rejected.before).toBe(saved.payeeBalance)
+    expect(rejected.after).toBe(saved.payeeBalance+rejected.delta)
+    expect(rejected.delta).toBeGreaterThan(0)
+  }
+  const expectedPayeeBalance=rejected?.after??saved.payeeBalance
+  expect(await conn.getBalance(new PublicKey(saved.payee),'finalized')).toBe(expectedPayeeBalance)
   expect(await conn.getBalance(new PublicKey(saved.imported),'finalized')).toBe(saved.importedBalance)
   const owner=await page.request.get('/api/admin/wallets?userId='+saved.userId,{headers:ownerHeader})
   expect(owner.status(),await owner.text()).toBe(200)
@@ -240,7 +251,8 @@ test('restarted application reconciles stored finalized signatures without dupli
     expect(row?.automaticRecoveryReceipt?.signature).toBe(saved.receipts[address])
   }
   console.log('REAL_AUTO_RECOVERY_RESTART_NO_DUPLICATE_PASS='+JSON.stringify({
-    recoveredWallets:saved.addresses.length,payeeBalanceUnchanged:true,
+    recoveredWallets:saved.addresses.length,payeeBalanceUnchangedAfterRestart:true,
+    additionalRejectedSwapRecoveredLamports:rejected?.delta??0,
     finalizedReceiptsStillVisible:true,mainnetTransactions:0,
   }))
 })
