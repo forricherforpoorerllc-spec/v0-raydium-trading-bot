@@ -23,7 +23,7 @@ const RAYDIUM_API     = 'https://api-v3.raydium.io';
 const DEXSCREENER_API = 'https://api.dexscreener.com/latest/dex/tokens';
 const WSOL            = 'So11111111111111111111111111111111111111112';
 
-export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap';
+export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap' | 'LaunchLab';
 
 /**
  * DexScreener may return many chains or token/quote orientations in an
