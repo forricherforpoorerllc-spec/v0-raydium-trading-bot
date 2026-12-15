@@ -196,6 +196,7 @@ export default function CreateTokenPage() {
     const errs: string[] = []
     if (adminKeyMode === "import" && !adminPrivateKey.trim()) errs.push("Admin private key is required when importing")
     if (adminKeyMode === "generate") {
+      if (!temporaryRecoveryAccepted) errs.push("Authorize temporary recovery for generated wallet before minting")
       if (!genPubkey) errs.push("Click 'Generate wallet' before continuing")
       else if (!genKeySaved) errs.push("Confirm you have saved your private key before continuing")
       else if (genBalance === null || genBalanceLoading) errs.push("Confirm the admin wallet balance before minting")
