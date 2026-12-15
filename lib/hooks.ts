@@ -157,6 +157,7 @@ export function useSettings() {
 export function useEventStream(
   sessionId?: string | null,
   onEvent?: (event: SessionEvent) => void,
+  storeEvents = true,
 ) {
   const [connected, setConnected] = useState(false)
   const [events, setEvents] = useState<SessionEvent[]>([])
@@ -170,6 +171,13 @@ export function useEventStream(
   }, [sessionId])
 
   useEffect(() => {
+    // null disables the stream; undefined subscribes to the owner-scoped feed.
+    // Collapsed cards must not hold an SSE connection.
+    if (sessionId === null) {
+      setConnected(false)
+      esRef.current = null
+      return
+    }
     const params = new URLSearchParams()
     if (sessionId) params.set('session', sessionId)
     const qs = params.toString()
@@ -193,7 +201,7 @@ export function useEventStream(
       es.onmessage = (msg) => {
         try {
           const event: SessionEvent = JSON.parse(msg.data)
-          setEvents(prev => [...prev.slice(-200), event])
+          if (storeEvents) setEvents(prev => [...prev.slice(-200), event])
           onEventRef.current?.(event)
         } catch { /* ignore parse errors */ }
       }
