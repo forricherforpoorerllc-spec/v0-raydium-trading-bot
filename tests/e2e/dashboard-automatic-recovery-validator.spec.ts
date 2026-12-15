@@ -4,6 +4,9 @@ import bs58 from 'bs58'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {TEMPORARY_SESSION_IDLE_MS} from '../../lib/temporary-session-lease'
+import {SystemProgram,TransactionMessage,VersionedTransaction} from '@solana/web3.js'
+import {decrypt} from '../../src/sessionEncryption'
+import {prepareTradeJournal,reconcileTradeJournal,listTradeJournal} from '../../src/tradeJournal'
 import {claimPlatformWalletProof} from '../../lib/platform-wallet-issuance'
 test.setTimeout(300_000)
 
@@ -144,6 +147,77 @@ test('automatic recovery moves actual validator SOL from every eligible generate
     generatedWallets:balances.size,importedUntouched:true,swept:first.walletsSwept,
     recoveredSol:first.totalSweptSol,payeeLamports:credited,repeatSwept:second.walletsSwept,
     signatures:Object.values(receiptByAddress),mainnetTransactions:0,
+  }))
+})
+
+test('failed original signed Solana transaction is finalized before unattended recovery and never retried',async({page})=>{
+  if(process.env.TEMPORARY_RECOVERY_LOCAL_VALIDATOR!=='true'||
+     process.env.RPC_URL!==RPC||process.env.DRY_RUN!=='false')
+    throw Error('FINALIZED_FAILED_TRANSFER_QA_LOCAL_ONLY')
+  const created=await page.request.post('/api/sessions',{data:{
+    tokenAddress:mint,tokenName:'RejectedSignatureRecoveryQA',tokenSymbol:'RSQA',
+    walletCount:1,strategy:'INCREASE_VOLUME_ONLY',adminKeyMode:'generate',
+    solToDistribute:0,poolInfo:null,temporaryRecoveryAccepted:true,
+  }})
+  expect(created.status(),await created.text()).toBe(201)
+  const id=(await created.json()).data.sessionId as string
+  const session=sourceAt(id)
+  const recovered=Keypair.fromSecretKey(bs58.decode(decrypt(session.wallets[0].privateKey)))
+  expect(recovered.publicKey.toBase58()).toBe(session.wallets[0].address)
+  await fund(recovered.publicKey.toBase58(),100_000_000)
+  const untouched=Keypair.generate().publicKey
+  const {blockhash}=await conn.getLatestBlockhash('confirmed')
+  // A real signed transaction that the validator executes but REJECTS.
+  // This is a custody/finality boundary test, not a manufactured DEX fill.
+  const tx=new VersionedTransaction(new TransactionMessage({
+    payerKey:recovered.publicKey,recentBlockhash:blockhash,
+    instructions:[SystemProgram.transfer({
+      fromPubkey:recovered.publicKey,toPubkey:untouched,
+      lamports:250_000_000, // definitely above its 0.1 test SOL balance
+    })],
+  }).compileToV0Message())
+  tx.sign([recovered])
+  const signature=bs58.encode(Buffer.from(tx.signatures[0]))
+  prepareTradeJournal(tx,signature,'swap',id)
+  const ack=await conn.sendRawTransaction(tx.serialize(),{
+    skipPreflight:true,preflightCommitment:'confirmed',maxRetries:12,
+  })
+  expect(ack).toBe(signature)
+  let lastStatus:any
+  await expect.poll(async()=>{
+    lastStatus=(await conn.getSignatureStatuses(
+      [signature],{searchTransactionHistory:true})).value[0]
+    return lastStatus?.confirmationStatus
+  },{timeout:70_000,intervals:[500,1000,2000]}).toBe('finalized')
+  expect(lastStatus?.err).not.toBeNull()
+  expect(await conn.getBalance(untouched,'finalized')).toBe(0)
+  const reconciled=await reconcileTradeJournal(conn,id)
+  expect(reconciled.failed).toBe(1)
+  expect(reconciled.unresolved).toBe(0)
+  expect(listTradeJournal(id)[0]).toMatchObject({state:'failed',signature})
+  const amountBefore=await conn.getBalance(recovered.publicKey,'finalized')
+  expect(amountBefore).toBeGreaterThan(90_000_000)
+  ageSession(id)
+  const expiry=await page.request.post('/api/internal/session-expiry',{headers:cronHeader})
+  expect(expiry.status(),await expiry.text()).toBe(200)
+  const payee=new PublicKey(process.env.PLATFORM_RECOVERY_PAYEE_WALLET!)
+  const before=await conn.getBalance(payee,'finalized')
+  const settled=await autoSweep(page.request)
+  expect(settled.walletsFailed).toBe(0)
+  expect(settled.walletsSwept).toBeGreaterThanOrEqual(1)
+  expect(await conn.getBalance(recovered.publicKey,'finalized')).toBe(0)
+  expect(await conn.getBalance(untouched,'finalized')).toBe(0)
+  const after=await conn.getBalance(payee,'finalized')
+  expect(after-before).toBeGreaterThan(0)
+  const repeat=await autoSweep(page.request)
+  expect(repeat.walletsSwept).toBe(0)
+  expect(repeat.walletsFailed).toBe(0)
+  expect(await conn.getBalance(payee,'finalized')).toBe(after)
+  console.log('FINALIZED_REJECTED_TRANSACTION_AUTO_RECOVERY_PASS='+JSON.stringify({
+    originalFailedSignature:signature,finalized:true,
+    rejectedTransactionRecipientEmpty:true,
+    recoveredToCustodyLamports:after-before,repeatedSweepCount:repeat.walletsSwept,
+    failedSignatureNotResent:true,mainnetTransactions:0,
   }))
 })
 
