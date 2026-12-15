@@ -41,6 +41,8 @@ Module._resolveFilename=function(id,parent,isMain,opts){
   return orig.call(this,id.startsWith('@/')?path.join(root,id.slice(2)):id,parent,isMain,opts);
 };
 const {Connection,Keypair,LAMPORTS_PER_SOL,PublicKey}=req('@solana/web3.js');
+const admin=Keypair.generate(),payee=Keypair.generate();
+process.env.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
 const bs58=req('bs58');
 const {NextRequest}=require('next/server');
 const {signUserCookie,UID_COOKIE}=require(path.join(root,'lib/user.ts'));
@@ -49,8 +51,6 @@ const {listTradeJournal}=require(path.join(root,'src/tradeJournal.ts'));
 const {listCustodyJournal}=require(path.join(root,'src/custodyJournal.ts'));
 const {readLapFeePayout,listOutstandingLapFees}=require(path.join(root,'src/lapTradeFeeLedger.ts'));
 const conn=new Connection(rpc,'confirmed');
-const admin=Keypair.generate(),payee=Keypair.generate();
-process.env.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
 const assert=(condition,reason)=>{if(!condition)throw Error(reason)};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const sessionEvents=[];
