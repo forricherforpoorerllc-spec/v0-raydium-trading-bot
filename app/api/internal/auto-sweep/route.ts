@@ -24,6 +24,7 @@ import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
 import { transferResidualTokenAccounts } from '@/lib/transfer-residual-tokens'
+import {readTemporaryLease} from '@/lib/temporary-session-lease'
 
 // POST /api/internal/auto-sweep
 //
@@ -212,7 +213,8 @@ export async function POST(req: NextRequest) {
       if (seen.has(r.publicKey)) return false
       seen.add(r.publicKey)
       return true
-    })
+    }).sort((a,b)=>Number(a.role==='admin')-Number(b.role==='admin'))
+    // Generated funding/admin wallet is recovered after session trading/holder wallets.
 
     await batchProcess(unique, BATCH_CONCURRENCY, async (r) => {
       if (!r.privateKey) { walletsSkipped++; return }
@@ -234,27 +236,38 @@ export async function POST(req: NextRequest) {
         releaseRecovery=acquireArchivedRecoveryFence(sessionDir,r.sessionId)
         const current=JSON.parse(fs.readFileSync(
           path.join(sessionDir,r.sessionId+'_session.json'),'utf8'))
-        const archived=Array.isArray(current.archivedWallets)
-          ? current.archivedWallets.find((w:any)=>w?.address===r.publicKey) : null
-        const active=Array.isArray(current.wallets) &&
-          current.wallets.some((w:any)=>w?.address===r.publicKey)
-        const retained=Array.isArray(current.holderWallets) &&
-          current.holderWallets.some((w:any)=>w?.address===r.publicKey)
-        const verifiedPayee=archived && verifiedCustodyConsent(
-          current.recoveryCustodyConsent,archived.archivedAt)
-        if(r.role!=='trading' ||
-           current.userId!==r.userId ||
-           current.admin?.address===r.publicKey ||
-           !archived || active || retained ||
-           fs.existsSync(path.join(sessionDir,r.sessionId+'.interrupted')) ||
-           (current.rotation?.stage && current.rotation.stage!=='complete') ||
-           userRecoveredSession(r.sessionId,sessionDir) ||
-           verifiedPayee?.toBase58()!==destPubkey.toBase58())
-          throw Error('ARCHIVED_WALLET_ELIGIBILITY_CHANGED_AFTER_FENCE')
-        // The previous lap's ORIGINAL signed receipts must be finalized;
-        // unrelated trades from newer laps are deliberately excluded.
-        await verifyArchivedWalletReceipts(
-          connection,r.sessionId,r.publicKey,archived.archivedAt,sessionDir)
+        const tempLease=readTemporaryLease(r.sessionId,sessionDir)
+        if(tempLease){
+          // The lease was durably expired by the worker-stop scheduler.
+          // Check it again INSIDE the exclusive cross-route recovery lock.
+          if(!tempLease.expiredAt ||
+             getEligibleSweepDestination(r,sessionDir)?.toBase58()!==destPubkey.toBase58())
+            throw Error('TEMPORARY_FULL_SWEEP_ELIGIBILITY_CHANGED_AFTER_FENCE')
+          // All signed trades and funding movements for this wallet must be
+          // resolved before token-account closures or SOL transfers.
+          await verifyArchivedWalletReceipts(
+            connection,r.sessionId,r.publicKey,new Date().toISOString(),sessionDir)
+        }else{
+          const archived=Array.isArray(current.archivedWallets)
+            ? current.archivedWallets.find((w:any)=>w?.address===r.publicKey) : null
+          const active=Array.isArray(current.wallets) &&
+            current.wallets.some((w:any)=>w?.address===r.publicKey)
+          const retained=Array.isArray(current.holderWallets) &&
+            current.holderWallets.some((w:any)=>w?.address===r.publicKey)
+          const verifiedPayee=archived && verifiedCustodyConsent(
+            current.recoveryCustodyConsent,archived.archivedAt)
+          if(r.role!=='trading' ||
+             current.userId!==r.userId ||
+             current.admin?.address===r.publicKey ||
+             !archived || active || retained ||
+             fs.existsSync(path.join(sessionDir,r.sessionId+'.interrupted')) ||
+             (current.rotation?.stage && current.rotation.stage!=='complete') ||
+             userRecoveredSession(r.sessionId,sessionDir) ||
+             verifiedPayee?.toBase58()!==destPubkey.toBase58())
+            throw Error('ARCHIVED_WALLET_ELIGIBILITY_CHANGED_AFTER_FENCE')
+          await verifyArchivedWalletReceipts(
+            connection,r.sessionId,r.publicKey,archived.archivedAt,sessionDir)
+        }
 
         // Transfer spendable token balances to the segregated custody wallet
         // before closing any token account. Unsupported extensions fail closed.
