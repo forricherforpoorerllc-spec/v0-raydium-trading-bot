@@ -10,6 +10,7 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
+import {createHash,randomUUID} from 'crypto'
 
 const LAMPORTS_PER_SOL = 1_000_000_000
 
@@ -31,6 +32,7 @@ export interface VolumeEvent {
   sessionId: string
   swapType: 'buy' | 'sell'
   amountSol: number
+  signature?: string
 }
 
 export type AnalyticsEvent = FeeEvent | VolumeEvent
@@ -73,23 +75,59 @@ function getStorePath(): string {
 
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
-function readStore(): AnalyticsStore {
-  const p = getStorePath()
-  if (!fs.existsSync(p)) return { events: [], lastUpdated: 0 }
-  try {
-    return JSON.parse(fs.readFileSync(p, 'utf-8')) as AnalyticsStore
-  } catch {
-    return { events: [], lastUpdated: 0 }
-  }
+/** Every event is immutable and independently durable. Multiple workers never share a
+ * read-modify-write JSON file or a fixed temporary filename. Old _analytics.json
+ * events remain readable without migration or re-counting. */
+function eventDirectory(): string {
+  return path.join(path.dirname(getStorePath()),'.analytics-events')
 }
-
-function writeStore(store: AnalyticsStore): void {
-  const p = getStorePath()
-  const dir = path.dirname(p)
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
-  const tmp = p + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2))
-  fs.renameSync(tmp, p)
+function persistEvent(event:AnalyticsEvent):void {
+  const dir=eventDirectory()
+  fs.mkdirSync(dir,{recursive:true,mode:0o700})
+  const id=event.type==='fee' && event.txHash
+    ?'fee_'+createHash('sha256').update(event.txHash).digest('hex')
+    :event.type==='volume' && event.signature
+      ?'volume_'+createHash('sha256').update(event.signature).digest('hex')
+      :randomUUID()
+  const filename=path.join(dir,id+'.json')
+  const tmp=path.join(dir,'.'+id+'-'+process.pid+'-'+randomUUID()+'.tmp')
+  const fd=fs.openSync(tmp,'wx',0o600)
+  try {fs.writeFileSync(fd,JSON.stringify(event)+'\\n');fs.fsyncSync(fd)}
+  finally {fs.closeSync(fd)}
+  try {
+    // Idempotent by verified transaction signature; never add a second event.
+    if(!fs.existsSync(filename))fs.renameSync(tmp,filename)
+    else fs.unlinkSync(tmp)
+    const dfd=fs.openSync(dir,'r')
+    try{fs.fsyncSync(dfd)}finally{fs.closeSync(dfd)}
+  }finally{try{fs.unlinkSync(tmp)}catch{}}
+}
+function readStore(): AnalyticsStore {
+  const p=getStorePath()
+  let legacy:AnalyticsStore={events:[],lastUpdated:0}
+  if(fs.existsSync(p)){
+    // A damaged legacy store is a visible accounting error, not zero revenue.
+    const parsed:unknown=JSON.parse(fs.readFileSync(p,'utf8'))
+    if(!parsed || typeof parsed!=='object' ||
+       !Array.isArray((parsed as AnalyticsStore).events))
+      throw Error('ANALYTICS_LEGACY_STORE_INVALID')
+    legacy=parsed as AnalyticsStore
+  }
+  let names:string[]=[]
+  try{names=fs.readdirSync(eventDirectory())}
+  catch(error:any){if(error.code!=='ENOENT')throw error}
+  const events=[...legacy.events]
+  let newest=legacy.lastUpdated
+  for(const name of names.sort()){
+    if(!/^(?:fee_[0-9a-f]{64}|volume_[0-9a-f]{64}|[0-9a-f-]{36})\\.json$/.test(name))continue
+    const raw=JSON.parse(fs.readFileSync(path.join(eventDirectory(),name),'utf8'))
+    if(!raw || !['fee','volume'].includes(raw.type) ||
+       !Number.isFinite(raw.ts) || !Number.isFinite(raw.feeSol??raw.amountSol))
+      throw Error('ANALYTICS_DURABLE_EVENT_INVALID')
+    events.push(raw as AnalyticsEvent)
+    newest=Math.max(newest,raw.ts)
+  }
+  return {events,lastUpdated:newest}
 }
 
 // ─── Write helpers ────────────────────────────────────────────────────────────
@@ -103,25 +141,15 @@ export function recordFeeCollection(params: {
   txHash: string
 }): void {
   try {
-    const store = readStore()
-    const event: FeeEvent = {
-      type: 'fee',
-      ts: Date.now(),
-      sessionId: params.sessionId,
-      adminBalanceSol: params.adminBalanceLamports / LAMPORTS_PER_SOL,
-      feeSol: params.feeLamports / LAMPORTS_PER_SOL,
-      walletCount: params.walletCount,
-      txHash: params.txHash,
+    const event: FeeEvent={
+      type:'fee',ts:Date.now(),sessionId:params.sessionId,
+      adminBalanceSol:params.adminBalanceLamports/LAMPORTS_PER_SOL,
+      feeSol:params.feeLamports/LAMPORTS_PER_SOL,
+      walletCount:params.walletCount,txHash:params.txHash,
     }
-    store.events.push(event)
-    store.lastUpdated = Date.now()
-    // Cap events at 10 000 to prevent unbounded growth
-    if (store.events.length > 10_000) {
-      store.events = store.events.slice(store.events.length - 10_000)
-    }
-    writeStore(store)
-  } catch {
-    // Non-fatal — never break fee collection on analytics write failure
+    persistEvent(event)
+  }catch(error){
+    console.error('[owner-analytics] Fee display event unavailable',error instanceof Error?error.message:'unknown')
   }
 }
 
@@ -130,23 +158,18 @@ export function recordVolumeEvent(params: {
   sessionId: string
   swapType: 'buy' | 'sell'
   amountSol: number
+  signature?: string
 }): void {
   try {
-    const store = readStore()
-    store.events.push({
-      type: 'volume',
-      ts: Date.now(),
-      sessionId: params.sessionId,
-      swapType: params.swapType,
-      amountSol: params.amountSol,
+    if(!Number.isFinite(params.amountSol)||params.amountSol<0)
+      throw Error('ANALYTICS_INVALID_VOLUME')
+    persistEvent({
+      type:'volume',ts:Date.now(),sessionId:params.sessionId,
+      swapType:params.swapType,amountSol:params.amountSol,
+      ...(params.signature?{signature:params.signature}:{}),
     })
-    store.lastUpdated = Date.now()
-    if (store.events.length > 10_000) {
-      store.events = store.events.slice(store.events.length - 10_000)
-    }
-    writeStore(store)
-  } catch {
-    // Non-fatal
+  }catch(error){
+    console.error('[owner-analytics] Volume display event unavailable',error instanceof Error?error.message:'unknown')
   }
 }
 
