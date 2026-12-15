@@ -98,7 +98,7 @@ const LAUNCHLAB_MIGRATE_CPMM_DISCRIMINATOR=Buffer.from([
   136,92,200,103,28,218,144,140,
 ]);
 
-function migratedCpmmAccountFromInstruction(
+export function migratedCpmmAccountFromInstruction(
   ix:unknown,curve:PublicKey,mint:PublicKey,platform:PublicKey,
 ):PublicKey|null{
   if(!ix||typeof ix!=='object')return null
@@ -149,12 +149,20 @@ async function findLaunchLabCpmmDestination(
   // Random-keypair CPMM pools are valid according to the migration IDL.
   // Read a bounded set of original migration signatures rather than assuming
   // a PDA or allowing an unrelated mint-pair pool to be selected.
-  const signatures=await conn.getSignaturesForAddress(curve,{limit:40},'confirmed')
+  let signatures:Awaited<ReturnType<Connection['getSignaturesForAddress']>>
+  try{
+    signatures=await conn.getSignaturesForAddress(curve,{limit:40},'confirmed')
+  }catch{
+    return null // history unavailable: report unresolved rather than invent a pool
+  }
   for(const signature of signatures){
     if(signature.err)continue
-    const tx=await conn.getParsedTransaction(signature.signature,{
-      commitment:'confirmed',maxSupportedTransactionVersion:0,
-    })
+    let tx:Awaited<ReturnType<Connection['getParsedTransaction']>>
+    try{
+      tx=await conn.getParsedTransaction(signature.signature,{
+        commitment:'confirmed',maxSupportedTransactionVersion:0,
+      })
+    }catch{continue}
     if(!tx||tx.meta?.err)continue
     for(const ix of tx.transaction.message.instructions){
       const dest=migratedCpmmAccountFromInstruction(ix,curve,mint,platformId)
