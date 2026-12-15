@@ -5,7 +5,16 @@ import { getConnectionWithFallback } from '@/lib/rpc'
 import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
 import { assessTemporaryWalletScope } from '@/lib/temporary-wallet-inventory'
 import {readPendingPlatformWallets} from '@/lib/platform-wallet-issuance'
+import {readCustodyIntent} from '@/lib/residual-custody-ledger'
 import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js'
+
+function finalizedReceipt(sessionId:string,address:string){
+  const r=readCustodyIntent(sessionId,address)
+  return r?.state==='confirmed' && r.signature ? {
+    signature:r.signature,finalizedAt:r.confirmedAt||null,
+    recoveredLamports:r.lamports,destination:r.custodyPayee,
+  }:null
+}
 
 // GET /api/admin/wallets?userId=<safeId>[&sessionId=<sessionId>]
 // Returns all wallet records for a user with live SOL balances fetched in parallel.
@@ -89,6 +98,7 @@ export async function GET(req: NextRequest) {
           // expiration, including funding and retained holder wallets. This
           // field grants no authority to transfer funds without agreed terms.
           temporaryRecovery: assessTemporaryWalletScope(r),
+          automaticRecoveryReceipt:finalizedReceipt(r.sessionId,r.publicKey),
           // No private keys or recovery secrets are returned in this API.
         }
       }),
@@ -108,10 +118,11 @@ export async function GET(req: NextRequest) {
         solBalance:lamports/LAMPORTS_PER_SOL,
         tokenBalance:null,tokenBaseUnits:null,tokenBalanceVerified:false,
         balanceVerified:true,ownerRecoveryReview:null,
+        automaticRecoveryReceipt:finalizedReceipt('pending_'+w.publicKey,w.publicKey),
         temporaryRecovery:{temporarySession:true,
           expiresAt:new Date(Date.parse(w.createdAt)+12*60*60*1000).toISOString(),
           expired:w.expired,origin:'verified_generated',
-          recoveryCandidate:w.expired,transferAuthorized:false},
+          recoveryCandidate:w.expired,transferAuthorized:w.recoveryAuthorized},
       }
     }))
     return NextResponse.json({ ok: true, data: [...withBalances,...pendingResults] },{headers:{'Cache-Control':'no-store'}})
