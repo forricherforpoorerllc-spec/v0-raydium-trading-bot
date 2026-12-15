@@ -19,6 +19,7 @@ import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
+import {claimPlatformWalletProof} from './platform-wallet-issuance'
 import {createTemporaryLease, readTemporaryLease, isTemporaryLeaseExpired, assertTemporarySessionAccess, touchTemporaryLease} from './temporary-session-lease'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
@@ -410,10 +411,11 @@ class SessionManager {
     walletCount: number
     adminKeyMode: 'generate' | 'import'
     adminPrivateKey?: string
-    tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string }>
+    tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string; platformProof?:string }>
     solToDistribute: number
     residualCustodyAccepted?: boolean
     adminWalletGeneratedForSession?: boolean
+    adminWalletProof?: string
     poolInfo: PoolInfo | null
     userId: string
   }): Promise<{ sessionId: string; adminWallet: string; wallets: WalletInfo[] }> {
@@ -488,6 +490,20 @@ class SessionManager {
     const entropy = require('crypto').randomBytes(2).toString('hex')
     const fileName = `${safeName}_${timestamp}_${entropy}_session.json`
     const sessionId = fileName.replace('_session.json', '')
+    // A client cannot turn an imported external wallet into a platform wallet
+    // by setting the historical generatedForSession boolean. It must present
+    // a server-issued signature tied to this user's cookie and public key.
+    const adminIssued=!!params.adminWalletProof
+    if(adminIssued){
+      claimPlatformWalletProof(params.userId,'admin',adminKeypair.publicKey.toBase58(),
+        params.adminWalletProof,sessionId,dir)
+    }
+    for(const wallet of params.tradingWallets||[]){
+      if(wallet.platformProof){
+        claimPlatformWalletProof(params.userId,'trading',wallet.address,
+          wallet.platformProof,sessionId,dir)
+      }
+    }
 
     const recoveryCustodyConsent = params.residualCustodyAccepted
       ? issueCustodyConsent(true, now)
@@ -500,7 +516,7 @@ class SessionManager {
         generatedForSession: params.adminKeyMode === 'generate' || params.adminWalletGeneratedForSession === true,
         // Client-supplied keys, even when generated inside our browser UI,
         // need issuance evidence before any unattended custodial transfer.
-        keyOrigin: params.adminKeyMode === 'generate' ? 'server_generated' :
+        keyOrigin: params.adminKeyMode === 'generate' || adminIssued ? 'server_generated' :
           params.adminWalletGeneratedForSession ? 'browser_reported_generated' : 'imported',
         address: adminKeypair.publicKey.toBase58(),
         privateKey: encryptKey(bs58.encode(adminKeypair.secretKey)),
@@ -514,7 +530,10 @@ class SessionManager {
         address: w.address,
         privateKey: encryptKey(w.privateKey!),
         generationTimestamp: w.generationTimestamp,
-        keyOrigin: params.tradingWallets?.length ? 'browser_submitted' : 'server_generated',
+        keyOrigin: params.tradingWallets?.length
+          ? (params.tradingWallets.find(item=>item.address===w.address)?.platformProof
+            ? 'server_generated' : 'browser_submitted')
+          : 'server_generated',
       })),
       tokenAddress: params.tokenAddress,
       poolKeys: params.poolInfo,
