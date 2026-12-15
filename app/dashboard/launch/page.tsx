@@ -122,6 +122,8 @@ export default function LaunchPage() {
 
   // Admin key
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
+  const [temporaryRecoveryAccepted,setTemporaryRecoveryAccepted]=useState(false)
+  const [genWalletProof,setGenWalletProof]=useState('')
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
   const [showAdminKey, setShowAdminKey] = useState(false)
   const [genPubkey, setGenPubkey] = useState("")
@@ -130,10 +132,14 @@ export default function LaunchPage() {
   const [addrCopied, setAddrCopied] = useState(false)
   const [keySaved, setKeySaved] = useState(false)
 
-  const generateWallet = () => {
-    const kp = Keypair.generate()
-    const pub = kp.publicKey.toBase58()
-    const priv = bs58.encode(kp.secretKey)
+  const generateWallet = async () => {
+    if(!temporaryRecoveryAccepted){setLaunchError('Authorize generated-wallet recovery before issuance');return}
+    let wallet
+    try{const response=await api.generatePlatformWallets('admin',1,true);wallet=response.data?.wallets?.[0]
+      if(!wallet?.platformProof)throw Error('Platform wallet issuance proof missing')}
+    catch(e:any){setLaunchError(e?.message||'Wallet generation failed');return}
+    const pub=wallet.address,priv=wallet.privateKey
+    setGenWalletProof(wallet.platformProof)
     setGenPubkey(pub)
     setGenPrivkey(priv)
     setAdminPrivateKey(priv)
@@ -402,6 +408,9 @@ export default function LaunchPage() {
 
   const handleLaunch = async () => {
     if (!validate()) return
+    if(!dryRun && !temporaryRecoveryAccepted && (adminKeyMode==='generate'||snipeCount>0)){
+      setLaunchError('Authorize temporary recovery for platform-generated wallets before launch');return
+    }
     const nativePumpCreation=mode==="pumpfun"&&snipeCount===0&&
       !revokeMint&&!revokeFreeze&&!dryRun
     setLaunching(true)
@@ -474,6 +483,8 @@ export default function LaunchPage() {
         tokenStandard:mode==="pumpswap"||raydiumExistingSnipe?"spl":undefined,
         requestId:stableRequestId,
         adminPrivateKey: adminPrivateKey.trim(),
+        adminWalletProof:adminKeyMode==='generate'?genWalletProof:undefined,
+        temporaryRecoveryAccepted,
         name: name.trim(),
         symbol: symbol.trim(),
         description: description.trim(),
@@ -834,6 +845,8 @@ export default function LaunchPage() {
         )}
       </Section>}
 
+      {/* Temporary custody scope applies to generated admin and initial-buy wallets only. */}
+      <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={temporaryRecoveryAccepted} onChange={e=>setTemporaryRecoveryAccepted(e.target.checked)} className="mt-0.5 accent-primary" /><span>I authorize recovery of remaining assets from platform-generated temporary wallets after their 12-hour expiry to the designated recovery custody wallet. Imported wallets are excluded; recovered funds remain mine to claim.</span></label>
       {/* Admin wallet */}
       <Section title="Admin Wallet" icon={Wallet} sub={mode==="pumpswap"?"Import the wallet that owns this SPL mint and funds quote SOL, rent and fees.":"Signs all transactions and pays launch costs"}>
 
@@ -858,7 +871,7 @@ export default function LaunchPage() {
                     This is a fresh Solana wallet used only for this launch. It pays for the token creation, liquidity pool, and Jito bundle fees. You fund it with SOL from your main wallet (Phantom, etc.) then paste the private key here to authorize the launch.
                   </p>
                   <div className="mt-1 flex flex-col gap-1.5 text-sm text-muted-foreground">
-                    <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Click Generate — creates a wallet in your browser</div>
+                    <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Click Generate — issues a platform-backed temporary wallet</div>
                     <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">2.</span> Copy the address and send SOL to it from Phantom</div>
                     <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">3.</span> Save the private key somewhere safe — it controls those funds</div>
                     <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">4.</span> Click Launch — the bot signs your transaction</div>
