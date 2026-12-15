@@ -140,7 +140,7 @@ export default function CreateTokenPage() {
   const [result, setResult] = useState<{
     mintAddress:string;adminWallet?:string;generatedPrivateKey?:string
     note?:string;authorityErrors?:string[];tokenStandard?:'spl'|'token2022'
-    mintSignature?:string;metadataUri?:string
+    mintSignature?:string;metadataUri?:string;mintRecoveryId?:string
     platformFeeStatus?:string;platformFeeSignature?:string
   }|null>(null)
   const [countdown, setCountdown] = useState(5)
@@ -228,6 +228,7 @@ export default function CreateTokenPage() {
           mintAddress:attempt.mintAddress,adminWallet:attempt.adminWallet,
           tokenStandard:recoveredStandard,
           mintSignature:attempt.mintSignature,
+          mintRecoveryId:mintRecoveryId,
           metadataUri:attempt.metadataUri,
           authorityErrors:attempt.authorityErrors,
           platformFeeStatus:attempt.platformFeeStatus,
@@ -327,6 +328,7 @@ export default function CreateTokenPage() {
         note:json.data?.note,
         authorityErrors:json.data?.authorityErrors,
         mintSignature:json.data?.mintSignature,
+        mintRecoveryId:stableMintId,
         metadataUri:json.data?.metadataUri,
         platformFeeStatus:json.data?.platformFeeStatus,
         platformFeeSignature:json.data?.platformFeeSignature,
@@ -341,6 +343,7 @@ export default function CreateTokenPage() {
             adminPrivateKey: effectiveKey,
             mintAddress: mintAddr,
             adminWallet: wallet,
+            sourceLaunchRecoveryId:stableMintId,
           }))
         } catch { /* sessionStorage may not be available */ }
       }
@@ -382,7 +385,8 @@ export default function CreateTokenPage() {
         adminPrivateKey: effectiveKey,
         mintAddress: result.mintAddress,
         adminWallet: result.adminWallet || "",
-      }))
+        sourceLaunchRecoveryId:result.mintRecoveryId,
+      ))
     } catch { /* ignored */ }
   }, [step, result, adminKeyMode, adminPrivateKey, genPrivkey])
 
