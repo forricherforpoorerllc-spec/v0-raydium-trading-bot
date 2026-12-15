@@ -566,6 +566,8 @@ export interface ApprovedJitoBuyLeg {
   request:UnifiedSpotRequest
   signer:Keypair
 }
+/** Independent signed sell legs share one admin-funded Jito tip. */
+export type ApprovedJitoSellLeg=ApprovedJitoBuyLeg
 
 export interface ApprovedJitoBuyGroupDeps extends UnifiedSpotRouterDeps {
   signGroupBuild?: typeof signForwardJitoBuild
@@ -582,28 +584,30 @@ export interface ApprovedJitoBuyGroupResult {
     platformFee:AuthorizedUnifiedFeeReceipt}>
 }
 
-export async function executeApprovedUnifiedJitoBuyBundle(
+async function executeApprovedUnifiedJitoTradeBundle(
+  direction:'buy'|'sell',
   legs:ApprovedJitoBuyLeg[],conn:Connection,adminTipPayer:Keypair,
   feeApproval:ApprovedFeeContext,
   deps:ApprovedJitoBuyGroupDeps={},
 ):Promise<ApprovedJitoBuyGroupResult>{
+  const code='UNIFIED_JITO_'+direction.toUpperCase()+'_GROUP_'
   if(!Array.isArray(legs)||legs.length<1||legs.length>4)
-    throw Error('UNIFIED_JITO_BUY_GROUP_SIZE_INVALID');
+    throw Error(code+'SIZE_INVALID');
   if(feeApproval?.approvedFeeBps!==50||!feeApproval.sessionId)
-    throw Error('UNIFIED_JITO_BUY_EXPLICIT_50BPS_APPROVAL_REQUIRED');
+    throw Error('UNIFIED_JITO_'+direction.toUpperCase()+'_EXPLICIT_50BPS_APPROVAL_REQUIRED');
   if(swapConfig.DRY_RUN||process.env.DRY_RUN==='true')
-    throw Error('UNIFIED_JITO_BUY_GROUP_LIVE_EXECUTION_DISABLED');
+    throw Error(code+'LIVE_EXECUTION_DISABLED');
   if(!adminTipPayer?.publicKey||typeof adminTipPayer.publicKey.toBase58!=='function')
-    throw Error('UNIFIED_JITO_BUY_ADMIN_TIP_SIGNER_REQUIRED');
+    throw Error('UNIFIED_JITO_'+direction.toUpperCase()+'_ADMIN_TIP_SIGNER_REQUIRED');
 
   const owners=legs.map(({request,signer})=>{
-    if(!request||request.direction!=='buy'||
+    if(!request||request.direction!==direction||
        request.owner!==signer.publicKey.toBase58())
-      throw Error('UNIFIED_JITO_BUY_GROUP_SIGNER_OR_DIRECTION_MISMATCH');
+      throw Error(code+'SIGNER_OR_DIRECTION_MISMATCH');
     return request.owner;
   });
   if(new Set(owners).size!==owners.length)
-    throw Error('UNIFIED_JITO_BUY_GROUP_DUPLICATE_WALLET');
+    throw Error(code+'DUPLICATE_WALLET');
   for(const owner of owners)
     if(approvedSettlementOwners.has(owner))
       throw Error('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
@@ -618,12 +622,15 @@ export async function executeApprovedUnifiedJitoBuyBundle(
     for(let i=0;i<plans.length;i++){
       const plan=plans[i],leg=legs[i];
       if(plan.kind!=='jito-build'||plan.request.owner!==leg.request.owner||
-         plan.request.direction!=='buy')
-        throw Error('UNIFIED_JITO_BUY_GROUP_PLAN_IDENTITY_MISMATCH');
+         plan.request.direction!==direction)
+        throw Error(code+'PLAN_IDENTITY_MISMATCH');
       await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
         leg.request.owner,conn);
       (deps.assertNoPendingFee??assertNoPendingSpotFees)(leg.request.owner);
-      await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn,true,feeApproval);
+      if(direction==='buy')
+        await assertApprovedBuyHasFeeReserve(plan,leg.signer,conn,true,feeApproval);
+      else
+        await assertApprovedLapSellHasNetworkSol(plan,leg.signer,conn,feeApproval);
     }
 
     // The grouped Jito tip is paid ONCE by the original admin wallet,
@@ -632,7 +639,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
     const adminBalance=await conn.getBalance(adminTipPayer.publicKey,'confirmed');
     if(!Number.isSafeInteger(adminBalance)||adminBalance<0||
        BigInt(adminBalance)<tipReserve)
-      throw Error('UNIFIED_JITO_BUY_GROUP_ADMIN_TIP_UNFUNDED');
+      throw Error(code+'ADMIN_TIP_UNFUNDED');
 
     // Same persistent cross-process wallet locks as single-venue swaps.
     // An unresolved result leaves every member of the atomic group locked.
@@ -642,7 +649,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
     // without contacting the Jito block engine or any alternative sender.
     const signed=await Promise.all(legs.map(async (leg,i)=>{
       const plan=plans[i];
-      if(plan.kind!=='jito-build')throw Error('UNIFIED_JITO_BUY_GROUP_PLAN_KIND');
+      if(plan.kind!=='jito-build')throw Error(code+'PLAN_KIND');
       return (deps.signGroupBuild??signForwardJitoBuild)(
         plan.candidate,leg.signer,conn);
     }));
@@ -661,7 +668,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
         undefined,feeApproval.sessionId);
       if(result.status!=='landed'||result.signatures?.length!==signed.length||
          signed.some((item,i)=>result.signatures[i]!==item.signature))
-        throw Error('UNIFIED_JITO_BUY_GROUP_FINALITY_OR_SIGNATURE_MISMATCH');
+        throw Error(code+'FINALITY_OR_SIGNATURE_MISMATCH');
     }catch(error){
       for(const item of reserved){
         try{(deps.markGroupUnknown??markForwardJitoBuildUnknown)(
@@ -684,7 +691,7 @@ export async function executeApprovedUnifiedJitoBuyBundle(
       const receipt=await (deps.finalizeGroupBuild??finalizeForwardJitoBuild)(
         item,conn);
       if(receipt.signature!==item.signature)
-        throw Error('UNIFIED_JITO_BUY_GROUP_RECEIPT_SIGNATURE_MISMATCH');
+        throw Error(code+'RECEIPT_SIGNATURE_MISMATCH');
       validateFinalizedUnifiedReceipt(receipt,plan);
       const verified=await settleApprovedUnifiedReceipt(
         plan,leg.signer,conn,feeApproval,deps,receipt);
@@ -725,4 +732,24 @@ export async function executeApprovedUnifiedJitoBuyBundle(
     // The persistent wallet/fee journals remain authoritative after restart.
     for(const owner of owners)approvedSettlementOwners.delete(owner);
   }
+}
+
+
+/** Preserve the public grouped buy entrypoint and its established fee rules. */
+export async function executeApprovedUnifiedJitoBuyBundle(
+  legs:ApprovedJitoBuyLeg[],conn:Connection,adminTipPayer:Keypair,
+  feeApproval:ApprovedFeeContext,deps:ApprovedJitoBuyGroupDeps={},
+):Promise<ApprovedJitoBuyGroupResult>{
+  return executeApprovedUnifiedJitoTradeBundle('buy',legs,conn,adminTipPayer,feeApproval,deps);
+}
+
+/** Bundle 1-4 independently signed SELL transactions, one admin-funded Jito
+ * tip, and an individual finalized swap + approved 50bps fee accrual per leg.
+ * No fallback or new signature after an unresolved bundle.
+ */
+export async function executeApprovedUnifiedJitoSellBundle(
+  legs:ApprovedJitoSellLeg[],conn:Connection,adminTipPayer:Keypair,
+  feeApproval:ApprovedFeeContext,deps:ApprovedJitoBuyGroupDeps={},
+):Promise<ApprovedJitoBuyGroupResult>{
+  return executeApprovedUnifiedJitoTradeBundle('sell',legs,conn,adminTipPayer,feeApproval,deps);
 }
