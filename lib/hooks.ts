@@ -91,27 +91,51 @@ export function useSession(id: string | null) {
 export function useWalletBalances(sessionId: string | null) {
   const cKey = `wallets:${sessionId}`
   const [balances, setBalances] = useState<any[]>(cacheGet<any[]>(cKey) ?? [])
+  const [balanceSession, setBalanceSession] = useState<string | null>(sessionId)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const currentSessionRef = useRef(sessionId)
+  currentSessionRef.current = sessionId
 
   const refresh = useCallback(async () => {
-    if (!sessionId) return
-    if (!_cache.has(cKey)) setLoading(true)
+    if (!sessionId) {
+      setBalanceSession(null)
+      setBalances([])
+      setLoading(false)
+      setError(null)
+      return
+    }
+    // Clear the old session immediately, even if RPC cannot answer. Balances
+    // for session A must never appear under session B's selected tab.
+    const cached = cacheGet<any[]>(cKey)
+    setBalanceSession(sessionId)
+    setBalances(cached ?? [])
+    setLoading(!cached)
     setError(null)
     try {
       const res = await api.getWalletBalances(sessionId)
       const data = res.data || []
       cacheSet(cKey, data)
-      setBalances(data)
+      if (currentSessionRef.current === sessionId) setBalances(data)
     } catch (e: any) {
-      setError(e.message || 'Failed to load wallet balances')
+      if (currentSessionRef.current === sessionId) {
+        setError(e.message || 'Failed to load wallet balances')
+      }
+    } finally {
+      if (currentSessionRef.current === sessionId) setLoading(false)
     }
-    setLoading(false)
   }, [sessionId, cKey])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { void refresh() }, [refresh])
 
-  return { balances, loading, error, refresh }
+  const visibleBalances = balanceSession === sessionId
+    ? balances : (sessionId ? cacheGet<any[]>(cKey) ?? [] : [])
+  return {
+    balances: visibleBalances,
+    loading: balanceSession !== sessionId ? !!sessionId : loading,
+    error: balanceSession !== sessionId ? null : error,
+    refresh,
+  }
 }
 
 // ─── useSettings ──────────────────────────────────────────────────────────
