@@ -20,7 +20,7 @@ export const ALLOWED_KEYS = [
   'LOG_LEVEL',
 
   // Additional runtime settings used by UI
-  'BOT_MEMO', 'SLIPPAGE_PERCENT', 'maxLamports', 'maxRetries',
+  'BOT_MEMO', 'SLIPPAGE_MODE', 'SLIPPAGE_PERCENT', 'maxLamports', 'maxRetries',
   'RENT_EXEMPT_FEE', 'TOKEN_TRANSFER_THRESHOLD',
   'MIN_POOL_LIQUIDITY_SOL',
   'PUMPSWAP_PRIORITY_FEE_SOL',
