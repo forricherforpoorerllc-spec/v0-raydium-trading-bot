@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
-import {BASE_URL,uniqueCookie,withCookie} from './helpers'
+import {BASE_URL,getCookie,withCookie} from './helpers'
 
 const TEST_IMAGE='https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg'
 const input=()=>({
@@ -15,7 +15,7 @@ const input=()=>({
 test.describe('Pump.fun live API — reject unsafe launches before spending SOL',()=>{
  test('unfunded admin wallet is rejected before image upload, fee, mint or Jito',async({request})=>{
   const res=await request.post(`${BASE_URL}/api/launch`,{
-   headers:withCookie(uniqueCookie()),data:input(),
+   headers:withCookie(await getCookie(request)),data:input(),
   })
   expect(res.status()).toBe(400)
   const json=await res.json()
@@ -27,7 +27,7 @@ test.describe('Pump.fun live API — reject unsafe launches before spending SOL'
  })
  test('invalid launch inputs fail closed without reaching an upload or a trade',async({request})=>{
   const res=await request.post(`${BASE_URL}/api/launch`,{
-   headers:withCookie(uniqueCookie()),data:{...input(),snipeCount:-1},
+   headers:withCookie(await getCookie(request)),data:{...input(),snipeCount:-1},
   })
   expect(res.status()).toBe(400)
   const json=await res.json()
