@@ -32,6 +32,20 @@ test('owner console: actual account inventory, fixed session selector, and safe 
   const people=(await users.json()).data
   expect(people.some((p:any)=>p.safeId===uid && p.sessionCount>=2)).toBe(true)
 
+  // Real owner RPC inventory classifies the generated funding and trading
+  // wallets as temporary recovery candidates, without authorizing transfers.
+  const issued=await page.request.get('/api/admin/wallets?userId='+uid,{
+    headers:{'x-owner-token':OWNER_SECRET},
+  })
+  expect(issued.status(),await issued.text()).toBe(200)
+  const scope=(await issued.json()).data
+  const sessionWallets=scope.filter((w:any)=>w.sessionId===first)
+  expect(sessionWallets).toHaveLength(3)
+  expect(sessionWallets.every((w:any)=>w.temporaryRecovery.temporarySession===true &&
+    w.temporaryRecovery.origin==='verified_generated' &&
+    w.temporaryRecovery.transferAuthorized===false)).toBe(true)
+  expect(sessionWallets.find((w:any)=>w.role==='admin')).toBeTruthy()
+
   await page.goto('/test-admin-console-path')
   await page.locator('input[type=password]').fill(OWNER_SECRET)
   await page.getByRole('button',{name:'Enter'}).click()
