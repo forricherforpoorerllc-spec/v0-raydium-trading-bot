@@ -20,6 +20,7 @@ import {
 import bs58 from 'bs58';
 import {prepareStandaloneJupiterOrder,JupiterPreparedSpotOrder} from './jupiterOrder';
 import {reviewStandaloneJupiterInstructions} from './jupiterInstructionPolicy';
+import {jupiterSlippageBps} from './smartSlippage';
 import {waitForJupiterGeneralApiBudget} from './jupiterApiRateGate';
 import {prepareStandaloneSpotJournal,markStandaloneSpotJournal} from './jupiterSpotJournal';
 import {prepareTradeJournal,markTradeJournal} from './tradeJournal';
@@ -193,7 +194,7 @@ export async function prepareForwardOrder(
     inputMint:intent.inputMint,outputMint:intent.outputMint,
     inputAmountBaseUnits:intent.inputAmountBaseUnits,
     maxInputAmountBaseUnits:intent.inputAmountBaseUnits,
-    taker:intent.owner,slippageBps:100,maxFeeBps:200,
+    taker:intent.owner,slippageBps:jupiterSlippageBps()==='rtse'?undefined:jupiterSlippageBps() as number,maxFeeBps:200,
     priorityFeeLamports:30000,broadcastFeeType:'maxCap',timeoutMs:15000,
   });
   // JupiterZ and OKX still need separate funded signer-policy acceptance.
@@ -242,7 +243,7 @@ async function buildTables(raw:any,conn:Connection):Promise<AddressLookupTableAc
 async function getBuildJson(i:ForwardSpotIntent,forJitoBundle=false):Promise<any>{
   await waitForJupiterGeneralApiBudget();
   const query=new URLSearchParams({inputMint:i.inputMint,outputMint:i.outputMint,
-    amount:i.inputAmountBaseUnits,taker:i.owner,slippageBps:'100',
+    amount:i.inputAmountBaseUnits,taker:i.owner,slippageBps:String(jupiterSlippageBps()),
     // Jupiter can also issue v1 transactions; this signer requires v0.
     transactionVersion:'0'});
   // The official v2 Build API excludes bundle-incompatible DEX routes.
