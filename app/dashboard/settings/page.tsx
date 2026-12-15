@@ -56,7 +56,7 @@ const PRESET_VALUES: Record<Exclude<PresetId, "custom">, PresetKeys> = {
     distJitterPercent: 10, lapDurationJitterPercent: 10,
     dustHolderPercent: 0, dustRetainPercent: 0,
     buyDuration: 30000, sellDuration: 15000, loopInterval: 5000,
-    slippagePercent: 8, maxLamports: 80000, maxRetries: 10,
+    slippagePercent: 6, maxLamports: 80000, maxRetries: 10,
   },
   stealth: {
     minBuyPct: 2, maxBuyPct: 8,
@@ -140,6 +140,7 @@ const DEFAULTS = {
   pumpswapPriorityFee: 0.00005,
   jitoEnabled: false,
 
+  slippageMode: 'auto' as 'auto' | 'manual',
   slippagePercent: 5,
   maxLamports: 50000,
   maxRetries: 15,
@@ -320,6 +321,7 @@ export default function SettingsPage() {
   const [openStealth, setOpenStealth] = useState(true)
   const [openTiming, setOpenTiming] = useState(true)
   const [openPool, setOpenPool] = useState(false)
+  const [openSlippage, setOpenSlippage] = useState(false)
   const [openCold, setOpenCold] = useState(false)
   const [openLogging, setOpenLogging] = useState(false)
   const [openPumpSwap, setOpenPumpSwap] = useState(false)
@@ -366,7 +368,8 @@ export default function SettingsPage() {
       pumpswapPriorityFee: settings.PUMPSWAP_PRIORITY_FEE_SOL ? parseFloat(settings.PUMPSWAP_PRIORITY_FEE_SOL) : DEFAULTS.pumpswapPriorityFee,
       jitoEnabled: settings.JITO_ENABLED === 'true',
 
-      slippagePercent: settings.SLIPPAGE_PERCENT ? parseInt(settings.SLIPPAGE_PERCENT, 10) : DEFAULTS.slippagePercent,
+      slippageMode: settings.SLIPPAGE_MODE === 'manual' ? 'manual' : 'auto',
+      slippagePercent: settings.SLIPPAGE_PERCENT ? parseFloat(settings.SLIPPAGE_PERCENT) : DEFAULTS.slippagePercent,
       maxLamports: settings.maxLamports ? parseInt(settings.maxLamports, 10) : DEFAULTS.maxLamports,
       maxRetries: settings.maxRetries ? parseInt(settings.maxRetries, 10) : DEFAULTS.maxRetries,
       rentExemptFee: settings.RENT_EXEMPT_FEE ? parseInt(settings.RENT_EXEMPT_FEE, 10) : DEFAULTS.rentExemptFee,
@@ -469,6 +472,7 @@ export default function SettingsPage() {
         PUMPSWAP_PRIORITY_FEE_SOL: String(cfg.pumpswapPriorityFee),
         JITO_ENABLED: cfg.jitoEnabled ? 'true' : 'false',
 
+        SLIPPAGE_MODE: cfg.slippageMode,
         SLIPPAGE_PERCENT: String(cfg.slippagePercent),
         maxLamports: String(cfg.maxLamports),
         maxRetries: String(cfg.maxRetries),
@@ -649,6 +653,21 @@ export default function SettingsPage() {
                 <NumInput value={cfg.loopInterval} onChange={(v) => set("loopInterval", v)} min={1000} step={500} />
               </Field>
             </div>
+          </Collapsible>
+
+          <Collapsible title="Slippage" desc="Automatic for beginners; optional manual limit" open={openSlippage} setOpen={setOpenSlippage}>
+            <Toggle checked={cfg.slippageMode==='auto'}
+              onChange={(enabled)=>{
+                set('slippageMode',enabled?'auto':'manual')
+                if(!enabled && cfg.slippagePercent>6)set('slippagePercent',6)
+              }}
+              label="Smart slippage (recommended)"
+              sub="Jupiter uses live estimates. Direct routes adjust after verified price movement, within a protected limit." />
+            {cfg.slippageMode==='manual' && (
+              <Field label="Maximum Slippage %" tooltip="Optional fixed limit for all routes; maximum 6% within the existing purchase budget.">
+                <NumInput value={cfg.slippagePercent} onChange={(v)=>set('slippagePercent',v)} min={0.1} max={6} step={0.1}/>
+              </Field>
+            )}
           </Collapsible>
 
           <Collapsible title="Pool Detection" desc="Retries and wait timings while finding pools" open={openPool} setOpen={setOpenPool}>
