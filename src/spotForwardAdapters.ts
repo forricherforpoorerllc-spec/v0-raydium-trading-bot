@@ -57,6 +57,8 @@ export interface ForwardJupiterCandidate{
   venue:'jupiter-order'|'jupiter-build';router:'metis'|'dflow';
   intent:ForwardSpotIntent;quote:ForwardQuote;order:JupiterPreparedSpotOrder;
   checkedAt:number;
+  /** Jito Build's executable minimum output, bounded before signing. */
+  minOutputBaseUnits?:string;
 }
 export interface ForwardJupiterReceipt{
   venue:ForwardVenue;router:string;direction:'buy'|'sell';
@@ -273,6 +275,18 @@ export async function prepareForwardBuild(
     b.swapInstruction.programId!==METIS)
     throw Error('FORWARD_BUILD_INTENT_MISMATCH');
   const expected=positive(String(b.outAmount),'BUILD_OUTPUT');
+  // Jito's on-chain Build slippage can be wider than the old hard-coded 2%
+  // finalized-receipt tolerance. A VALID landed swap must not be mislabeled
+  // unresolved simply because RTSE chose 3-6% for that market.
+  // Prefer the exact /build minimum, never less than the existing 6% cap.
+  const lowestProtectedOutput=(expected*94n)/100n;
+  const jitoMinOutput=options.forJitoBundle===true
+    ?b.otherAmountThreshold===undefined?lowestProtectedOutput:
+      positive(String(b.otherAmountThreshold),'BUILD_MIN_OUTPUT')
+    :undefined;
+  if(jitoMinOutput!==undefined && (
+    jitoMinOutput>expected || jitoMinOutput<lowestProtectedOutput))
+    throw Error('FORWARD_JITO_BUILD_OUTPUT_FLOOR_OUTSIDE_SIX_PERCENT_CAP');
   if(b.tipInstruction)throw Error('FORWARD_BUILD_UNEXPECTED_TIP');
   if(b.transactionVersion!=null&&String(b.transactionVersion)!=='0')
     throw Error('FORWARD_BUILD_VERSION');
@@ -337,7 +351,8 @@ export async function prepareForwardBuild(
     estimatedNativeFeeLamports:(BigInt(reviewed.priorityLamports)+5000n).toString(),
     observedAtMs:Date.now()};
   return {venue:'jupiter-build',router:'metis',intent,order,quote,
-    checkedAt:Date.now()};
+    checkedAt:Date.now(),
+    ...(jitoMinOutput===undefined?{}:{minOutputBaseUnits:jitoMinOutput.toString()})};
 }
 function ownedTotal(rows:any[]|null|undefined,mint:string,owner:string):bigint{
   let count=0n;const seen=new Set<number>();
@@ -377,7 +392,14 @@ async function settleForwardJupiter(
       const tokenDelta=ownedTotal(r.meta.postTokenBalances,mint,i.owner)-
         ownedTotal(r.meta.preTokenBalances,mint,i.owner);
       const expected=BigInt(candidate.quote.expectedOutputBaseUnits);
-      const min=(expected*98n)/100n;
+      // Only explicit Jito Build candidates may use the bounded, quoted
+      // RTSE minimum. All existing standard and Order receipts retain their
+      // previous 2% floor; no routing or non-Jito policy is changed.
+      const min=candidate.minOutputBaseUnits===undefined
+        ?(expected*98n)/100n:positive(candidate.minOutputBaseUnits,'MIN_OUTPUT');
+      if(min>expected||candidate.minOutputBaseUnits!==undefined&&
+         min<(expected*94n)/100n)
+        throw Error('FORWARD_JITO_RECEIPT_OUTPUT_FLOOR_INVALID');
       if(!Number.isSafeInteger(r.meta.fee)||r.meta.fee<0||
         BigInt(r.meta.fee)>NETWORK_FEE_CAP)
         throw Error('FORWARD_FINALIZED_FEE_CAP_'+signature);
