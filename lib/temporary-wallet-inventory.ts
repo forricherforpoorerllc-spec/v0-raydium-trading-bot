@@ -74,5 +74,8 @@ export function assessTemporaryWalletScope(
     :wallet.keyOrigin==='imported'
       ?'external_imported' as const
       :'unverified_client_key' as const
-  return {...result,origin,recoveryCandidate:expired&&origin==='verified_generated'}
+  return {...result,origin,recoveryCandidate:expired&&origin==='verified_generated',
+    transferAuthorized:expired&&origin==='verified_generated'&&
+      verifyTemporaryCustodyAuthorization(session.temporaryRecoveryConsent,
+        lease.createdAt,lease.expiresAt,now)}
 }
