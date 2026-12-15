@@ -5,21 +5,26 @@ import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {
  issuePlatformWallets,verifyPlatformWalletProof,claimPlatformWalletProof,
+ backupPendingPlatformWallets,readPendingPlatformWallets,readPendingPlatformWalletKey,
 } from '../../lib/platform-wallet-issuance'
 
 describe('wallet generation is provably platform-issued and never includes external imported keys',()=>{
  const original=process.env.SESSION_AUTH_SECRET
+ const originalEncryption=process.env.SESSION_ENCRYPTION_KEY
  const userId='1234567890abcdef1234567890abcdef'
  const otherId='abcdef1234567890abcdef1234567890'
  const time=Date.UTC(2026,11,15,10,0,0)
  let dir:string
  beforeEach(()=>{
   process.env.SESSION_AUTH_SECRET='temporary-session-wallet-issuance-test-secret-long-enough-2026'
+  process.env.SESSION_ENCRYPTION_KEY='c'.repeat(64)
   dir=fs.mkdtempSync(path.join(os.tmpdir(),'wallet-issue-'))
  })
  afterEach(()=>{
   if(original===undefined)delete process.env.SESSION_AUTH_SECRET
   else process.env.SESSION_AUTH_SECRET=original
+  if(originalEncryption===undefined)delete process.env.SESSION_ENCRYPTION_KEY
+  else process.env.SESSION_ENCRYPTION_KEY=originalEncryption
   fs.rmSync(dir,{recursive:true,force:true})
  })
  it('generates one signed customer funding wallet, never classifying arbitrary imported keys',()=>{
@@ -40,11 +45,39 @@ describe('wallet generation is provably platform-issued and never includes exter
   expect(wallets.every((w,i)=>w.number===i+1 && verifyPlatformWalletProof(
     userId,'trading',w.address,w.platformProof,time))).toBe(true)
   const one=wallets[0]
+  backupPendingPlatformWallets(userId,'trading',[one],dir)
   claimPlatformWalletProof(userId,'trading',one.address,one.platformProof,'OriginalSession',dir,time)
   const claim=JSON.parse(fs.readFileSync(path.join(dir,'.platform-issued-wallet-claims',one.address+'.claimed'),'utf8'))
   expect(claim.sessionId).toBe('OriginalSession')
   expect(()=>claimPlatformWalletProof(userId,'trading',one.address,one.platformProof,'SecondSession',dir,time))
    .toThrow('PLATFORM_WALLET_ALREADY_ASSIGNED_TO_A_SESSION')
+ })
+ it('persists generated funding secrets encrypted before issuance and keeps unclaimed keys in owner inventory',()=>{
+  const [wallet]=issuePlatformWallets(userId,'admin',1,time)
+  backupPendingPlatformWallets(userId,'admin',[wallet],dir)
+  const filename=path.join(dir,'.pending-platform-wallets',wallet.address+'.json')
+  const disk=fs.readFileSync(filename,'utf8')
+  expect(disk).not.toContain(wallet.privateKey)
+  expect(JSON.parse(disk).encryptedPrivateKey).toMatch(/^[0-9a-f]{32}:[0-9a-f]{32}:/)
+  expect(readPendingPlatformWalletKey(userId,wallet.address,dir).publicKey.toBase58())
+   .toBe(wallet.address)
+  expect(readPendingPlatformWallets(userId,time+1,dir)).toEqual([expect.objectContaining({
+    publicKey:wallet.address,role:'admin',assigned:false,expired:false
+  })])
+  expect(readPendingPlatformWallets(userId,time+12*3600_000,dir)[0]).toMatchObject({
+    expired:true,assigned:false
+  })
+  claimPlatformWalletProof(userId,'admin',wallet.address,wallet.platformProof,'RealSession',dir,time)
+  // A claim alone is not enough: the funded session must also be persisted.
+  expect(readPendingPlatformWallets(userId,time+1,dir)[0].assigned).toBe(false)
+  fs.writeFileSync(path.join(dir,'RealSession_session.json'),JSON.stringify({userId}))
+  expect(readPendingPlatformWallets(userId,time+1,dir)[0].assigned).toBe(true)
+ })
+ it('rejects attempts to read a generated customer wallet using another identity',()=>{
+  const [wallet]=issuePlatformWallets(userId,'admin',1,time)
+  backupPendingPlatformWallets(userId,'admin',[wallet],dir)
+  expect(()=>readPendingPlatformWalletKey(otherId,wallet.address,dir))
+   .toThrow('PENDING_WALLET_OWNER_MISMATCH')
  })
  it('refuses claims with missing or invalid signatures before creating durable assignments',()=>{
   const key=Keypair.generate().publicKey.toBase58()
