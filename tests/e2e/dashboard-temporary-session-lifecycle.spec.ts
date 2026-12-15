@@ -115,3 +115,31 @@ test('real browser API issues platform funding and trading keys and creates a si
  expect(external.admin.keyOrigin).toBe('imported')
  expect(external.wallets.every((w:any)=>w.keyOrigin==='server_generated')).toBe(true)
 })
+
+
+test('real temporary-session scheduler stops a running worker before expiring access',async({page})=>{
+ await page.goto('/dashboard/sessions')
+ const id=await createSession(page)
+ const started=await page.request.post('/api/sessions/'+id+'/start',{data:{}})
+ expect(started.status(),await started.text()).toBe(202)
+ await expect.poll(async()=>{
+  const response=await page.request.get('/api/sessions/'+id)
+  if(response.status()!==200)return 'missing'
+  return (await response.json()).data.status
+ },{timeout:55_000,intervals:[500,1000,2000]}).toBe('running')
+ const pid=path.join(directory(),id+'.pid')
+ expect(fs.existsSync(pid)).toBe(true)
+ expireLease(id)
+ const stop=await tick(page)
+ expect(stop.data.stopRequested).toBeGreaterThanOrEqual(1)
+ expect(stop.data.transfers).toBe(0)
+ // The cron may not mark the session expired while the worker has a
+ // live PID. It first sends the authentic stop signal to the child.
+ await expect.poll(()=>fs.existsSync(pid),{timeout:80_000,intervals:[1000,2500]}).toBe(false)
+ const done=await tick(page)
+ expect(done.status,JSON.stringify(done.data)).toBe(200)
+ const marker=JSON.parse(fs.readFileSync(path.join(directory(),id+'.temporary-lease.json'),'utf8'))
+ expect(marker.expiredAt).toBeTruthy()
+ expect((await page.request.get('/api/sessions/'+id)).status()).toBe(404)
+ expect(done.data.transfers).toBe(0)
+})
