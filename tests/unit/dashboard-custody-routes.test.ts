@@ -12,7 +12,9 @@ jest.mock('@/lib/rpc',()=>({getConnectionWithFallback:jest.fn()}));
 jest.mock('@/lib/analytics',()=>({recordFeeCollection:jest.fn()}));
 jest.mock('@/src/custodySettlement',()=>({submitCustodyTransfer:jest.fn()}));
 jest.mock('@/src/custodyJournal',()=>({reconcileCustodyJournal:jest.fn()}));
-jest.mock('@/src/tradeJournal',()=>({reconcileTradeJournal:jest.fn()}));
+// Owner sweep also checks the exact journal entries after reconciliation.
+// Missing entries must fail CLOSED, not trigger an unrelated test TypeError.
+jest.mock('@/src/tradeJournal',()=>({reconcileTradeJournal:jest.fn(),listTradeJournal:jest.fn(()=>[])}));
 jest.mock('@/src/walletTokenCustody',()=>({
   resolveTokenProgram:jest.fn(),readTokenCustodySnapshot:jest.fn(),
 }));
