@@ -56,6 +56,24 @@ export async function POST(req:NextRequest){
       markTemporaryLeaseExpired(id,dir)
       result.expired++
     }
+    // Standalone token creation does not spawn a trading worker. Its
+    // generated funding wallet has its own recovery reference and the same
+    // 12-hour lease. Expiry is an inventory action, never a fund transfer.
+    const launchDir=path.join(dir,'.temporary-token-launches')
+    if(fs.existsSync(launchDir)){
+      for(const name of fs.readdirSync(launchDir).filter(x=>x.endsWith('.json'))){
+        const launchId=name.slice(0,-5)
+        let lease
+        try{lease=readTemporaryLease(launchId,dir)}catch{result.blocked++;continue}
+        if(!lease){result.blocked++;continue}
+        if(!isTemporaryLeaseExpired(lease))continue
+        result.due++
+        try{
+          markTemporaryLeaseExpired(launchId,dir)
+          result.expired++
+        }catch{result.blocked++}
+      }
+    }
     return NextResponse.json({ok:result.blocked===0,...result},{
       status:result.blocked===0?200:503,
       headers:{'Cache-Control':'no-store'},
