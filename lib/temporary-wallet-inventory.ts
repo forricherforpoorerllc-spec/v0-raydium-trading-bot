@@ -10,6 +10,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {readTemporaryLease,isTemporaryLeaseExpired} from './temporary-session-lease'
 import {assessStandaloneMintWallet} from './temporary-launch-wallet'
+import {verifyTemporaryCustodyAuthorization} from './temporary-custody-authorization'
 
 export type TemporaryWalletScope = {
   temporarySession:boolean
@@ -17,7 +18,7 @@ export type TemporaryWalletScope = {
   expired:boolean
   origin:'verified_generated'|'external_imported'|'unverified_client_key'|'not_in_session'|'legacy_unknown'
   recoveryCandidate:boolean
-  transferAuthorized:false
+  transferAuthorized:boolean
 }
 
 type RecordLike={sessionId:string;userId:string;role:string;publicKey:string;lap?:number}
@@ -56,7 +57,10 @@ export function assessTemporaryWalletScope(
     // Backend-created source is provable. The historical browser flag is not.
     const origin=session.admin.keyOrigin==='server_generated'?'verified_generated':
       session.admin.keyOrigin==='imported'?'external_imported':'unverified_client_key'
-    return {...result,origin,recoveryCandidate:expired&&origin==='verified_generated'}
+    return {...result,origin,recoveryCandidate:expired&&origin==='verified_generated',
+    transferAuthorized:expired&&origin==='verified_generated'&&
+      verifyTemporaryCustodyAuthorization(session.temporaryRecoveryConsent,
+        lease.createdAt,lease.expiresAt,now)}
   }
   if(record.role!=='trading'&&record.role!=='mint')
     return {...result,origin:'not_in_session'}
