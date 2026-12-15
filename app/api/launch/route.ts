@@ -64,6 +64,8 @@ import {submitVerifiedCpmmPoolOnly,submitVerifiedDirectPoolOnly} from '@/src/lau
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
+import {claimPlatformWalletProof} from '@/lib/platform-wallet-issuance'
+import {readTemporaryLaunchWallet,recordTemporaryLaunchWallet} from '@/lib/temporary-launch-wallet'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const PUMPPORTAL_URL = process.env.PUMPPORTAL_URL || 'https://pumpportal.fun/api/trade-local'
@@ -371,6 +373,7 @@ interface LaunchBody {
   /** Stable browser-generated UUID, required for funded Pump.fun launch. */
   requestId?: string
   adminPrivateKey?: string
+  adminWalletProof?:string
   name: string
   symbol: string
   description: string
@@ -667,8 +670,25 @@ export async function POST(req: NextRequest) {
   if(mode!=='pumpfun') {
     try {
       backupLaunchKeys(launchUserId,launchRecoveryId,body.existingMintAddress || 'pending-launch', [adminKeypair], 'admin')
+      // Standalone token minting does not create a trading session. Register
+      // its generated funding key under the same 12-hour temporary lifecycle,
+      // with encrypted recovery backup preserved for owner reconciliation.
+      if(newMintOnly){
+        const existing=readTemporaryLaunchWallet(launchRecoveryId)
+        if(existing){
+          if(existing.userId!==launchUserId||existing.adminAddress!==adminKeypair.publicKey.toBase58())
+            throw Error('TEMPORARY_LAUNCH_WALLET_MISMATCH')
+        }else{
+          if(body.adminWalletProof)claimPlatformWalletProof(
+            launchUserId,'admin',adminKeypair.publicKey.toBase58(),
+            body.adminWalletProof,launchRecoveryId,process.env.SESSION_DIR||path.join(process.cwd(),'sessions'))
+          recordTemporaryLaunchWallet(
+            launchRecoveryId,launchUserId,adminKeypair.publicKey.toBase58(),
+            body.adminWalletProof?'verified_generated':'external_imported')
+        }
+      }
     } catch(error:any) {
-      return NextResponse.json({ok:false,error:'Launch wallet backup failed before any funding: '+error.message},{status:503})
+      return NextResponse.json({ok:false,error:'Launch wallet recovery registration failed before funding: '+error.message},{status:503})
     }
   }
 
