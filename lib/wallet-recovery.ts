@@ -255,9 +255,9 @@ export function backupWalletsVerified(records: WalletRecord[]): void {
 /** Strict public-only inventory for read-only monitoring. Missing or malformed
  * storage is an error, not an empty inventory. Never decrypt wallet keys here.
  */
-export function readPublicRecoveryInventory(): Pick<WalletRecord, 'sessionId' | 'userId' | 'role' | 'publicKey'>[] {
+export function readPublicRecoveryInventory(): Pick<WalletRecord, 'sessionId' | 'userId' | 'role' | 'publicKey' | 'lap'>[] {
   const dir = process.env.RECOVERY_DIR || path.join(process.cwd(), 'data', '.wallet-recovery')
-  const records: Pick<WalletRecord, 'sessionId' | 'userId' | 'role' | 'publicKey'>[] = []
+  const records: Pick<WalletRecord, 'sessionId' | 'userId' | 'role' | 'publicKey' | 'lap'>[] = []
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (!entry.name.endsWith('.csv')) continue
     if (!entry.isFile()) throw Error('INVALID_RECOVERY_FILE')
@@ -267,9 +267,11 @@ export function readPublicRecoveryInventory(): Pick<WalletRecord, 'sessionId' | 
       if (!line) continue
       const fields = parseCsvLine(line)
       if (!fields || fields.length !== 8) throw Error('INVALID_RECOVERY_RECORD')
-      const [sessionId, userId, , role, publicKey] = fields
+      const [sessionId, userId, lapText, role, publicKey] = fields
+      const lap=Number(lapText)
+      if(!Number.isSafeInteger(lap)||lap<0)throw Error('INVALID_RECOVERY_LAP')
       if (!sessionId || !userId || !publicKey || (role !== 'admin' && role !== 'trading' && role !== 'mint')) throw Error('INVALID_RECOVERY_RECORD')
-      records.push({ sessionId, userId, role, publicKey })
+      records.push({ sessionId, userId, role: role as WalletRecord['role'], publicKey, lap })
     }
   }
   return records
