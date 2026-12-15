@@ -8,7 +8,12 @@ test.setTimeout(150_000)
 test.beforeEach(async({page})=>{
  await page.addInitScript(()=>localStorage.setItem('rv:recovery-seen','1'))
 })
-const directory=()=>process.env.SESSION_DIR||path.join(process.cwd(),'sessions')
+// The Playwright-owned Next.js dev server explicitly persists session files
+// under this isolated directory (see playwright.config.ts webServer.env).
+// The test process does not inherit the child server's SESSION_DIR.
+const directory=()=>process.env.TEST_BASE_URL
+ ? (process.env.SESSION_DIR||path.join(process.cwd(),'sessions'))
+ : '/tmp/raydiumPump-test-sessions'
 async function createSession(page:any){
  const response=await page.request.post('/api/sessions',{data:{
   tokenAddress:Keypair.generate().publicKey.toBase58(),
