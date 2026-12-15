@@ -1044,9 +1044,38 @@ export async function POST(req: NextRequest) {
         platformFeeStatus:feeProven?'confirmed':'needs_review',
         platformFeeSignature:signature,
         note:finalized
-          ?'LaunchLab standard curve and creator buy finalized; atomic fee '+(feeProven?'confirmed':'needs review')
+          ?'LaunchLab standard curve and creator buy finalized; atomic fee '+(feeProven?'confirmed':'confirmed':'needs review')
           :'LaunchLab outcome unresolved; reconcile original signature, never retry',
       })
+      let tradingSession:{sessionId:string;status:'created'|'starting'}|undefined
+      let tradingNote:string|undefined
+      if(body.startTrading){
+        if(!finalized||!feeProven){
+          tradingNote='Automatic trading not started until the original signed launch and platform fee receipts are finalized.'
+        }else{
+          try{
+            tradingSession=await startVerifiedLaunchedTradingSession({
+              userId:launchUserId,name:name.trim(),symbol:symbol.trim().toUpperCase(),
+              tokenAddress:mintAddress,poolId,poolType:'LaunchLab',
+              admin:adminKeypair,connection,launchRecoveryId,
+              walletCount:body.tradingWalletCount??20,
+              totalSol:body.tradingSolToDistribute??1,
+              strategy:body.tradingStrategy||'INCREASE_MAKERS_VOLUME',
+            })
+          }catch(error:any){
+            tradingNote='Launch confirmed; trading session requires retry/review: '+
+              String(error?.message||error).slice(0,180)
+          }
+        }
+      }
+      if(finalized){
+        recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+          tradingSessionId:tradingSession?.sessionId,
+          note:tradingNote,
+          platformFeeStatus:feeProven?'confirmed':'needs_review',
+          platformFeeSignature:signature,
+        })
+      }
       return NextResponse.json({
         ok:finalized,
         ...(finalized?{}:{
@@ -1059,6 +1088,7 @@ export async function POST(req: NextRequest) {
           bundleId:outcome.bundleId,bundleStatus:finalized?'landed':outcome.status,
           submissionTransport:'rpc-direct',snipeCount:0,
           creatorBuyLamports:amount,
+          tradingSession,tradingNote,
           platformFeeStatus:feeProven?'confirmed':'needs_review',
           platformFeeSignature:signature,
           note:'Standard LaunchLab bonding curve, configured for Raydium CPMM graduation. Automatic migration not certified by this test.'
