@@ -79,11 +79,9 @@ export async function middleware(req: NextRequest) {
     return new NextResponse(null, { status: 404 })
   }
 
-  if (ADMIN_PATH && (pathname === `/${ADMIN_PATH}` || pathname.startsWith(`/${ADMIN_PATH}/`))) {
-    const url = req.nextUrl.clone()
-    url.pathname = CONSOLE_REAL + pathname.slice(ADMIN_PATH.length + 1)
-    return NextResponse.rewrite(url)
-  }
+  // The owner alias is rewritten by Next's rewrite configuration AFTER this
+  // middleware. Rewriting in both places caused the public owner entry to 404.
+  if (ADMIN_PATH && pathname === `/${ADMIN_PATH}`) return NextResponse.next()
 
   const secret = getSessionAuthSecret()
   if (!secret) {
