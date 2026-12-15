@@ -31,21 +31,21 @@ describe('server-calculated wallet preflight matches exact distribution budget',
   }))
 
   test('rejects one lamport below the actual 20-wallet requirement', async () => {
-    mockRpc.mockResolvedValue({ getBalance: jest.fn(async () => 1_000_209_999) })
+    mockRpc.mockResolvedValue({ getBalance: jest.fn(async () => 1_015_209_999) })
     const response = await invoke(20)
     expect(response.status).toBe(200)
     const body = await response.json()
-    expect(body.data.distributionBudget.requiredLamports).toBe(1_000_210_000)
-    expect(body.data.distributionBudget.feeLamports).toBe(0)
+    expect(body.data.distributionBudget.requiredLamports).toBe(1_015_210_000)
+    expect(body.data.distributionBudget.feeLamports).toBe(15_000_000)
     expect(body.data.sufficient).toBe(false)
   })
 
   test('accepts the exact funding threshold, without a floating rounding shortcut', async () => {
-    mockRpc.mockResolvedValue({ getBalance: jest.fn(async () => 1_000_210_000) })
+    mockRpc.mockResolvedValue({ getBalance: jest.fn(async () => 1_015_210_000) })
     const response = await invoke(20)
     const body = await response.json()
     expect(body.data.sufficient).toBe(true)
-    expect(body.data.requiredSol).toBe(1.00021)
+    expect(body.data.requiredSol).toBe(1.01521)
   })
 
   test('includes token-account reserve when token distribution is requested', async () => {
