@@ -73,7 +73,7 @@ export function assessStandaloneMintWallet(
  const verifiedGenerated=manifest.generatedAddresses?.includes(publicKey)===true ||
    (manifest.adminAddress===publicKey&&manifest.adminOrigin==='verified_generated')
  const linked=manifest.adminAddress===publicKey||verifiedGenerated
- if(!lease||manifest.userId!==userId||!linked
+ if(!lease||manifest.userId!==userId||!linked)
   return {temporarySession:true,expiresAt:lease?.expiresAt||null,expired:false,
    origin:'not_in_session',recoveryCandidate:false,transferAuthorized:false}
  const expired=isTemporaryLeaseExpired(lease,now)
