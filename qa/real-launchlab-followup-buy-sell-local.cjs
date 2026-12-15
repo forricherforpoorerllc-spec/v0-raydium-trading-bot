@@ -1,7 +1,7 @@
 'use strict';
 // Genuine LaunchLab InitializeV2 + creator purchase + atomic platform fee,
 // on validator cloned from authentic mainnet LaunchLab BPF and SOL config.
-const path=require('node:path'),crypto=require('node:crypto'),{createRequire}=require('node:module');
+const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs'),os=require('node:os'),{createRequire}=require('node:module');
 const root=process.cwd(),req=createRequire(path.join(root,'src/package.json'));
 const {Connection,Keypair,LAMPORTS_PER_SOL}=req('@solana/web3.js');
 const {getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID,getAccount}=req('@solana/spl-token');
@@ -11,6 +11,15 @@ if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(rpc)||process.env.DRY_RUN!=='false'||
 process.env.JITO_ENABLED!=='false')throw Error('ONLY_LOCAL_VALIDATOR_WITH_REAL_BPF_ALLOWED');
 const conn=new Connection(rpc,'confirmed');
 process.env.NODE_ENV='test';
+const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'launchlab-direct-unified-'))
+process.env.SESSION_DIR=path.join(scratch,'sessions')
+process.env.RECOVERY_DIR=path.join(scratch,'recovery')
+process.env.TRADE_JOURNAL_DIR=path.join(scratch,'trade')
+process.env.CUSTODY_JOURNAL_DIR=path.join(scratch,'custody')
+process.env.SPOT_TRADE_FEE_JOURNAL_DIR=path.join(scratch,'fees')
+process.env.LAP_TRADE_FEE_JOURNAL_DIR=path.join(scratch,'lap')
+process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=path.join(scratch,'forward')
+process.env.RPC_URL=rpc
 process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
 req('ts-node/register/transpile-only');
 const {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM}=require(path.join(root,'src/launch/verifiedBondingCurveBuilders.ts'));
@@ -129,6 +138,54 @@ async function main(){
  assert(remaining===0n,'REAL_LAUNCHLAB_FOLLOWUP_SELL_LEFT_TOKENS');
  assert(await conn.getBalance(payee.publicKey,'finalized')===90_000_000,
    'REAL_LAUNCHLAB_UNEXPECTED_EXTRA_LAUNCH_FEE');
+  // All funds, transactions and platform-fee receipts below execute on
+  // the REAL cloned LaunchLab BPF, not mocks. The quote-unavailable fixture
+  // represents a newly created private validator mint absent from Jupiter.
+  const {swapConfig}=require(path.join(root,'src/swapConfig.ts'));
+  swapConfig.RPC_URL=rpc
+  swapConfig.DRY_RUN=false
+  swapConfig.PLATFORM_FEE_WALLET=payee.publicKey.toBase58()
+  const {executeApprovedUnifiedSpotOrder}=require(path.join(root,'src/unifiedSpotRouter.ts'));
+  const routerDeps={
+    prepareForward:async()=>{throw Error('FORWARD_SPOT_NO_ELIGIBLE_EXECUTABLE_ROUTE: local-only mint not indexed')},
+  }
+  const journalId='LaunchLabUnifiedLocalAcceptance'
+  const approve={approvedFeeBps:50,sessionId:journalId,settlementMode:'immediate'}
+  const directBuy=await executeApprovedUnifiedSpotOrder({
+    owner:child.publicKey.toBase58(),tokenMint:mint.publicKey.toBase58(),
+    direction:'buy',inputAmountBaseUnits:'20000000',tokenDecimals:6,
+  },child,conn,approve,routerDeps,'standard')
+  assert(directBuy.plan.kind==='direct-fallback'&&
+    directBuy.plan.selectedVenue==='launchlab-curve'&&
+    directBuy.platformFee.rateBps===50&&
+    !!directBuy.platformFee.signature,
+    'UNIFIED_LAUNCHLAB_REAL_DIRECT_BUY_NOT_SETTLED')
+  await finalized(directBuy.receipt.signature)
+  await finalized(directBuy.platformFee.signature)
+  const afterDirectBuy=(await getAccount(conn,childAta,'finalized')).amount
+  assert(afterDirectBuy>0n,'UNIFIED_LAUNCHLAB_REAL_BUY_UNDELIVERED')
+  const directSell=await executeApprovedUnifiedSpotOrder({
+    owner:child.publicKey.toBase58(),tokenMint:mint.publicKey.toBase58(),
+    direction:'sell',inputAmountBaseUnits:afterDirectBuy.toString(),tokenDecimals:6,
+  },child,conn,approve,routerDeps,'standard')
+  assert(directSell.plan.kind==='direct-fallback'&&
+    directSell.plan.selectedVenue==='launchlab-curve'&&
+    directSell.platformFee.rateBps===50&&
+    !!directSell.platformFee.signature,
+    'UNIFIED_LAUNCHLAB_REAL_DIRECT_SELL_NOT_SETTLED')
+  await finalized(directSell.receipt.signature)
+  await finalized(directSell.platformFee.signature)
+  const afterDirectSell=(await getAccount(conn,childAta,'finalized')).amount
+  assert(afterDirectSell===0n,'UNIFIED_LAUNCHLAB_REAL_SELL_LEFT_TOKEN_BALANCE')
+  const totalFeePaid=await conn.getBalance(payee.publicKey,'finalized')
+  assert(totalFeePaid>90_000_000,'UNIFIED_LAUNCHLAB_50BPS_FEES_NOT_RECEIVED')
+  console.log('REAL_LAUNCHLAB_UNIFIED_SPOT_BUY_SELL_AND_FEES_LOCAL_BPF_PASS='+JSON.stringify({
+    venue:directBuy.plan.selectedVenue,
+    buySignature:directBuy.receipt.signature,buyFeeSignature:directBuy.platformFee.signature,
+    sellSignature:directSell.receipt.signature,sellFeeSignature:directSell.platformFee.signature,
+    tokensRecovered:afterDirectSell.toString(),platformBalanceLamports:totalFeePaid,
+    originalLaunchFeeLamports:90_000_000,mainnetSolSpent:0,
+  }))
  console.log('REAL_LAUNCHLAB_FOLLOWUP_BUY_SELL_LOCAL_BPF_PASS='+JSON.stringify({
    pool:created.poolId.toBase58(),mint:mint.publicKey.toBase58(),
    child:child.publicKey.toBase58(),launchSignature:signed,
