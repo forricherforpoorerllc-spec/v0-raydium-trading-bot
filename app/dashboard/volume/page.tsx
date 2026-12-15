@@ -189,7 +189,8 @@ function VolumeBotPageInner() {
 
   const generateVolWallet = async () => {
     try {
-      const result=await api.generatePlatformWallets('admin',1)
+      if(!recoveryTermsAccepted){toast('Authorize temporary-wallet recovery before generating a wallet','error');return}
+      const result=await api.generatePlatformWallets('admin',1,recoveryTermsAccepted)
       const wallet=result.data?.wallets[0]
       if(!wallet?.platformProof)throw Error('Platform wallet proof missing')
       setGenPubkey(wallet.address)
@@ -446,7 +447,7 @@ function VolumeBotPageInner() {
     let effectiveProof=adminKeyMode==='generate'?genWalletProof:undefined
     if (adminKeyMode === "generate" && !effectiveKey) {
       try{
-        const issued=await api.generatePlatformWallets('admin',1)
+        const issued=await api.generatePlatformWallets('admin',1,recoveryTermsAccepted)
         const wallet=issued.data?.wallets[0]
         if(!wallet?.platformProof)throw Error('Platform wallet proof missing')
         setGenPubkey(wallet.address)
@@ -497,6 +498,7 @@ function VolumeBotPageInner() {
         adminKeyMode: "import",
         adminPrivateKey: effectiveKey,
         residualCustodyAccepted: recoveryTermsAccepted,
+        temporaryRecoveryAccepted: recoveryTermsAccepted,
         adminWalletGeneratedForSession: adminKeyMode === 'generate',
         adminWalletProof: adminKeyMode === 'generate' ? effectiveProof : undefined,
         solToDistribute: parseFloat(solAmount) || 1,
@@ -953,6 +955,12 @@ function VolumeBotPageInner() {
           </div>
         </Field>
 
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={recoveryTermsAccepted}
+            onChange={e => setRecoveryTermsAccepted(e.target.checked)}
+            className="mt-0.5 accent-primary" />
+          <span>I authorize recovery of remaining assets from platform-generated temporary wallets, including generated admin, trading, and unassigned wallets, to the designated recovery custody wallet after their 12-hour expiry. Imported wallets are excluded. Recovered funds remain mine to claim.</span>
+        </label>
         {/* Admin wallet */}
         <Field label="Admin Wallet" tip="The admin wallet funds all trading wallets and collects proceeds each lap. Must have enough SOL for distribution + Jito tips.">
           <div className="flex gap-2 mb-2">
@@ -1164,12 +1172,7 @@ function VolumeBotPageInner() {
           </div>
         )}
 
-        <label className="flex items-start gap-2 text-xs text-muted-foreground">
-          <input type="checkbox" checked={recoveryTermsAccepted}
-            onChange={e => setRecoveryTermsAccepted(e.target.checked)}
-            className="mt-0.5 accent-primary" />
-          <span>I authorize remaining funds in each retired, archived trading wallet to transfer to the designated recovery custody wallet 12 hours after that wallet is archived. Active trading, holder, and admin wallets are excluded. Funds remain mine to claim; I must save my keys.</span>
-        </label>
+
         {/* Start button */}
         <button
           type="button"
