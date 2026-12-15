@@ -458,6 +458,21 @@ class RaydiumSwap {
         return fakeTxid;
       }
     }
+    // Direct Raydium LaunchLab is selected only after verifying the original
+    // active SOL-quoted bonding-curve account. Never wait for off-chain token
+    // indexing to trade a newly created pool, and never SDK.execute() unjournaled.
+    if(poolType==='LaunchLab'){
+      const mint=new PublicKey(tokenAddress);
+      const decimals=direction==='buy'?9:await this.getTokenDecimals(tokenAddress);
+      const input=BigInt(toSwapBaseUnits(amount,decimals).toString());
+      if(!poolInfo||typeof poolInfo.id!=='string')
+        throw Error('LAUNCHLAB_APPROVED_POOL_REQUIRED');
+      const tx=await buildVerifiedLaunchLabTrade(
+        this.connection,this.keypair,direction,mint,input,poolInfo.id,
+        Math.max(1,Math.floor(slippage*10000)),
+      );
+      return this._submitSignedPumpTransaction(tx);
+    }
     // ── PumpSwap (pump.fun bonding curve + graduated AMM) ───────────────────
     // PumpPortal builds an unsigned VersionedTransaction; this adapter signs
     // and broadcasts it. Pool selection uses the documented "auto" option,
