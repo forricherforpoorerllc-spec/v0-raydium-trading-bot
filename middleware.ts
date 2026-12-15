@@ -59,7 +59,18 @@ export async function middleware(req: NextRequest) {
   if (sensitive && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const origin = req.headers.get('origin')
     const fetchSite = req.headers.get('sec-fetch-site')
-    if (fetchSite === 'cross-site' || (origin && origin !== req.nextUrl.origin)) {
+    // Next dev/reverse proxies may report an internal nextUrl.origin. Trust
+    // only the browser-facing request Host when checking same-origin mutations.
+    let sameOrigin = true
+    if (origin) {
+      try {
+        const parsed = new URL(origin)
+        const publicHost = req.headers.get('host')
+        sameOrigin = (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+          parsed.host.toLowerCase() === (publicHost || req.nextUrl.host).toLowerCase()
+      } catch { sameOrigin = false }
+    }
+    if (fetchSite === 'cross-site' || !sameOrigin) {
       return NextResponse.json({ ok: false, error: 'Cross-origin session mutation denied' }, { status: 403 })
     }
   }
