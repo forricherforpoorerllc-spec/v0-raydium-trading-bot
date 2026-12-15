@@ -126,3 +126,41 @@ test('launch option constraints are enforced before token minting or funding',as
   expect(body.data.tradingSession).toBeUndefined()
   expect(body.data.note).toContain('no trading session')
 })
+
+
+test('Token-2022 metadata UI reports an actual DRY_RUN preview, never fictitious on-chain success',async({page})=>{
+  await page.goto('/dashboard/token2022/metadata')
+  const signing=Keypair.generate()
+  const bs58=(await import('bs58')).default
+  const mint=Keypair.generate().publicKey.toBase58()
+  await page.getByPlaceholder('Solana Token-2022 mint address').fill(mint)
+  await page.getByPlaceholder('Base58 wallet private key').fill(bs58.encode(signing.secretKey))
+  await page.getByPlaceholder('New name').fill('Uncommitted QA Metadata')
+  const [response]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/api/token2022/metadata')&&r.request().method()==='POST'),
+    page.getByRole('button',{name:'Save Metadata On-Chain'}).click()
+  ])
+  expect(response.status(),await response.text()).toBe(200)
+  const body=await response.json()
+  expect(body.data.dryRun).toBe(true)
+  await expect(page.getByRole('status')).toContainText('Preview only')
+  await expect(page.getByText('Verified on-chain operation:')).toHaveCount(0)
+})
+
+test('every no-broadcast chain management action truthfully refuses or previews',async({page})=>{
+  await page.goto('/dashboard/burn')
+  const r=await page.request.post('/api/freeze/action',{data:{action:'freeze',mint:Keypair.generate().publicKey.toBase58(),adminPrivateKey:'invalid'}})
+  expect(r.status()).toBe(409)
+  expect((await r.json()).error).toBe('DRY_RUN_FREEZE_BROADCAST_DISABLED')
+  const key=Keypair.generate()
+  const bs58=(await import('bs58')).default
+  const mint=Keypair.generate().publicKey.toBase58()
+  const meta=await page.request.post('/api/token2022/metadata',{data:{
+    mint,adminPrivateKey:bs58.encode(key.secretKey),
+    action:'update',field:'name',value:'QA'
+  }})
+  expect(meta.status()).toBe(200)
+  const preview=await meta.json()
+  expect(preview.data.dryRun).toBe(true)
+  expect(preview.data.signature).toBeUndefined()
+})
