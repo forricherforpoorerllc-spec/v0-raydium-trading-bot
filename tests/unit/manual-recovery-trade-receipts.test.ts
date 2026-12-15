@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import bs58 from 'bs58'
-import {Keypair, SystemProgram, TransactionMessage, VersionedTransaction, SendTransactionError} from '@solana/web3.js'
+import {Keypair, SystemProgram, TransactionMessage, VersionedTransaction} from '@solana/web3.js'
 import {prepareTradeJournal, markTradeJournal, listTradeJournal, recordDirectPreflightRejection} from '../../src/tradeJournal'
 import {reviewManualRecoveryTradeReceipts} from '../../lib/manual-recovery-trade-receipts'
 
@@ -77,12 +77,16 @@ describe('stopped owner withdrawal receipt gate (no broadcast)', () => {
   function preflightReceipt() {
     const {sig,tx}=signedReceipt()
     markTradeJournal(sig,'unknown',session,'rejected')
+    // The bot engine uses its independently installed, pinned SDK package.
+    // Construct the same error class it sees in production; do not weaken instanceof.
+    const {SendTransactionError}=require('../../src/node_modules/@solana/web3.js')
     const error=new SendTransactionError({
       action:'simulate',signature:'',
       transactionMessage:'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1',
       logs:['Program 11111111111111111111111111111111 failed: custom program error: 0x1'],
     })
     recordDirectPreflightRejection(tx,sig,error,100,200,session)
+    expect(listTradeJournal(session)[0].preflightRejection).toEqual({blockhash:tx.message.recentBlockhash,observedSlot:100,lastValidBlockHeight:200})
     return sig
   }
   function expiredRpc(): any {
