@@ -20,6 +20,7 @@ import { buildDirectPumpCurveTransaction } from './pumpCurveDirect';
 import { prepareTradeJournal, markTradeJournal, recordDirectPreflightRejection } from './tradeJournal';
 import { FinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
 import { FinalizedCpmmSlippageError } from './finalizedCpmmSlippage';
+import {buildVerifiedLaunchLabTrade} from './launch/verifiedLaunchLabDirectSwap';
 import { finalizedPumpSwapSlippageReceipt } from './finalizedPumpSwapSlippage';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
@@ -54,7 +55,7 @@ export async function createConnection(): Promise<Connection> {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap';
+export type PoolType = 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap' | 'LaunchLab';
 
 const WSOL = 'So11111111111111111111111111111111111111112';
 const COMPUTE_UNITS = 600_000;
