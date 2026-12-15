@@ -13,14 +13,14 @@ const {Connection,PublicKey,Keypair}=req('@solana/web3.js');
 const BN=req('bn.js');
 const {OnlinePumpAmmSdk,PUMP_AMM_SDK}=req('@pump-fun/pump-swap-sdk');
 const {TransactionMessage,VersionedTransaction,ComputeBudgetProgram}=req('@solana/web3.js');
+const conn=new Connection(rpc,'confirmed');
 const online=new OnlinePumpAmmSdk(conn);
 let builderCalls=0;
-const conn=new Connection(rpc,'confirmed');
 async function verifiedLocalPool(token){
   if(token!==mint)throw Error('LOCAL_SESSION_WRONG_MINT');
   const a=await conn.getAccountInfo(new PublicKey(pool),'confirmed');
   if(!a||a.owner.toBase58()!=='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA')
-    throw Error('LOCAL_SESSION_NOT_REAL_RAYDIUM_POOL');
+    throw Error('LOCAL_SESSION_NOT_REAL_PUMPSWAP_POOL');
   // Real on-chain identity and SOL quote validation is ALSO enforced by
   // verifySolQuotedPumpMarket before any PumpPortal payload is accepted.
   return {poolId:pool,poolType:'PumpSwap',pumpStage:'graduated',
@@ -52,7 +52,7 @@ Module._load=function(request,parent,isMain){
       if(!Number.isFinite(fraction)||fraction<0||fraction>25)
         throw Error('LOCAL_PUMPSWAP_SLIPPAGE_INVALID');
       const [whole,dec='']=String(body.amount).split('.');
-      if(!/^\\d+$/.test(whole)||!/^(\\d*)$/.test(dec))
+      if(!/^[0-9]+$/.test(whole)||!/^[0-9]*$/.test(dec))
         throw Error('LOCAL_PUMPSWAP_AMOUNT_INVALID');
       const decimals=body.action==='buy'?9:6;
       if(dec.length>decimals)throw Error('LOCAL_PUMPSWAP_AMOUNT_TOO_PRECISE');
@@ -73,11 +73,11 @@ Module._load=function(request,parent,isMain){
       builderCalls++;
       process.stderr.write('LOCAL_PUMPSWAP_OFFICIAL_SDK_UNSIGNED_BUILDER='+JSON.stringify({
         count:builderCalls,action:body.action,ixCount:ix.length,
-        pool,mint,amount:String(body.amount)})+'\\n');
+        pool,mint,amount:String(body.amount)})+'\n');
       return {ok:true,status:200,arrayBuffer:async()=>tx.serialize(),text:async()=>''};
     };
   }
-    if(resolved.endsWith('/src/pool-keys.ts')&&!exports.__qaLocal){
+  if(resolved.endsWith('/src/pool-keys.ts')&&!exports.__qaLocal){
     const saved=exports.getPoolInfoForToken;
     exports.getPoolInfoForToken=(token,...args)=>token===mint?
       verifiedLocalPool(token):saved(token,...args);
