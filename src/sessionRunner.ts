@@ -101,6 +101,17 @@ const latestWallets = latestTs > 0
 // ── Inject into process.env for swapConfig consumption ───────────────────────
 process.env.ADMIN_WALLET_PRIVATE_KEY = adminPrivKey;
 process.env.TOKEN_ADDRESS = sessionData.tokenAddress;
+// A newly created private pool will not be in Jupiter/DexScreener indexes.
+// Pass the SAVED session pool hint; the direct signer independently verifies
+// on-chain program owner, mint and SOL quote before using it.
+if(sessionData.poolInfo?.poolId&&
+   ['PumpSwap','LaunchLab','CPMM','AMM'].includes(sessionData.poolInfo.poolType)){
+  process.env.BOT_SESSION_POOL_ID=String(sessionData.poolInfo.poolId);
+  process.env.BOT_SESSION_POOL_TYPE=String(sessionData.poolInfo.poolType);
+}else{
+  delete process.env.BOT_SESSION_POOL_ID;
+  delete process.env.BOT_SESSION_POOL_TYPE;
+}
 latestWallets.forEach((w: any, i: number) => {
   process.env[`WALLET_PRIVATE_KEY_${i + 1}`] = decrypt(w.privateKey);
 });
