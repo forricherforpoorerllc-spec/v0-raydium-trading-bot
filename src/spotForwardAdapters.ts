@@ -239,12 +239,14 @@ async function buildTables(raw:any,conn:Connection):Promise<AddressLookupTableAc
   }
   return result;
 }
-async function getBuildJson(i:ForwardSpotIntent):Promise<any>{
+async function getBuildJson(i:ForwardSpotIntent,forJitoBundle=false):Promise<any>{
   await waitForJupiterGeneralApiBudget();
   const query=new URLSearchParams({inputMint:i.inputMint,outputMint:i.outputMint,
     amount:i.inputAmountBaseUnits,taker:i.owner,slippageBps:'100',
     // Jupiter can also issue v1 transactions; this signer requires v0.
     transactionVersion:'0'});
+  // The official v2 Build API excludes bundle-incompatible DEX routes.
+  if(forJitoBundle)query.set('forJitoBundle','true');
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),15000);
   try{
     const resp=await fetch('https://api.jup.ag/swap/v2/build?'+query.toString(),{
@@ -259,9 +261,12 @@ async function getBuildJson(i:ForwardSpotIntent):Promise<any>{
 }
 export async function prepareForwardBuild(
   raw:ForwardSpotIntent,conn:Connection,
+  options:{forJitoBundle?:boolean}={},
 ):Promise<ForwardJupiterCandidate>{
   const intent=checkIntent(raw);
-  const b=await getBuildJson(intent);
+  if(options.forJitoBundle!==undefined&&typeof options.forJitoBundle!=='boolean')
+    throw Error('FORWARD_BUILD_INVALID_JITO_COMPATIBILITY');
+  const b=await getBuildJson(intent,options.forJitoBundle===true);
   if(!b||b.inputMint!==intent.inputMint||b.outputMint!==intent.outputMint||
     String(b.inAmount)!==intent.inputAmountBaseUnits||!b.swapInstruction||
     b.swapInstruction.programId!==METIS)
