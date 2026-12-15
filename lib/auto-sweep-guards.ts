@@ -9,6 +9,7 @@ import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token';
 import {assessOwnerRecoveryReview} from './owner-recovery-review';
 import { verifiedCustodyConsent } from './residual-custody-policy';
 import { userRecoveredSession } from './recovery-window';
+import {readTemporaryLease} from './temporary-session-lease';
 
 /**
  * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
@@ -21,6 +22,12 @@ export function getEligibleSweepDestination(
   sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
 ): PublicKey | null {
   if (record.role !== 'trading' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
+  // A temporary session has ONE coordinated 12-hour inactivity expiry for all
+  // platform-generated wallets. Its old archived-only consent must never
+  // authorize a partial, earlier transfer while the session is still live.
+  // All-wallet transfers require the replacement terms we have not issued.
+  try{if(readTemporaryLease(record.sessionId,sessionDir))return null}
+  catch{return null}
   const file = path.join(sessionDir, record.sessionId + '_session.json')
   const interrupted = path.join(sessionDir, record.sessionId + '.interrupted')
   // Active trading in newer laps is allowed. An interrupted/partial rotation
