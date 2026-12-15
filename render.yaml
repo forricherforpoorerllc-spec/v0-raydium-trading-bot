@@ -27,6 +27,10 @@ services:
         sync: false
       - key: PLATFORM_FEE_WALLET
         sync: false
+      - key: PLATFORM_FEE_BPS
+        value: '150'
+      - key: JUPITER_API_KEY
+        sync: false
       - key: PLATFORM_RECOVERY_PAYEE_WALLET
         sync: false # distinct from earned fee wallet
       - key: AUTO_SWEEP_ENABLED
@@ -35,6 +39,12 @@ services:
         value: "true"
       - key: JITO_TIP_LAMPORTS
         sync: false
+      - key: JITO_ENABLED
+        value: 'false'
+      - key: SLIPPAGE_MODE
+        value: auto
+      - key: SLIPPAGE_PERCENT
+        value: '5'
       - key: CRON_SECRET
         generateValue: true
       - key: SWEEP_FUNDER_KEY
@@ -57,6 +67,16 @@ services:
         value: /data/users
       - key: RECOVERY_DIR
         value: /data/.wallet-recovery
+      - key: TRADE_JOURNAL_DIR
+        value: /data/sessions/.trade-journal
+      - key: CUSTODY_JOURNAL_DIR
+        value: /data/sessions/.custody-journal
+      - key: LAP_TRADE_FEE_JOURNAL_DIR
+        value: /data/sessions/.lap-trade-fees
+      - key: SPOT_TRADE_FEE_JOURNAL_DIR
+        value: /data/sessions/.spot-trade-fees
+      - key: JUPITER_SPOT_PERSISTENT_JOURNAL_DIR
+        value: /data/sessions/.authorized-spot-journal
     disk:
       name: session-data
       mountPath: /data
