@@ -11,6 +11,7 @@ if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(rpc)||process.env.DRY_RUN!=='false'||
 process.env.JITO_ENABLED!=='false')throw Error('ONLY_LOCAL_VALIDATOR_WITH_REAL_BPF_ALLOWED');
 const conn=new Connection(rpc,'confirmed');
 process.env.NODE_ENV='test';
+process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
 req('ts-node/register/transpile-only');
 const {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM}=require(path.join(root,'src/launch/verifiedBondingCurveBuilders.ts'));
 const {verifyFinalizedAtomicLaunchFee}=require(path.join(root,'lib/launch-atomic-fee-receipt.ts'));
