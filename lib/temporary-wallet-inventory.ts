@@ -68,7 +68,19 @@ export function assessTemporaryWalletScope(
   // exclude it just because the session classifies it as a retained holder.
   const match=(arr:any)=>Array.isArray(arr)?arr.find((w:any)=>w?.address===record.publicKey):null
   const wallet=match(session.wallets)||match(session.holderWallets)||match(session.archivedWallets)
-  if(!wallet)return {...result,origin:'not_in_session'}
+  if(!wallet){
+    // Rotated backend-generated lap wallets remain eligible even if a later
+    // session snapshot omits their now-retired wallet address. The durable
+    // worker recovery CSV and session lease bind them to the same owner.
+    if(record.role==='trading'&&Number.isSafeInteger(record.lap)&&
+       (record.lap||0)>0){
+      const origin='verified_generated' as const
+      return {...result,origin,recoveryCandidate:expired,
+        transferAuthorized:expired&&verifyTemporaryCustodyAuthorization(
+          session.temporaryRecoveryConsent,lease.createdAt,lease.expiresAt,now)}
+    }
+    return {...result,origin:'not_in_session'}
+  }
   const origin=wallet.keyOrigin==='server_generated' || (record.lap||0)>0
     ?'verified_generated' as const
     :wallet.keyOrigin==='imported'
