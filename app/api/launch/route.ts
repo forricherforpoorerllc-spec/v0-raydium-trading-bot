@@ -66,7 +66,7 @@ import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
 import * as path from 'node:path'
 import {claimPlatformWalletProof} from '@/lib/platform-wallet-issuance'
-import {readTemporaryLaunchWallet,recordTemporaryLaunchWallet} from '@/lib/temporary-launch-wallet'
+import {readTemporaryLaunchWallet,recordTemporaryLaunchWallet,registerTemporaryLaunchGeneratedWallets} from '@/lib/temporary-launch-wallet'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 const PUMPPORTAL_URL = process.env.PUMPPORTAL_URL || 'https://pumpportal.fun/api/trade-local'
@@ -87,6 +87,9 @@ function backupLaunchKeys(
     publicKey:kp.publicKey.toBase58(),privateKey:bs58.encode(kp.secretKey),
     tokenAddress,createdAt,
   })))
+  if(role==='trading'&&readTemporaryLaunchWallet(launchRecoveryId))
+    registerTemporaryLaunchGeneratedWallets(launchRecoveryId,userId,
+      wallets.map(kp=>kp.publicKey.toBase58()))
 }
 
 // ── Distribute SOL from admin wallet to trading wallets ───────────────────────
@@ -375,6 +378,7 @@ interface LaunchBody {
   requestId?: string
   adminPrivateKey?: string
   adminWalletProof?:string
+  temporaryRecoveryAccepted?:boolean
   name: string
   symbol: string
   description: string
@@ -668,26 +672,27 @@ export async function POST(req: NextRequest) {
   const launchRecoveryId = body.requestId || 'launch_' + Date.now() + '_' + randomBytes(4).toString('hex')
   let attemptReserved=false
   let possibleOnChainActivity=false
+  const registerLaunchScope=()=>{
+    const existing=readTemporaryLaunchWallet(launchRecoveryId)
+    const adminAddress=adminKeypair.publicKey.toBase58()
+    if(existing){
+      if(existing.userId!==launchUserId||existing.adminAddress!==adminAddress)
+        throw Error('TEMPORARY_LAUNCH_WALLET_MISMATCH')
+      return
+    }
+    const generated=!!body.adminWalletProof || !adminPrivateKey
+    if(body.adminWalletProof)claimPlatformWalletProof(
+      launchUserId,'admin',adminAddress,body.adminWalletProof,launchRecoveryId,
+      process.env.SESSION_DIR||path.join(process.cwd(),'sessions'))
+    recordTemporaryLaunchWallet(launchRecoveryId,launchUserId,adminAddress,
+      generated?'verified_generated':'external_imported',undefined,Date.now(),
+      body.temporaryRecoveryAccepted===true)
+  }
   if(mode!=='pumpfun') {
     try {
       backupLaunchKeys(launchUserId,launchRecoveryId,body.existingMintAddress || 'pending-launch', [adminKeypair], 'admin')
-      // Standalone token minting does not create a trading session. Register
-      // its generated funding key under the same 12-hour temporary lifecycle,
-      // with encrypted recovery backup preserved for owner reconciliation.
-      if(newMintOnly){
-        const existing=readTemporaryLaunchWallet(launchRecoveryId)
-        if(existing){
-          if(existing.userId!==launchUserId||existing.adminAddress!==adminKeypair.publicKey.toBase58())
-            throw Error('TEMPORARY_LAUNCH_WALLET_MISMATCH')
-        }else{
-          if(body.adminWalletProof)claimPlatformWalletProof(
-            launchUserId,'admin',adminKeypair.publicKey.toBase58(),
-            body.adminWalletProof,launchRecoveryId,process.env.SESSION_DIR||path.join(process.cwd(),'sessions'))
-          recordTemporaryLaunchWallet(
-            launchRecoveryId,launchUserId,adminKeypair.publicKey.toBase58(),
-            body.adminWalletProof?'verified_generated':'external_imported')
-        }
-      }
+      // Durable temporary recovery scope covers every supported launch mode.
+      registerLaunchScope()
     } catch(error:any) {
       return NextResponse.json({ok:false,error:'Launch wallet recovery registration failed before funding: '+error.message},{status:503})
     }
@@ -1169,6 +1174,7 @@ export async function POST(req: NextRequest) {
       }
       // Encrypted wallet recovery is saved after reservation and before trading.
       backupLaunchKeys(launchUserId,launchRecoveryId,'pending-launch',[adminKeypair],'admin')
+      registerLaunchScope()
 
       // 1. Upload metadata
       const metadataUri = directMetadata || await uploadToIPFS({
