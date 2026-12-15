@@ -12,6 +12,7 @@ import RaydiumSwap,{toSwapBaseUnits} from './RaydiumSwap';
 import {getPoolInfoForToken,PoolState} from './pool-keys';
 import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
 import {verifiedLaunchLabPool} from './launch/verifiedLaunchLabDirectSwap';
+import {verifiedGraduatedLaunchLabCpmm} from './launch/verifiedGraduatedCpmm';
 import {executeUnderForwardWalletLock} from './authorizedSpotForward';
 import {swapConfig} from './swapConfig';
 import {directSlippageBps,recordFinalizedSlippageSuccess} from './smartSlippage';
@@ -91,7 +92,21 @@ export async function prepareAuthorizedDirectFallback(
   finiteExactDecimal(request.inputAmountBaseUnits,decimals);
   // LaunchLab curve is derived from on-chain PDA, not DexScreener/Jupiter
   // discovery: fresh tokens can trade immediately with the real SDK builder.
-  const launchPool=await verifiedLaunchLabPool(conn,new PublicKey(request.tokenMint));
+  let launchPool:PoolState|null=null;
+  try{
+    launchPool=await verifiedLaunchLabPool(conn,new PublicKey(request.tokenMint));
+  }catch(error){
+    // Only a proven finished curve may switch to its verified migrated CPMM.
+    // Pending/unverified graduation blocks trading rather than guessing.
+    if(!(error instanceof Error) ||
+       error.message!=='LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION')
+      throw error;
+    launchPool=await verifiedGraduatedLaunchLabCpmm(
+      conn,new PublicKey(request.tokenMint),
+      request.inputAmountBaseUnits,request.direction);
+    if(!launchPool)
+      throw Error('LAUNCHLAB_MIGRATION_NOT_TRADABLE_NO_SEND');
+  }
   // The session's original fresh PumpSwap pool may predate public DEX index
   // discovery. Its persisted ID is just a hint: official on-chain PumpSwap
   // program, mint and SOL quote are checked by verifySolQuotedPumpMarket.
