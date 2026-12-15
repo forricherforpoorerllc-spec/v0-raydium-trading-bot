@@ -10,6 +10,7 @@ import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {getSessionAuthSecret} from './user-id'
 import {issueTemporaryCustodyAuthorization,verifyTemporaryCustodyAuthorization,TemporaryCustodyAuthorization} from './temporary-custody-authorization'
+import {TEMPORARY_SESSION_IDLE_MS} from './temporary-session-lease'
 
 const PROOF_MAX_AGE_MS=24*60*60*1000
 type WalletRole='admin'|'trading'
@@ -68,6 +69,12 @@ export function claimPlatformWalletProof(
 ):void{
   if(!verifyPlatformWalletProof(uid,role,address,proof,now))
     throw Error('UNVERIFIED_PLATFORM_WALLET_PROOF')
+  // Issued temporary keys cannot be claimed into a NEW session after their
+  // 12-hour unassigned recovery window. The older 24h HMAC proof TTL is
+  // deliberately not sufficient to bypass a due automatic recovery.
+  const issued=Number(/^v1\.([0-9]{1,16})\./.exec(proof||'')?.[1])
+  if(!Number.isSafeInteger(issued)||now>=issued+TEMPORARY_SESSION_IDLE_MS)
+    throw Error('PLATFORM_WALLET_TEMPORARY_CLAIM_EXPIRED')
   if(!/^[a-zA-Z0-9_.-]{1,128}$/.test(sessionId))
     throw Error('INVALID_PLATFORM_WALLET_SESSION')
   const dir=path.join(sessionDir,'.platform-issued-wallet-claims')
