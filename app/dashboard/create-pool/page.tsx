@@ -618,6 +618,14 @@ function CreatePoolInner() {
             </Field>
           )}
 
+          {(mode==='pool+snipe'||mode==='pool+volume') && (
+            <label className="flex items-start gap-2 text-xs text-muted-foreground">
+              <input type="checkbox" checked={temporaryRecoveryAccepted}
+                onChange={e=>setTemporaryRecoveryAccepted(e.target.checked)}
+                className="mt-0.5 accent-primary" />
+              <span>I authorize recovery of remaining assets from platform-generated temporary wallets after their 12-hour expiry to the designated recovery custody wallet. Imported wallets are excluded; recovered funds remain mine to claim.</span>
+            </label>
+          )}
           <Field label="Admin Private Key" required tip="This wallet signs pool deployment and must hold SOL + tokens.">
             <input type="password" value={adminPrivateKey} onChange={(e) => setAdminPrivateKey(e.target.value)} className={INPUT_CLS} placeholder="Base58 private key" />
             {adminPrivateKey.trim().length >= 32 && (
