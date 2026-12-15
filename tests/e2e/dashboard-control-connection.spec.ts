@@ -15,6 +15,9 @@ function makeSession(status:SessionStatus='running') {
 function mockEvents(page: any) {
   return page.addInitScript(() => {
     const w=window as any
+    // The existing recovery-code overlay is intentionally tested separately;
+    // do not let first-visit onboarding obscure the session control buttons.
+    w.localStorage.setItem('rv:recovery-seen','1')
     w.__dashboardStreams=[]
     w.EventSource=class {
       url:string
@@ -96,7 +99,7 @@ test('dashboard API outage cannot masquerade as a fresh empty account',async({pa
       body:JSON.stringify({ok:false,error:'Connection unavailable'})})
   })
   await page.goto('/dashboard')
-  await expect(page.getByRole('alert')).toContainText('Sessions could not be verified')
+  await expect(page.getByRole('alert').filter({hasText:'Sessions could not be verified'})).toBeVisible()
   await expect(page.getByText('Welcome to the Solana Volume Bot Dashboard')).toHaveCount(0)
   await expect(page.getByRole('button',{name:'Retry'})).toBeVisible()
 })
