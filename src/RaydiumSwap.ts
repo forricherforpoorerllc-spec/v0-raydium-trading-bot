@@ -20,6 +20,7 @@ import { buildDirectPumpCurveTransaction } from './pumpCurveDirect';
 import { prepareTradeJournal, markTradeJournal, recordDirectPreflightRejection } from './tradeJournal';
 import { FinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
 import { FinalizedCpmmSlippageError } from './finalizedCpmmSlippage';
+import { finalizedPumpSwapSlippageReceipt } from './finalizedPumpSwapSlippage';
 
 export function pumpPortalPoolForVenue(venue: PumpMarketVenue): 'pump' | 'pump-amm' {
   if (venue === 'bonding-curve') return 'pump';
@@ -474,7 +475,19 @@ class RaydiumSwap {
         tx.sign([this.keypair]);
         return this._submitSignedPumpTransaction(tx);
       }
-      return this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
+      try {
+        return await this._swapViaPumpPortal(direction, amount, tokenAddress, slippage, pumpPortalPoolForVenue(verifiedVenue), poolInfo?.pairAddress);
+      } catch(error) {
+        // A finalized PumpSwap 6004 is an unfilled order, not a terminal
+        // session error. Verify the original finalized transaction and
+        // the exact PumpSwap program failure before allowing the next quote.
+        // Pump.fun bonding-curve 6004 and unknown RPC results remain fatal.
+        const proven=verifiedVenue==='pump-amm'
+          ?await finalizedPumpSwapSlippageReceipt(error,this.connection)
+          :null;
+        if(proven)throw proven;
+        throw error;
+      }
     }
 
     // Direct Raydium AMM/CLMM/CPMM trades and Jito now use the SAME signed
