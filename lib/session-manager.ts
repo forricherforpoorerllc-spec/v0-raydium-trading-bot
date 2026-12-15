@@ -19,6 +19,7 @@ import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
+import {createTemporaryLease, readTemporaryLease, isTemporaryLeaseExpired, assertTemporarySessionAccess, touchTemporaryLease} from './temporary-session-lease'
 
 // ─── Event emitter (simple) ───────────────────────────────────────────────
 type Listener = (event: SessionEvent) => void
@@ -297,6 +298,8 @@ class SessionManager {
         // Filter by userId if provided
         const fileUserId = raw.userId || ''
         if (userId && fileUserId !== userId) continue
+        const lease=readTemporaryLease(file.replace('_session.json',''),dir)
+        if (userId && lease && isTemporaryLeaseExpired(lease)) continue
 
         const live = this.sessions.get(file)
         summaries.push({
@@ -335,6 +338,8 @@ class SessionManager {
 
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+      const lease=readTemporaryLease(fileName.replace('_session.json',''),dir)
+      if(lease && isTemporaryLeaseExpired(lease)) return null
       const live = this.sessions.get(fileName)
 
       // The funded custody checks cover every wallet generation, not only
@@ -515,6 +520,9 @@ class SessionManager {
     }
 
     const sessionPath = path.join(dir, fileName)
+    // The temporary access clock is durable and independent of rotating
+    // money-bearing session files. Older sessions remain on legacy rules.
+    createTemporaryLease(sessionId,dir,now.getTime())
     // The FIRST wallet record must also survive a hard process kill.
     const fd=fs.openSync(sessionPath,'wx',0o600)
     try { fs.writeFileSync(fd,JSON.stringify(sessionData,null,2));fs.fsyncSync(fd) }
@@ -624,6 +632,7 @@ class SessionManager {
     const live = this.ensureLive(sessionId)
     if (!live) return false
     return this.withSessionLock(live.fileName, async () => {
+      assertTemporarySessionAccess(live.id,getSessionDir())
       if (this.interruptedSessionIds.has(live.id) ||
           fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted'))) {
         throw new Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION: previous child exited without verified custody/trade settlement')
@@ -650,6 +659,7 @@ class SessionManager {
       }
 
       this.persistFirstStart(live.fileName)
+      touchTemporaryLease(live.id,getSessionDir())
       clearUserRecoveryCompleted(live.id, getSessionDir())
       this.interruptedSessionIds.delete(live.id)
       live.status = 'starting'
@@ -679,6 +689,7 @@ class SessionManager {
     const live=this.ensureLive(sessionId)
     if(!live)return false
     return this.withSessionLock(live.fileName,async()=>{
+      assertTemporarySessionAccess(live.id,getSessionDir())
       if(live.status==='starting')
         throw Error('SESSION_STARTING_NOT_READY: wait for child readiness')
       const proc=this.processes.get(live.fileName)
@@ -699,6 +710,7 @@ class SessionManager {
       }
       live.status='paused'
       live.pauseFlag.value=true
+      touchTemporaryLease(live.id,getSessionDir())
       this.events.emit(sessionId,{
         kind:'status',data:{status:'paused',sessionId},ts:Date.now(),
       })
@@ -713,6 +725,7 @@ class SessionManager {
     const live=this.ensureLive(sessionId)
     if(!live)return false
     return this.withSessionLock(live.fileName,async()=>{
+      assertTemporarySessionAccess(live.id,getSessionDir())
       if(this.interruptedSessionIds.has(live.id)||
          fs.existsSync(path.join(getSessionDir(),live.id+'.interrupted')))
         throw Error('SESSION_INTERRUPTED_REQUIRES_RECONCILIATION')
@@ -743,6 +756,7 @@ class SessionManager {
       live.status='starting'
       live.pauseFlag.value=false
       live.tradingFlag.value=true
+      touchTemporaryLease(live.id,getSessionDir())
       this.events.emit(sessionId,{
         kind:'status',data:{status:'starting',sessionId},ts:Date.now(),
       })
@@ -837,6 +851,7 @@ class SessionManager {
       this.events.emit(sessionId,{
         kind:'status',data:{status:'stopping',sessionId},ts:Date.now(),
       })
+      touchTemporaryLease(live.id,getSessionDir())
       return true // Request accepted; success is emitted only by the child.
     })
   }
@@ -968,6 +983,12 @@ class SessionManager {
     if(typeof sessionId!=='string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId) ||
        sessionId==='.' || sessionId==='..')return false
     if (!userId || typeof userId !== 'string' || userId.trim().length === 0) return false
+    // A signed cookie can still exist; it cannot revive an expired temporary
+    // trading session. Owner custody/recovery uses separate owner routes.
+    try {
+      const lease=readTemporaryLease(sessionId,getSessionDir())
+      if(lease && isTemporaryLeaseExpired(lease))return false
+    }catch{return false}
     const live = this.findLive(sessionId)
     if (live) return live.userId === userId
     // Fallback: read from disk
