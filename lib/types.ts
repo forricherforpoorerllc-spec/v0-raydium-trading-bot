@@ -137,6 +137,7 @@ export interface CreateSessionRequest {
     address: string
     privateKey: string
     generationTimestamp?: string
+    platformProof?: string
   }>
   solToDistribute: number
   distributeTokens?: boolean
