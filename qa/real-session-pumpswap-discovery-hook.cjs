@@ -59,8 +59,8 @@ Module._load=function(request,parent,isMain){
       const n=BigInt(whole)*10n**BigInt(decimals)+
         BigInt(dec.padEnd(decimals,'0')||'0');
       const inputs=body.action==='buy'?
-        await PUMP_AMM_SDK.buyQuoteInput(current,new BN(n.toString()),fraction,{v2:true}):
-        await PUMP_AMM_SDK.sellBaseInput(current,new BN(n.toString()),fraction,{v2:true});
+        await PUMP_AMM_SDK.buyQuoteInput(current,new BN(n.toString()),fraction):
+        await PUMP_AMM_SDK.sellBaseInput(current,new BN(n.toString()),fraction);
       const ix=Array.isArray(inputs)?inputs:inputs?.instructions;
       if(!Array.isArray(ix)||!ix.some(x=>
         x.programId.toBase58()==='pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA'))
