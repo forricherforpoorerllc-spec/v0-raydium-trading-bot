@@ -942,7 +942,11 @@ export async function POST(req: NextRequest) {
       const feeLamports=launchPlatformFeeLamports('launchlab')
       if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(feeLamports))
         throw Error('LAUNCHLAB_INVALID_CREATOR_BUY_OR_PLATFORM_FEE')
-      const minimum=BigInt(amount+feeLamports)+120_000_000n
+      const funding=body.startTrading?
+        BigInt(Math.floor((body.tradingSolToDistribute??1)*LAMPORTS_PER_SOL)):0n
+      const fundingFee=funding*150n/10000n
+      const minimum=BigInt(amount+feeLamports)+120_000_000n+
+        funding+fundingFee+(body.startTrading?20_000_000n:0n)
       const balance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
       if(BigInt(balance)<minimum)
         return NextResponse.json({ok:false,
@@ -1078,7 +1082,11 @@ export async function POST(req: NextRequest) {
         '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
       const balance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
       // Conservative buffer covers WSOL ATA, PumpSwap accounts and tx rent.
-      const needed=liquidity.solLamports+BigInt(feeLamports)+200_000_000n
+      const funding=body.startTrading?
+        BigInt(Math.floor((body.tradingSolToDistribute??1)*LAMPORTS_PER_SOL)):0n
+      const fundingFee=funding*150n/10000n
+      const needed=liquidity.solLamports+BigInt(feeLamports)+200_000_000n+
+        funding+fundingFee+(body.startTrading?20_000_000n:0n)
       if(BigInt(balance)<needed)
         return NextResponse.json({ok:false,
           error:'Insufficient SOL for PumpSwap quote liquidity, platform fee and pool rent.',
