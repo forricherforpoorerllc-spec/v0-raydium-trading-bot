@@ -308,11 +308,33 @@ export async function sweepExpiredTemporaryWallets(
         if(raw.version!==1 || !/^[0-9a-f]{32}$/.test(raw.userId)||
            !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw.publicKey)||
            filename!==raw.publicKey+'.json')throw Error('PENDING_VAULT_INVALID')
-        // A CLAIMED address always belongs to its session (even if the
-        // session file was later removed). Never recover it as unassigned.
-        if(assignedKeys.has(raw.publicKey) ||
-           fs.existsSync(path.join(dir,'.platform-issued-wallet-claims',raw.publicKey+'.claimed')))
-          continue
+        // A claim written just before the process died can be orphaned
+        // without ever creating a durable session. Do not strand that
+        // platform-issued key forever: require matching claim provenance,
+        // a full extra 12 hours since the claim, and no active workload.
+        const claimFile=path.join(dir,'.platform-issued-wallet-claims',raw.publicKey+'.claimed')
+        const linkedIds=addressUsage.get(raw.publicKey)||new Set<string>()
+        if(fs.existsSync(claimFile)){
+          const claim=JSON.parse(fs.readFileSync(claimFile,'utf8'))
+          const claimedAt=Date.parse(claim.claimedAt||'')
+          if(claim.version!==1||claim.uid!==raw.userId||
+             claim.address!==raw.publicKey||claim.role!==raw.role||
+             !safeId(claim.sessionId)||!Number.isFinite(claimedAt)||
+             claimedAt<Date.parse(raw.createdAt)-120000)
+            throw Error('PENDING_WALLET_CLAIM_MISMATCH')
+          if(now<claimedAt+12*60*60*1000 ||
+             fs.existsSync(path.join(dir,claim.sessionId+'_session.json'))||
+             fs.existsSync(path.join(dir,'.temporary-token-launches',claim.sessionId+'.json'))||
+             fs.existsSync(path.join(dir,claim.sessionId+'.pid'))||
+             fs.existsSync(path.join(dir,claim.sessionId+'.interrupted')))
+            continue
+          // Any other saved session that might still own this same key
+          // keeps the sweep blocked; the actual orphan claim is tolerated.
+          if([...linkedIds].some(id=>
+             id!==claim.sessionId || fs.existsSync(path.join(dir,id+'_session.json'))||
+             fs.existsSync(path.join(dir,'.temporary-token-launches',id+'.json'))))
+            continue
+        }else if(assignedKeys.has(raw.publicKey))continue
         const pending=readPendingPlatformWallets(raw.userId,now,dir).find(
           x=>x.publicKey===raw.publicKey)
         if(!pending?.expired || pending.assigned || !pending.recoveryAuthorized)continue
