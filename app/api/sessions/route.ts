@@ -118,6 +118,7 @@ export async function POST(req: NextRequest) {
       solToDistribute: body.solToDistribute ?? 0.5,
       residualCustodyAccepted: body.residualCustodyAccepted === true,
       adminWalletGeneratedForSession: body.adminWalletGeneratedForSession === true,
+      adminWalletProof: typeof body.adminWalletProof==='string' ? body.adminWalletProof : undefined,
       userId,
       // Null means a quoted Jupiter route but no independently verified direct
       // pool. Never fabricate a Raydium AMM identity from the quote.
