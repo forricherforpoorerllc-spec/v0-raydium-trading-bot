@@ -47,14 +47,14 @@ describe('LaunchLab graduation trading route verifies actual source, CPMM and qu
   })
   test('original bonding curve not yet initialized stays unresolved, no SDK quote',async()=>{
     const missing={getAccountInfo:jest.fn(async()=>null)} as unknown as Connection
-    const load=jest.spyOn(Raydium,'load').mockImplementation(async()=>{throw Error('NO_ACCESS')} as any)
+    const load=jest.spyOn(Raydium,'load').mockResolvedValue({} as any)
     await expect(verifiedGraduatedLaunchLabCpmm(missing,mint,'2000','buy'))
       .resolves.toBeNull()
     expect(load).not.toHaveBeenCalled()
   })
   test('migration waiting for crank never claims a tradable pool',async()=>{
     migrated.mockResolvedValue({...verified(),phase:'curve-complete-awaiting-migration'})
-    const load=jest.spyOn(Raydium,'load').mockImplementation(async()=>{throw Error('NO_ACCESS')} as any)
+    const load=jest.spyOn(Raydium,'load').mockResolvedValue({} as any)
     await expect(verifiedGraduatedLaunchLabCpmm(conn(),mint,'2000','buy'))
       .rejects.toThrow('LAUNCHLAB_MIGRATION_DESTINATION_UNRESOLVED_NO_TRADE')
     expect(load).not.toHaveBeenCalled()
