@@ -170,23 +170,29 @@ function emitEvent(kind: string, data: object): void {
 }
 
 // Wire event callbacks
-setTradingEventCallback((type, data) => {
-  emitEvent('swap', { type, ...data });
-  // Record volume to analytics store (persists across restarts, visible in dashboard)
-  try {
-    const amount = parseFloat(data.amount) || 0;
-    if (amount > 0) {
-      // dynamically require to avoid circular deps at module load
-      const { recordVolumeEvent } = require('../lib/analytics');
+setTradingEventCallback((type,data)=>{
+  emitEvent('swap',{type,...data})
+  // The sell amount is a TOKEN quantity, never a SOL volume. Only count the
+  // finalized SOL-side receipt emitted by the unified trading router.
+  try{
+    const sol=type==='buy'?Number(data.amount):
+      data.solAmount!==undefined?Number(data.solAmount):NaN
+    if(Number.isFinite(sol)&&sol>=0){
+      const {recordVolumeEvent}=require('../lib/analytics')
       recordVolumeEvent({
-        sessionId: sessionId,
-        swapType: type as 'buy' | 'sell',
-        amountSol: amount,
-      });
+        sessionId,swapType:type,amountSol:sol,signature:data.tx,
+      })
     }
-  } catch { /* non-fatal — never break trading on analytics write failure */ }
+  }catch(error){
+    process.stderr.write('[sessionRunner] analytics event failed: '+
+      (error instanceof Error?error.message:'unknown')+'\\n')
+  }
 });
-setLapEventCallback((data) => emitEvent('lap', data));
+setLapEventCallback((data)=>{
+  const {recordLapEvent}=require('../lib/analytics')
+  recordLapEvent(sessionId,data.lap)
+  emitEvent('lap',data)
+});
 
 // ── Sell-all flag file path ───────────────────────────────────────────────────
 process.env.BOT_SESSION_ID = sessionId;
