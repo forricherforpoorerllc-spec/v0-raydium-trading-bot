@@ -61,6 +61,7 @@ const {distributeSol}=require(path.join(root,'src/utility.ts'));
 const {listTradeJournal}=require(path.join(root,'src/tradeJournal.ts'));
 const {listCustodyJournal}=require(path.join(root,'src/custodyJournal.ts'));
 const {readLapFeePayout,listOutstandingLapFees}=require(path.join(root,'src/lapTradeFeeLedger.ts'));
+const {launchPlatformFeeLamports}=require(path.join(root,'src/launch/launchPricing.ts'));
 const {NextRequest}=require('next/server');
 const {UID_COOKIE,signUserCookie}=require(path.join(root,'lib/user.ts'));
 const userId=crypto.randomBytes(16).toString('hex'),
@@ -136,8 +137,27 @@ async function main(){
     if(String(cmd).endsWith('/ts-node')&&
        Array.isArray(args)&&args.some(x=>String(x).endsWith('src/sessionRunner.ts'))){
       assert(opts?.env?.RPC_URL===rpc,'SESSION_SPAWN_NOT_LOCAL_RPC');
+      // This acceptance creates TWO independent local PumpSwap markets.
+      // Source the instrumented builder's mint/pool from the particular
+      // durable session being spawned, not from the first test's globals.
+      const fileArg=args.indexOf('--session-file');
+      assert(fileArg>=0&&typeof args[fileArg+1]==='string',
+        'SESSION_SPAWN_NO_SESSION_FILE');
+      const sessionFile=args[fileArg+1];
+      assert(/^[a-zA-Z0-9._-]+_session\\.json$/.test(sessionFile),
+        'SESSION_SPAWN_INVALID_SESSION_FILE');
+      const workerSession=JSON.parse(fs.readFileSync(
+        path.join(process.env.SESSION_DIR,sessionFile),'utf8'));
+      const poolHint=workerSession.poolKeys?.poolType==='PumpSwap'
+        ?workerSession.poolKeys.poolId:null;
+      const localMint=poolHint?workerSession.tokenAddress:process.env.QA_LOCAL_SESSION_MINT;
+      const localPool=poolHint||process.env.QA_LOCAL_SESSION_POOL;
+      assert(typeof localMint==='string'&&typeof localPool==='string',
+        'SESSION_SPAWN_NO_LOCAL_PUMPSWAP_MARKET');
       return rawSpawn.call(this,cmd,args,{
         ...opts,env:{...opts.env,
+          QA_LOCAL_SESSION_MINT:localMint,
+          QA_LOCAL_SESSION_POOL:localPool,
           NODE_OPTIONS:'--require='+hookFile,
         }
       });
@@ -327,14 +347,14 @@ async function main(){
     }
   }
   const finalBalance=await conn.getBalance(payee.publicKey,'finalized');
-  assert(moreFees>0n&&finalBalance===finalPayee+105_000_000+Number(moreFees),
+  assert(moreFees>0n&&finalBalance===finalPayee+launchPlatformFeeLamports('pumpswap')+15_000_000+Number(moreFees),
     'PUMPSWAP_DASHBOARD_ALL_FEES_NOT_FINALIZED_'+finalBalance);
   console.log('REAL_PUMPSWAP_DASHBOARD_TO_WORKER_FINALIZED_PASS='+JSON.stringify({
     sessionId:newSession,pool:out.data.poolId,mint:extraMint.toBase58(),
     originalPoolReceipt:out.data.platformFeeSignature,
     buys:moreBuys().size,sells:moreSells().size,
     confirmedSwaps:newTrades.filter(t=>t.state==='confirmed').length,
-    originalWorker:true,launchFeeLamports:90_000_000,
+    originalWorker:true,launchFeeLamports:launchPlatformFeeLamports('pumpswap'),
     distributionFeeLamports:15_000_000,tradeFeesLamports:String(moreFees),
     custodyToAdmin:true,mainnetSolSpent:0,
   }));
