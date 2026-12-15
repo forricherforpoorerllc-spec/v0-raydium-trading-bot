@@ -142,6 +142,7 @@ export interface CreateSessionRequest {
   distributeTokens?: boolean
   residualCustodyAccepted?: boolean
   adminWalletGeneratedForSession?: boolean
+  adminWalletProof?: string
   poolInfo: PoolInfo | null
 }
 
