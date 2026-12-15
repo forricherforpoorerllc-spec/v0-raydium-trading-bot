@@ -498,6 +498,10 @@ class SessionManager {
       admin: {
         number: 0,
         generatedForSession: params.adminKeyMode === 'generate' || params.adminWalletGeneratedForSession === true,
+        // Client-supplied keys, even when generated inside our browser UI,
+        // need issuance evidence before any unattended custodial transfer.
+        keyOrigin: params.adminKeyMode === 'generate' ? 'server_generated' :
+          params.adminWalletGeneratedForSession ? 'browser_reported_generated' : 'imported',
         address: adminKeypair.publicKey.toBase58(),
         privateKey: encryptKey(bs58.encode(adminKeypair.secretKey)),
       },
@@ -510,6 +514,7 @@ class SessionManager {
         address: w.address,
         privateKey: encryptKey(w.privateKey!),
         generationTimestamp: w.generationTimestamp,
+        keyOrigin: params.tradingWallets?.length ? 'browser_submitted' : 'server_generated',
       })),
       tokenAddress: params.tokenAddress,
       poolKeys: params.poolInfo,
