@@ -141,7 +141,7 @@ export function backupPendingPlatformWallets(
     let fd:number
     try{fd=fs.openSync(file,'wx',0o600)}
     catch(e:any){if(e.code==='EEXIST')throw Error('PENDING_PLATFORM_WALLET_ALREADY_BACKED_UP');throw e}
-    try{fs.writeFileSync(fd,JSON.stringify(record)+'\\n');fs.fsyncSync(fd)}
+    try{fs.writeFileSync(fd,JSON.stringify(record)+'\n');fs.fsyncSync(fd)}
     finally{fs.closeSync(fd)}
     // Confirm the original key can be recovered before returning it for funding.
     const saved=JSON.parse(fs.readFileSync(file,'utf8')) as PendingFile
