@@ -21,9 +21,9 @@ export interface AuthorizedSpotCliRequest {
   approve:(quote:{
     selectedVenue:'raydium-direct'|'jupiter-order'|'jupiter-build'|
       'raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
-      'pump-bonding-curve'|'pumpswap-amm';
+      'pump-bonding-curve'|'pumpswap-amm'|'launchlab-curve';
     selectedRouter:'cpmm'|'metis'|'dflow'|'jupiterz'|'okx'|
-      'amm'|'clmm'|'bonding-curve'|'pump-amm';
+      'amm'|'clmm'|'bonding-curve'|'pump-amm'|'launchlab';
     comparedBoth:boolean;comparedVenues:number;
     amount:string;direction:'buy'|'sell';
     estimatedOutputBaseUnits:string;estimatedRouteFeeLamports:string;
