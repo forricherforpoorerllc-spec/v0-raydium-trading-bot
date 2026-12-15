@@ -114,6 +114,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
   const [monitor, setMonitor] = useState<null | {
     enabled: boolean; configured: boolean;
+    autoSweepEnabled: boolean; custodyTransfersEnabled: boolean; transfersActive: boolean;
     status: null | { state: string; lastSuccessAt: string | null; stale: boolean; report: null | Record<string, number>; sweep: null | { walletsSwept: number; walletsFailed: number; txCount: number; totalSweptSol: number } }
   }>(null)
   const [monitorError, setMonitorError] = useState(false)
@@ -338,6 +339,9 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
         <main className="flex-1 flex flex-col min-w-0">
           <div className="px-4 py-3 border-b border-white/10 text-xs space-y-1" aria-live="polite">
             <div className="font-semibold text-white/80">Automatic recovery inspection</div>
+            <div className={monitor?.transfersActive ? 'text-emerald-400' : 'text-amber-300'}>
+              Archived-wallet automatic transfers: {monitorError ? 'unavailable' : !monitor ? 'checking…' : monitor.transfersActive ? 'enabled' : 'not active — check scheduled transfer configuration'}
+            </div>
             {monitorError ? <div className="text-red-300">Status unavailable — check service logs.</div> :
               !monitor ? <div className="text-white/50">Loading status…</div> :
               !monitor.enabled || !monitor.configured ? <div className="text-amber-300">Scheduler not enabled or configured.</div> :
