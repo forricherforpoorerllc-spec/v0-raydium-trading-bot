@@ -13,8 +13,6 @@ import * as api from "@/lib/api-client"
 import { selectActiveTradingSession } from "@/lib/trading-session-selection"
 import { toast } from "@/lib/components"
 import type { SessionSummary, SessionEvent, SwapEvent, LapEvent } from "@/lib/types"
-import { Keypair } from "@solana/web3.js"
-import bs58 from "bs58"
 import { AreaChart, Area, ResponsiveContainer } from "recharts"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -176,6 +174,7 @@ function VolumeBotPageInner() {
   // Generate wallet state
   const [genPubkey, setGenPubkey] = useState("")
   const [genPrivkey, setGenPrivkey] = useState("")
+  const [genWalletProof, setGenWalletProof] = useState("")
   const [genKeySaved, setGenKeySaved] = useState(false)
   const [genKeyCopied, setGenKeyCopied] = useState(false)
   const [genAddrCopied, setGenAddrCopied] = useState(false)
@@ -188,17 +187,20 @@ function VolumeBotPageInner() {
   // loses the distribution acknowledgement. Keep its original ID visible.
   const [unreconciledSessionId, setUnreconciledSessionId] = useState<string | null>(null)
 
-  const generateVolWallet = () => {
-    const kp = Keypair.generate()
-    const pub = kp.publicKey.toBase58()
-    const priv = bs58.encode(kp.secretKey)
-    setGenPubkey(pub)
-    setGenPrivkey(priv)
-    setGenKeySaved(false)
-    setGenKeyCopied(false)
-    setGenAddrCopied(false)
-    setShowGenKey(false)
-    setGenBalance(null)
+  const generateVolWallet = async () => {
+    try {
+      const result=await api.generatePlatformWallets('admin',1)
+      const wallet=result.data?.wallets[0]
+      if(!wallet?.platformProof)throw Error('Platform wallet proof missing')
+      setGenPubkey(wallet.address)
+      setGenPrivkey(wallet.privateKey)
+      setGenWalletProof(wallet.platformProof)
+      setGenKeySaved(false)
+      setGenKeyCopied(false)
+      setGenAddrCopied(false)
+      setShowGenKey(false)
+      setGenBalance(null)
+    }catch(e:any){toast(e?.message||'Wallet generation failed','error')}
   }
 
   // Live balance for generated wallet — polls every 8s so user sees their funding land
@@ -441,12 +443,25 @@ function VolumeBotPageInner() {
 
     // Auto-generate wallet if in generate mode and none exists yet
     let effectiveKey = adminKeyMode === "import" ? adminPrivKey.trim() : genPrivkey
+    let effectiveProof=adminKeyMode==='generate'?genWalletProof:undefined
     if (adminKeyMode === "generate" && !effectiveKey) {
-      const kp = Keypair.generate()
-      const priv = bs58.encode(kp.secretKey)
-      setGenPubkey(kp.publicKey.toBase58())
-      setGenPrivkey(priv)
-      effectiveKey = priv
+      try{
+        const issued=await api.generatePlatformWallets('admin',1)
+        const wallet=issued.data?.wallets[0]
+        if(!wallet?.platformProof)throw Error('Platform wallet proof missing')
+        setGenPubkey(wallet.address)
+        setGenPrivkey(wallet.privateKey)
+        setGenWalletProof(wallet.platformProof)
+        effectiveKey=wallet.privateKey
+        effectiveProof=wallet.platformProof
+      }catch(e:any){
+        setStartError(e?.message||'Unable to generate temporary wallet')
+        return
+      }
+    }
+    if(adminKeyMode==='generate'&&!effectiveProof){
+      setStartError('Generate a new platform wallet before starting this temporary session.')
+      return
     }
     const requestedSol = parseFloat(solAmount) || 1
     setPreflightLoading(true)
@@ -483,6 +498,7 @@ function VolumeBotPageInner() {
         adminPrivateKey: effectiveKey,
         residualCustodyAccepted: recoveryTermsAccepted,
         adminWalletGeneratedForSession: adminKeyMode === 'generate',
+        adminWalletProof: adminKeyMode === 'generate' ? effectiveProof : undefined,
         solToDistribute: parseFloat(solAmount) || 1,
         // A Jupiter-only quote is NOT a Raydium pool. Persist null rather
         // than manufacturing a pool ID/type that could misroute a worker.
