@@ -11,6 +11,7 @@ import bs58 from 'bs58';
 import RaydiumSwap,{toSwapBaseUnits} from './RaydiumSwap';
 import {getPoolInfoForToken,PoolState} from './pool-keys';
 import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
+import {verifiedLaunchLabPool} from './launch/verifiedLaunchLabDirectSwap';
 import {executeUnderForwardWalletLock} from './authorizedSpotForward';
 import {swapConfig} from './swapConfig';
 
@@ -21,7 +22,7 @@ const DIRECT_SLIPPAGE_FRACTION=0.02;
 const NATIVE_FEE_AND_RENT_CEILING=16000000n;
 
 export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
-  'pump-bonding-curve'|'pumpswap-amm';
+  'pump-bonding-curve'|'pumpswap-amm'|'launchlab-curve';
 export interface DirectFallbackPlan {
   owner:string;tokenMint:string;direction:'buy'|'sell';
   inputAmountBaseUnits:string;tokenDecimals:number;checkedAt:number;
@@ -81,11 +82,19 @@ export async function prepareAuthorizedDirectFallback(
     throw Error('DIRECT_SPOT_SOL_BUY_LIMIT_EXCEEDED');
   const decimals=request.direction==='buy'?9:request.tokenDecimals;
   finiteExactDecimal(request.inputAmountBaseUnits,decimals);
-  const pool=await getPoolInfoForToken(request.tokenMint);
-  if(!pool||!['AMM','CLMM','CPMM','PumpSwap'].includes(pool.poolType))
+  // LaunchLab curve is derived from on-chain PDA, not DexScreener/Jupiter
+  // discovery: fresh tokens can trade immediately with the real SDK builder.
+  const launchPool=await verifiedLaunchLabPool(conn,new PublicKey(request.tokenMint));
+  const pool=launchPool??await getPoolInfoForToken(request.tokenMint);
+  if(!pool||!['AMM','CLMM','CPMM','PumpSwap','LaunchLab'].includes(pool.poolType))
     throw Error('DIRECT_SPOT_NO_VERIFIED_POOL');
   let venue:DirectSpotVenue;
-  if(pool.poolType==='PumpSwap'){
+  if(pool.poolType==='LaunchLab'){
+    if(pool.poolInfo?.id!==pool.poolId||
+       pool.poolInfo?.mint!==request.tokenMint)
+      throw Error('DIRECT_LAUNCHLAB_POOL_IDENTITY_MISMATCH');
+    venue='launchlab-curve';
+  }else if(pool.poolType==='PumpSwap'){
     const result=await verifySolQuotedPumpMarket(conn,request.tokenMint,pool.poolInfo);
     venue=result==='bonding-curve'?'pump-bonding-curve':'pumpswap-amm';
   }else{
@@ -129,7 +138,7 @@ async function checkFinalizedDirectReceipt(
     // Pump venues can add slippage over their quote-in principal, while the
     // independent owner approved an absolute SOL input budget. Their actual
     // intended swap principal is reduced before build to remain in bounds.
-    const pump=plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm';
+    const pump=plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm'||plan.venue==='launchlab-curve';
     if(tokenChange<=0n||solChange>=0n||
        (!pump&&-solChange<input)||
        -solChange>input+NATIVE_FEE_AND_RENT_CEILING)
@@ -161,7 +170,7 @@ export async function executeAuthorizedDirectFallback(
   // Allow headroom for both a 6% swap-cost ceiling and bounded venue
   // overhead; never silently raise the owner's approved SOL budget.
   const pumpBuy=plan.direction==='buy'&&
-    (plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm');
+    (plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm'||plan.venue==='launchlab-curve');
   const effectiveUnits=pumpBuy?
     ((units(plan.inputAmountBaseUnits)*10000n)/10900n).toString():
     plan.inputAmountBaseUnits;
@@ -172,6 +181,7 @@ export async function executeAuthorizedDirectFallback(
   const mapped=plan.pool.poolType==='AMM'?'raydium-amm':
     plan.pool.poolType==='CLMM'?'raydium-clmm':
     plan.pool.poolType==='CPMM'?'raydium-cpmm':
+    plan.pool.poolType==='LaunchLab'?'launchlab-curve':
     plan.pool.poolType==='PumpSwap'?
       (plan.venue==='pump-bonding-curve'||plan.venue==='pumpswap-amm'?
         plan.venue:'unsupported'):'unsupported';
