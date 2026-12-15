@@ -519,7 +519,7 @@ export const routedJitoSellPhase = async (
             swapConfig.minSellPercentage,swapConfig.maxSellPercentage,tokenBalance);
           const decimals=await swap.getTokenDecimals(tokenAddress);
           const units=toSwapBaseUnits(amount,decimals);
-          if(units<=0n)return null;
+          if(units.isZero())return null;
           return {number,amount,request:{
             owner:swap.keypair.publicKey.toBase58(),
             tokenMint:tokenAddress,direction:'sell' as const,
