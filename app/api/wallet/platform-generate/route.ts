@@ -24,7 +24,7 @@ export async function POST(req:NextRequest){
    // The customer may fund this address before creating a trading session.
    // Never show an issued address unless its private key is already
    // durably recoverable by the platform's temporary-wallet vault.
-   backupPendingPlatformWallets(uid,role,wallets)
+   backupPendingPlatformWallets(uid,role,wallets,undefined,body.temporaryRecoveryAccepted===true)
    return NextResponse.json({ok:true,data:{wallets}},{headers:{'Cache-Control':'no-store'}})
  }catch(e:any){
    return NextResponse.json({ok:false,error:e?.message||'Wallet generation failed'},{status:500})
