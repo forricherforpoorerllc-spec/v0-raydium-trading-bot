@@ -177,12 +177,16 @@ test('real Volume cockpit controls a spawned worker across actual API, SSE and s
   ])
   expect(pause.status(),await pause.text()).toBe(200)
   await expect.poll(()=>readStatus(page,id),{timeout:15_000}).toBe('paused')
+  // Once the real worker is paused, the cockpit must release its command
+  // loading state and enable Resume. Fail quickly with useful UI evidence.
+  await expect(cockpit.getByRole('button',{name:'Resume'})).toBeEnabled({timeout:15_000})
   const [resume]=await Promise.all([
     page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/resume') && r.request().method()==='POST'),
     cockpit.getByRole('button',{name:'Resume'}).click()
   ])
   expect(resume.status(),await resume.text()).toBe(200)
   await expect.poll(()=>readStatus(page,id),{timeout:15_000}).toBe('running')
+  await expect(cockpit.getByRole('button',{name:'Stop'})).toBeEnabled({timeout:15_000})
   const [stop]=await Promise.all([
     page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/stop') && r.request().method()==='POST'),
     cockpit.getByRole('button',{name:'Stop'}).click()
