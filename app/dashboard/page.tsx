@@ -301,7 +301,12 @@ export default function DashboardOverview() {
   }, [refresh])
 
   const handleClose = async (s: SessionSummary) => {
-    const closed = await sessionAction(() => api.closeAndBurnSession(s.id), s.id + '_close')
+    const closed = await sessionAction(async () => {
+      const result = await api.closeAndBurnSession(s.id)
+      if (result.data?.dryRun || result.data?.noTransactionSubmitted)
+        throw new Error('Preview only — no funds moved; session remains open.')
+      return result
+    }, s.id + '_close')
     if (closed) setConfirmClose(null)
   }
 
