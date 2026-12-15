@@ -70,6 +70,16 @@ Module._load=function(request,parent,isMain){
         payerKey:wallet,recentBlockhash:recent.blockhash,
         instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:450000}),...ix],
       }).compileToV0Message());
+      // Diagnose exactly which account this real local BPF instruction
+      // expects, without changing the original signed execution path.
+      const inspected=await conn.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'});
+      if(inspected.value.err){
+        process.stderr.write('LOCAL_PUMPSWAP_REAL_PROGRAM_SIMULATION='+JSON.stringify({
+          action:body.action,pool,mint,owner:wallet.toBase58(),
+          err:inspected.value.err,logs:inspected.value.logs,
+        })+'\n');
+        throw Error('LOCAL_PUMPSWAP_PROGRAM_REQUIRES_ACCOUNT_REVIEW');
+      }
       builderCalls++;
       process.stderr.write('LOCAL_PUMPSWAP_OFFICIAL_SDK_UNSIGNED_BUILDER='+JSON.stringify({
         count:builderCalls,action:body.action,tradeVersion:'v1',ixCount:ix.length,
