@@ -5,7 +5,7 @@ import {
   Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
   PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
   TrendingUp, TrendingDown, PauseCircle, StopCircle, XCircle, X,
-  AlertTriangle, Coins, Droplets, Loader2,
+  AlertTriangle, Coins, Droplets, Loader2, Rocket,
 } from "lucide-react"
 import Link from "next/link"
 import { useSessions, useEventStream } from "@/lib/hooks"
