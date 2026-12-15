@@ -157,6 +157,22 @@ export function backupPendingPlatformWallets(
   const fd=fs.openSync(dir,'r')
   try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
+/** Public-only owner directory: unassigned generated wallets can be the user's
+ * only persisted account, and must still appear in the owner dashboard. */
+export function listPendingPlatformWalletUsers(
+  sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
+):string[]{
+  const folder=vaultRoot(sessionDir)
+  if(!fs.existsSync(folder))return []
+  const users=new Set<string>()
+  for(const file of fs.readdirSync(folder).filter(x=>x.endsWith('.json'))){
+    const row=JSON.parse(fs.readFileSync(path.join(folder,file),'utf8')) as PendingFile
+    if(row.version!==1||!row.publicKey||file!==row.publicKey+'.json'||
+       !/^[0-9a-f]{32}$/.test(row.userId))throw Error('INVALID_PENDING_WALLET_OWNER_DIRECTORY')
+    users.add(row.userId)
+  }
+  return [...users]
+}
 export function readPendingPlatformWallets(
   userId:string,now=Date.now(),
   sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
