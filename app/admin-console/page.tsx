@@ -24,8 +24,9 @@ interface WalletRow {
   _selected?: boolean
   temporaryRecovery?: {
     temporarySession:boolean;expiresAt:string|null;expired:boolean;
-    origin:string;recoveryCandidate:boolean;transferAuthorized:false
+    origin:string;recoveryCandidate:boolean;transferAuthorized:boolean
   }
+  automaticRecoveryReceipt?:{signature:string;finalizedAt:string|null;recoveredLamports:number;destination:string}|null
   ownerRecoveryReview?: {
     status: 'not_applicable' | 'active_or_interrupted' | 'not_archived' |
       'archival_date_unverified' | 'under_12_hours' | 'review_due'
@@ -468,10 +469,16 @@ function OwnerConsole({ token, onLogout }: { token: string; onLogout: () => void
                             {w.solBalance > 0 ? w.solBalance.toFixed(6) : '—'}
                           </td>
                           <td className="px-4 py-2 text-[11px]">
-                            {w.temporaryRecovery?.temporarySession ? (
+                            {w.automaticRecoveryReceipt ? (
+                              <span className="text-emerald-400" title={w.automaticRecoveryReceipt.signature}>
+                                Finalized recovery · {(w.automaticRecoveryReceipt.recoveredLamports/1e9).toFixed(6)} SOL · {w.automaticRecoveryReceipt.signature.slice(0,12)}…
+                              </span>
+                            ) : w.temporaryRecovery?.temporarySession ? (
                               <span className={w.temporaryRecovery.recoveryCandidate ? 'text-amber-400' : 'text-white/50'}>
                                 {w.temporaryRecovery.recoveryCandidate
-                                  ? '12h temporary-wallet review due — transfer not authorized'
+                                  ? w.temporaryRecovery.transferAuthorized
+                                    ? '12h recovery eligible — automatic collection scheduled'
+                                    : '12h review due — custody transfer not authorized'
                                   : w.temporaryRecovery.expired
                                     ? '12h expired — no platform-issued transfer authority'
                                     : '12h temporary use until '+(w.temporaryRecovery.expiresAt ? new Date(w.temporaryRecovery.expiresAt).toLocaleString() : 'unknown')}
