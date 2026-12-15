@@ -34,8 +34,10 @@ export interface VolumeEvent {
   amountSol: number
   signature?: string
 }
-
-export type AnalyticsEvent = FeeEvent | VolumeEvent
+export interface AnalyticsLapEvent {
+  type:'lap';ts:number;sessionId:string;lap:number
+}
+export type AnalyticsEvent = FeeEvent | VolumeEvent | AnalyticsLapEvent
 
 export interface DailyBucket {
   date: string   // ISO date YYYY-MM-DD
@@ -84,7 +86,9 @@ function eventDirectory(): string {
 function persistEvent(event:AnalyticsEvent):void {
   const dir=eventDirectory()
   fs.mkdirSync(dir,{recursive:true,mode:0o700})
-  const id=event.type==='fee' && event.txHash
+  const id=event.type==='lap'
+    ?'lap_'+createHash('sha256').update(event.sessionId+':'+event.lap).digest('hex')
+    :event.type==='fee' && event.txHash
     ?'fee_'+createHash('sha256').update(event.txHash).digest('hex')
     :event.type==='volume' && event.signature
       ?'volume_'+createHash('sha256').update(event.signature).digest('hex')
@@ -92,7 +96,7 @@ function persistEvent(event:AnalyticsEvent):void {
   const filename=path.join(dir,id+'.json')
   const tmp=path.join(dir,'.'+id+'-'+process.pid+'-'+randomUUID()+'.tmp')
   const fd=fs.openSync(tmp,'wx',0o600)
-  try {fs.writeFileSync(fd,JSON.stringify(event)+'\\n');fs.fsyncSync(fd)}
+  try {fs.writeFileSync(fd,JSON.stringify(event));fs.fsyncSync(fd)}
   finally {fs.closeSync(fd)}
   try {
     // Idempotent by verified transaction signature; never add a second event.
@@ -119,10 +123,14 @@ function readStore(): AnalyticsStore {
   const events=[...legacy.events]
   let newest=legacy.lastUpdated
   for(const name of names.sort()){
-    if(!/^(?:fee_[0-9a-f]{64}|volume_[0-9a-f]{64}|[0-9a-f-]{36})\\.json$/.test(name))continue
+    if(!/^(?:fee_|volume_|lap_)[0-9a-f]{64}\\.json$/.test(name) &&
+       !/^[0-9a-f-]{36}\\.json$/.test(name))continue
     const raw=JSON.parse(fs.readFileSync(path.join(eventDirectory(),name),'utf8'))
-    if(!raw || !['fee','volume'].includes(raw.type) ||
-       !Number.isFinite(raw.ts) || !Number.isFinite(raw.feeSol??raw.amountSol))
+    if(!raw || !['fee','volume','lap'].includes(raw.type) ||
+       !Number.isFinite(raw.ts) ||
+       (raw.type==='fee'?!Number.isFinite(raw.feeSol):
+        raw.type==='volume'?!Number.isFinite(raw.amountSol):
+        !Number.isSafeInteger(raw.lap)||raw.lap<1))
       throw Error('ANALYTICS_DURABLE_EVENT_INVALID')
     events.push(raw as AnalyticsEvent)
     newest=Math.max(newest,raw.ts)
@@ -171,6 +179,37 @@ export function recordVolumeEvent(params: {
   }catch(error){
     console.error('[owner-analytics] Volume display event unavailable',error instanceof Error?error.message:'unknown')
   }
+}
+
+/** Store the committed lap number independently of the in-memory manager. */
+export function recordLapEvent(sessionId:string,lap:number):void {
+  if(!Number.isSafeInteger(lap)||lap<1)throw Error('ANALYTICS_LAP_INVALID')
+  persistEvent({type:'lap',ts:Date.now(),sessionId,lap})
+}
+/** Session history comes from immutable worker events after a parent restart.
+ * A verified swap signature contributes at most once. */
+export function getSessionTradeCounters(sessionId:string):{
+  buys:number;sells:number;totalVolumeSol:number;lap:number
+}{
+  const entries=readStore().events
+  let buys=0,sells=0,totalVolumeSol=0,lap=0
+  const seen=new Set<string>()
+  for(const entry of entries){
+    if(entry.sessionId!==sessionId)continue
+    if(entry.type==='lap'){lap=Math.max(lap,entry.lap);continue}
+    if(entry.type!=='volume')continue
+    if(entry.signature){
+      if(seen.has(entry.signature))continue
+      seen.add(entry.signature)
+    }
+    if(entry.swapType==='buy')buys++
+    else if(entry.swapType==='sell')sells++
+    // Historical sell entries without receipts recorded token units as SOL.
+    // Exclude those instead of inventing a SOL-equivalent volume.
+    if(entry.swapType==='buy'||entry.signature)
+      totalVolumeSol+=entry.amountSol
+  }
+  return {buys,sells,totalVolumeSol,lap}
 }
 
 /** Derive actual new lap fees from the authoritative signed payout journals.
