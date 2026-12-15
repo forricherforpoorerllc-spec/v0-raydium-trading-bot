@@ -111,8 +111,8 @@ async function main(){
  const savedPath=path.join(process.env.SESSION_DIR,sessionId+'_session.json');
  const saved=JSON.parse(fs.readFileSync(savedPath,'utf8'));
  assert(saved.tokenAddress===data.mintAddress&&
-   saved.poolInfo?.poolId===data.poolId&&
-   saved.poolInfo?.poolType==='LaunchLab'&&
+   saved.poolKeys?.poolId===data.poolId&&
+   saved.poolKeys?.poolType==='LaunchLab'&&
    saved.wallets?.length===2,
    'LAUNCHLAB_REAL_DASHBOARD_SAVED_SESSION_POOL_MISMATCH');
  const mgr=getSessionManager();
