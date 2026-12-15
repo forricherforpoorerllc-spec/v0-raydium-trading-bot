@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash, randomBytes } from 'crypto';
-import { Connection, VersionedTransaction } from '@solana/web3.js';
+import { Connection, VersionedTransaction, SendTransactionError, SystemProgram } from '@solana/web3.js';
 import bs58 from 'bs58';
 
 export type TradeJournalState = 'prepared' | 'submitted' | 'confirmed' | 'failed' | 'unknown';
@@ -23,6 +23,8 @@ export interface TradeJournalEntry {
   state: TradeJournalState;
   slot?: number;
   note?: string;
+  /** Owner withdrawal evidence only; never authorizes resuming trades. */
+  preflightRejection?: { blockhash: string; observedSlot: number; lastValidBlockHeight: number };
   createdAt: string;
   updatedAt: string;
 }
@@ -137,6 +139,40 @@ export function markTradeJournal(
   const entry={...old,state,slot:slot??old.slot,note:note.slice(0,260),updatedAt:new Date().toISOString()};
   updateFile(filename,entry);
   return entry;
+}
+/**
+ * Record evidence only for the direct submitter's single send with preflight
+ * enabled, not for transport failures, bundle sends or accepted signatures.
+ * The ordinary journal state remains unknown until normal reconciliation.
+ */
+export function recordDirectPreflightRejection(
+  tx: VersionedTransaction, signature: string, error: unknown,
+  observedSlot: number, lastValidBlockHeight: number,
+  sessionId = process.env.BOT_SESSION_ID || 'standalone',
+): void {
+  if (!(error instanceof SendTransactionError) ||
+      !error.message.startsWith('Simulation failed.') ||
+      !error.transactionError.message.startsWith('Transaction simulation failed:') ||
+      !error.transactionError.logs?.some(line => typeof line === 'string' && line.includes(' failed:'))) return;
+  if (!Number.isSafeInteger(observedSlot) || observedSlot < 1 ||
+      !Number.isSafeInteger(lastValidBlockHeight) || lastValidBlockHeight < 1) return;
+  const first=tx.message.compiledInstructions[0];
+  const program=first && tx.message.staticAccountKeys[first.programIdIndex];
+  // Do not make any expiry inference about durable nonce transactions or
+  // messages whose first instruction program cannot be identified.
+  if (!program || (program.equals(SystemProgram.programId) &&
+      (first.data.length < 4 || Buffer.from(first.data).readUInt32LE(0) === 4))) return;
+  const filename=fileFor(signature,sessionId);
+  const entry=readOne(filename);
+  if (entry.sessionId!==sessionId || entry.signature!==signature ||
+      entry.kind!=='swap' || entry.bundleKey!==undefined ||
+      entry.bundleSize!==undefined || entry.state!=='unknown' ||
+      entry.preflightRejection ||
+      bs58.encode(Buffer.from(tx.signatures[0]))!==signature ||
+      entry.sha256!==createHash('sha256').update(tx.serialize()).digest('hex')) return;
+  updateFile(filename,{...entry,preflightRejection:{
+    blockhash:tx.message.recentBlockhash,observedSlot,lastValidBlockHeight,
+  },updatedAt:new Date().toISOString()});
 }
 export function listTradeJournal(sessionId=process.env.BOT_SESSION_ID || 'standalone'): TradeJournalEntry[] {
   const prefix=safe(sessionId)+'__';
