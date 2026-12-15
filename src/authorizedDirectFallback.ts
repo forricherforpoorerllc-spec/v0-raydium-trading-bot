@@ -191,7 +191,7 @@ export async function executeAuthorizedDirectFallback(
     ((units(plan.inputAmountBaseUnits)*10000n)/10900n).toString():
     plan.inputAmountBaseUnits;
   const amount=finiteExactDecimal(effectiveUnits,decimals);
-  if(plan.slippageFraction!==approvedDirectSlippageFraction(plan.venue))
+  if(plan.slippageFraction!==approvedDirectSlippageFraction(plan.venue,plan.tokenMint))
     throw Error('DIRECT_SPOT_SLIPPAGE_POLICY_CHANGED');
   canonical(plan.tokenMint);
   const mapped=plan.pool.poolType==='AMM'?'raydium-amm':
@@ -211,6 +211,8 @@ export async function executeAuthorizedDirectFallback(
     const swap=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(signer.secretKey));
     const signature=await swap.swap(plan.direction,amount,plan.tokenMint,
       plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
-    return checkFinalizedDirectReceipt(conn,plan,signature);
+    const receipt=await checkFinalizedDirectReceipt(conn,plan,signature);
+    recordFinalizedSlippageSuccess(plan.venue,plan.tokenMint);
+    return receipt;
   });
 }
