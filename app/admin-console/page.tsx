@@ -16,7 +16,7 @@ interface WalletRow {
   sessionId: string
   userId: string
   lap: number
-  role: 'admin' | 'trading'
+  role: 'admin' | 'trading' // backend 'admin' = customer's session funding wallet; never platform owner
   publicKey: string
   tokenAddress: string
   createdAt: string
@@ -34,7 +34,7 @@ interface WalletRow {
 
 // ── Auth gate ─────────────────────────────────────────────────────────────────
 
-function useAdminToken() {
+function useOwnerToken() {
   const [token, setToken] = useState<string | null>(null)
   useEffect(() => {
     const stored = sessionStorage.getItem('_adm')
@@ -102,14 +102,14 @@ function LoginForm({ onLogin }: { onLogin: (t: string) => void }) {
 
 // ── Main console ──────────────────────────────────────────────────────────────
 
-export default function AdminConsolePage() {
-  const { token, save, clear } = useAdminToken()
+export default function OwnerConsolePage() {
+  const { token, save, clear } = useOwnerToken()
 
   if (!token) return <LoginForm onLogin={save} />
-  return <AdminConsole token={token} onLogout={clear} />
+  return <OwnerConsole token={token} onLogout={clear} />
 }
 
-function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void }) {
+function OwnerConsole({ token, onLogout }: { token: string; onLogout: () => void }) {
   const headers = { 'x-owner-token': token }
 
   const [monitor, setMonitor] = useState<null | {
@@ -305,7 +305,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
         {/* Users panel */}
         <aside className="w-72 border-r border-white/10 flex flex-col">
           <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
-            <span className="text-white/50 text-xs uppercase tracking-wider">Users</span>
+            <span className="text-white/50 text-xs uppercase tracking-wider">Recovery accounts</span>
             <button onClick={loadUsers} className="text-white/30 hover:text-emerald-400 text-xs transition-colors">
               {usersLoading ? '…' : '↻'}
             </button>
@@ -338,7 +338,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
         {/* Main panel */}
         <main className="flex-1 flex flex-col min-w-0">
           <div className="px-4 py-3 border-b border-white/10 text-xs space-y-1" aria-live="polite">
-            <div className="font-semibold text-white/80">Automatic recovery inspection</div>
+            <div className="font-semibold text-white/80">12-hour archived-wallet recovery</div>
             <div className={monitor?.transfersActive ? 'text-emerald-400' : 'text-amber-300'}>
               Archived-wallet automatic transfers: {monitorError ? 'unavailable' : !monitor ? 'checking…' : monitor.transfersActive ? 'enabled' : 'not active — check scheduled transfer configuration'}
             </div>
@@ -395,7 +395,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
               {inventoryError && <div role="alert" className="px-4 py-2 text-xs text-red-300 bg-red-500/10 border-b border-red-500/20">{inventoryError}</div>}
               <div className="px-4 py-2 text-xs text-white/50 border-b border-white/10">
-                Each retired trading wallet starts its own 12-hour recovery countdown at archival. Later trading laps continue normally. Active, holder, and admin wallets are excluded. Authorized residuals are held separately from platform fees.
+                Each customer's retired trading wallet becomes eligible 12 hours after archival. The automatic review checks every 15 minutes and transfers only authorized, eligible residuals to the separate recovery payee. Active, retained, and customer funding wallets are excluded.
               </div>
               {/* Wallet table */}
               <div className="flex-1 overflow-y-auto">
@@ -419,9 +419,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                         <th className="px-4 py-2 text-left">Role</th>
                         <th className="px-4 py-2 text-left">Public Key</th>
                         <th className="px-4 py-2 text-left">Session</th>
-                        <th className="px-4 py-2 text-left">Lap</th>
                         <th className="px-4 py-2 text-right">SOL Balance</th>
-                        <th className="px-4 py-2 text-left">Created</th>
                         <th className="px-4 py-2 text-left">Owner recovery review</th>
                       </tr>
                     </thead>
@@ -437,14 +435,14 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                               type="checkbox"
                               checked={!!w._selected}
                               disabled={w.role !== 'trading'}
-                              title={w.role !== 'trading' ? 'Session admin wallet excluded from trading-wallet recovery' : 'Select trading wallet'}
+                              title={w.role !== 'trading' ? 'Customer funding wallet is excluded from the owner sweep' : 'Select trading wallet'}
                               onChange={() => toggleWallet(w.publicKey)}
                               className="accent-emerald-500"
                             />
                           </td>
                           <td className="px-4 py-2">
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${w.role === 'admin' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/10 text-blue-400'}`}>
-                              {w.role === 'admin' ? 'Trader session admin' : 'Trading'}
+                              {w.role === 'admin' ? 'Customer funding wallet' : 'Customer trading wallet'}
                             </span>
                           </td>
                           <td className="px-4 py-2">
@@ -461,12 +459,8 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           <td className="px-4 py-2 text-white/40 truncate max-w-[140px]">
                             {w.sessionId.slice(0, 18)}…
                           </td>
-                          <td className="px-4 py-2 text-white/40">{w.lap}</td>
                           <td className={`px-4 py-2 text-right font-mono ${w.solBalance > 0 ? 'text-emerald-400' : 'text-white/20'}`}>
                             {w.solBalance > 0 ? w.solBalance.toFixed(6) : '—'}
-                          </td>
-                          <td className="px-4 py-2 text-white/30">
-                            {new Date(w.createdAt).toLocaleDateString()}
                           </td>
                           <td className="px-4 py-2 text-[11px]">
                             {w.ownerRecoveryReview?.status === 'review_due' ? (
@@ -478,7 +472,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                             ) : w.ownerRecoveryReview?.status === 'active_or_interrupted' ? (
                               <span className="text-yellow-400">Active / interrupted — protected</span>
                             ) : w.ownerRecoveryReview?.status === 'not_applicable' ? (
-                              <span className="text-white/30">Imported session-admin wallet (not eligible)</span>
+                              <span className="text-white/30">Customer funding wallet — excluded</span>
                             ) : (
                               <span className="text-white/30">Not archived for review</span>
                             )}
