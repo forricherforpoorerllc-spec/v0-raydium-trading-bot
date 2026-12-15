@@ -24,6 +24,7 @@ import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
 import { transferResidualTokenAccounts } from '@/lib/transfer-residual-tokens'
+import {sweepExpiredTemporaryWallets} from '@/lib/temporary-auto-recovery'
 
 // POST /api/internal/auto-sweep
 //
@@ -356,6 +357,20 @@ export async function POST(req: NextRequest) {
     usersProcessed++
   }
 
+  // The existing archived-wallet process remains intact. Continue with
+  // expired temporary sessions and never-assigned generated-wallet inventory.
+  try {
+    const temporary=await sweepExpiredTemporaryWallets(connection)
+    totalSweptLamports+=temporary.totalSweptLamports
+    walletsSwept+=temporary.walletsSwept
+    walletsSkipped+=temporary.walletsSkipped
+    walletsFailed+=temporary.walletsFailed
+    allTxs.push(...temporary.txs)
+    if(temporary.errors.length)console.error('[auto-sweep] temporary recovery pending:',temporary.errors.join(','))
+  } catch(e) {
+    walletsFailed++
+    console.error('[auto-sweep] temporary recovery scan failed:',e instanceof Error?e.message:'unknown')
+  }
   const totalSweptSol = parseFloat((totalSweptLamports / LAMPORTS_PER_SOL).toFixed(6))
   console.log(
     `[auto-sweep] ${new Date().toISOString()} | users=${usersProcessed} swept=${walletsSwept} skipped=${walletsSkipped} failed=${walletsFailed} recoveredSol=${totalSweptSol} to segregated custody`
