@@ -109,10 +109,27 @@ describe('independent direct-venue spot fallback, real bot adapter',()=>{
       expect(verifyPump).toHaveBeenCalledTimes(1);
       const result=await executeAuthorizedDirectFallback(plan,owner,rpc);
       expect(RaydiumSwap.prototype.swap).toHaveBeenCalledWith(
-        'sell',0.5,mint,p.poolInfo,'PumpSwap',0.02);
+        'sell',0.5,mint,p.poolInfo,'PumpSwap',swapConfig.SLIPPAGE_PERCENT/100);
       expect(result.direction).toBe('sell');
       expect(result.tokenDeltaBaseUnits).toBe('-500000');
     });
+  test('PumpSwap and LaunchLab use configured slippage; legacy Raydium remains 2%',()=>{
+    const previous=swapConfig.SLIPPAGE_PERCENT;
+    try{
+      swapConfig.SLIPPAGE_PERCENT=5;
+      const {approvedDirectSlippageFraction}=require('../../src/authorizedDirectFallback');
+      expect(approvedDirectSlippageFraction('pumpswap-amm')).toBe(0.05);
+      expect(approvedDirectSlippageFraction('launchlab-curve')).toBe(0.05);
+      expect(approvedDirectSlippageFraction('pump-bonding-curve')).toBe(0.05);
+      expect(approvedDirectSlippageFraction('raydium-cpmm')).toBe(0.02);
+      swapConfig.SLIPPAGE_PERCENT=7;
+      expect(()=>approvedDirectSlippageFraction('pumpswap-amm'))
+        .toThrow('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
+      swapConfig.SLIPPAGE_PERCENT=0;
+      expect(()=>approvedDirectSlippageFraction('launchlab-curve'))
+        .toThrow('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
+    }finally{swapConfig.SLIPPAGE_PERCENT=previous}
+  });
   test('Pump.fun active bonding curve is a first-class verified direct buy market',
     async()=>{
       const p=pool('PumpSwap');p.poolInfo.dexId='pumpfun';
