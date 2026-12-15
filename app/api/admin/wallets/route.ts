@@ -4,6 +4,7 @@ import { readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
 import { assessTemporaryWalletScope } from '@/lib/temporary-wallet-inventory'
+import {readPendingPlatformWallets} from '@/lib/platform-wallet-issuance'
 import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js'
 
 // GET /api/admin/wallets?userId=<safeId>[&sessionId=<sessionId>]
@@ -28,11 +29,13 @@ export async function GET(req: NextRequest) {
 
   try {
     let records = readRecoveryFile(safeId)
+    const pending = readPendingPlatformWallets(safeId)
+      .filter(w=>!w.assigned && (!sessionFilter || sessionFilter==='pending_issuance'))
     if (sessionFilter) {
       records = records.filter(r => r.sessionId === sessionFilter)
     }
 
-    if (records.length === 0) {
+    if (records.length === 0 && pending.length===0) {
       return NextResponse.json({ ok: true, data: [] })
     }
 
@@ -91,7 +94,27 @@ export async function GET(req: NextRequest) {
       }),
     )
 
-    return NextResponse.json({ ok: true, data: withBalances },{headers:{'Cache-Control':'no-store'}})
+    // The customer can fund an issued wallet before completing session setup.
+    // Include its VERIFIED on-chain SOL balance, but never pretend unknown
+    // token inventory is zero. Pending wallets are recovery inventory only;
+    // they have no independently authorized sweep action.
+    const pendingResults=await Promise.all(pending.map(async w=>{
+      const owner=new PublicKey(w.publicKey)
+      const lamports=await connection.getBalance(owner,'confirmed')
+      if(!Number.isSafeInteger(lamports)||lamports<0)throw Error('PENDING_WALLET_BALANCE_UNVERIFIABLE')
+      return {
+        sessionId:'pending_issuance',userId:w.userId,lap:0,role:'pending',
+        publicKey:w.publicKey,tokenAddress:'',createdAt:w.createdAt,
+        solBalance:lamports/LAMPORTS_PER_SOL,
+        tokenBalance:null,tokenBaseUnits:null,tokenBalanceVerified:false,
+        balanceVerified:true,ownerRecoveryReview:null,
+        temporaryRecovery:{temporarySession:true,
+          expiresAt:new Date(Date.parse(w.createdAt)+12*60*60*1000).toISOString(),
+          expired:w.expired,origin:'verified_generated',
+          recoveryCandidate:w.expired,transferAuthorized:false},
+      }
+    }))
+    return NextResponse.json({ ok: true, data: [...withBalances,...pendingResults] },{headers:{'Cache-Control':'no-store'}})
   } catch {
     return NextResponse.json({
       ok:false,error:'Owner wallet inventory could not be verified. Check the original account and RPC records.',
