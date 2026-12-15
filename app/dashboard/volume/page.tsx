@@ -379,6 +379,11 @@ function VolumeBotPageInner() {
         } else if (event.kind === "status") {
           const d = event.data as any
           setActiveSession((s) => s ? { ...s, status: d.status } : s)
+          // The worker's authoritative state change completes the control
+          // transition even when a browser fetch is still draining. A stale
+          // loading flag must never trap Pause/Resume/Stop disabled.
+          if (['paused','running','stopping','completed','error'].includes(d.status))
+            setActionLoading(null)
           // 202 Starting is not verified route readiness. Release the
           // duplicate-funding guard ONLY when the child reports running.
           if (d.status === "running") setUnreconciledSessionId(null)
@@ -407,6 +412,9 @@ function VolumeBotPageInner() {
           setSessionDetail(res.data)
           const d = res.data as any
           setActiveSession((s) => s ? { ...s, ...d } : d)
+          // Status polling is the fallback when the live SSE event is missed.
+          if (['paused','running','stopping','completed','error'].includes(d?.status))
+            setActionLoading(null)
           if (d?.status === "running") setUnreconciledSessionId(null)
           if (d?.restartCount !== undefined) setRestartCount(d.restartCount)
         }
@@ -542,7 +550,7 @@ function VolumeBotPageInner() {
       setActiveSession((s) => s ? { ...s, status: "paused" } : s)
       toast("Session paused", "success")
     } catch (e: any) { toast(e.message || "Failed to pause session", "error") }
-    setActionLoading(null)
+    finally { setActionLoading(null) }
   }
   const handleResume = async () => {
     if (!activeSession) return
@@ -554,7 +562,7 @@ function VolumeBotPageInner() {
       setActiveSession((s) => s ? { ...s, status: "starting" } : s)
       toast("Resume requested — awaiting verified worker readiness", "success")
     } catch (e: any) { toast(e.message || "Failed to resume session", "error") }
-    setActionLoading(null)
+    finally { setActionLoading(null) }
   }
   const handleStop = async () => {
     if (!activeSession) return
@@ -564,7 +572,7 @@ function VolumeBotPageInner() {
       setActiveSession((s) => s ? { ...s, status: "stopping" } : s)
       toast("Stop requested — waiting for the session to finish and settle wallets", "success")
     } catch (e: any) { toast(e.message || "Failed to stop session", "error") }
-    setActionLoading(null)
+    finally { setActionLoading(null) }
   }
   const handleSellAll = async () => {
     if (!activeSession) return
