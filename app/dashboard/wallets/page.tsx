@@ -92,7 +92,7 @@ export default function WalletsPage() {
 
   // Auto-select first session
   const currentSessionId = activeSession || sessions[0]?.id || null
-  const { balances, loading: balancesLoading, refresh } = useWalletBalances(currentSessionId)
+  const { balances, loading: balancesLoading, error: balancesError, refresh } = useWalletBalances(currentSessionId)
 
   const handleCopy = (address: string) => {
     navigator.clipboard.writeText(address)
@@ -111,8 +111,8 @@ export default function WalletsPage() {
 
   const runWalletAction = async (action: "distribute" | "collect") => {
     if (!currentSessionId) return
-    if (currentSession?.status === "running") {
-      setActionErr("Pause or stop the session before wallet fund operations.")
+    if (["starting", "running", "paused", "stopping"].includes(currentSession?.status || "")) {
+      setActionErr("Stop the session and wait for wallet settlement before moving funds.")
       setActionMsg("")
       return
     }
@@ -144,6 +144,12 @@ export default function WalletsPage() {
           <RefreshCw className={`w-3.5 h-3.5 ${balancesLoading ? 'animate-spin' : ''}`} /> Refresh balances
         </button>
       </div>
+
+      {balancesError && (
+        <p role="alert" className="text-sm text-destructive">
+          {balancesError} — balances are not currently verified. Use Refresh balances to retry.
+        </p>
+      )}
 
       {/* Session selector */}
       <div className="flex gap-2 flex-wrap">
@@ -204,7 +210,7 @@ export default function WalletsPage() {
               {balances.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-xs text-muted-foreground">
-                    {balancesLoading ? "Loading wallet balances…" : currentSessionId ? "No wallets found for this session." : "Select a session to view wallets."}
+                    {balancesLoading ? "Loading wallet balances…" : balancesError ? "Wallet balances unavailable — retry the RPC check." : currentSessionId ? "No wallets found for this session." : "Select a session to view wallets."}
                   </td>
                 </tr>
               ) : balances.map((w) => (
@@ -227,7 +233,7 @@ export default function WalletsPage() {
           </p>
           <button
             onClick={() => runWalletAction("distribute")}
-            disabled={!currentSessionId || distributeLoading || collectLoading}
+            disabled={!currentSessionId || distributeLoading || collectLoading || ["starting","running","paused","stopping"].includes(currentSession?.status || "")}
             className="flex items-center gap-1.5 text-sm bg-buy/10 text-buy border border-buy/20 rounded-md px-3 py-2 hover:bg-buy/20 transition-colors font-semibold w-fit disabled:opacity-50"
           >
             <ArrowUpFromLine className="w-3.5 h-3.5" /> {distributeLoading ? "Distributing..." : "Distribute SOL"}
@@ -244,11 +250,11 @@ export default function WalletsPage() {
           </p>
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            Requires session to be paused or stopped first.
+            Requires trading to be stopped and wallet settlement to finish.
           </div>
           <button
             onClick={() => runWalletAction("collect")}
-            disabled={!currentSessionId || distributeLoading || collectLoading}
+            disabled={!currentSessionId || distributeLoading || collectLoading || ["starting","running","paused","stopping"].includes(currentSession?.status || "")}
             className="flex items-center gap-1.5 text-sm bg-sell/10 text-sell border border-sell/20 rounded-md px-3 py-2 hover:bg-sell/20 transition-colors font-semibold w-fit disabled:opacity-50"
           >
             <ArrowDownToLine className="w-3.5 h-3.5" /> {collectLoading ? "Collecting..." : "Collect Funds"}
