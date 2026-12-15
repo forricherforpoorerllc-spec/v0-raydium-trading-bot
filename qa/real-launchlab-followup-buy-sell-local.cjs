@@ -11,7 +11,7 @@ if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(rpc)||process.env.DRY_RUN!=='false'||
 process.env.JITO_ENABLED!=='false')throw Error('ONLY_LOCAL_VALIDATOR_WITH_REAL_BPF_ALLOWED');
 const conn=new Connection(rpc,'confirmed');
 process.env.NODE_ENV='test';
-const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'launchlab-direct-unified-'))
+const scratch=fs.mkdtempSync(path.join(os.homedir(),'launchlab-direct-unified-'))
 process.env.SESSION_DIR=path.join(scratch,'sessions')
 process.env.RECOVERY_DIR=path.join(scratch,'recovery')
 process.env.TRADE_JOURNAL_DIR=path.join(scratch,'trade')
