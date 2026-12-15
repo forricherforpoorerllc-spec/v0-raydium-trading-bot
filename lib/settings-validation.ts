@@ -46,6 +46,18 @@ export function validateSettingValue(key: string, input: string): string {
     }
     return value
   }
+  if (key === 'ALERT_TYPES') {
+    // These are the exact four notification checkboxes exposed by Settings.
+    // Empty means explicitly disable every category.
+    if (value !== '') {
+      const parts = value.split(',')
+      const valid = new Set(['crash', 'whale', 'pnl', 'status'])
+      if (parts.some(v => !valid.has(v)) || new Set(parts).size !== parts.length) {
+        throw new RangeError('ALERT_TYPES contains an unsupported notification category')
+      }
+    }
+    return value
+  }
   if (key === 'JITO_ENABLED' && value !== 'true' && value !== 'false') {
     throw new RangeError('JITO_ENABLED must be true or false')
   }
