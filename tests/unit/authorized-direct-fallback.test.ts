@@ -32,6 +32,9 @@ const lock=executeUnderForwardWalletLock as jest.Mock;
 function conn(receipt?:any):Connection {
   return {
     rpcEndpoint:'https://offline.invalid',
+    // No LaunchLab PDA exists for these original AMM/CPMM/Pump venues.
+    // The added read-only probe must not change their existing route selection.
+    getAccountInfo:jest.fn(async()=>null),
     getTransaction:jest.fn(async()=>receipt),
   } as any as Connection;
 }
