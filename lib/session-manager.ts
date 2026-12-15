@@ -18,7 +18,7 @@ import {lapWalletDisplaySol} from '../src/lapFeeBalance'
 import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
-import { issueCustodyConsent } from './residual-custody-policy'
+import { issueCustodyConsent, issueTemporaryFullCustodyConsent } from './residual-custody-policy'
 import {claimPlatformWalletProof} from './platform-wallet-issuance'
 import {createTemporaryLease, readTemporaryLease, isTemporaryLeaseExpired, assertTemporarySessionAccess, touchTemporaryLease} from './temporary-session-lease'
 
@@ -414,6 +414,7 @@ class SessionManager {
     tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string; platformProof?:string }>
     solToDistribute: number
     residualCustodyAccepted?: boolean
+    temporaryFullCustodyAccepted?: boolean
     adminWalletGeneratedForSession?: boolean
     adminWalletProof?: string
     poolInfo: PoolInfo | null
@@ -508,9 +509,13 @@ class SessionManager {
     const recoveryCustodyConsent = params.residualCustodyAccepted
       ? issueCustodyConsent(true, now)
       : null
+    const temporaryFullCustodyConsent = params.temporaryFullCustodyAccepted
+      ? issueTemporaryFullCustodyConsent(true, now)
+      : null
     const sessionData = {
       userId: params.userId,
       recoveryCustodyConsent,
+      temporaryFullCustodyConsent,
       admin: {
         number: 0,
         generatedForSession: params.adminKeyMode === 'generate' || params.adminWalletGeneratedForSession === true,
