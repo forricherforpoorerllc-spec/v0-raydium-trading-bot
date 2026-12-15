@@ -18,7 +18,7 @@ export interface TokenInfo {
 
 export interface PoolInfo {
   poolId: string
-  poolType: 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap'
+  poolType: 'AMM' | 'CLMM' | 'CPMM' | 'PumpSwap' | 'LaunchLab'
   pumpStage?: 'bonding-curve' | 'graduated'
   baseMint: string
   quoteMint: string
