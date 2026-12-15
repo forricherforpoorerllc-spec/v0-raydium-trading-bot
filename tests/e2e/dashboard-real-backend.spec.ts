@@ -152,6 +152,47 @@ test('real Sessions button -> HTTP start -> spawned worker PID -> SSE status -> 
   await expect(card.getByText(finalStatus,{exact:true})).toBeVisible({timeout:15_000})
 })
 
+test('real Volume cockpit controls a spawned worker across actual API, SSE and server statuses',async({page})=>{
+  await page.goto('/dashboard/sessions')
+  const name='LiveCockpitQA'+Date.now().toString().slice(-7)
+  const id=await createRealSession(page,name)
+  await page.reload()
+  const card=page.locator('div.rounded-lg.border.bg-card.overflow-hidden')
+    .filter({has:page.getByText(name,{exact:true})}).first()
+  await card.getByTitle('Restart from checkpoint').click()
+  const [starting]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/start') && r.request().method()==='POST'),
+    card.getByRole('button',{name:/Fresh Start/}).click(),
+  ])
+  expect(starting.status(),await starting.text()).toBe(202)
+  await expect.poll(()=>readStatus(page,id),{timeout:55_000}).toBe('running')
+  await page.goto('/dashboard/volume')
+  await expect(page.getByText(name,{exact:true}).first()).toBeVisible({timeout:20_000})
+  // The Volume cockpit must be attached to the saved original session, not
+  // create a second session or merely display a UI-only "running" badge.
+  const cockpit=page.getByText('Controls',{exact:true}).locator('..').first()
+  const [pause]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/pause') && r.request().method()==='POST'),
+    cockpit.getByRole('button',{name:'Pause'}).click()
+  ])
+  expect(pause.status(),await pause.text()).toBe(200)
+  await expect.poll(()=>readStatus(page,id),{timeout:15_000}).toBe('paused')
+  const [resume]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/resume') && r.request().method()==='POST'),
+    cockpit.getByRole('button',{name:'Resume'}).click()
+  ])
+  expect(resume.status(),await resume.text()).toBe(200)
+  await expect.poll(()=>readStatus(page,id),{timeout:15_000}).toBe('running')
+  const [stop]=await Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/stop') && r.request().method()==='POST'),
+    cockpit.getByRole('button',{name:'Stop'}).click()
+  ])
+  expect(stop.status(),await stop.text()).toBe(200)
+  await expect.poll(()=>readStatus(page,id),{timeout:55_000}).toMatch(/completed|error/)
+  const post=await (await page.request.get('/api/sessions')).json()
+  expect(post.data.filter((s:any)=>s.id===id)).toHaveLength(1)
+})
+
 test('Jito switch in existing Settings UI saves and reloads actual backend delivery choice',async({page})=>{
   await page.goto('/dashboard/settings')
   await page.getByRole('button',{name:/Jito Delivery/}).click()
