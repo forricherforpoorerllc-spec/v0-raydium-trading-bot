@@ -46,6 +46,9 @@ export function validateSettingValue(key: string, input: string): string {
     }
     return value
   }
+  if (key === 'JITO_ENABLED' && value !== 'true' && value !== 'false') {
+    throw new RangeError('JITO_ENABLED must be true or false')
+  }
   if (key === 'LOG_LEVEL' && !['debug', 'info', 'warn', 'error'].includes(value)) {
     throw new RangeError('LOG_LEVEL must be debug, info, warn or error')
   }
