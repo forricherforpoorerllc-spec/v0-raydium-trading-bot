@@ -121,9 +121,13 @@ export async function sweepExpiredTemporaryWallets(
     totalSweptLamports:0,txs:[],errors:[]}
   const payee=configuredCustodyPayee()
   const funder=funderKey()
+  const assignedKeys=new Set<string>()
   const bySession=new Map<string,WalletRecord[]>()
   for(const user of listRecoveryUsers()){
     for(const record of readRecoveryFile(user)){
+      // A platform-issued address later used in ANY session is not unassigned,
+      // even if it was imported without its issuance proof.
+      assignedKeys.add(record.publicKey)
       if(!safeId(record.sessionId))continue
       const list=bySession.get(record.sessionId)||[]
       if(!list.some(r=>r.publicKey===record.publicKey))list.push(record)
@@ -195,7 +199,8 @@ export async function sweepExpiredTemporaryWallets(
            filename!==raw.publicKey+'.json')throw Error('PENDING_VAULT_INVALID')
         // A CLAIMED address always belongs to its session (even if the
         // session file was later removed). Never recover it as unassigned.
-        if(fs.existsSync(path.join(dir,'.platform-issued-wallet-claims',raw.publicKey+'.claimed')))
+        if(assignedKeys.has(raw.publicKey) ||
+           fs.existsSync(path.join(dir,'.platform-issued-wallet-claims',raw.publicKey+'.claimed')))
           continue
         const pending=readPendingPlatformWallets(raw.userId,now,dir).find(
           x=>x.publicKey===raw.publicKey)
