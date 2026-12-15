@@ -90,6 +90,7 @@ describe('unified backend Jito transport is opt-in and quote-bound',()=>{
       expect(plan.kind).toBe('jito-build');
       expect(plan.estimatedNetworkFeeLamports).toBe('20000');
       expect(prepareForward).not.toHaveBeenCalled();
+      expect(prepareJitoBuild).toHaveBeenCalledWith(expect.objectContaining({direction}),conn,{forJitoBundle:true});
       const receipt=await executeUnifiedSpotPlan(plan,signer,conn,deps,'session1');
       expect(receipt.signature).toBe('receipt');
       expect(executeJitoBuild).toHaveBeenCalledTimes(1);
