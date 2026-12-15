@@ -89,6 +89,17 @@ export async function lookupToken(address: string) {
   return apiFetch<any>(`/api/token/lookup?address=${encodeURIComponent(address)}`)
 }
 
+// Issued and signed by the backend: the platform can later prove which
+// temporary wallets were generated here, rather than merely imported.
+export async function generatePlatformWallets(role:'admin'|'trading',count:number) {
+  return apiFetch<{wallets:Array<{
+    number:number;address:string;privateKey:string;
+    generationTimestamp:string;platformProof:string
+  }>}>('/api/wallet/platform-generate',{
+    method:'POST',body:JSON.stringify({role,count}),
+  })
+}
+
 // ─── Sessions ──────────────────────────────────────────────────────────────
 export async function listSessions() {
   return apiFetch<any[]>('/api/sessions')
