@@ -182,7 +182,7 @@ async function startVerifiedLaunchedTradingSession(params:{
   userId:string;name:string;symbol:string;tokenAddress:string;poolId:string;
   poolType:'LaunchLab'|'PumpSwap';admin:Keypair;connection:Connection;
   launchRecoveryId:string;walletCount:number;totalSol:number;
-  strategy:'INCREASE_MAKERS_VOLUME'|'INCREASE_VOLUME_ONLY';
+  strategy:'INCREASE_MAKERS_VOLUME'|'INCREASE_VOLUME_ONLY'|'INCREASE_HOLDERS';
 }):Promise<{sessionId:string;status:'created'|'starting'}>{
   const {getSessionManager}=await import('@/lib/session-manager')
   const mgr=getSessionManager()
@@ -507,7 +507,7 @@ export async function POST(req: NextRequest) {
         body.tradingSolToDistribute<=0||body.tradingSolToDistribute>500))
       return NextResponse.json({ok:false,error:'Trading distribution must be positive SOL within the supported funding limit.'},{status:400})
     if(body.tradingStrategy!==undefined &&
-       !['INCREASE_MAKERS_VOLUME','INCREASE_VOLUME_ONLY'].includes(body.tradingStrategy))
+       !['INCREASE_MAKERS_VOLUME','INCREASE_VOLUME_ONLY','INCREASE_HOLDERS'].includes(body.tradingStrategy))
       return NextResponse.json({ok:false,error:'Invalid existing trading strategy'},{status:400})
   }
   // LaunchLab standard uses the on-chain 2026 InitializeV2 curve +
