@@ -74,12 +74,19 @@ export async function buildVerifiedLaunchLabTrade(
     :await sdk.launchpad.sellToken({...shared,sellAmount:new BN(inputUnits.toString())});
   const tx=prepared.transaction;
   if(!(tx instanceof VersionedTransaction)||
-     !tx.message.staticAccountKeys[0]?.equals(payer.publicKey))
+     !tx.message.staticAccountKeys[0]?.equals(payer.publicKey)||
+     tx.message.header.numRequiredSignatures!==1||
+     tx.signatures.length!==1)
     throw Error('LAUNCHLAB_UNVERIFIED_SIGNER_ENVELOPE');
-  if(tx.signatures[0] && tx.signatures[0].some(byte=>byte!==0))
-    throw Error('LAUNCHLAB_BUILDER_ALREADY_SIGNED_UNKNOWN_WALLET');
+  // SDK-v2 currently returns an ALREADY signed Launchpad transaction when
+  // Raydium.load receives the payer Keypair. Verify that SDK's signature is
+  // exactly the signature of this original message from our same payer.
+  // Never replace a different signature or add an unknown cosigner.
+  const prior=Buffer.from(tx.signatures[0]);
   tx.sign([payer]);
-  if(!tx.signatures[0]||tx.signatures[0].every(x=>x===0))
+  if(!tx.signatures[0]||tx.signatures[0].every(x=>x===0)||
+     (prior.some(byte=>byte!==0) &&
+       !Buffer.from(tx.signatures[0]).equals(prior)))
     throw Error('LAUNCHLAB_UNVERIFIED_SIGNED_TRANSACTION');
   return tx;
 }
