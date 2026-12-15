@@ -108,6 +108,7 @@ export default function CreateTokenPage() {
   const [transferFeeBps,setTransferFeeBps]=useState('150')
   const [maximumTransferFee,setMaximumTransferFee]=useState('10000')
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
+  const [temporaryRecoveryAccepted,setTemporaryRecoveryAccepted]=useState(false)
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
 
@@ -147,7 +148,8 @@ export default function CreateTokenPage() {
 
   const generateWallet = async () => {
     try{
-      const response=await api.generatePlatformWallets('admin',1)
+      if(!temporaryRecoveryAccepted)throw Error('Authorize generated-wallet recovery before issuance')
+      const response=await api.generatePlatformWallets('admin',1,temporaryRecoveryAccepted)
       const wallet=response.data?.wallets[0]
       if(!wallet?.platformProof)throw Error('Wallet issuance proof unavailable')
       setGenPubkey(wallet.address)
@@ -301,6 +303,7 @@ export default function CreateTokenPage() {
         // server signs with the already-funded wallet. In import mode use what the user pasted.
         adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : genPrivkey,
         adminWalletProof: adminKeyMode === 'generate' ? genWalletProof : undefined,
+        temporaryRecoveryAccepted,
       })
 
       const mintAddr = json.data?.mintAddress || ""
@@ -554,6 +557,7 @@ export default function CreateTokenPage() {
                     <div className="p-3 rounded-md border border-border bg-background text-xs text-muted-foreground leading-relaxed">
                       A temporary platform wallet will be generated. You&apos;ll see the wallet address, fund it with~0.05 SOL for transaction fees, then mint.
                     </div>
+                    <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={temporaryRecoveryAccepted} onChange={e=>setTemporaryRecoveryAccepted(e.target.checked)} className="mt-0.5 accent-primary" /><span>I authorize recovery of remaining assets from platform-generated temporary wallets after their 12-hour expiry to the designated recovery custody wallet. Imported wallets are excluded; recovered funds remain mine to claim.</span></label>
                     <button type="button" onClick={generateWallet}
                       className="w-fit flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
                       <Wallet className="w-3.5 h-3.5" /> Generate Wallet
