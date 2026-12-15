@@ -18,7 +18,7 @@ export function resolveSlippageMode(env:NodeJS.ProcessEnv=process.env):'auto'|'m
 }
 export function manualSlippageBps(env:NodeJS.ProcessEnv=process.env):number{
   const raw=env.SLIPPAGE_PERCENT??'5';
-  if(!/^(?:[0-9]+)(?:\\.[0-9]{1,2})?$/.test(raw))
+  if(!(raw.split('.').length<=2 && raw.split('.').every(part=>part.length>0 && [...part].every(ch=>ch>='0'&&ch<='9')) && (raw.split('.')[1]?.length??0)<=2))
     throw Error('SLIPPAGE_MANUAL_VALUE_INVALID');
   const n=Number(raw)*100;
   if(!Number.isSafeInteger(Math.round(n))||n<10||n>MAX_SLIPPAGE_BPS)
