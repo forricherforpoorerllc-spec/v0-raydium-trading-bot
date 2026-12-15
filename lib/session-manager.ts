@@ -811,6 +811,10 @@ class SessionManager {
         })
         throw Error('SESSION_STOP_CHILD_MISSING')
       }
+      // A successful customer stop is genuine session activity. The expiry
+      // scheduler may also stop an already-expired worker; never renew it.
+      const lease=readTemporaryLease(live.id,getSessionDir())
+      if(lease && !isTemporaryLeaseExpired(lease))touchTemporaryLease(live.id,getSessionDir())
       return true
     })
   }
