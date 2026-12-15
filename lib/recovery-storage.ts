@@ -7,6 +7,11 @@ import * as path from 'node:path'
 
 export function assertRecoveryPersistentMount(env: NodeJS.ProcessEnv=process.env):void {
   if(env.NODE_ENV==='test')return // Unit tests use isolated temporary dirs.
+  // Unfunded QA: real Solana local-validator transactions, isolated /tmp keys.
+  // This exception can never apply to a production deployment or remote RPC.
+  if(env.CI==='true' && env.NODE_ENV!=='production' &&
+     env.TEMPORARY_RECOVERY_LOCAL_VALIDATOR==='true' &&
+     /^http:\/\/127\\.0\\.0\\.1:8899\/?$/.test(env.RPC_URL||''))return;
   const mount=env.PERSISTENT_DATA_MOUNT
   const sessionDir=env.SESSION_DIR
   const recoveryDir=env.RECOVERY_DIR
