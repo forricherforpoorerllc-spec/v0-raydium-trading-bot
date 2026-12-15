@@ -12,6 +12,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { isFinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareAuthorizedAutoSpot,executeAuthorizedAutoSpot,AuthorizedSpotRequest,
@@ -218,6 +219,14 @@ export async function executeUnderForwardWalletLock<T>(
     const result=await perform();
     finalized=true;
     return result;
+  }catch(error){
+    // A Raydium v4 order rejected at finalized slippage is a proven
+    // terminal FAILURE. Preserve its failed trade journal, but release the
+    // wallet's pending-unknown lock: no trade ever filled. The caller can
+    // skip this order while other wallets continue. Never unlock on timeouts,
+    // missing receipts or any other failed/unrecognized status.
+    if(isFinalizedAmmV4SlippageError(error))finalized=true;
+    throw error;
   }finally{
     if(finalized)unlock();
   }

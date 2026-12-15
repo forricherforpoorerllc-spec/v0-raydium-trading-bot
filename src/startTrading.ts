@@ -13,6 +13,7 @@ import { getPoolInfoForToken, PoolState, selectVerifiedDexTokenMetadata } from '
 import { resolveInitialTradingPool } from './tradingPoolStartup';
 import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import { withTradingErrorContext } from './transactionErrorPropagation';
+import { isFinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
 import WalletWithNumber from './wallet';
 import { chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
@@ -204,6 +205,15 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
         ' | '+describeLapFee(settled.platformFee)));
       return settled.receipt.signature;
     }catch(error){
+      // The AMM v4 program finalized this specific signature as rejected for
+      // slippage. It cannot have exchanged tokens and must not accrue 50bps.
+      // Do not abort the other funded wallets; do not replay the failed bytes.
+      // Uncertain receipts and every other finalized failure still halt.
+      if (isFinalizedAmmV4SlippageError(error)) {
+        console.log(chalk.yellow('Wallet '+walletNumber+
+          ' — AMM v4 order unfilled (finalized slippage); fresh quote on next trade.'));
+        return null;
+      }
       const code=error instanceof Error?error.message:'';
       // These errors are strictly PRE-SIGN budget checks. That wallet simply
       // stops opening buys or sells; other wallets keep their normal laps.
