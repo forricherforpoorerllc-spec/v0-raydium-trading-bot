@@ -29,6 +29,8 @@ process.env.LAP_TRADE_FEE_JOURNAL_DIR=path.join(base,'lap-journal');
 process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=path.join(base,'forward-wallet-journal');
 process.env.USER_SETTINGS_DIR=path.join(base,'users');
 process.env.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
+// The locally issued recovery-custody address is separate from fee revenue.
+process.env.PLATFORM_RECOVERY_PAYEE_WALLET=Keypair.generate().publicKey.toBase58();
 process.env.SESSION_ENCRYPTION_KEY=crypto.randomBytes(32).toString('hex');
 process.env.SESSION_AUTH_SECRET=crypto.randomBytes(48).toString('hex');
 process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
