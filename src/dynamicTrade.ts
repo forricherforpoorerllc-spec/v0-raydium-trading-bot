@@ -579,7 +579,7 @@ export async function dynamicTrade(
         adminBalanceLamports: Math.floor(availableAdminSol * LAMPORTS_PER_SOL),
         collectedLamports: Math.floor(totalSolCollected * LAMPORTS_PER_SOL),
         walletCount: numWallets,
-        feeBps: 0, // the 0.5% trade fee is collected in atomic lap returns
+        feeBps: swapConfig.PLATFORM_FEE_BPS, // plan existing funding charge; per-swap 0.5% is separate
         needsTokenAccounts: tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0,
       });
     } catch (error: any) {
