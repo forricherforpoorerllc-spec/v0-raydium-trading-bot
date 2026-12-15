@@ -616,7 +616,9 @@ function VolumeBotPageInner() {
     if (!activeSession) return
     setCloseLoading(true)
     try {
-      await api.closeAndBurnSession(activeSession.id)
+      const result = await api.closeAndBurnSession(activeSession.id)
+      if (result.data?.dryRun || result.data?.noTransactionSubmitted)
+        throw new Error('Preview only — no accounts closed and no SOL transferred.')
       toast("Empty token accounts closed; SOL recovered and wallet keys archived", "success")
       setCloseConfirm(false)
       setActiveSession(null)
