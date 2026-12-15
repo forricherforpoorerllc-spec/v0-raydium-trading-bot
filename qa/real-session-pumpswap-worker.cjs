@@ -274,8 +274,8 @@ async function main(){
   const newSession=out.data.tradingSession.sessionId;
   const stored=JSON.parse(fs.readFileSync(
     path.join(process.env.SESSION_DIR,newSession+'_session.json'),'utf8'));
-  assert(stored.poolInfo?.poolId===out.data.poolId&&
-    stored.poolInfo?.poolType==='PumpSwap'&&
+  assert(stored.poolKeys?.poolId===out.data.poolId&&
+    stored.poolKeys?.poolType==='PumpSwap'&&
     stored.tokenAddress===extraMint.toBase58()&&stored.wallets.length===2,
     'PUMPSWAP_DASHBOARD_STORED_POOL_OR_WALLET_MISMATCH');
   const more= [];
