@@ -144,7 +144,7 @@ async function main(){
       assert(fileArg>=0&&typeof args[fileArg+1]==='string',
         'SESSION_SPAWN_NO_SESSION_FILE');
       const sessionFile=args[fileArg+1];
-      assert(/^[a-zA-Z0-9._-]+_session\\.json$/.test(sessionFile),
+      assert(/^[a-zA-Z0-9._-]+_session\.json$/.test(sessionFile),
         'SESSION_SPAWN_INVALID_SESSION_FILE');
       const workerSession=JSON.parse(fs.readFileSync(
         path.join(process.env.SESSION_DIR,sessionFile),'utf8'));
