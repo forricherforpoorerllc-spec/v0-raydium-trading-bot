@@ -211,16 +211,33 @@ async function main(){
   // targets recovery of existing on-chain positions, not unknown signatures.
   const {reconcileTradeJournal}=require(path.join(root,'src/tradeJournal.ts'));
   const {reconcileCustodyJournal}=require(path.join(root,'src/custodyJournal.ts'));
+  // A paused worker may still have signed transactions being finalized;
+  // reconcile the ORIGINAL receipts read-only rather than assuming 17 seconds.
+  // Explicitly finalized CPMM 6005 rejections are terminal non-fills, not an
+  // unknown transaction and not a reason to strand all other wallet assets.
   let preCrashTrades=[];
-  for(let i=0;i<24;i++){
-    await pause(700);
+  for(let i=0;i<95;i++){
+    await pause(1000);
+    await reconcileTradeJournal(conn,sess.sessionId);
     preCrashTrades=listTradeJournal(sess.sessionId).filter(t=>t.kind==='swap');
-    if(preCrashTrades.length>=3&&
-       preCrashTrades.every(t=>t.state==='confirmed'))break;
+    if(preCrashTrades.length>=3&&preCrashTrades.every(t=>
+      t.state==='confirmed'||t.state==='failed'))break;
   }
   const chainBefore=preCrashTrades.filter(t=>t.state==='confirmed');
-  assert(chainBefore.length>=3&&chainBefore.length===preCrashTrades.length,
-    'REAL_PRE_CRASH_SWAPS_NOT_FINALIZED');
+  const rejectedBefore=preCrashTrades.filter(t=>t.state==='failed');
+  for(const entry of rejectedBefore){
+    const status=(await conn.getSignatureStatus(entry.signature,{
+      searchTransactionHistory:true,
+    })).value;
+    const ix=status?.err?.InstructionError;
+    assert(status?.confirmationStatus==='finalized'&&
+      Array.isArray(ix)&&ix.length===2&&Number.isSafeInteger(ix[0])&&
+      ix[1]?.Custom===6005,
+      'REAL_PRE_CRASH_FAILED_SWAP_NOT_PROVEN_CPMM_SLIPPAGE_'+entry.signature);
+  }
+  assert(chainBefore.length>=3&&
+    chainBefore.length+rejectedBefore.length===preCrashTrades.length,
+    'REAL_PRE_CRASH_SWAPS_NOT_ALL_FINALIZED');
   // A genuine operating-system crash: SIGKILL is not caught by the worker's
   // SIGTERM cleanup handler. The original session manager must detect this.
   const pidFile=path.join(process.env.SESSION_DIR,sess.sessionId+'.pid');
@@ -245,12 +262,14 @@ async function main(){
   // receipts, then recover through the EXISTING custody collector.
   const tradeStatus=await reconcileTradeJournal(conn,sess.sessionId);
   const custodyStatus=await reconcileCustodyJournal(conn,sess.sessionId);
-  assert(tradeStatus.unresolved===0&&tradeStatus.failed===0&&
+  assert(tradeStatus.unresolved===0&&tradeStatus.failed===rejectedBefore.length&&
     custodyStatus.unresolved===0&&custodyStatus.failed===0,
     'REAL_CRASHED_WORKER_HAS_UNRESOLVED_CHAIN_SIGNATURE');
   const currentTrading=listTradeJournal(sess.sessionId).filter(t=>t.kind==='swap');
-  assert(currentTrading.length===chainBefore.length&&
-    currentTrading.every(t=>t.state==='confirmed'),
+  const originalSignatures=new Set(preCrashTrades.map(t=>t.signature));
+  assert(currentTrading.length===preCrashTrades.length&&
+    currentTrading.every(t=>originalSignatures.has(t.signature)&&
+      (t.state==='confirmed'||t.state==='failed')),
     'REAL_CRASHED_WORKER_TRADE_SIGNATURES_CHANGED');
 
   const {collectSolAndTokensFromTradingWallets}=require(path.join(root,'src/dynamicTrade.ts'));
