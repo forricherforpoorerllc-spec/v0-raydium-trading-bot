@@ -14,6 +14,7 @@ import { resolveInitialTradingPool } from './tradingPoolStartup';
 import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import { withTradingErrorContext } from './transactionErrorPropagation';
 import { isFinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
+import { isFinalizedCpmmSlippageError } from './finalizedCpmmSlippage';
 import WalletWithNumber from './wallet';
 import { chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
@@ -209,9 +210,10 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
       // slippage. It cannot have exchanged tokens and must not accrue 50bps.
       // Do not abort the other funded wallets; do not replay the failed bytes.
       // Uncertain receipts and every other finalized failure still halt.
-      if (isFinalizedAmmV4SlippageError(error)) {
+      if (isFinalizedAmmV4SlippageError(error) ||
+           isFinalizedCpmmSlippageError(error)) {
         console.log(chalk.yellow('Wallet '+walletNumber+
-          ' — AMM v4 order unfilled (finalized slippage); fresh quote on next trade.'));
+          ' — DEX order unfilled (finalized slippage); fresh quote on next trade.'));
         return null;
       }
       const code=error instanceof Error?error.message:'';
