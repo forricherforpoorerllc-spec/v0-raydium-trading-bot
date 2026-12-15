@@ -21,7 +21,7 @@ async function generateRealTemporaryWallet(page: import('@playwright/test').Page
   const response=await res.json()
   expect(response.ok).toBe(true)
   expect(response.data.wallets).toHaveLength(1)
-  expect(response.data.wallets[0].platformProof).toMatch(/^v1\\./)
+  expect(response.data.wallets[0].platformProof).toMatch(/^v1\./)
   await expect(page.getByLabel('I have saved my private key somewhere safe')).toBeVisible()
 }
 
