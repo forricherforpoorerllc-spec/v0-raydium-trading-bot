@@ -11,6 +11,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import {createHash,randomUUID} from 'crypto'
+import {listSessionLapTradeFees} from '../src/lapTradeFeeLedger'
 
 const LAMPORTS_PER_SOL = 1_000_000_000
 
@@ -195,6 +196,19 @@ export function getSessionTradeCounters(sessionId:string):{
   const entries=readStore().events
   let buys=0,sells=0,totalVolumeSol=0,lap=0
   const seen=new Set<string>()
+  // These finality-verified 0.5% accruals survive crashes even if the
+  // worker died between settlement and the optional dashboard event.
+  const dir=process.env.LAP_TRADE_FEE_JOURNAL_DIR||process.env.SESSION_DIR
+  if(dir && path.isAbsolute(dir)){
+    const ledger=listSessionLapTradeFees(sessionId)
+    for(const fee of ledger){
+      if(seen.has(fee.swapSignature))continue
+      seen.add(fee.swapSignature)
+      if(fee.direction==='buy')buys++
+      else sells++
+      totalVolumeSol+=Number(BigInt(fee.notionalLamports))/1e9
+    }
+  }
   for(const entry of entries){
     if(entry.sessionId!==sessionId)continue
     if(entry.type==='lap'){lap=Math.max(lap,entry.lap);continue}
