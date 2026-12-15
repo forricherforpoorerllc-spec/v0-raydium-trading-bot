@@ -16,6 +16,8 @@ import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
 import {lapWalletDisplaySol} from '../src/lapFeeBalance'
 import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
+import {listTradeJournal} from '../src/tradeJournal'
+import {confirmedSessionTransactionCounts} from './wallet-transaction-count'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
@@ -902,6 +904,10 @@ class SessionManager {
     const conn = await getConnectionWithFallback()
     if (!conn) throw new Error('Cannot verify wallet balances: no RPC connection')
     const mintPubkey = detail.tokenAddress ? new PublicKey(detail.tokenAddress) : null
+    // The same durable finalized receipts used for trading recovery are
+    // the source of the dashboard's per-wallet trade count. No synthetic
+    // zero counts or additional wallet-history RPC traffic.
+    const txCounts = confirmedSessionTransactionCounts(listTradeJournal(sessionId))
 
     const results = await Promise.all(
       detail.wallets.map(async w => {
@@ -935,7 +941,7 @@ class SessionManager {
 
           tokens,
           tokenSymbol: detail.symbol,
-          txCount: 0,
+          txCount: txCounts.get(w.address) ?? 0,
         }
       }),
     )
