@@ -136,7 +136,8 @@ export async function prepareUnifiedSpotPlan(
       inputAmountBaseUnits:request.inputAmountBaseUnits,
       direction:request.direction,
     };
-    const candidate=await (deps.prepareJitoBuild??prepareForwardBuild)(intent,conn);
+    const candidate=await (deps.prepareJitoBuild??prepareForwardBuild)(intent,conn,
+      {forJitoBundle:true});
     if(candidate.venue!=='jupiter-build'||candidate.router!=='metis'||
        candidate.intent.owner!==intent.owner||
        candidate.intent.direction!==intent.direction||
