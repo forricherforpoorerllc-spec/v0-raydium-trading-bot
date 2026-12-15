@@ -156,7 +156,9 @@ export function readPendingPlatformWallets(
   userId:string,now=Date.now(),
   sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
 ):PendingIssuedWallet[]{
-  if(!/^[0-9a-f]{32}$/.test(userId))throw Error('INVALID_PENDING_WALLET_OWNER')
+  // Legacy recovery inventories can use non-hex safe IDs. They cannot have
+  // newly issued temporary wallets; preserve their existing owner reads.
+  if(!/^[0-9a-f]{32}$/.test(userId))return []
   const dir=vaultRoot(sessionDir)
   if(!fs.existsSync(dir))return []
   const assignedDir=path.join(sessionDir,'.platform-issued-wallet-claims')
