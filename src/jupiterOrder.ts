@@ -22,7 +22,8 @@ export interface JupiterSpotOrderRequest {
   inputAmountBaseUnits: string;
   maxInputAmountBaseUnits: string;
   taker: string; // Public key only. No secret key accepted by this API.
-  slippageBps: number;
+  /** Undefined delegates to Jupiter's native real-time slippage estimator. */
+  slippageBps?: number;
   maxFeeBps: number;
   timeoutMs?: number;
   /** Compatibility fallback only: exclude unsupported RFQ co-signers. */
@@ -90,7 +91,8 @@ export async function prepareStandaloneJupiterOrder(
   const input = amount(request.inputAmountBaseUnits, 'INPUT_AMOUNT');
   const limit = amount(request.maxInputAmountBaseUnits, 'MAX_AMOUNT');
   if (input > limit) throw Error('JUPITER_ORDER_AMOUNT_EXCEEDS_CAP');
-  const slippageBps = integer(request.slippageBps, 'SLIPPAGE_BPS', 1, 1000);
+  const slippageBps = request.slippageBps===undefined?undefined:
+    integer(request.slippageBps, 'SLIPPAGE_BPS', 1, 1000);
   const maxFeeBps = integer(request.maxFeeBps, 'MAX_FEE_BPS', 0, 1000);
   const timeout = integer(request.timeoutMs ?? 12000, 'TIMEOUT_MS', 1000, 30000);
   const apiKey = options.apiKey ?? process.env.JUPITER_API_KEY ?? '';
@@ -100,11 +102,11 @@ export async function prepareStandaloneJupiterOrder(
   }
   const query = new URLSearchParams({
     inputMint, outputMint, amount: input.toString(), taker,
-    slippageBps: String(slippageBps),
     // Node web3.js v1 in this bot only supports Solana transaction v0.
     // Explicitly pin the API output, even when Jupiter changes defaults.
     maxSupportedTransactionVersion: '0',
   });
+  if (slippageBps!==undefined) query.set('slippageBps',String(slippageBps));
   if (request.excludeRouters) query.set('excludeRouters',request.excludeRouters);
   // Jupiter V2 supports an upstream priority-fee cap. Keep our independent
   // instruction-level total-lamport audit as a second, mandatory check.
