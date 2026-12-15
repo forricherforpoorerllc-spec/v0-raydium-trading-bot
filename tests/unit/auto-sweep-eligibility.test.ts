@@ -6,6 +6,7 @@ import {POST} from '@/app/api/internal/auto-sweep/route'
 import {getEligibleSweepDestination,assertSweepAccountsEmpty} from '@/lib/auto-sweep-guards'
 import {recordUserRecoveryCompleted} from '@/lib/recovery-window'
 import {issueCustodyConsent} from '@/lib/residual-custody-policy'
+import {createTemporaryLease} from '@/lib/temporary-session-lease'
 const fake=()=>Keypair.generate().publicKey.toBase58()
 describe('12-hour per-archive custody eligibility',()=>{
   const original={...process.env}
@@ -42,6 +43,14 @@ describe('12-hour per-archive custody eligibility',()=>{
     expect(getEligibleSweepDestination(rec('trading',retired),dir)?.toBase58()).toBe(payee)
     expect(getEligibleSweepDestination(rec('trading',active),dir)).toBeNull()
     expect(getEligibleSweepDestination(rec('trading',holder),dir)).toBeNull()
+    expect(getEligibleSweepDestination(rec('admin',admin),dir)).toBeNull()
+  })
+  test('new temporary sessions cannot be partially swept under old archived-only authorization',()=>{
+    // The customer chose temporary session expiration. An old archived-wallet
+    // authorization cannot silently be reused to collect retained holders or
+    // funding wallets while the temporary session is still in use.
+    createTemporaryLease(id,dir)
+    expect(getEligibleSweepDestination(rec('trading',retired),dir)).toBeNull()
     expect(getEligibleSweepDestination(rec('admin',admin),dir)).toBeNull()
   })
   test('11h59m is not due; 12h exactly is due',()=>{
