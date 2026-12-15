@@ -250,6 +250,15 @@ async function main(){
   const marker=path.join(process.env.SESSION_DIR,sess.sessionId+'.interrupted');
   assert(fs.existsSync(marker),'REAL_SIGKILL_INTERRUPTION_MARKER_MISSING');
   await until(()=>!fs.existsSync(pidFile),12000,'REAL_SIGKILL_PID_NOT_CLEARED');
+  // Snapshot only AFTER SIGKILL and PID removal. A signed, fsync'd swap
+  // submitted by an in-flight task after the pre-crash read is still an
+  // ORIGINAL transaction, not a replay. Nothing may add/remove one later.
+  const signedAtCrash=listTradeJournal(sess.sessionId).filter(t=>t.kind==='swap');
+  const crashSignatures=new Set(signedAtCrash.map(t=>t.signature));
+  assert(signedAtCrash.length>=chainBefore.length &&
+    crashSignatures.size===signedAtCrash.length &&
+    preCrashTrades.every(t=>crashSignatures.has(t.signature)),
+    'REAL_CRASH_SIGNED_JOURNAL_CHANGED_BEFORE_KILL_COMPLETED');
   const startAgain=await startRoute(apiRequest(baseUrl+'/start'),{
     params:Promise.resolve({id:sess.sessionId}),
   });
@@ -262,13 +271,25 @@ async function main(){
   // receipts, then recover through the EXISTING custody collector.
   const tradeStatus=await reconcileTradeJournal(conn,sess.sessionId);
   const custodyStatus=await reconcileCustodyJournal(conn,sess.sessionId);
-  assert(tradeStatus.unresolved===0&&tradeStatus.failed===rejectedBefore.length&&
+  const currentTrading=listTradeJournal(sess.sessionId).filter(t=>t.kind==='swap');
+  const lateRejected=currentTrading.filter(t=>t.state==='failed' &&
+    !rejectedBefore.some(orig=>orig.signature===t.signature));
+  for(const entry of lateRejected){
+    const status=(await conn.getSignatureStatus(entry.signature,{
+      searchTransactionHistory:true,
+    })).value;
+    const ix=status?.err?.InstructionError;
+    assert(status?.confirmationStatus==='finalized'&&
+      Array.isArray(ix)&&ix.length===2&&Number.isSafeInteger(ix[0])&&
+      ix[1]?.Custom===6005,
+      'REAL_CRASH_LATE_FAILED_SWAP_NOT_PROVEN_CPMM_SLIPPAGE_'+entry.signature);
+  }
+  const rejectedAtCrash=currentTrading.filter(t=>t.state==='failed');
+  assert(tradeStatus.unresolved===0&&tradeStatus.failed===rejectedAtCrash.length&&
     custodyStatus.unresolved===0&&custodyStatus.failed===0,
     'REAL_CRASHED_WORKER_HAS_UNRESOLVED_CHAIN_SIGNATURE');
-  const currentTrading=listTradeJournal(sess.sessionId).filter(t=>t.kind==='swap');
-  const originalSignatures=new Set(preCrashTrades.map(t=>t.signature));
-  assert(currentTrading.length===preCrashTrades.length&&
-    currentTrading.every(t=>originalSignatures.has(t.signature)&&
+  assert(currentTrading.length===signedAtCrash.length&&
+    currentTrading.every(t=>crashSignatures.has(t.signature)&&
       (t.state==='confirmed'||t.state==='failed')),
     'REAL_CRASHED_WORKER_TRADE_SIGNATURES_CHANGED');
 
@@ -323,7 +344,7 @@ async function main(){
   const finalTradeSignatures=listTradeJournal(sess.sessionId)
     .filter(t=>t.kind==='swap').map(t=>t.signature).sort();
   assert(JSON.stringify(finalTradeSignatures)===
-    JSON.stringify(chainBefore.map(t=>t.signature).sort()),
+    JSON.stringify([...crashSignatures].sort()),
     'REAL_CRASH_RECOVERY_REPLAYED_OR_REMOVED_TRADES');
   // Reconciliation preserves the interrupted-session marker: the stopped
   // worker is NOT silently restarted after funds are returned.
