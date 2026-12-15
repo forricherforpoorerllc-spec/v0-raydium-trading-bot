@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { isFinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
+import { isFinalizedCpmmSlippageError } from './finalizedCpmmSlippage';
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareAuthorizedAutoSpot,executeAuthorizedAutoSpot,AuthorizedSpotRequest,
@@ -225,7 +226,8 @@ export async function executeUnderForwardWalletLock<T>(
     // wallet's pending-unknown lock: no trade ever filled. The caller can
     // skip this order while other wallets continue. Never unlock on timeouts,
     // missing receipts or any other failed/unrecognized status.
-    if(isFinalizedAmmV4SlippageError(error))finalized=true;
+    if(isFinalizedAmmV4SlippageError(error)||
+       isFinalizedCpmmSlippageError(error))finalized=true;
     throw error;
   }finally{
     if(finalized)unlock();
