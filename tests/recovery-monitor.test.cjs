@@ -41,3 +41,53 @@ test('disabled monitor and invalid configuration never call network', () => {
   startRecoveryMonitor({ env: { RECOVERY_MONITOR_ENABLED: 'true' }, fetcher, log: { error: () => { logged = true } } })()
   assert.equal(logged, true)
 })
+
+test('an unresolved review cannot starve unrelated authorized recovery; status remains incomplete', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recovery-scheduler-'))
+  const originalSetTimeout = global.setTimeout
+  const originalClearTimeout = global.clearTimeout
+  let scheduled
+  const calls = []
+  global.setTimeout = (callback, ms) => {
+    if (ms === 15000) scheduled = callback
+    return { unref() {} }
+  }
+  global.clearTimeout = () => {}
+  let stop = () => {}
+  try {
+    const env = { SESSION_DIR: dir, PORT: '3000', CRON_SECRET: 'local-only',
+      RECOVERY_MONITOR_ENABLED: 'true', AUTO_SWEEP_ENABLED: 'true',
+      RECOVERY_CUSTODY_TRANSFERS_ENABLED: 'true', DRY_RUN: 'false' }
+    stop = startRecoveryMonitor({env,log:{info(){},error(){}},fetcher: async url => {
+      calls.push(url)
+      if (url.endsWith('/api/internal/recovery-review')) return {
+        ok: false, json: async()=>({
+          ...report,ok:false,due:2,authorizedDue:1,authorizedFunded:1,
+          checked:1,funded:1,empty:0,unknown:1,transfers:0,
+        }),
+      }
+      if (url.endsWith('/api/internal/auto-sweep')) return {
+        ok:true,json:async()=>({ok:true,data:{
+          walletsSwept:1,walletsFailed:0,txCount:1,totalSweptSol:0.1,
+        }}),
+      }
+      throw Error('unexpected route')
+    }})
+    assert.equal(typeof scheduled,'function')
+    scheduled()
+    for(let i=0;i<30;i++){
+      if(calls.length===2 && readStatus(statusPath(env))?.state==='incomplete')break
+      await new Promise(resolve=>setImmediate(resolve))
+    }
+    assert.deepEqual(calls.map(x=>x.split('/').pop()),['recovery-review','auto-sweep'])
+    const state=readStatus(statusPath(env))
+    assert.equal(state.state,'incomplete')
+    assert.equal(state.sweep.walletsSwept,1)
+    assert.equal(state.report.unknown,1)
+  } finally {
+    stop()
+    global.setTimeout=originalSetTimeout
+    global.clearTimeout=originalClearTimeout
+    fs.rmSync(dir,{recursive:true,force:true})
+  }
+})
