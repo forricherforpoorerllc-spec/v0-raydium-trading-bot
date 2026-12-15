@@ -19,6 +19,7 @@ import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
+import {issueTemporaryCustodyAuthorization} from './temporary-custody-authorization'
 import {claimPlatformWalletProof} from './platform-wallet-issuance'
 import {createTemporaryLease, readTemporaryLease, isTemporaryLeaseExpired, assertTemporarySessionAccess, touchTemporaryLease} from './temporary-session-lease'
 
@@ -414,6 +415,7 @@ class SessionManager {
     tradingWallets?: Array<{ number: number; address: string; privateKey: string; generationTimestamp?: string; platformProof?:string }>
     solToDistribute: number
     residualCustodyAccepted?: boolean
+    temporaryRecoveryAccepted?: boolean
     adminWalletGeneratedForSession?: boolean
     adminWalletProof?: string
     poolInfo: PoolInfo | null
@@ -511,6 +513,8 @@ class SessionManager {
     const sessionData = {
       userId: params.userId,
       recoveryCustodyConsent,
+      temporaryRecoveryConsent:params.temporaryRecoveryAccepted?
+        issueTemporaryCustodyAuthorization(true,now):null,
       admin: {
         number: 0,
         generatedForSession: params.adminKeyMode === 'generate' || params.adminWalletGeneratedForSession === true,
