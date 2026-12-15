@@ -2,7 +2,8 @@
  * Client-supplied private keys are never accepted as platform-generated merely
  * because a caller sets generatedForSession=true.
  */
-import {createHmac,timingSafeEqual,randomUUID} from 'node:crypto'
+import {createHmac,timingSafeEqual,randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto'
+import {assertRecoveryPersistentMount} from './recovery-storage'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {Keypair} from '@solana/web3.js'
@@ -83,4 +84,115 @@ export function claimPlatformWalletProof(
   }finally{fs.closeSync(fd)}
   const dfd=fs.openSync(dir,'r')
   try{fs.fsyncSync(dfd)}finally{fs.closeSync(dfd)}
+}
+
+/** Wallets shown by the platform before the customer creates a session may
+ * already be funded. Their signing keys therefore MUST be durably backed up
+ * before issuance, not only when the customer clicks Create Session.
+ * This vault is separate from the append-only per-session recovery CSV.
+ */
+export type PendingIssuedWallet={
+  userId:string;role:WalletRole;publicKey:string;createdAt:string
+  assigned:boolean;expired:boolean
+}
+function vaultRoot(sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions')):string{
+  return path.join(sessionDir,'.pending-platform-wallets')
+}
+function encryptionKey():Buffer{
+  const hex=process.env.SESSION_ENCRYPTION_KEY
+  if(!hex||!/^[0-9a-fA-F]{64}$/.test(hex))throw Error('PLATFORM_WALLET_VAULT_ENCRYPTION_REQUIRED')
+  return Buffer.from(hex,'hex')
+}
+function seal(plain:string):string{
+  const iv=randomBytes(16)
+  const cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv)
+  const encrypted=Buffer.concat([cipher.update(plain,'utf8'),cipher.final()])
+  return iv.toString('hex')+':'+cipher.getAuthTag().toString('hex')+':'+encrypted.toString('hex')
+}
+function openSealed(ciphertext:string):string{
+  const [iv,tag,encrypted]=ciphertext.split(':')
+  if(!/^[0-9a-f]{32}$/i.test(iv||'')||!/^[0-9a-f]{32}$/i.test(tag||'')||
+    !/^[0-9a-f]+$/i.test(encrypted||''))throw Error('PLATFORM_WALLET_VAULT_CORRUPT')
+  const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(iv,'hex'))
+  decipher.setAuthTag(Buffer.from(tag,'hex'))
+  return Buffer.concat([decipher.update(Buffer.from(encrypted,'hex')),decipher.final()]).toString('utf8')
+}
+type PendingFile={
+  version:1;userId:string;role:WalletRole;publicKey:string;createdAt:string
+  encryptedPrivateKey:string
+}
+export function backupPendingPlatformWallets(
+  uid:string,role:WalletRole,wallets:IssuedPlatformWallet[],
+  sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
+):void{
+  if(process.env.NODE_ENV==='production')assertRecoveryPersistentMount()
+  if(!/^[0-9a-f]{32}$/.test(uid)||!['admin','trading'].includes(role))
+    throw Error('INVALID_PENDING_PLATFORM_WALLET_RECORD')
+  const dir=vaultRoot(sessionDir)
+  fs.mkdirSync(dir,{recursive:true,mode:0o700})
+  for(const wallet of wallets){
+    const key=Keypair.fromSecretKey(bs58.decode(wallet.privateKey))
+    if(key.publicKey.toBase58()!==wallet.address||
+      !verifyPlatformWalletProof(uid,role,wallet.address,wallet.platformProof))
+      throw Error('UNVERIFIED_PENDING_PLATFORM_WALLET')
+    const record:PendingFile={version:1,userId:uid,role,publicKey:wallet.address,
+      createdAt:wallet.generationTimestamp,encryptedPrivateKey:seal(wallet.privateKey)}
+    const file=path.join(dir,wallet.address+'.json')
+    let fd:number
+    try{fd=fs.openSync(file,'wx',0o600)}
+    catch(e:any){if(e.code==='EEXIST')throw Error('PENDING_PLATFORM_WALLET_ALREADY_BACKED_UP');throw e}
+    try{fs.writeFileSync(fd,JSON.stringify(record)+'\\n');fs.fsyncSync(fd)}
+    finally{fs.closeSync(fd)}
+    // Confirm the original key can be recovered before returning it for funding.
+    const saved=JSON.parse(fs.readFileSync(file,'utf8')) as PendingFile
+    if(saved.userId!==uid||saved.publicKey!==wallet.address||
+       openSealed(saved.encryptedPrivateKey)!==wallet.privateKey)
+      throw Error('PLATFORM_WALLET_VAULT_READBACK_FAILED')
+  }
+  const fd=fs.openSync(dir,'r')
+  try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+}
+export function readPendingPlatformWallets(
+  userId:string,now=Date.now(),
+  sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
+):PendingIssuedWallet[]{
+  if(!/^[0-9a-f]{32}$/.test(userId))throw Error('INVALID_PENDING_WALLET_OWNER')
+  const dir=vaultRoot(sessionDir)
+  if(!fs.existsSync(dir))return []
+  const assignedDir=path.join(sessionDir,'.platform-issued-wallet-claims')
+  const results:PendingIssuedWallet[]=[]
+  for(const file of fs.readdirSync(dir)){
+    if(!file.endsWith('.json'))continue
+    const raw=JSON.parse(fs.readFileSync(path.join(dir,file),'utf8')) as PendingFile
+    if(raw.version!==1||!raw.publicKey||!Number.isFinite(Date.parse(raw.createdAt))||
+       (raw.role!=='admin'&&raw.role!=='trading'))
+      throw Error('INVALID_PENDING_PLATFORM_WALLET_RECORD')
+    if(raw.userId!==userId)continue
+    const claimed=path.join(assignedDir,raw.publicKey+'.claimed')
+    let assigned=false
+    if(fs.existsSync(claimed)){
+      const claim=JSON.parse(fs.readFileSync(claimed,'utf8'))
+      if(claim.uid!==userId||claim.address!==raw.publicKey)
+        throw Error('MISMATCHED_PLATFORM_WALLET_CLAIM')
+      assigned=fs.existsSync(path.join(sessionDir,claim.sessionId+'_session.json'))||
+        fs.existsSync(path.join(sessionDir,'.temporary-token-launches',claim.sessionId+'.json'))
+    }
+    results.push({userId,role:raw.role,publicKey:raw.publicKey,createdAt:raw.createdAt,
+      assigned,expired:now>=Date.parse(raw.createdAt)+12*60*60*1000})
+  }
+  return results
+}
+/** Do not expose this function through a customer or owner HTTP response.
+ * It is for independently verified recovery operations only. */
+export function readPendingPlatformWalletKey(
+  uid:string,address:string,
+  sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
+):Keypair{
+  if(!/^[0-9a-f]{32}$/.test(uid)||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address))
+    throw Error('INVALID_PENDING_WALLET_ID')
+  const saved=JSON.parse(fs.readFileSync(path.join(vaultRoot(sessionDir),address+'.json'),'utf8')) as PendingFile
+  if(saved.userId!==uid||saved.publicKey!==address)throw Error('PENDING_WALLET_OWNER_MISMATCH')
+  const key=Keypair.fromSecretKey(bs58.decode(openSealed(saved.encryptedPrivateKey)))
+  if(key.publicKey.toBase58()!==address)throw Error('PENDING_PLATFORM_WALLET_KEY_MISMATCH')
+  return key
 }
