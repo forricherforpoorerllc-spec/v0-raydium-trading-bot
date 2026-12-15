@@ -48,7 +48,7 @@ test('owner console: actual account inventory, fixed session selector, and safe 
   await expect(tbody.locator('tr')).toHaveCount(6,{timeout:25_000}) // two sessions: admin + 2 trading each
   // Admin wallets can be inspected, never accidentally selected for a
   // trading-wallet-only sweep.
-  await expect(tbody.locator('tr').filter({hasText:'Trader session admin'}).first()
+  await expect(tbody.locator('tr').filter({hasText:'Customer funding wallet'}).first()
     .locator('input[type=checkbox]')).toBeDisabled()
   const selector=page.locator('select').first()
   await expect(selector.locator('option[value="'+first+'"]')).toHaveCount(1)
