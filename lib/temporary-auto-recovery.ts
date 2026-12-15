@@ -21,6 +21,7 @@ import {reconcileCustodyJournal,findCustodyAtomicOperation,listCustodyJournal} f
 import {reconcileTradeJournal} from '@/src/tradeJournal'
 import {custodyOperationId,readCustodyIntent,prepareCustodyIntent,confirmCustodyIntent} from './residual-custody-ledger'
 import {listOutstandingLapFees,readLapFeePayout} from '@/src/lapTradeFeeLedger'
+import {settleArchivedLapFeeOnRecovery} from '@/src/archivedLapFeePayout'
 
 export type TemporaryRecoveryResult={
   walletsSwept:number;walletsSkipped:number;walletsFailed:number
@@ -94,6 +95,25 @@ async function settleOne(
   const closures=await closeEmptyTokenAccounts(conn,key,sessionId,funder)
   const balance=await conn.getBalance(key.publicKey,'confirmed')
   if(!Number.isSafeInteger(balance) || balance<0)throw Error('TEMPORARY_RECOVERY_SOL_UNVERIFIED')
+  // Complete previously accrued 50-bps swap obligations in the SAME
+  // finalized atomic custody payout before attempting a plain SOL sweep.
+  // The verified archive helper reserves/reconciles the ORIGINAL signature;
+  // it cannot charge another fee on a repeat scheduler execution.
+  const savedFee=readLapFeePayout(sessionId,address)
+  if(listOutstandingLapFees(sessionId,address).length || savedFee){
+    const payout=await settleArchivedLapFeeOnRecovery(
+      conn,sessionId,key,payee,balance)
+    if(!payout){
+      // A previously paid fee must not be processed by the ordinary sweep
+      // as a fresh operation while its original receipt is being indexed.
+      if(savedFee?.state==='paid')return {lamports:0,signatures:[...tokens.signatures,...closures]}
+      throw Error('TEMPORARY_RECOVERY_FEE_SETTLEMENT_NOT_FINALIZED')
+    }
+    if((await conn.getBalance(key.publicKey,'finalized'))!==0)
+      throw Error('TEMPORARY_RECOVERY_FEE_SOURCE_NOT_EMPTY')
+    return {lamports:payout.custodyLamports,
+      signatures:[...tokens.signatures,...closures,payout.signature]}
+  }
   if(balance===0)return {lamports:0,signatures:[...tokens.signatures,...closures]}
   const probe=new Transaction().add(SystemProgram.transfer({
     fromPubkey:key.publicKey,toPubkey:payee,lamports:balance,
@@ -167,12 +187,6 @@ export async function sweepExpiredTemporaryWallets(
         const scope=assessTemporaryWalletScope(record,now,dir)
         if(scope.origin!=='verified_generated'||!scope.recoveryCandidate ||
            record.userId!==session.userId){result.walletsSkipped++;continue}
-        // Original session fee obligations must be settled through the existing
-        // atomic fee payout, never circumvented by an automated residual sweep.
-        if(listOutstandingLapFees(sessionId,record.publicKey).length ||
-           readLapFeePayout(sessionId,record.publicKey)?.state==='prepared'){
-          result.walletsFailed++;result.errors.push('unsettled-lap-fee');continue
-        }
         try{
           const key=Keypair.fromSecretKey(bs58.decode(record.privateKey))
           if(key.publicKey.toBase58()!==record.publicKey)throw Error('RECOVERY_KEY_MISMATCH')
