@@ -36,7 +36,7 @@ export function assessTemporaryWalletScope(
   try{lease=readTemporaryLease(record.sessionId,sessionDir)}catch{return base}
   // Standalone mint creation has a launch recovery ID rather than a trading
   // session file. Use its durable token-launch manifest for admin provenance.
-  if(record.role==='admin'){
+  if(record.role==='admin'||record.role==='trading'){
     try{
       const mint=assessStandaloneMintWallet(
         record.sessionId,record.userId,record.publicKey,now,sessionDir)
