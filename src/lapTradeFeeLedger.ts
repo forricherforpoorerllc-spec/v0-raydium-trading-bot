@@ -146,7 +146,7 @@ export function listSessionLapTradeFees(sessionId:string):LapTradeFee[]{
   safeSession(sessionId)
   const entries:LapTradeFee[]=[]
   for(const name of fs.readdirSync(directory())){
-    if(!/^[0-9a-f]{64}\\.json$/.test(name))continue
+    if(!/^[0-9a-f]{64}\.json$/.test(name))continue
     const item=assertFee(read<LapTradeFee>(path.join(directory(),name))!)
     if(item.sessionId===sessionId)entries.push(item)
   }
