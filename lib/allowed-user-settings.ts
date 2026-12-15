@@ -24,6 +24,8 @@ export const ALLOWED_KEYS = [
   'RENT_EXEMPT_FEE', 'TOKEN_TRANSFER_THRESHOLD',
   'MIN_POOL_LIQUIDITY_SOL',
   'PUMPSWAP_PRIORITY_FEE_SOL',
+  // Per-session delivery preference; active workers keep their original value.
+  'JITO_ENABLED',
 ]
 
 
