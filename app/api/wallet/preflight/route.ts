@@ -37,10 +37,9 @@ export async function POST(req: NextRequest) {
         distributionBudget = calculateDistributionBudget({
           requestedLamports,
           walletCount: body.walletCount as number,
-          // The initial wallet distribution handler charges no redistribution fee.
-          // The 0.5% fee applies to finalized trades, not initial funding.
-          // Keep preflight identical to /api/sessions/:id/wallets.
-          feeBps: 0,
+          // Match the initial funding API exactly: 1.5% in addition
+          // to requested wallet SOL. Finalized trades separately accrue 0.5%.
+          feeBps: Number(process.env.PLATFORM_FEE_BPS ?? '150'),
           // Conservative reserve if token distribution was requested; custody
           // may discover that no token ATA creation is actually necessary.
           includeTokenAtaReserve: body.distributeTokens === true,
