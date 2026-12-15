@@ -30,6 +30,7 @@ process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=path.join(base,'forward-wallet-j
 process.env.USER_SETTINGS_DIR=path.join(base,'users');
 process.env.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
 process.env.SESSION_ENCRYPTION_KEY=crypto.randomBytes(32).toString('hex');
+process.env.SESSION_AUTH_SECRET=crypto.randomBytes(48).toString('hex');
 process.env.TS_NODE_PROJECT=path.join(root,'src/tsconfig.json');
 process.env.TRADE_DURATION_MAKER_MS='120000';
 process.env.BUY_DURATION_MS='4500';
