@@ -3,6 +3,7 @@ import { requireAdminToken } from '@/lib/admin-auth'
 import { readRecoveryFile } from '@/lib/wallet-recovery'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
+import { assessTemporaryWalletScope } from '@/lib/temporary-wallet-inventory'
 import { PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js'
 
 // GET /api/admin/wallets?userId=<safeId>[&sessionId=<sessionId>]
@@ -81,6 +82,10 @@ export async function GET(req: NextRequest) {
           // Each retired wallet is reviewed 12 hours after archival, not
           // when originally generated. Eligibility alone does not authorize transfer.
           ownerRecoveryReview: assessOwnerRecoveryReview(r),
+          // All generated session wallets are inventoried for 12-hour
+          // expiration, including funding and retained holder wallets. This
+          // field grants no authority to transfer funds without agreed terms.
+          temporaryRecovery: assessTemporaryWalletScope(r),
           // No private keys or recovery secrets are returned in this API.
         }
       }),
