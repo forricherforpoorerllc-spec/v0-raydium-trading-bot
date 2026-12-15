@@ -9,6 +9,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {readTemporaryLease,isTemporaryLeaseExpired} from './temporary-session-lease'
+import {assessStandaloneMintWallet} from './temporary-launch-wallet'
 
 export type TemporaryWalletScope = {
   temporarySession:boolean
@@ -32,6 +33,15 @@ export function assessTemporaryWalletScope(
     return {...base,origin:'not_in_session'}
   let lease
   try{lease=readTemporaryLease(record.sessionId,sessionDir)}catch{return base}
+  // Standalone mint creation has a launch recovery ID rather than a trading
+  // session file. Use its durable token-launch manifest for admin provenance.
+  if(record.role==='admin'){
+    try{
+      const mint=assessStandaloneMintWallet(
+        record.sessionId,record.userId,record.publicKey,now,sessionDir)
+      if(mint)return mint
+    }catch{return base}
+  }
   if(!lease)return base
   const expired=isTemporaryLeaseExpired(lease,now)
   const result={...base,temporarySession:true,expiresAt:lease.expiresAt,expired}
