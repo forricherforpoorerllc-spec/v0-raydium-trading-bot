@@ -10,6 +10,7 @@ import {assessOwnerRecoveryReview} from './owner-recovery-review';
 import { verifiedCustodyConsent } from './residual-custody-policy';
 import { userRecoveredSession } from './recovery-window';
 import {readTemporaryLease} from './temporary-session-lease';
+import {getEligibleTemporarySweepDestination} from './temporary-full-sweep-guards';
 
 /**
  * Default-deny recovery eligibility. The recovery CSV contains ALL wallet
@@ -18,16 +19,17 @@ import {readTemporaryLease} from './temporary-session-lease';
  * twelve hours have elapsed since that WALLET's archivedAt timestamp.
  */
 export function getEligibleSweepDestination(
-  record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string },
+  record: { sessionId: string; userId: string; role: string; publicKey: string; createdAt: string; lap?: number },
   sessionDir = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions'),
 ): PublicKey | null {
-  if (record.role !== 'trading' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId)) return null
-  // A temporary session has ONE coordinated 12-hour inactivity expiry for all
-  // platform-generated wallets. Its old archived-only consent must never
-  // authorize a partial, earlier transfer while the session is still live.
-  // All-wallet transfers require the replacement terms we have not issued.
-  try{if(readTemporaryLease(record.sessionId,sessionDir))return null}
-  catch{return null}
+  if(!/^[a-zA-Z0-9_.-]{1,128}$/.test(record.sessionId))return null
+  // Separate consent and expiration gates. The old archived-only agreement
+  // cannot be used to take funds from a generated funding or holder wallet.
+  try{
+    if(readTemporaryLease(record.sessionId,sessionDir))
+      return getEligibleTemporarySweepDestination(record,sessionDir)
+  }catch{return null}
+  if(record.role!=='trading')return null
   const file = path.join(sessionDir, record.sessionId + '_session.json')
   const interrupted = path.join(sessionDir, record.sessionId + '.interrupted')
   // Active trading in newer laps is allowed. An interrupted/partial rotation
