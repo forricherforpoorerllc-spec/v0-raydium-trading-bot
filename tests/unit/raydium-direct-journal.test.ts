@@ -9,6 +9,8 @@ import * as os from 'os';
 import bs58 from 'bs58';
 import {Keypair,SystemProgram,TransactionMessage,VersionedTransaction} from '@solana/web3.js';
 import RaydiumSwap, {type PoolType} from '../../src/RaydiumSwap';
+import {FinalizedCpmmSlippageError} from '../../src/finalizedCpmmSlippage';
+import {FinalizedAmmV4SlippageError} from '../../src/finalizedAmmV4Slippage';
 import {swapConfig} from '../../src/swapConfig';
 import {listTradeJournal} from '../../src/tradeJournal';
 
@@ -124,4 +126,39 @@ describe('all six direct Raydium execution routes use signed-and-journaled trans
     expect(sendRawTransaction).toHaveBeenCalledTimes(1);
     expect(listTradeJournal('synthetic_direct_raydium')[0].state).toBe('failed');
   });
+  test.each([
+    {pool:'CPMM' as const,code:6005,typed:'cpmm'},
+    {pool:'CPMM' as const,code:6004,typed:'other'},
+    {pool:'AMM' as const,code:6005,typed:'other'},
+    {pool:'AMM' as const,code:30,typed:'amm'},
+  ])('$pool custom $code has precise finalized slippage classification, no repeat send',async({pool,code,typed})=>{
+    const kp=Keypair.generate(),swap=new RaydiumSwap('https://offline.invalid',bs58.encode(kp.secretKey));
+    const tx=signed(kp),sig=bs58.encode(Buffer.from(tx.signatures[0]));
+    jest.spyOn(swap,'buildTx').mockResolvedValue(tx as any);
+    const sendRawTransaction=jest.fn(async()=>sig);
+    (swap as any).connection={...rpcFresh(),sendRawTransaction,
+      getSignatureStatus:jest.fn(async()=>({
+        value:{confirmationStatus:'finalized',slot:440111,
+          err:{InstructionError:[5,{Custom:code}]}},
+      }))};
+    let error:unknown;
+    try{await swap.swap('buy',0.001,mint,{},pool,0.02)}
+    catch(e){error=e}
+    if(typed==='cpmm'){
+      expect(error).toBeInstanceOf(FinalizedCpmmSlippageError);
+      expect((error as FinalizedCpmmSlippageError).originalSignature).toBe(sig);
+    }else if(typed==='amm'){
+      expect(error).toBeInstanceOf(FinalizedAmmV4SlippageError);
+    }else{
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('SWAP_ONCHAIN_FAILED');
+      expect(error).not.toBeInstanceOf(FinalizedCpmmSlippageError);
+      expect(error).not.toBeInstanceOf(FinalizedAmmV4SlippageError);
+    }
+    expect(sendRawTransaction).toHaveBeenCalledTimes(1);
+    expect(listTradeJournal('synthetic_direct_raydium')[0]).toMatchObject({
+      signature:sig,state:'failed',
+    });
+  });
+
 });
