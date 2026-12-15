@@ -3,6 +3,7 @@ import {executeApprovedUnifiedSpotOrder,executeApprovedUnifiedJitoBuyBundle,
   AuthorizedUnifiedFeeReceipt} from './unifiedSpotRouter';
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
+import {recordFinalizedSlippageRejection} from './smartSlippage';
 import chalk from 'chalk';
 import fetch from 'node-fetch';
 import readline from 'readline';
@@ -36,8 +37,18 @@ const MAX_SWAP_ATTEMPTS    = 4;
 
 // ── Event callback — set by sessionRunner for headless mode ─────────────────
 type SwapEventCallback = (type: 'buy' | 'sell', data: {
-  wallet: number; amount: string; tx: string; token: string;
+  wallet: number; amount: string; tx: string; token: string; solAmount?:string;
 }) => void;
+const settledSolVolume=new Map<string,number>();
+function emitSwapEvent(type:'buy'|'sell',data:{
+  wallet:number;amount:string;tx:string;token:string;solAmount?:string
+}):void{
+  const exact=settledSolVolume.get(data.tx);
+  settledSolVolume.delete(data.tx);
+  _swapEventCallback?.(type,{
+    ...data,...(Number.isFinite(exact)?{solAmount:exact!.toFixed(9)}:{}),
+  });
+}
 let _swapEventCallback: SwapEventCallback | null = null;
 export function setTradingEventCallback(fn: SwapEventCallback): void {
   _swapEventCallback = fn;
@@ -205,6 +216,8 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
         ' via '+settled.plan.selectedVenue+
         ' swap '+settled.receipt.signature+
         ' | '+describeLapFee(settled.platformFee)));
+      settledSolVolume.set(settled.receipt.signature,
+        direction==='buy'?amount:Math.max(0,Number(settled.receipt.netSolDeltaLamports)/1_000_000_000));
       return settled.receipt.signature;
     }catch(error){
       // The AMM v4 program finalized this specific signature as rejected for
@@ -214,6 +227,9 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
       if (isFinalizedAmmV4SlippageError(error) ||
            isFinalizedCpmmSlippageError(error) ||
            isFinalizedPumpSwapSlippageError(error)) {
+        const venue=isFinalizedAmmV4SlippageError(error)?'raydium-amm':
+          isFinalizedCpmmSlippageError(error)?'raydium-cpmm':'pumpswap-amm';
+        recordFinalizedSlippageRejection(venue,tokenAddress);
         console.log(chalk.yellow('Wallet '+walletNumber+
           ' — DEX order unfilled (finalized slippage); fresh quote on next trade.'));
         return null;
@@ -394,7 +410,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         if (buyTxHash) {
           const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-          _swapEventCallback?.('buy', { wallet: walletNumber, amount: buyAmount.toFixed(6), tx: buyTxHash, token: tokenAddress });
+          emitSwapEvent('buy', { wallet: walletNumber, amount: buyAmount.toFixed(6), tx: buyTxHash, token: tokenAddress });
           console.log(chalk.green(`Wallet ${chalk.cyan(walletNumber)} Buy ${chalk.yellow(buyAmount.toFixed(6))} SOL - Balance ${chalk.yellow(tokenBalance.toFixed(6))} ${chalk.yellow(tokenSymbol)}`));
           console.log(chalk.green(`Successful Buy https://solscan.io/tx/${buyTxHash}`));
         }
@@ -412,7 +428,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         if (buyTxHashSecond) {
           const tokenBalanceSecond = await getTokenBalance(raydiumSwap, tokenAddress);
-          _swapEventCallback?.('buy', { wallet: walletNumber, amount: buyAmountSecond.toFixed(6), tx: buyTxHashSecond, token: tokenAddress });
+          emitSwapEvent('buy', { wallet: walletNumber, amount: buyAmountSecond.toFixed(6), tx: buyTxHashSecond, token: tokenAddress });
           console.log(chalk.green(`Wallet ${chalk.cyan(walletNumber)} Buy ${chalk.yellow(buyAmountSecond.toFixed(6))} SOL - Balance ${chalk.yellow(tokenBalanceSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)}`));
           console.log(chalk.green(`Successful Buy https://solscan.io/tx/${buyTxHashSecond}`));
         }
@@ -432,7 +448,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
           const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
           if (sellTxHash) {
             const solBalance = await displayedSolForWallet(raydiumSwap);
-            _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
+            emitSwapEvent('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
             console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
             console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
           }
@@ -445,7 +461,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
             const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
             if (sellTxHashSecond) {
               const solBalanceSecond = await displayedSolForWallet(raydiumSwap);
-              _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
+              emitSwapEvent('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
               console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
               console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
             }
@@ -491,7 +507,7 @@ const sellPhase = async (
       const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
       if (sellTxHash) {
         const solBalance = await displayedSolForWallet(raydiumSwap);
-        _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
+        emitSwapEvent('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
         console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
         console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
       }
@@ -502,7 +518,7 @@ const sellPhase = async (
         const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
         if (sellTxHashSecond) {
           const solBalanceSecond = await displayedSolForWallet(raydiumSwap);
-          _swapEventCallback?.('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
+          emitSwapEvent('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
           console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
           console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
         }
@@ -588,9 +604,10 @@ export const routedJitoBuyPhase = async (
       for(const trade of trades){
         const item=byOwner.get(trade.owner);
         if(!item)throw Error('JITO_GROUP_SETTLED_UNKNOWN_WALLET');
-        _swapEventCallback?.('buy',{
+        emitSwapEvent('buy',{
           wallet:item.number,amount:item.amount.toFixed(6),
           tx:trade.receipt.signature,token:tokenAddress,
+          solAmount:item.amount.toFixed(9),
         });
         console.log(chalk.green(
           '[JITO] Wallet '+item.number+' unified grouped buy '+item.amount.toFixed(6)+
