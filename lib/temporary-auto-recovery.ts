@@ -156,6 +156,36 @@ export async function sweepExpiredTemporaryWallets(
       bySession.set(record.sessionId,list)
     }
   }
+  // A platform-created funding key can subsequently be used in a second
+  // token launch or as a trading-session admin. The earlier 12h manifest
+  // MUST NOT move funds while any other linked workload remains active.
+  const addressUsage=new Map<string,Set<string>>()
+  for(const [id,items] of bySession){
+    for(const row of items){
+      const linked=addressUsage.get(row.publicKey)||new Set<string>()
+      linked.add(id);addressUsage.set(row.publicKey,linked)
+    }
+  }
+  const inUseElsewhere=(address:string,currentId:string):boolean=>{
+    for(const id of addressUsage.get(address)||[]){
+      if(id===currentId)continue
+      try{
+        const lease=readTemporaryLease(id,dir)
+        if(lease&&!isTemporaryLeaseExpired(lease,now))return true
+        if(fs.existsSync(path.join(dir,id+'.pid'))||
+           fs.existsSync(path.join(dir,id+'.interrupted')))return true
+        for(const row of bySession.get(id)||[]){
+          if(row.publicKey!==address)continue
+          const launch=readTemporaryLaunchWallet(id,dir)
+          if(launch){
+            const attempt=findLaunchAttempt(row.userId,id)
+            if(!attempt||attempt.state!=='confirmed')return true
+          }
+        }
+      }catch{return true}
+    }
+    return false
+  }
   for(const [sessionId,records] of bySession){
     const sessionFile=path.join(dir,sessionId+'_session.json')
     if(!fs.existsSync(sessionFile))continue
@@ -188,7 +218,8 @@ export async function sweepExpiredTemporaryWallets(
       for(const record of records){
         const scope=assessTemporaryWalletScope(record,now,dir)
         if(scope.origin!=='verified_generated'||!scope.recoveryCandidate ||
-           record.userId!==session.userId){result.walletsSkipped++;continue}
+           record.userId!==session.userId||
+           inUseElsewhere(record.publicKey,sessionId)){result.walletsSkipped++;continue}
         try{
           const key=Keypair.fromSecretKey(bs58.decode(record.privateKey))
           if(key.publicKey.toBase58()!==record.publicKey)throw Error('RECOVERY_KEY_MISMATCH')
@@ -249,7 +280,8 @@ export async function sweepExpiredTemporaryWallets(
         throw Error('TEMPORARY_LAUNCH_SIGNED_OUTCOME_UNSETTLED')
       for(const record of records){
         if(record.userId!==manifest.userId||record.role==='mint'||
-           !eligible.has(record.publicKey)){result.walletsSkipped++;continue}
+           !eligible.has(record.publicKey)||
+           inUseElsewhere(record.publicKey,launchId)){result.walletsSkipped++;continue}
         const scope=assessTemporaryWalletScope(record,now,dir)
         if(!scope.transferAuthorized){result.walletsSkipped++;continue}
         try{
