@@ -13,6 +13,7 @@ jest.mock('../../src/swapConfig', () => ({
 
 const mockFetch = fetch as jest.MockedFunction<typeof fetch>
 describe('dashboard alert checkboxes reach actual worker delivery', () => {
+  const oldWebhook = process.env.ALERT_WEBHOOK_URL
   const oldTypes = process.env.ALERT_TYPES
   const oldSettingsDir = process.env.USER_SETTINGS_DIR
   let root: string
