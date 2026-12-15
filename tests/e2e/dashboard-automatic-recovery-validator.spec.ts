@@ -4,6 +4,7 @@ import bs58 from 'bs58'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {TEMPORARY_SESSION_IDLE_MS} from '../../lib/temporary-session-lease'
+import {claimPlatformWalletProof} from '../../lib/platform-wallet-issuance'
 test.setTimeout(300_000)
 
 const RPC='http://127.0.0.1:8899'
@@ -81,12 +82,32 @@ test('automatic recovery moves actual validator SOL from every eligible generate
     expect(response.status(),await response.text()).toBe(200)
     pending.push((await response.json()).data.wallets[0].address)
   }
+  // Reproduce a process death after a signed one-time claim, but before the
+  // session file was created. Recovery must not strand the issued key forever.
+  const orphanRes=await page.request.post('/api/wallet/platform-generate',{data:{
+    role:'admin',count:1,temporaryRecoveryAccepted:true,
+  }})
+  expect(orphanRes.status(),await orphanRes.text()).toBe(200)
+  const orphan=(await orphanRes.json()).data.wallets[0]
+  const orphanVault=JSON.parse(fs.readFileSync(
+    path.join(dir,'.pending-platform-wallets',orphan.address+'.json'),'utf8'))
+  const abandonedSession='AbandonedClaimValidatorQA'
+  claimPlatformWalletProof(orphanVault.userId,'admin',orphan.address,
+    orphan.platformProof,abandonedSession,dir)
+  expect(fs.existsSync(path.join(dir,abandonedSession+'_session.json'))).toBe(false)
+  pending.push(orphan.address)
   const balances=new Map<string,number>()
   for(const address of generatedAddresses){balances.set(address,150_000_000);await fund(address,150_000_000)}
   for(const address of pending){balances.set(address,180_000_000);await fund(address,180_000_000)}
   await fund(outside.publicKey.toBase58(),210_000_000)
   ageSession(sessionId);ageSession(importedId)
   pending.forEach(agePending)
+  const claimPath=path.join(dir,'.platform-issued-wallet-claims',orphan.address+'.claimed')
+  const staleClaim=JSON.parse(fs.readFileSync(claimPath,'utf8'))
+  const agedVault=JSON.parse(fs.readFileSync(path.join(
+    dir,'.pending-platform-wallets',orphan.address+'.json'),'utf8'))
+  staleClaim.claimedAt=new Date(Date.parse(agedVault.createdAt)+20_000).toISOString()
+  write(claimPath,staleClaim)
   const expiry=await page.request.post('/api/internal/session-expiry',{headers:cronHeader})
   expect(expiry.status(),await expiry.text()).toBe(200)
   expect((await expiry.json()).expired).toBeGreaterThanOrEqual(2)
