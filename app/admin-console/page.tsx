@@ -232,6 +232,12 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
     if (!selectedUser || !destination) return
     const selected = wallets.filter(w => w._selected)
     if (selected.length === 0) return
+    // Backend enforces a single explicit stopped session per transfer.
+    const selectedSessions = [...new Set(selected.map(w => w.sessionId))]
+    if (selectedSessions.length !== 1 || !selectedSessions[0]) {
+      setSweepResult({ok:false,error:'Choose wallets from one session at a time before sweeping.'})
+      return
+    }
 
     const confirmed = window.confirm(
       `Sweep ${selected.length} wallet${selected.length > 1 ? 's' : ''} → ${destination.slice(0, 12)}…?\n\nThis cannot be undone.`
@@ -243,10 +249,10 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
     try {
       const body: Record<string, any> = {
         userId: selectedUser.safeId,
+        sessionId: selectedSessions[0],
         destination,
         publicKeys: selected.map(w => w.publicKey),
       }
-      if (sessionFilter !== 'all') body.sessionId = sessionFilter
 
       const res = await fetch('/api/admin/sweep', {
         method: 'POST',
@@ -257,9 +263,10 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
       const json = await res.json()
       setSweepResult(json)
       if (json.ok) {
-        // Refresh balances after sweep
         await loadWallets(selectedUser, sessionFilter)
       }
+    } catch (error: any) {
+      setSweepResult({ok:false,error:error?.message || 'Unable to verify transfer. Check balances before retrying.'})
     } finally {
       setSweeping(false)
     }
@@ -473,7 +480,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                   <div className={`text-xs px-3 py-2 rounded ${sweepResult.ok ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-red-500/10 text-red-400 border border-red-500/20'}`}>
                     {sweepResult.ok ? (
                       <>
-                        ✓ Swept {sweepResult.data.totalSweptSol} SOL from {sweepResult.data.walletsSwiped} wallets
+                        ✓ Swept {sweepResult.data.totalSweptSol} SOL from {sweepResult.data.walletsSwept} wallets
                         {sweepResult.data.walletsSkipped > 0 && ` (${sweepResult.data.walletsSkipped} skipped)`}
                         {' · '}{sweepResult.data.txCount} tx{sweepResult.data.txCount !== 1 ? 's' : ''}
                       </>
