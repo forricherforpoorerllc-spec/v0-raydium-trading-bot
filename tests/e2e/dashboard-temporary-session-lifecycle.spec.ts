@@ -72,3 +72,46 @@ test('cron rejects unauthorized requests and never attempts a custody transfer',
  expect(result.status).toBe(200)
  expect(result.data.transfers).toBe(0)
 })
+
+
+test('real browser API issues platform funding and trading keys and creates a single-use recoverable session',async({page})=>{
+ await page.goto('/dashboard/new-session')
+ const funding=await page.request.post('/api/wallet/platform-generate',{data:{role:'admin',count:1}})
+ expect(funding.status(),await funding.text()).toBe(200)
+ const admin=(await funding.json()).data.wallets[0]
+ expect(admin.platformProof).toMatch(/^v1\./)
+ const traders=await page.request.post('/api/wallet/platform-generate',{data:{role:'trading',count:2}})
+ expect(traders.status(),await traders.text()).toBe(200)
+ const walletList=(await traders.json()).data.wallets
+ expect(walletList).toHaveLength(2)
+ const mint=Keypair.generate().publicKey.toBase58()
+ const body={
+   tokenAddress:mint,tokenName:'VerifiedPlatformKeyQA',tokenSymbol:'PKQA',
+   strategy:'INCREASE_VOLUME_ONLY',walletCount:2,
+   adminKeyMode:'import',adminPrivateKey:admin.privateKey,
+   adminWalletGeneratedForSession:true,adminWalletProof:admin.platformProof,
+   tradingWallets:walletList,solToDistribute:0,poolInfo:null,
+ }
+ const created=await page.request.post('/api/sessions',{data:body})
+ expect(created.status(),await created.text()).toBe(201)
+ const id=(await created.json()).data.sessionId
+ const saved=JSON.parse(fs.readFileSync(path.join(directory(),id+'_session.json'),'utf8'))
+ expect(saved.admin.keyOrigin).toBe('server_generated')
+ expect(saved.wallets.every((w:any)=>w.keyOrigin==='server_generated')).toBe(true)
+ expect(fs.existsSync(path.join(directory(),id+'.temporary-lease.json'))).toBe(true)
+ const reused=await page.request.post('/api/sessions',{data:body})
+ expect(reused.ok()).toBe(false)
+ expect((await reused.json()).error).toContain('PLATFORM_WALLET_ALREADY_ASSIGNED_TO_A_SESSION')
+ const imported=Keypair.generate()
+ const bs58=(await import('bs58')).default
+ const ext=await page.request.post('/api/sessions',{data:{
+  ...body,tokenName:'ImportedFundingQA',
+  adminPrivateKey:bs58.encode(imported.secretKey),adminWalletProof:undefined,
+  adminWalletGeneratedForSession:false,tradingWallets:undefined,
+ }})
+ expect(ext.status(),await ext.text()).toBe(201)
+ const extId=(await ext.json()).data.sessionId
+ const external=JSON.parse(fs.readFileSync(path.join(directory(),extId+'_session.json'),'utf8'))
+ expect(external.admin.keyOrigin).toBe('imported')
+ expect(external.wallets.every((w:any)=>w.keyOrigin==='server_generated')).toBe(true)
+})
