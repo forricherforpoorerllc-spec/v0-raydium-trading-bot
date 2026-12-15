@@ -5,13 +5,13 @@
  * is divided across trading wallets. Gets the math right before any real money moves.
  *
  * Constants from the codebase:
- *   PLATFORM_FEE_BPS = 0         (no funding charge; separate 50bps trade fee)
+ *   PLATFORM_FEE_BPS = 150       (original 1.5% distribution charge; separate 50bps trade fee)
  *   DIST_JITTER_PERCENT = 25    (+/- 25% per wallet)
  *   TX_FEE_BUFFER = 10_000      (lamports per wallet reserved for tx fees)
  *   LAMPORTS_PER_SOL = 1e9
  */
 
-const PLATFORM_FEE_BPS = 0
+const PLATFORM_FEE_BPS = 150
 const DIST_JITTER_PERCENT = 25
 const TX_FEE_BUFFER = 10_000
 const LAMPORTS_PER_SOL = 1e9
@@ -44,13 +44,12 @@ function buildDistribution(totalLamports: number, walletCount: number): number[]
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('Platform fee calculations', () => {
-  test('no platform fee is taken from 1 SOL wallet funding', () => {
-    expect(calcPlatformFee(LAMPORTS_PER_SOL)).toBe(0)
+  test('original 1.5% funding fee is deducted from 1 SOL distribution', () => {
+    expect(calcPlatformFee(LAMPORTS_PER_SOL)).toBe(15_000_000)
   })
 
-  test('funding charge is disabled (0 BPS)', () => {
-    // Trading fees accrue separately at 50 BPS per finalized swap
-    expect(PLATFORM_FEE_BPS / 10000).toBe(0)
+  test('1.5% funding fee is distinct from per-trade 0.5% charge', () => {
+    expect(PLATFORM_FEE_BPS / 10000).toBe(0.015)
   })
 
   test('fee scales linearly with input', () => {
@@ -63,8 +62,8 @@ describe('Platform fee calculations', () => {
     expect(calcPlatformFee(0)).toBe(0)
   })
 
-  test('fee on 100,000,000 lamports (0.1 SOL) = 0 lamports', () => {
-    expect(calcPlatformFee(100_000_000)).toBe(0)
+  test('fee on 100,000,000 lamports (0.1 SOL) = 1,500,000 lamports', () => {
+    expect(calcPlatformFee(100_000_000)).toBe(1_500_000)
   })
 
   test('distributable amount accounts for fee AND tx fee buffers', () => {
@@ -72,12 +71,12 @@ describe('Platform fee calculations', () => {
     const wallets = 10
     const distributable = calcDistributable(adminBalance, wallets)
 
-    const expectedFee = 0
+    const expectedFee = 15_000_000
     const expectedBuffer = TX_FEE_BUFFER * (wallets + 1) // 110,000
 
     expect(distributable).toBe(adminBalance - expectedFee - expectedBuffer)
-    expect(distributable).toBe(1_000_000_000 - 0 - 110_000)
-    expect(distributable).toBe(999_890_000)
+    expect(distributable).toBe(1_000_000_000 - 15_000_000 - 110_000)
+    expect(distributable).toBe(984_890_000)
   })
 
   test('distributable is 0 or negative when admin balance is too low', () => {
