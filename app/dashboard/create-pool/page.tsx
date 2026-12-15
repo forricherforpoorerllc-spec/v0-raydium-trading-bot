@@ -117,6 +117,7 @@ function CreatePoolInner() {
   const [raydiumSnipeCount, setRaydiumSnipeCount] = useState(prefilledMode === 'pool+snipe' ? 1 : 0)
   const [raydiumSnipeSolPerWallet, setRaydiumSnipeSolPerWallet] = useState("0.1")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
+  const [sourceLaunchRecoveryId,setSourceLaunchRecoveryId]=useState('')
   const [temporaryRecoveryAccepted,setTemporaryRecoveryAccepted]=useState(false)
 
   // Step 3 (pool+volume only) — Volume Config
@@ -192,6 +193,7 @@ function CreatePoolInner() {
       const ctx = JSON.parse(raw)
       if (ctx.adminPrivateKey) {
         setAdminPrivateKey(ctx.adminPrivateKey)
+        setSourceLaunchRecoveryId(typeof ctx.sourceLaunchRecoveryId==='string'?ctx.sourceLaunchRecoveryId:'')
         setFromPipeline(true)
         pipelineConsumed[1](true)
       }
@@ -371,6 +373,7 @@ function CreatePoolInner() {
         mode: "raydium",
         requestId:stablePoolRequestId,
         temporaryRecoveryAccepted,
+        sourceLaunchRecoveryId:sourceLaunchRecoveryId||undefined,
         createPool: true,
         existingMintAddress: tokenAddress.trim(),
         adminPrivateKey: adminPrivateKey.trim(),
