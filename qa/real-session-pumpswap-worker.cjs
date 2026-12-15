@@ -163,7 +163,7 @@ async function main(){
   for(const w of wallets)assert(
     (await conn.getBalance(new PublicKey(w.publicKey),'finalized'))>300_000_000,
     'REAL_SESSION_WALLET_NOT_FUNDED_'+w.publicKey);
-  assert(await conn.getBalance(payee.publicKey,'finalized')===90_000_000,
+  assert(await conn.getBalance(payee.publicKey,'finalized')===105_000_000,
     'REAL_SESSION_FUNDING_INCORRECT_PLATFORM_FEE');
   const off=mgr.events.on(sess.sessionId,e=>sessionEvents.push(e));
   const startRoute=require(path.join(root,'app/api/sessions/[id]/start/route.ts')).POST;
@@ -219,7 +219,7 @@ async function main(){
       tokenUnits:tokens.toString(),paidLamports:payout.feeLamports});
   }
   const finalPayee=await conn.getBalance(payee.publicKey,'finalized');
-  assert(earned>0n&&finalPayee===90_000_000+Number(earned),
+  assert(earned>0n&&finalPayee===105_000_000+Number(earned),
     'REAL_WORKER_LAP_FEES_NOT_PAID_TO_PAYEE');
   const journals=listCustodyJournal(sess.sessionId);
   assert(payoutReceipts.every(sig=>journals.some(j=>
