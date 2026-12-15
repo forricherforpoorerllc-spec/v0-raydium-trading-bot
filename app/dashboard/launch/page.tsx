@@ -110,6 +110,12 @@ export default function LaunchPage() {
   const [snipeCount, setSnipeCount] = useState(2)
   const [snipeSolPerWallet, setSnipeSolPerWallet] = useState("0.5")
 
+  // Existing maker/volume/holder engine, not a separate trading mode.
+  const [autoTradeAfterLaunch,setAutoTradeAfterLaunch]=useState(false)
+  const [tradingWalletCount,setTradingWalletCount]=useState('2')
+  const [tradingSolToDistribute,setTradingSolToDistribute]=useState('1')
+  const [tradingStrategy,setTradingStrategy]=useState<'INCREASE_MAKERS_VOLUME'|'INCREASE_VOLUME_ONLY'|'INCREASE_HOLDERS'>('INCREASE_MAKERS_VOLUME')
+
   // Post-launch actions
   const [revokeMint, setRevokeMint] = useState(true)
   const [revokeFreeze, setRevokeFreeze] = useState(true)
@@ -160,7 +166,8 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; graduation?: {phase:string;note:string;canonicalDestinationPool:string|null;destinationPoolProgramVerified:boolean;safeToAssumeTradableDestination:false}; graduationNote?:string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; graduation?: {phase:string;note:string;canonicalDestinationPool:string|null;destinationPoolProgramVerified:boolean;safeToAssumeTradableDestination:false}; graduationNote?:string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[];
+    tradingSession?:{sessionId:string;status:'created'|'starting'};tradingNote?:string
   } | null>(null)
 
   const [errors, setErrors] = useState<string[]>([])
@@ -307,7 +314,7 @@ export default function LaunchPage() {
 
   const activeBuyerCount = mode === "pumpfun" || raydiumExistingSnipe ? snipeCount : 0
   const platformFeeSol = launchPlatformFeeSol(mode === "raydium" ? (raydiumExistingSnipe ? 'raydium-amm-v4' : 'raydium-cpmm') : mode, activeBuyerCount)
-  const estimatedRequiredSol = (() => {
+  const launchOnlyEstimatedSol = (() => {
     const jitoTipSol = (parseInt(jitoTip) || 100_000) / 1e9
     const pumpSnipeSol = (parseFloat(snipeSolPerWallet) || 0) * activeBuyerCount
     if (mode === "pumpfun") {
@@ -333,6 +340,10 @@ export default function LaunchPage() {
       metadataRentSol + cpmmCreateSol + cpmmPoolRentSol +
       bufferSol + pumpSnipeSol + raydiumSnipeBufferSol
   })()
+
+  const estimatedRequiredSol=launchOnlyEstimatedSol+
+    ((mode==='launchlab'||mode==='pumpswap')&&autoTradeAfterLaunch?
+      (Number(tradingSolToDistribute)||0)*1.015+0.02:0)
 
   useEffect(() => {
     if (dryRun || !adminPrivateKey.trim()) {
@@ -381,6 +392,15 @@ export default function LaunchPage() {
       const creatorBuy=parseFloat(devBuySol)
       if(!Number.isFinite(creatorBuy)||creatorBuy<0||creatorBuy>10)errs.push("LaunchLab creator buy must be 0 to 10 SOL")
       if(dryRun)errs.push("LaunchLab standard requires real signed token creation; simulated success is disabled")
+    }
+    if((mode==='launchlab'||mode==='pumpswap')&&autoTradeAfterLaunch){
+      const count=Number(tradingWalletCount),sol=Number(tradingSolToDistribute)
+      if(!Number.isSafeInteger(count)||count<1||count>100)
+        errs.push('Trading wallet count must be 1–100')
+      if(!Number.isFinite(sol)||sol<=0||sol>500)
+        errs.push('Trading distribution must be positive SOL within the supported limit')
+      if(!temporaryRecoveryAccepted)
+        errs.push('Automatic trading requires temporary generated-wallet recovery authorization')
     }
     if(mode==="pumpswap"){
       if(!existingMintAddress.trim())errs.push("Existing SPL mint address is required for PumpSwap")
@@ -485,6 +505,10 @@ export default function LaunchPage() {
         adminPrivateKey: adminPrivateKey.trim(),
         adminWalletProof:adminKeyMode==='generate'?genWalletProof:undefined,
         temporaryRecoveryAccepted,
+        startTrading:(mode==='launchlab'||mode==='pumpswap')&&autoTradeAfterLaunch,
+        tradingWalletCount:Number(tradingWalletCount),
+        tradingSolToDistribute:Number(tradingSolToDistribute),
+        tradingStrategy,
         name: name.trim(),
         symbol: symbol.trim(),
         description: description.trim(),
@@ -525,6 +549,8 @@ export default function LaunchPage() {
         platformFeeStatus:d.platformFeeStatus,
         platformFeeSignature:d.platformFeeSignature,
         postLaunchErrors:d.postLaunchErrors,
+        tradingSession:d.tradingSession,
+        tradingNote:d.tradingNote,
       })
       if (!dryRun && d.bundleStatus === 'landed') {
         try {
