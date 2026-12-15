@@ -16,12 +16,16 @@ interface WalletRow {
   sessionId: string
   userId: string
   lap: number
-  role: 'admin' | 'trading' // backend 'admin' = customer's session funding wallet; never platform owner
+  role: 'admin' | 'trading' | 'pending' // customer funding and pending issued keys are never platform-owner keys
   publicKey: string
   tokenAddress: string
   createdAt: string
   solBalance: number
   _selected?: boolean
+  temporaryRecovery?: {
+    temporarySession:boolean;expiresAt:string|null;expired:boolean;
+    origin:string;recoveryCandidate:boolean;transferAuthorized:false
+  }
   ownerRecoveryReview?: {
     status: 'not_applicable' | 'active_or_interrupted' | 'not_archived' |
       'archival_date_unverified' | 'under_12_hours' | 'review_due'
@@ -287,7 +291,8 @@ function OwnerConsole({ token, onLogout }: { token: string; onLogout: () => void
   // ── Non-zero balance totals ───────────────────────────────────────────────
   const totalSOL = wallets.reduce((s, w) => s + w.solBalance, 0)
   const nonEmpty = wallets.filter(w => w.solBalance > 0).length
-  const reviewDueCount = wallets.filter(w => w.ownerRecoveryReview?.reviewDue).length
+  const reviewDueCount = wallets.filter(w => w.temporaryRecovery?.temporarySession
+    ? w.temporaryRecovery.recoveryCandidate : w.ownerRecoveryReview?.reviewDue).length
   const selectedSOL = selectableWallets.filter(w => w._selected).reduce((s, w) => s + w.solBalance, 0)
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -435,14 +440,14 @@ function OwnerConsole({ token, onLogout }: { token: string; onLogout: () => void
                               type="checkbox"
                               checked={!!w._selected}
                               disabled={w.role !== 'trading'}
-                              title={w.role !== 'trading' ? 'Customer funding wallet is excluded from the owner sweep' : 'Select trading wallet'}
+                              title={w.role !== 'trading' ? 'Unassigned/funding wallet: available for temporary recovery review, not eligible for the old trading-only sweep' : 'Select trading wallet'}
                               onChange={() => toggleWallet(w.publicKey)}
                               className="accent-emerald-500"
                             />
                           </td>
                           <td className="px-4 py-2">
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${w.role === 'admin' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/10 text-blue-400'}`}>
-                              {w.role === 'admin' ? 'Customer funding wallet' : 'Customer trading wallet'}
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${w.role !== 'trading' ? 'bg-amber-500/20 text-amber-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                              {w.role === 'admin' ? 'Customer funding wallet' : w.role === 'pending' ? 'Unassigned generated wallet' : 'Customer trading wallet'}
                             </span>
                           </td>
                           <td className="px-4 py-2">
@@ -457,13 +462,21 @@ function OwnerConsole({ token, onLogout }: { token: string; onLogout: () => void
                             </a>
                           </td>
                           <td className="px-4 py-2 text-white/40 truncate max-w-[140px]">
-                            {w.sessionId.slice(0, 18)}…
+                            {w.role==='pending' ? 'Pending session' : w.sessionId.slice(0, 18)+'…'}
                           </td>
                           <td className={`px-4 py-2 text-right font-mono ${w.solBalance > 0 ? 'text-emerald-400' : 'text-white/20'}`}>
                             {w.solBalance > 0 ? w.solBalance.toFixed(6) : '—'}
                           </td>
                           <td className="px-4 py-2 text-[11px]">
-                            {w.ownerRecoveryReview?.status === 'review_due' ? (
+                            {w.temporaryRecovery?.temporarySession ? (
+                              <span className={w.temporaryRecovery.recoveryCandidate ? 'text-amber-400' : 'text-white/50'}>
+                                {w.temporaryRecovery.recoveryCandidate
+                                  ? '12h temporary-wallet review due — transfer not authorized'
+                                  : w.temporaryRecovery.expired
+                                    ? '12h expired — no platform-issued transfer authority'
+                                    : '12h temporary use until '+(w.temporaryRecovery.expiresAt ? new Date(w.temporaryRecovery.expiresAt).toLocaleString() : 'unknown')}
+                              </span>
+                            ) : w.ownerRecoveryReview?.status === 'review_due' ? (
                               <span className="text-amber-400">12h archived wallet review due</span>
                             ) : w.ownerRecoveryReview?.status === 'under_12_hours' ? (
                               <span className="text-white/50">Review after {new Date(w.ownerRecoveryReview.reviewDueAt!).toLocaleString()}</span>
