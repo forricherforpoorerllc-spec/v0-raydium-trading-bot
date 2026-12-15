@@ -9,7 +9,9 @@ import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,createCloseAccountInstruction} fr
 import bs58 from 'bs58'
 import {listRecoveryUsers,readRecoveryFile,WalletRecord} from './wallet-recovery'
 import {readPendingPlatformWallets,readPendingPlatformWalletKey} from './platform-wallet-issuance'
-import {readTemporaryLease} from './temporary-session-lease'
+import {readTemporaryLease,isTemporaryLeaseExpired} from './temporary-session-lease'
+import {readTemporaryLaunchWallet} from './temporary-launch-wallet'
+import {findLaunchAttempt} from './launch-attempts'
 import {verifyTemporaryCustodyAuthorization} from './temporary-custody-authorization'
 import {configuredCustodyPayee} from './residual-custody-policy'
 import {assessTemporaryWalletScope} from './temporary-wallet-inventory'
@@ -199,6 +201,69 @@ export async function sweepExpiredTemporaryWallets(
         }
       }
     }catch{result.walletsFailed++;result.errors.push('session-recovery-blocked')}
+    finally{if(release)release()}
+  }
+  // Standalone token launches own a separate 12-hour manifest. They can
+  // contain a generated funding/admin wallet and server-created purchase
+  // wallets, but NEVER a mint-signing account or an imported private key.
+  // Launch state and original signatures must be fully settled before custody.
+  for(const [launchId,records] of bySession){
+    let manifest
+    try{manifest=readTemporaryLaunchWallet(launchId,dir)}
+    catch{result.walletsFailed++;result.errors.push('launch-recovery-inventory-unavailable');continue}
+    if(!manifest)continue
+    let lease
+    try{lease=readTemporaryLease(launchId,dir)}catch{result.walletsFailed++;continue}
+    if(!lease?.expiredAt||!isTemporaryLeaseExpired(lease,now)||
+       !verifyTemporaryCustodyAuthorization(manifest.temporaryRecoveryConsent,
+         lease.createdAt,lease.expiresAt,now))continue
+    const eligible=new Set(manifest.generatedAddresses||[])
+    if(manifest.adminOrigin==='verified_generated')eligible.add(manifest.adminAddress)
+    if(!eligible.size)continue
+    let attempt
+    try{attempt=findLaunchAttempt(manifest.userId,launchId)}catch{continue}
+    if(!attempt||attempt.state!=='confirmed')continue
+    // An auto-started trading child may still use this original funding key.
+    // Expiring the launch manifest does not terminate that separate session.
+    if(attempt.tradingSessionId){
+      const child=attempt.tradingSessionId
+      try{
+        const childLease=readTemporaryLease(child,dir)
+        if(!childLease?.expiredAt||
+           fs.existsSync(path.join(dir,child+'.pid'))||
+           fs.existsSync(path.join(dir,child+'.interrupted')))continue
+      }catch{continue}
+    }
+    let release:(()=>void)|undefined
+    try{
+      release=acquireArchivedRecoveryFence(dir,launchId)
+      const current=readTemporaryLaunchWallet(launchId,dir)
+      const after=readTemporaryLease(launchId,dir)
+      if(!current||!after?.expiredAt||
+         JSON.stringify(current.temporaryRecoveryConsent)!==
+           JSON.stringify(manifest.temporaryRecoveryConsent))
+        throw Error('TEMPORARY_LAUNCH_RECOVERY_CHANGED')
+      const trades=await reconcileTradeJournal(conn,launchId)
+      const custody=await reconcileCustodyJournal(conn,launchId)
+      if(trades.unresolved||trades.failed||custody.unresolved||custody.failed)
+        throw Error('TEMPORARY_LAUNCH_SIGNED_OUTCOME_UNSETTLED')
+      for(const record of records){
+        if(record.userId!==manifest.userId||record.role==='mint'||
+           !eligible.has(record.publicKey)){result.walletsSkipped++;continue}
+        const scope=assessTemporaryWalletScope(record,now,dir)
+        if(!scope.transferAuthorized){result.walletsSkipped++;continue}
+        try{
+          const key=Keypair.fromSecretKey(bs58.decode(record.privateKey))
+          if(key.publicKey.toBase58()!==record.publicKey)
+            throw Error('TEMPORARY_LAUNCH_BACKUP_KEY_MISMATCH')
+          const settled=await settleOne(conn,key,launchId,payee,funder)
+          if(settled.signatures.length){result.walletsSwept++
+            result.totalSweptLamports+=settled.lamports
+            result.txs.push(...settled.signatures)}
+          else result.walletsSkipped++
+        }catch{result.walletsFailed++;result.errors.push('launch-generated-wallet-recovery-failed')}
+      }
+    }catch{result.walletsFailed++;result.errors.push('launch-recovery-blocked')}
     finally{if(release)release()}
   }
   // Wallets issued but never assigned to a trading session are tracked in
