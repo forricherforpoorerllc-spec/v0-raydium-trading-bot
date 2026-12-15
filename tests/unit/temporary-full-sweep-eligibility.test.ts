@@ -9,7 +9,7 @@ const address=()=>Keypair.generate().publicKey.toBase58()
 describe('12-hour all-generated-wallet sweep, new versioned consent',()=>{
  const saved={...process.env},id='temporary-recovery-qa',uid='1234567890abcdef1234567890abcdef'
  const admin=address(),active=address(),holder=address(),retired=address(),imported=address()
- const payee=address(),fee=address(),start=Date.UTC(2026,11,15,10)
+ const payee=address(),fee=address(),start=Date.UTC(2024,0,15,10)
  let dir:string
  const rec=(role:string,publicKey:string)=>({sessionId:id,userId:uid,role,publicKey,lap:0,createdAt:new Date(start).toISOString()})
  function write(consent:any,stage='complete'){
