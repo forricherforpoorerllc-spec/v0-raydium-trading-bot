@@ -70,14 +70,17 @@ export function assessStandaloneMintWallet(
  const manifest=readTemporaryLaunchWallet(id,sessionDir)
  if(!manifest)return null
  const lease=readTemporaryLease(id,sessionDir)
- if(!lease||manifest.userId!==userId||manifest.adminAddress!==publicKey)
+ const verifiedGenerated=manifest.generatedAddresses?.includes(publicKey)===true ||
+   (manifest.adminAddress===publicKey&&manifest.adminOrigin==='verified_generated')
+ const linked=manifest.adminAddress===publicKey||verifiedGenerated
+ if(!lease||manifest.userId!==userId||!linked
   return {temporarySession:true,expiresAt:lease?.expiresAt||null,expired:false,
    origin:'not_in_session',recoveryCandidate:false,transferAuthorized:false}
  const expired=isTemporaryLeaseExpired(lease,now)
  return {temporarySession:true,expiresAt:lease.expiresAt,expired,
-  origin:manifest.generatedAddresses?.includes(publicKey)?'verified_generated':manifest.adminOrigin,
-  recoveryCandidate:expired&&manifest.adminOrigin==='verified_generated',
-  transferAuthorized:expired&&manifest.adminOrigin==='verified_generated'&&
+  origin:verifiedGenerated?'verified_generated':manifest.adminOrigin,
+  recoveryCandidate:expired&&verifiedGenerated,
+  transferAuthorized:expired&&verifiedGenerated&&
     verifyTemporaryCustodyAuthorization(manifest.temporaryRecoveryConsent,
       lease.createdAt,lease.expiresAt,now)}
 }
