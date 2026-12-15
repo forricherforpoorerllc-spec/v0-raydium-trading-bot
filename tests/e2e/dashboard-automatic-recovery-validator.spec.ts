@@ -154,6 +154,9 @@ test('failed original signed Solana transaction is finalized before unattended r
   if(process.env.TEMPORARY_RECOVERY_LOCAL_VALIDATOR!=='true'||
      process.env.RPC_URL!==RPC||process.env.DRY_RUN!=='false')
     throw Error('FINALIZED_FAILED_TRANSFER_QA_LOCAL_ONLY')
+  // Each Playwright invocation has its own browser context. Establish the
+  // real ephemeral user cookie before submitting the authenticated API call.
+  await page.goto('/dashboard/sessions')
   const created=await page.request.post('/api/sessions',{data:{
     tokenAddress:mint,tokenName:'RejectedSignatureRecoveryQA',tokenSymbol:'RSQA',
     walletCount:1,strategy:'INCREASE_VOLUME_ONLY',adminKeyMode:'generate',
