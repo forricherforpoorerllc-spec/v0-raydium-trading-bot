@@ -35,6 +35,13 @@ test('owner console: actual account inventory, fixed session selector, and safe 
   await page.goto('/test-admin-console-path')
   await page.locator('input[type=password]').fill(OWNER_SECRET)
   await page.getByRole('button',{name:'Enter'}).click()
+  const statusResponse=await page.request.get('/api/admin/recovery-status',{headers:{'x-owner-token':OWNER_SECRET}})
+  expect(statusResponse.status()).toBe(200)
+  const monitor=await statusResponse.json()
+  expect(monitor.enabled).toBe(false)
+  expect(monitor.autoSweepEnabled).toBe(false)
+  expect(monitor.transfersActive).toBe(false)
+  await expect(page.getByText(/Archived-wallet automatic transfers: not active/)).toBeVisible()
   await page.getByRole('button',{name:new RegExp(uid!.slice(0,20))}).click()
 
   const tbody=page.locator('table tbody')
