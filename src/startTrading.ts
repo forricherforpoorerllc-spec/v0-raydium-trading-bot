@@ -1,6 +1,6 @@
 import RaydiumSwap, {toSwapBaseUnits} from './RaydiumSwap';
 import {executeApprovedUnifiedSpotOrder,executeApprovedUnifiedJitoBuyBundle,
-  AuthorizedUnifiedFeeReceipt} from './unifiedSpotRouter';
+  executeApprovedUnifiedJitoSellBundle,AuthorizedUnifiedFeeReceipt} from './unifiedSpotRouter';
 import 'dotenv/config';
 import { swapConfig } from './swapConfig';
 import {recordFinalizedSlippageRejection} from './smartSlippage';
@@ -483,49 +483,111 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 // These only activate when JITO_ENABLED=true in .env.
 // Non-Jito path (swapLoop) is completely unaffected.
 
-// Extracted sell phase — identical to swapLoop sell logic, used by jitoTradingLoop
-// so Jito and non-Jito paths share the same sell behavior.
-const sellPhase = async (
-  raydiumSwap: RaydiumSwap,
-  walletNumber: number,
+// Use the same signed Jupiter Build + Jito transport for sells as for buys.
+// The original per-wallet jittered sell windows, one/two sell attempts per
+// iteration, and token-percentage choices are retained. Multiple independent
+// sell wallets now share ONE admin Jito tip, just like the grouped buy phase.
+export const routedJitoSellPhase = async (
+  walletInstances: Array<{ swap: RaydiumSwap; number: number }>,
+  adminKeypair: Keypair,
   globalTradingFlag: { value: boolean }
 ) => {
-  const jitterFrac = swapConfig.LAP_DURATION_JITTER_PERCENT / 100;
-  const sellBase  = currentTradeStrategy === 'INCREASE_HOLDERS'
-    ? swapConfig.HOLDER_SELL_DURATION_MS
-    : swapConfig.sellDuration;
-  const lapSellMs = sellBase * (1 + (Math.random() * 2 - 1) * jitterFrac);
-  const sellStartTime = Date.now();
-  while (globalTradingFlag.value && Date.now() - sellStartTime < lapSellMs) {
-    if (tradingPaused) {
-      await sleepMs(1000);
-      continue;
-    }
-    const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-    if (tokenBalance > 0.001) {
-      const sellAmount = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalance);
-      const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
-      if (sellTxHash) {
-        const solBalance = await displayedSolForWallet(raydiumSwap);
-        emitSwapEvent('sell', { wallet: walletNumber, amount: sellAmount.toFixed(6), tx: sellTxHash, token: tokenAddress });
-        console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmount.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalance.toFixed(6))} SOL`));
-        console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHash}`));
-      }
-      await sleepMs(swapConfig.loopInterval / 2);
-      const tokenBalanceSecond = await getTokenBalance(raydiumSwap, tokenAddress);
-      if (tokenBalanceSecond > 0.001) {
-        const sellAmountSecond = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalanceSecond);
-        const sellTxHashSecond = await performSwap(raydiumSwap, 'sell', sellAmountSecond, walletNumber);
-        if (sellTxHashSecond) {
-          const solBalanceSecond = await displayedSolForWallet(raydiumSwap);
-          emitSwapEvent('sell', { wallet: walletNumber, amount: sellAmountSecond.toFixed(6), tx: sellTxHashSecond, token: tokenAddress });
-          console.log(chalk.red(`Wallet ${chalk.cyan(walletNumber)} Sell ${chalk.yellow(sellAmountSecond.toFixed(6))} ${chalk.yellow(tokenSymbol)} - Balance ${chalk.yellow(solBalanceSecond.toFixed(6))} SOL`));
-          console.log(chalk.red(`Successful Sell https://solscan.io/tx/${sellTxHashSecond}`));
+  const base=currentTradeStrategy==='INCREASE_HOLDERS'
+    ?swapConfig.HOLDER_SELL_DURATION_MS:swapConfig.sellDuration;
+  const phaseStart=Date.now();
+  const endByWallet=new Map<number,number>(walletInstances.map(({number})=>[
+    number,phaseStart+getJitteredDurationMs(base,swapConfig.LAP_DURATION_JITTER_PERCENT),
+  ]));
+  const connection=walletInstances[0]?.swap.connection;
+  if(!connection)return;
+  const sessionId=process.env.BOT_SESSION_ID||'standalone';
+  while(globalTradingFlag.value&&walletInstances.some(({number})=>
+    Date.now()<(endByWallet.get(number)??0))){
+    if(tradingPaused){await sleepMs(1000);continue;}
+    // The normal sell phase attempts up to two sells for each active wallet.
+    // Splitting those attempts into ordered batches preserves that behavior.
+    for(let attempt=0;attempt<2;attempt++){
+      if(!globalTradingFlag.value||tradingPaused)break;
+      const eligible=walletInstances.filter(({number})=>
+        Date.now()<(endByWallet.get(number)??0));
+      for(const group of chunkArray(eligible,4)){
+        if(!globalTradingFlag.value||tradingPaused)break;
+        const attempts=await Promise.allSettled(group.map(async({swap,number})=>{
+          const tokenBalance=await getTokenBalance(swap,tokenAddress);
+          if(tokenBalance<=0.001)return null;
+          const amount=getRandomSellAmount(
+            swapConfig.minSellPercentage,swapConfig.maxSellPercentage,tokenBalance);
+          const decimals=await swap.getTokenDecimals(tokenAddress);
+          const units=toSwapBaseUnits(amount,decimals);
+          if(units<=0n)return null;
+          return {number,amount,request:{
+            owner:swap.keypair.publicKey.toBase58(),
+            tokenMint:tokenAddress,direction:'sell' as const,
+            inputAmountBaseUnits:units.toString(),tokenDecimals:decimals,
+          },signer:swap.keypair};
+        }));
+        const preflightError=attempts.find(
+          (r):r is PromiseRejectedResult=>r.status==='rejected');
+        if(preflightError)throw withTradingErrorContext(
+          'JITO_SELL_GROUP_PREPARATION_FAILED',preflightError.reason);
+        const ready=attempts
+          .filter((r):r is PromiseFulfilledResult<{
+            number:number;amount:number;
+            request:{owner:string;tokenMint:string;direction:'sell';
+              inputAmountBaseUnits:string;tokenDecimals:number};
+            signer:Keypair;
+          }|null>=>r.status==='fulfilled')
+          .map(r=>r.value).filter((v):v is NonNullable<typeof v>=>v!==null);
+        if(!ready.length)continue;
+        const byOwner=new Map(ready.map(item=>[item.request.owner,item]));
+        const reportVerified=(trades:Awaited<ReturnType<
+          typeof executeApprovedUnifiedJitoSellBundle>>['trades'])=>{
+          for(const trade of trades){
+            const item=byOwner.get(trade.owner);
+            if(!item)throw Error('JITO_SELL_GROUP_SETTLED_UNKNOWN_WALLET');
+            settledSolVolume.set(trade.receipt.signature,
+              Math.max(0,Number(trade.receipt.netSolDeltaLamports)/1_000_000_000));
+            emitSwapEvent('sell',{
+              wallet:item.number,amount:item.amount.toFixed(6),
+              tx:trade.receipt.signature,token:tokenAddress,
+            });
+            console.log(chalk.red('[JITO] Wallet '+item.number+
+              ' unified grouped sell '+item.amount.toFixed(6)+
+              ' token: '+trade.receipt.signature+' | '+
+              describeLapFee(trade.platformFee)));
+          }
+        };
+        let settled:Awaited<ReturnType<typeof executeApprovedUnifiedJitoSellBundle>>;
+        try{
+          settled=await executeApprovedUnifiedJitoSellBundle(
+            ready.map(({request,signer})=>({request,signer})),
+            connection,adminKeypair,
+            {approvedFeeBps:50,sessionId,settlementMode:'lap'},
+          );
+        }catch(error){
+          const code=error instanceof Error?error.message:'';
+          const signed=(error as {jitoGroupSwapSignatures?:unknown})
+            ?.jitoGroupSwapSignatures;
+          // Only skip definitively pre-sign SOL budget failures. Once signed,
+          // an uncertain Jito receipt must stop the phase without a resend.
+          if(!Array.isArray(signed)&&(
+            code==='UNIFIED_SPOT_LAP_SELL_NETWORK_SOL_INSUFFICIENT'||
+            code==='UNIFIED_SPOT_JITO_TIP_AND_TRADE_SOL_UNFUNDED')){
+            console.log(chalk.yellow('[JITO] Sell network reserve reached; group skipped.'));
+            continue;
+          }
+          const verified=(error as {jitoVerifiedTrades?:unknown})?.jitoVerifiedTrades;
+          if(Array.isArray(verified)&&verified.length)reportVerified(verified);
+          throw error;
         }
+        reportVerified(settled.trades);
+        console.log(chalk.green('[JITO] Unified sell bundle '+settled.bundleId+
+          ' verified with '+settled.trades.length+' swaps and one admin tip'));
       }
-    } else {
-      await sleepMs(swapConfig.loopInterval);
+      if(attempt===0&&globalTradingFlag.value)
+        await sleepMs(swapConfig.loopInterval/2);
     }
+    if(globalTradingFlag.value)await sleepMs(swapConfig.loopInterval/2);
   }
 };
 
@@ -669,9 +731,7 @@ const jitoTradingLoop = async (
 
       // 2. Sell phase — the same approved Jupiter/Jito router settles sells.
       if (globalTradingFlag.value) {
-        await Promise.all(
-          walletInstances.map(({ swap, number }) => sellPhase(swap, number, globalTradingFlag))
-        );
+        await routedJitoSellPhase(walletInstances,adminKeypair,globalTradingFlag);
       }
     }
   } catch (err: any) {
