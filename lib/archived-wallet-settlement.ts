@@ -7,8 +7,9 @@ import type { Connection } from '@solana/web3.js'
 import { listTradeJournal, markTradeJournal } from '@/src/tradeJournal'
 import { listCustodyJournal, markCustodyJournal } from '@/src/custodyJournal'
 import { requireResolvedForwardWallets } from '@/src/authorizedSpotForward'
+import {verifyFinalizedRejectedSwaps} from '@/src/finalizedFailedTradeGuard'
 
-type Entry = { signature:string; state:string; createdAt:string; payer:string }
+type Entry = { signature:string; state:string; createdAt:string; payer:string; kind?:string }
 export async function verifyArchivedWalletReceipts(
   conn:Connection, sessionId:string, walletAddress:string, archivedAt:string,
   sessionDir:string,
@@ -34,12 +35,23 @@ export async function verifyArchivedWalletReceipts(
         if(item.payer!==walletAddress)continue
       }
       if(item.state==='confirmed')continue
-      if(item.state==='failed')throw Error('ARCHIVED_WALLET_EARLIER_RECEIPT_FAILED')
+      if(item.state==='failed'){
+        if(kind!=='trade'||item.kind!=='swap')
+          throw Error('ARCHIVED_WALLET_EARLIER_RECEIPT_FAILED')
+        await verifyFinalizedRejectedSwaps(conn,[{
+          signature:item.signature,state:'failed',kind:'swap',
+        }])
+        continue
+      }
       const result=await conn.getSignatureStatuses([item.signature],{searchTransactionHistory:true})
       const state=result.value?.[0]
       if(!state || state.confirmationStatus!=='finalized')
         throw Error('ARCHIVED_WALLET_ORIGINAL_TRANSACTION_UNRESOLVED')
       if(state.err){
+        if(kind==='trade'&&item.kind==='swap'){
+          markTradeJournal(item.signature,'failed',sessionId,'Finalized chain rejection',state.slot)
+          continue
+        }
         if(kind==='trade')markTradeJournal(item.signature,'failed',sessionId,'Finalized chain error',state.slot)
         else markCustodyJournal(item.signature,'failed','Finalized chain error',sessionId)
         throw Error('ARCHIVED_WALLET_ORIGINAL_TRANSACTION_FAILED')
