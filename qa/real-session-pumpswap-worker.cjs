@@ -240,6 +240,102 @@ async function main(){
     localUnsignedPumpPortalBuilderReplacedByOfficialSdk:true,
     mainnetTransactions:0
   }));
+  // A SECOND real local PumpSwap pool is created through the authenticated
+  // Next.js dashboard API, not through a unit mock or independent builder.
+  // Its session then uses the SAME original two-wallet headless worker.
+  const extraMint=await createMint(conn,admin,admin.publicKey,null,6);
+  const extraAta=await createAssociatedTokenAccount(
+    conn,admin,extraMint,admin.publicKey);
+  await mintTo(conn,admin,extraMint,extraAta,admin,100_000_000_000n);
+  const launch=await require(path.join(root,'app/api/launch/route.ts')).POST(
+    new NextRequest('http://127.0.0.1:3000/api/launch',{
+      method:'POST',headers:{cookie,'content-type':'application/json'},
+      body:JSON.stringify({
+        mode:'pumpswap',requestId:crypto.randomUUID(),
+        existingMintAddress:extraMint.toBase58(),tokenStandard:'spl',
+        name:'Local Pump Dashboard',symbol:'LPD',description:'QA',
+        snipeCount:0,createPool:true,poolIndex:0,
+        initialLiquiditySol:1,liquidityTokenPct:20,
+        adminPrivateKey:bs58.encode(admin.secretKey),
+        temporaryRecoveryAccepted:true,startTrading:true,
+        tradingWalletCount:2,tradingSolToDistribute:1,
+        tradingStrategy:'INCREASE_MAKERS_VOLUME',dryRun:false,
+      }),
+    }));
+  const out=await launch.json();
+  assert(launch.status===200&&out.ok&&
+    out.data?.bundleStatus==='landed'&&
+    out.data?.platformFeeStatus==='confirmed'&&
+    out.data?.tradingSession?.sessionId&&
+    out.data?.tradingSession?.status==='starting',
+    'PUMPSWAP_DASHBOARD_REAL_LAUNCH_OR_HANDOFF_FAILED_'+JSON.stringify(out));
+  const newSession=out.data.tradingSession.sessionId;
+  const stored=JSON.parse(fs.readFileSync(
+    path.join(process.env.SESSION_DIR,newSession+'_session.json'),'utf8'));
+  assert(stored.poolInfo?.poolId===out.data.poolId&&
+    stored.poolInfo?.poolType==='PumpSwap'&&
+    stored.tokenAddress===extraMint.toBase58()&&stored.wallets.length===2,
+    'PUMPSWAP_DASHBOARD_STORED_POOL_OR_WALLET_MISMATCH');
+  const more= [];
+  const offNew=mgr.events.on(newSession,e=>more.push(e));
+  const moreBuys=()=>new Set(more.filter(e=>e.kind==='swap'&&e.data?.type==='buy'&&
+    e.data?.tx).map(e=>e.data.wallet));
+  const moreSells=()=>new Set(more.filter(e=>e.kind==='swap'&&e.data?.type==='sell'&&
+    e.data?.tx).map(e=>e.data.wallet));
+  const timeout=Date.now()+210000;
+  while(Date.now()<timeout&&!(moreBuys().size===2&&moreSells().size===2)){
+    const failed=more.find(e=>e.kind==='error'||e.kind==='status'&&e.data?.status==='error');
+    if(failed)throw Error('PUMPSWAP_DASHBOARD_WORKER_FAILED_'+JSON.stringify(failed));
+    await pause(500);
+  }
+  assert(moreBuys().size===2&&moreSells().size===2,
+    'PUMPSWAP_DASHBOARD_WORKER_2_WALLETS_NOT_TRADING_'+JSON.stringify(more.slice(-7)));
+  const stopNew=await stopRoute(new NextRequest(
+    'http://127.0.0.1:3000/api/sessions/'+newSession+'/stop',{
+      method:'POST',headers:{cookie,'content-type':'application/json'},body:'{}',
+    }),{params:Promise.resolve({id:newSession})});
+  assert(stopNew.status===200&&(await stopNew.json()).ok,
+    'PUMPSWAP_DASHBOARD_NEW_SESSION_STOP_FAILED');
+  const finish=Date.now()+160000;
+  while(Date.now()<finish&&!more.some(e=>e.kind==='status'&&
+    e.data?.status==='completed')){
+    const failed=more.find(e=>e.kind==='error'||e.kind==='status'&&e.data?.status==='error');
+    if(failed)throw Error('PUMPSWAP_DASHBOARD_STOP_RECOVERY_FAILED_'+JSON.stringify(failed));
+    await pause(500);
+  }
+  assert(more.some(e=>e.kind==='status'&&e.data?.status==='completed'),
+    'PUMPSWAP_DASHBOARD_WORKER_STOP_NOT_COMPLETED');
+  offNew();
+  const newTrades=listTradeJournal(newSession).filter(t=>t.kind==='swap');
+  assert(newTrades.filter(t=>t.state==='confirmed').length>=4,
+    'PUMPSWAP_DASHBOARD_SIGNED_SWAPS_NOT_FINALIZED');
+  let moreFees=0n;
+  for(const wallet of stored.wallets){
+    const payout=readLapFeePayout(newSession,wallet.address);
+    assert(payout?.state==='paid'&&payout.signature&&
+      listOutstandingLapFees(newSession,wallet.address).length===0&&
+      listCustodyJournal(newSession).some(x=>x.signature===payout.signature&&x.state==='confirmed'),
+      'PUMPSWAP_DASHBOARD_REAL_WORKER_FEE_UNSETTLED_'+wallet.address);
+    moreFees+=BigInt(payout.feeLamports);
+    const tokens=await conn.getTokenAccountsByOwner(
+      new PublicKey(wallet.address),{mint:extraMint},'finalized');
+    for(const a of tokens.value){
+      const bal=(await conn.getTokenAccountBalance(a.pubkey,'finalized')).value.amount;
+      assert(bal==='0','PUMPSWAP_DASHBOARD_REAL_WALLET_TOKENS_NOT_RETURNED');
+    }
+  }
+  const finalBalance=await conn.getBalance(payee.publicKey,'finalized');
+  assert(moreFees>0n&&finalBalance===finalPayee+105_000_000+Number(moreFees),
+    'PUMPSWAP_DASHBOARD_ALL_FEES_NOT_FINALIZED_'+finalBalance);
+  console.log('REAL_PUMPSWAP_DASHBOARD_TO_WORKER_FINALIZED_PASS='+JSON.stringify({
+    sessionId:newSession,pool:out.data.poolId,mint:extraMint.toBase58(),
+    originalPoolReceipt:out.data.platformFeeSignature,
+    buys:moreBuys().size,sells:moreSells().size,
+    confirmedSwaps:newTrades.filter(t=>t.state==='confirmed').length,
+    originalWorker:true,launchFeeLamports:90_000_000,
+    distributionFeeLamports:15_000_000,tradeFeesLamports:String(moreFees),
+    custodyToAdmin:true,mainnetSolSpent:0,
+  }));
 }
 main().then(()=>process.exit(0)).catch(e=>{
   console.error('ACTUAL_SESSION_RUNNER_LOCAL_FAILURE='+
