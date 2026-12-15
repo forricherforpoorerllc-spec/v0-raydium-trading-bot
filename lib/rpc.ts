@@ -42,7 +42,13 @@ function redactedError(error:unknown):string{
  * Never expose an API key embedded in an endpoint's URL to dashboard users.
  */
 export async function getConnectionWithFallback():Promise<Connection>{
-  const endpoints=[...new Set([...getConfiguredRpcEndpoints(),PUBLIC_RPC])]
+  // Isolated CI acceptance must NEVER fall through to public mainnet.
+  const localValidatorOnly=process.env.CI==='true'&&
+    process.env.NODE_ENV!=='production'&&
+    process.env.TEMPORARY_RECOVERY_LOCAL_VALIDATOR==='true'
+  const endpoints=localValidatorOnly
+    ? ['http://127.0.0.1:8899']
+    : [...new Set([...getConfiguredRpcEndpoints(),PUBLIC_RPC])]
   let lastError:unknown
   for(const url of endpoints){
     try{
