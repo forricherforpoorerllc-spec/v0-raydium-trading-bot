@@ -104,10 +104,10 @@ process.env.TOKEN_ADDRESS = sessionData.tokenAddress;
 // A newly created private pool will not be in Jupiter/DexScreener indexes.
 // Pass the SAVED session pool hint; the direct signer independently verifies
 // on-chain program owner, mint and SOL quote before using it.
-if(sessionData.poolInfo?.poolId&&
-   ['PumpSwap','LaunchLab','CPMM','AMM'].includes(sessionData.poolInfo.poolType)){
-  process.env.BOT_SESSION_POOL_ID=String(sessionData.poolInfo.poolId);
-  process.env.BOT_SESSION_POOL_TYPE=String(sessionData.poolInfo.poolType);
+if(sessionData.poolKeys?.poolId&&
+   ['PumpSwap','LaunchLab','CPMM','AMM'].includes(sessionData.poolKeys.poolType)){
+  process.env.BOT_SESSION_POOL_ID=String(sessionData.poolKeys.poolId);
+  process.env.BOT_SESSION_POOL_TYPE=String(sessionData.poolKeys.poolType);
 }else{
   delete process.env.BOT_SESSION_POOL_ID;
   delete process.env.BOT_SESSION_POOL_TYPE;
