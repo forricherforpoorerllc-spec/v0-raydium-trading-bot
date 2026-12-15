@@ -871,6 +871,41 @@ export default function LaunchPage() {
         )}
       </Section>}
 
+      {(mode==='launchlab'||mode==='pumpswap')&&(
+        <Section title="Trading After Launch" icon={Zap}
+          sub="Starts the existing wallet trading engine after the pool and its original launch-fee transaction have finalized.">
+          <Toggle checked={autoTradeAfterLaunch} onChange={setAutoTradeAfterLaunch}
+            label="Start trading automatically"
+            sub="Uses your regular session, wallet rotation, fee ledger and owner recovery." />
+          {autoTradeAfterLaunch&&(
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Trading wallets">
+                <input type="number" min={1} max={100} step={1}
+                  value={tradingWalletCount} onChange={e=>setTradingWalletCount(e.target.value)}
+                  className="bg-input border border-border rounded-md px-3 py-2 text-sm" />
+              </Field>
+              <Field label="Total SOL to distribute">
+                <input type="number" min={0.01} step={0.01}
+                  value={tradingSolToDistribute} onChange={e=>setTradingSolToDistribute(e.target.value)}
+                  className="bg-input border border-border rounded-md px-3 py-2 text-sm" />
+              </Field>
+              <Field label="Existing trading strategy">
+                <select value={tradingStrategy}
+                  onChange={e=>setTradingStrategy(e.target.value as typeof tradingStrategy)}
+                  className="bg-input border border-border rounded-md px-3 py-2 text-sm">
+                  <option value="INCREASE_MAKERS_VOLUME">Makers + Volume</option>
+                  <option value="INCREASE_VOLUME_ONLY">Volume Only</option>
+                  <option value="INCREASE_HOLDERS">Holders</option>
+                </select>
+              </Field>
+              <div className="text-xs text-muted-foreground self-center">
+                Funding includes the existing 1.5% distribution fee; finalized trades accrue 0.5%.
+              </div>
+            </div>
+          )}
+        </Section>
+      )}
+
       {/* Temporary custody scope applies to generated admin and initial-buy wallets only. */}
       <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={temporaryRecoveryAccepted} onChange={e=>setTemporaryRecoveryAccepted(e.target.checked)} className="mt-0.5 accent-primary" /><span>I authorize recovery of remaining assets from platform-generated temporary wallets after their 12-hour expiry to the designated recovery custody wallet. Imported wallets are excluded; recovered funds remain mine to claim.</span></label>
       {/* Admin wallet */}
@@ -1120,6 +1155,20 @@ export default function LaunchPage() {
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Recovery Reference</p>
                 <p className="font-mono text-foreground break-all">{result.recoveryId}</p>
+              </div>
+            )}
+            {result.tradingSession && (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full">
+                <p className="text-muted-foreground mb-1">Trading session</p>
+                <p className="font-mono break-all">{result.tradingSession.sessionId}</p>
+                <p className="text-sm">Status: {result.tradingSession.status}</p>
+                <Link href={`/dashboard/volume?token=${encodeURIComponent(result.mintAddress)}`}
+                  className="text-primary underline text-sm">Open existing trading dashboard</Link>
+              </div>
+            )}
+            {result.tradingNote&&(
+              <div className="p-3 rounded-md bg-background border border-border col-span-full text-sm text-amber-500">
+                {result.tradingNote}
               </div>
             )}
             {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
