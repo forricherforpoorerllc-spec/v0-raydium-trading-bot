@@ -1044,7 +1044,7 @@ export async function POST(req: NextRequest) {
         platformFeeStatus:feeProven?'confirmed':'needs_review',
         platformFeeSignature:signature,
         note:finalized
-          ?'LaunchLab standard curve and creator buy finalized; atomic fee '+(feeProven?'confirmed':'confirmed':'needs review')
+          ?'LaunchLab standard curve and creator buy finalized; atomic fee '+(feeProven?'confirmed':'needs review')
           :'LaunchLab outcome unresolved; reconcile original signature, never retry',
       })
       let tradingSession:{sessionId:string;status:'created'|'starting'}|undefined
