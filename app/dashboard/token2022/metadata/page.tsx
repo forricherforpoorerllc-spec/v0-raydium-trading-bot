@@ -34,7 +34,13 @@ export default function Token2022MetadataManager(){
     field:action==='update'?field:undefined,
     value:action==='update'?value.trim():undefined,
    })
-   setResult('Verified on-chain operation: '+(response.data?.signature||'see receipt'))
+   if (response.data?.dryRun || response.data?.noTransactionSubmitted) {
+    setResult('Preview only — no on-chain metadata change was submitted.')
+   } else if (typeof response.data?.signature === 'string' && response.data.signature) {
+    setResult('Verified on-chain operation: '+response.data.signature)
+   } else {
+    setError('Metadata operation did not return a verifiable receipt. Check the mint before retrying.')
+   }
    setSecret('')
   }catch(e:any){
    setError((e?.message||'Metadata operation outcome unknown')+
