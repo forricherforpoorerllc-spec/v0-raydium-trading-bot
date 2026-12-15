@@ -6,12 +6,11 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 
-jest.mock('node-fetch', () => jest.fn())
 jest.mock('../../src/swapConfig', () => ({
   swapConfig: { ALERT_WEBHOOK_URL: 'https://alerts.example.invalid/webhook' },
 }))
 
-const mockFetch = fetch as jest.MockedFunction<typeof fetch>
+const mockFetch = jest.fn() as jest.MockedFunction<typeof fetch>
 describe('dashboard alert checkboxes reach actual worker delivery', () => {
   const oldWebhook = process.env.ALERT_WEBHOOK_URL
   const oldTypes = process.env.ALERT_TYPES
@@ -48,30 +47,30 @@ describe('dashboard alert checkboxes reach actual worker delivery', () => {
   })
   it('sends only the selected categories', async () => {
     process.env.ALERT_TYPES='crash,pnl'
-    await sendAlert({type:'crash',title:'Crash',message:'Stopped'})
-    await sendAlert({type:'pnl',title:'PnL',message:'Settled'})
-    await sendAlert({type:'whale',title:'Other',message:'Filtered'})
-    await sendAlert({type:'info',title:'Status',message:'Filtered'})
+    await sendAlert({type:'crash',title:'Crash',message:'Stopped'}, mockFetch)
+    await sendAlert({type:'pnl',title:'PnL',message:'Settled'}, mockFetch)
+    await sendAlert({type:'whale',title:'Other',message:'Filtered'}, mockFetch)
+    await sendAlert({type:'info',title:'Status',message:'Filtered'}, mockFetch)
     expect(mockFetch).toHaveBeenCalledTimes(2)
     expect(JSON.stringify(mockFetch.mock.calls[0][1])).toContain('Crash')
     expect(JSON.stringify(mockFetch.mock.calls[1][1])).toContain('PnL')
   })
   it('honors disabling every checkbox', async () => {
     process.env.ALERT_TYPES=''
-    await sendAlert({type:'crash',title:'Crash',message:'Stopped'})
-    await sendAlert({type:'pnl',title:'PnL',message:'Settled'})
-    await sendAlert({type:'sweep',title:'Sweep',message:'Protected'})
+    await sendAlert({type:'crash',title:'Crash',message:'Stopped'}, mockFetch)
+    await sendAlert({type:'pnl',title:'PnL',message:'Settled'}, mockFetch)
+    await sendAlert({type:'sweep',title:'Sweep',message:'Protected'}, mockFetch)
     expect(mockFetch).not.toHaveBeenCalled()
   })
   it('maps operational events to the status checkbox and retains legacy defaults if unset', async () => {
     process.env.ALERT_TYPES='status'
-    await sendAlert({type:'info',title:'Online',message:'Running'})
-    await sendAlert({type:'shutdown',title:'Offline',message:'Stopped'})
-    await sendAlert({type:'sweep',title:'Sweep',message:'Finished'})
-    await sendAlert({type:'crash',title:'Crash',message:'Not selected'})
+    await sendAlert({type:'info',title:'Online',message:'Running'}, mockFetch)
+    await sendAlert({type:'shutdown',title:'Offline',message:'Stopped'}, mockFetch)
+    await sendAlert({type:'sweep',title:'Sweep',message:'Finished'}, mockFetch)
+    await sendAlert({type:'crash',title:'Crash',message:'Not selected'}, mockFetch)
     expect(mockFetch).toHaveBeenCalledTimes(3)
     delete process.env.ALERT_TYPES
-    await sendAlert({type:'crash',title:'Legacy',message:'Default'})
+    await sendAlert({type:'crash',title:'Legacy',message:'Default'}, mockFetch)
     expect(mockFetch).toHaveBeenCalledTimes(4)
   })
 })
