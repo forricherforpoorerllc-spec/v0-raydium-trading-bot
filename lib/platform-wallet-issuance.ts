@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import {Keypair} from '@solana/web3.js'
 import bs58 from 'bs58'
 import {getSessionAuthSecret} from './user-id'
+import {issueTemporaryCustodyAuthorization,verifyTemporaryCustodyAuthorization,TemporaryCustodyAuthorization} from './temporary-custody-authorization'
 
 const PROOF_MAX_AGE_MS=24*60*60*1000
 type WalletRole='admin'|'trading'
@@ -93,7 +94,7 @@ export function claimPlatformWalletProof(
  */
 export type PendingIssuedWallet={
   userId:string;role:WalletRole;publicKey:string;createdAt:string
-  assigned:boolean;expired:boolean
+  assigned:boolean;expired:boolean;recoveryAuthorized:boolean
 }
 function vaultRoot(sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions')):string{
   return path.join(sessionDir,'.pending-platform-wallets')
@@ -120,10 +121,12 @@ function openSealed(ciphertext:string):string{
 type PendingFile={
   version:1;userId:string;role:WalletRole;publicKey:string;createdAt:string
   encryptedPrivateKey:string
+  temporaryCustodyAuthorization?:TemporaryCustodyAuthorization
 }
 export function backupPendingPlatformWallets(
   uid:string,role:WalletRole,wallets:IssuedPlatformWallet[],
   sessionDir=process.env.SESSION_DIR||path.join(process.cwd(),'sessions'),
+  temporaryRecoveryAccepted=false,
 ):void{
   if(process.env.NODE_ENV==='production')assertRecoveryPersistentMount()
   if(!/^[0-9a-f]{32}$/.test(uid)||!['admin','trading'].includes(role))
@@ -136,7 +139,9 @@ export function backupPendingPlatformWallets(
       !verifyPlatformWalletProof(uid,role,wallet.address,wallet.platformProof))
       throw Error('UNVERIFIED_PENDING_PLATFORM_WALLET')
     const record:PendingFile={version:1,userId:uid,role,publicKey:wallet.address,
-      createdAt:wallet.generationTimestamp,encryptedPrivateKey:seal(wallet.privateKey)}
+      createdAt:wallet.generationTimestamp,encryptedPrivateKey:seal(wallet.privateKey),
+      ...(temporaryRecoveryAccepted?{temporaryCustodyAuthorization:
+        issueTemporaryCustodyAuthorization(true,new Date(wallet.generationTimestamp))}:{})}
     const file=path.join(dir,wallet.address+'.json')
     let fd:number
     try{fd=fs.openSync(file,'wx',0o600)}
@@ -180,7 +185,9 @@ export function readPendingPlatformWallets(
         fs.existsSync(path.join(sessionDir,'.temporary-token-launches',claim.sessionId+'.json'))
     }
     results.push({userId,role:raw.role,publicKey:raw.publicKey,createdAt:raw.createdAt,
-      assigned,expired:now>=Date.parse(raw.createdAt)+12*60*60*1000})
+      assigned,expired:now>=Date.parse(raw.createdAt)+12*60*60*1000,
+      recoveryAuthorized:verifyTemporaryCustodyAuthorization(raw.temporaryCustodyAuthorization,
+        raw.createdAt,new Date(Date.parse(raw.createdAt)+12*60*60*1000).toISOString(),now)})
   }
   return results
 }
