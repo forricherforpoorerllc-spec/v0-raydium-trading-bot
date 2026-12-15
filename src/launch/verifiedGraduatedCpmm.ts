@@ -1,0 +1,52 @@
+/** On-chain LaunchLab -> CPMM trading handoff. No guessed address,
+ * no migration crank, and no first order until the exact destination is
+ * verified for program, SOL pair and executable reserve quote.
+ */
+import {Connection,PublicKey,Keypair} from '@solana/web3.js'
+import {NATIVE_MINT} from '@solana/spl-token'
+import {
+  Raydium,LAUNCHPAD_PROGRAM,getPdaLaunchpadPoolId,
+  CREATE_CPMM_POOL_PROGRAM,
+} from '@raydium-io/raydium-sdk-v2'
+import BN from 'bn.js'
+import {quoteCpmmExactInput} from '../RaydiumSwap'
+import {readLaunchLabGraduation} from './graduationStatus'
+import type {PoolState} from '../pool-keys'
+
+export async function verifiedGraduatedLaunchLabCpmm(
+  conn:Connection,mint:PublicKey,inputUnits:string,direction:'buy'|'sell',
+):Promise<PoolState|null>{
+  const curve=getPdaLaunchpadPoolId(LAUNCHPAD_PROGRAM,mint,NATIVE_MINT).publicKey
+  const original=await conn.getAccountInfo(curve,'confirmed')
+  if(!original)return null
+  if(!original.owner.equals(LAUNCHPAD_PROGRAM))
+    throw Error('LAUNCHLAB_MIGRATION_UNVERIFIED_SOURCE_OWNER')
+  const graduation=await readLaunchLabGraduation(conn,mint,curve)
+  if(graduation.phase==='curve-active')return null
+  if(graduation.phase!=='migration-confirmed' ||
+     !graduation.destinationPoolProgramVerified ||
+     !graduation.canonicalDestinationPool)
+    throw Error('LAUNCHLAB_MIGRATION_DESTINATION_UNRESOLVED_NO_TRADE')
+  const destination=graduation.canonicalDestinationPool
+  const sdk=await Raydium.load({
+    owner:Keypair.generate(),connection:conn,cluster:'mainnet',
+    disableFeatureCheck:true,disableLoadToken:true,
+    blockhashCommitment:'confirmed',
+  })
+  const {poolInfo,rpcData}=await sdk.cpmm.getPoolInfoFromRpc(destination)
+  const mints=[poolInfo.mintA?.address,poolInfo.mintB?.address]
+  if(poolInfo.programId!==CREATE_CPMM_POOL_PROGRAM.toBase58() ||
+     poolInfo.id!==destination ||
+     !(mints.includes(mint.toBase58()) && mints.includes(NATIVE_MINT.toBase58())))
+    throw Error('LAUNCHLAB_MIGRATION_CPMM_SWAP_PAIR_MISMATCH')
+  if(!/^[1-9][0-9]*$/.test(inputUnits))
+    throw Error('LAUNCHLAB_MIGRATION_INVALID_INPUT_UNITS')
+  const inputMint=direction==='buy'?NATIVE_MINT.toBase58():mint.toBase58()
+  // Do not rely only on account existence. Verify the current reserves and
+  // real fee configuration can quote this specific input before route approval.
+  const quote=quoteCpmmExactInput(rpcData,new BN(inputUnits),
+    inputMint===poolInfo.mintA.address)
+  if(!quote?.outputAmount || quote.outputAmount.lte(new BN(0)))
+    throw Error('LAUNCHLAB_MIGRATION_CPMM_NOT_LIQUID_NO_TRADE')
+  return {poolType:'CPMM',poolId:destination,poolInfo}
+}
