@@ -1,0 +1,71 @@
+'use strict';
+// Genuine LaunchLab InitializeV2 + creator purchase + atomic platform fee,
+// on validator cloned from authentic mainnet LaunchLab BPF and SOL config.
+const path=require('node:path'),crypto=require('node:crypto'),{createRequire}=require('node:module');
+const root=process.cwd(),req=createRequire(path.join(root,'src/package.json'));
+const {Connection,Keypair,LAMPORTS_PER_SOL}=req('@solana/web3.js');
+const {getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID,getAccount}=req('@solana/spl-token');
+const bs58=req('bs58');
+const rpc=process.env.LOCAL_RPC_URL||'';
+if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(rpc)||process.env.DRY_RUN!=='false'||
+process.env.JITO_ENABLED!=='false')throw Error('ONLY_LOCAL_VALIDATOR_WITH_REAL_BPF_ALLOWED');
+const conn=new Connection(rpc,'confirmed');
+process.env.NODE_ENV='test';
+req('ts-node/register/transpile-only');
+const {buildLaunchLabInitializeV2WithAtomicFee,VERIFIED_LAUNCHLAB_MAINNET_PROGRAM}=require(path.join(root,'src/launch/verifiedBondingCurveBuilders.ts'));
+const {verifyFinalizedAtomicLaunchFee}=require(path.join(root,'lib/launch-atomic-fee-receipt.ts'));
+const assert=(yes,why)=>{if(!yes)throw Error(why)};
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function finalized(signature,timeout=75000){
+ const limit=Date.now()+timeout;
+ while(Date.now()<limit){
+  const r=await conn.getSignatureStatus(signature,{searchTransactionHistory:true});
+  if(r.value?.err)throw Error('LAUNCHLAB_CHAIN_REJECTED_'+JSON.stringify(r.value.err));
+  if(r.value?.confirmationStatus==='finalized')return r.value;
+  await pause(500);
+ }
+ throw Error('LAUNCHLAB_RECEIPT_NOT_FINALIZED_'+signature);
+}
+async function main(){
+ const owner=Keypair.generate(),payee=Keypair.generate(),mint=Keypair.generate();
+ await finalized(await conn.requestAirdrop(owner.publicKey,10*LAMPORTS_PER_SOL));
+ const configId='6s1xP3hpbAfFoNtUNF8mfHsjr2Bd97JxFJRWLbL6aHuX';
+ const config=await conn.getAccountInfo(new (req('@solana/web3.js').PublicKey)(configId),'confirmed');
+ assert(config?.owner.toBase58()===VERIFIED_LAUNCHLAB_MAINNET_PROGRAM,
+  'LAUNCHLAB_REAL_SOL_CONFIG_NOT_CLONED');
+ const created=await buildLaunchLabInitializeV2WithAtomicFee({
+  owner,mint,connection:conn,metadata:{
+   name:'Unfunded Validator LaunchLab',symbol:'UVLL',
+   uri:'https://example.org/validator-token.json'
+  },
+  fee:{recipient:payee.publicKey,lamports:90_000_000},
+  creatorBuyLamports:15_000_000,decimals:6,
+ });
+ assert(created.transaction.serialize().length<=1232,'LAUNCHLAB_SIGNED_PACKET_TOO_LARGE');
+ const signed=bs58.encode(Buffer.from(created.transaction.signatures[0]));
+ const returned=await conn.sendRawTransaction(created.transaction.serialize(),{
+  skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12
+ });
+ assert(returned===signed,'LAUNCHLAB_SIGNATURE_ACK_MISMATCH');
+ const receipt=await finalized(signed);
+ const poolAcc=await conn.getAccountInfo(created.poolId,'finalized');
+ assert(poolAcc?.owner.toBase58()===VERIFIED_LAUNCHLAB_MAINNET_PROGRAM,
+   'LAUNCHLAB_INITIALIZE_V2_NOT_ONCHAIN');
+ const mintAcc=await conn.getAccountInfo(mint.publicKey,'finalized');
+ assert(mintAcc?.owner.equals(TOKEN_PROGRAM_ID),'LAUNCHLAB_MINT_NOT_CREATED');
+ const fee=await verifyFinalizedAtomicLaunchFee(conn,signed,owner.publicKey.toBase58(),payee.publicKey.toBase58(),90_000_000);
+ assert(fee.proven,'LAUNCHLAB_ATOMIC_LAUNCH_FEE_NOT_PROVEN');
+ const payeeFinal=await conn.getBalance(payee.publicKey,'finalized');
+ assert(payeeFinal===90_000_000,'LAUNCHLAB_PAYEE_BALANCE_WRONG');
+ const ata=getAssociatedTokenAddressSync(mint.publicKey,owner.publicKey);
+ const tokens=(await getAccount(conn,ata,'finalized')).amount;
+ assert(tokens>0n,'LAUNCHLAB_CREATOR_INITIAL_PURCHASE_NOT_EXECUTED');
+ console.log('REAL_LAUNCHLAB_CREATOR_BUY_ATOMIC_FEE_LOCAL_BPF_PASS='+JSON.stringify({
+  program:VERIFIED_LAUNCHLAB_MAINNET_PROGRAM,
+  pool:created.poolId.toBase58(),mint:mint.publicKey.toBase58(),
+  signature:signed,slot:receipt.slot,creatorTokens:tokens.toString(),
+  creatorBuyLamports:15_000_000,platformFeeLamports:payeeFinal,
+  mainnetSolSpent:0,backgroundWorkerNotVerified:true,
+ }));
+}
+main().catch(e=>{console.error('LAUNCHLAB_REAL_BPF_FAILURE='+String(e?.stack||e).slice(0,8000));process.exitCode=1});
