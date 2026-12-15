@@ -117,6 +117,7 @@ function CreatePoolInner() {
   const [raydiumSnipeCount, setRaydiumSnipeCount] = useState(prefilledMode === 'pool+snipe' ? 1 : 0)
   const [raydiumSnipeSolPerWallet, setRaydiumSnipeSolPerWallet] = useState("0.1")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
+  const [temporaryRecoveryAccepted,setTemporaryRecoveryAccepted]=useState(false)
 
   // Step 3 (pool+volume only) — Volume Config
   const [tradingStrategy, setTradingStrategy] = useState<"INCREASE_MAKERS_VOLUME" | "INCREASE_VOLUME_ONLY">("INCREASE_MAKERS_VOLUME")
@@ -337,6 +338,7 @@ function CreatePoolInner() {
   })
 
   const handleDeploy = async () => {
+    if((mode==='pool+snipe'||mode==='pool+volume')&&!temporaryRecoveryAccepted){setDeployError('Authorize temporary recovery for generated wallets before pool creation');return}
     setDeploying(true); setDeployError("")
     let stablePoolRequestId=""
     try {
@@ -368,6 +370,7 @@ function CreatePoolInner() {
       const json = await api.launchToken({
         mode: "raydium",
         requestId:stablePoolRequestId,
+        temporaryRecoveryAccepted,
         createPool: true,
         existingMintAddress: tokenAddress.trim(),
         adminPrivateKey: adminPrivateKey.trim(),
