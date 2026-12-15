@@ -350,8 +350,10 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                     setCloseLoading(true)
                     setCloseError("")
                     try {
-                      await api.closeAndBurnSession(session.id)
-                      onRefresh()
+                      const result = await api.closeAndBurnSession(session.id)
+                      if (result.data?.dryRun || result.data?.noTransactionSubmitted) {
+                        setCloseError('Preview only: no accounts closed, no SOL transferred, session preserved.')
+                      } else await onRefresh()
                     } catch (e: any) {
                       setCloseError(e.message || "Close and recover failed")
                     } finally {
