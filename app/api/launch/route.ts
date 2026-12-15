@@ -64,6 +64,7 @@ import {submitVerifiedCpmmPoolOnly,submitVerifiedDirectPoolOnly} from '@/src/lau
 import {verifySignedVersionedTransaction} from '@/src/launch/verifiedJitoLaunchEnvelope'
 import {verifyFinalizedAtomicLaunchFee} from '@/lib/launch-atomic-fee-receipt'
 import { randomBytes } from 'crypto'
+import * as path from 'node:path'
 import {claimPlatformWalletProof} from '@/lib/platform-wallet-issuance'
 import {readTemporaryLaunchWallet,recordTemporaryLaunchWallet} from '@/lib/temporary-launch-wallet'
 
