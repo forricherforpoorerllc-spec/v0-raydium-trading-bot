@@ -26,6 +26,8 @@ describe('dashboard alert checkboxes reach actual worker delivery', () => {
     mockFetch.mockResolvedValue({ok: true} as any)
   })
   afterEach(() => {
+    if(oldWebhook === undefined) delete process.env.ALERT_WEBHOOK_URL
+    else process.env.ALERT_WEBHOOK_URL = oldWebhook
     if(oldTypes === undefined) delete process.env.ALERT_TYPES
     else process.env.ALERT_TYPES = oldTypes
     if(oldSettingsDir === undefined) delete process.env.USER_SETTINGS_DIR
