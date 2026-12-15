@@ -6,6 +6,25 @@ async function completeRecoveryOnboarding(page: import('@playwright/test').Page)
   if (await save.isVisible()) await save.click()
 }
 
+/** Exercise the actual wallet-issuance API and its signed recovery proof.
+ * Only RPC balance and original transaction status are isolated in this run.
+ */
+async function generateRealTemporaryWallet(page: import('@playwright/test').Page) {
+  await page.getByLabel(/I authorize recovery of remaining assets/).check()
+  const [res]=await Promise.all([
+    page.waitForResponse(response=>
+      response.url().includes('/api/wallet/platform-generate') &&
+      response.request().method()==='POST'),
+    page.getByRole('button',{name:/^Generate Wallet$/}).click(),
+  ])
+  expect(res.status(),await res.text()).toBe(200)
+  const response=await res.json()
+  expect(response.ok).toBe(true)
+  expect(response.data.wallets).toHaveLength(1)
+  expect(response.data.wallets[0].platformProof).toMatch(/^v1\./)
+  await expect(page.getByLabel('I have saved my private key somewhere safe')).toBeVisible()
+}
+
 test('SPL token mint wizard does not accept a wallet below the required launch reserve',async({page})=>{
   await page.route('**/api/wallet/preflight',async(route)=>{
     await route.fulfill({status:200,contentType:'application/json',
@@ -17,7 +36,7 @@ test('SPL token mint wizard does not accept a wallet below the required launch r
   await page.getByPlaceholder('MYTKN').fill('SMP')
   await page.getByPlaceholder('https://...').fill('https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg')
   await page.getByRole('button',{name:/^Next/}).click()
-  await page.getByRole('button',{name:/Generate Wallet/}).click()
+  await generateRealTemporaryWallet(page)
   await expect(page.getByText('0.0400 SOL')).toBeVisible()
   await page.getByLabel('I have saved my private key somewhere safe').check()
   await page.getByRole('button',{name:/^Review/}).click()
@@ -56,7 +75,7 @@ test('mint wizard restores confirmed mint from original UUID without sending ano
   await page.getByPlaceholder('https://...').fill(
     'https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg')
   await page.getByRole('button',{name:/^Next/}).click()
-  await page.getByRole('button',{name:/Generate Wallet/}).click()
+  await generateRealTemporaryWallet(page)
   await page.getByLabel('I have saved my private key somewhere safe').check()
   await page.getByRole('button',{name:/^Review/}).click()
   await expect(page.getByText(id)).toBeVisible()
@@ -91,7 +110,7 @@ test('uncertain prior mint blocks duplicate send while exposing read-only recove
   await page.getByPlaceholder('https://...').fill(
     'https://raw.githubusercontent.com/stancemarketingllc-del/1/main/qa/fixtures/token2022-metadata.svg')
   await page.getByRole('button',{name:/^Next/}).click()
-  await page.getByRole('button',{name:/Generate Wallet/}).click()
+  await generateRealTemporaryWallet(page)
   await page.getByLabel('I have saved my private key somewhere safe').check()
   await page.getByRole('button',{name:/^Review/}).click()
   await page.getByRole('button',{name:/Check original mint status/}).click()
