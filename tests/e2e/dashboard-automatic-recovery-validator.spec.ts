@@ -8,6 +8,7 @@ import {SystemProgram,TransactionMessage,VersionedTransaction} from '@solana/web
 import {decrypt} from '../../src/sessionEncryption'
 import {prepareTradeJournal,reconcileTradeJournal,listTradeJournal} from '../../src/tradeJournal'
 import {claimPlatformWalletProof} from '../../lib/platform-wallet-issuance'
+import {backupWalletsVerified} from '../../lib/wallet-recovery'
 test.setTimeout(300_000)
 
 const RPC='http://127.0.0.1:8899'
@@ -67,6 +68,27 @@ test('automatic recovery moves actual validator SOL from every eligible generate
   expect(session.admin.keyOrigin).toBe('server_generated')
   expect(session.wallets.every((w:any)=>w.keyOrigin==='server_generated')).toBe(true)
   const generatedAddresses=[session.admin.address,...session.wallets.map((w:any)=>w.address)] as string[]
+  // Explicitly validate TWO additional generated-wallet classes:
+  //  - an older rotated lap key no longer in the current session snapshot
+  //  - a retained holder key still listed in the session's holder inventory.
+  // Both are funded and swept by the real internal scheduler after 12h.
+  const retired=Keypair.generate(),holder=Keypair.generate()
+  const newEntries=[
+    {key:retired,lap:2,kind:'retired-rotated'},
+    {key:holder,lap:0,kind:'retained-holder'},
+  ]
+  session.holderWallets=[...(session.holderWallets||[]),{
+    address:holder.publicKey.toBase58(),keyOrigin:'server_generated',
+    generationTimestamp:new Date().toISOString(),
+  }]
+  write(path.join(dir,sessionId+'_session.json'),session)
+  backupWalletsVerified(newEntries.map(({key,lap})=>({
+    sessionId,userId:String(session.userId),lap,role:'trading' as const,
+    publicKey:key.publicKey.toBase58(),
+    privateKey:bs58.encode(key.secretKey),
+    tokenAddress:mint,createdAt:new Date().toISOString(),
+  })))
+  generatedAddresses.push(...newEntries.map(x=>x.key.publicKey.toBase58()))
   const outside=Keypair.generate()
   const imported=await page.request.post('/api/sessions',{data:{
     tokenAddress:mint,tokenName:'ImportedProtectedQA',tokenSymbol:'QA',
