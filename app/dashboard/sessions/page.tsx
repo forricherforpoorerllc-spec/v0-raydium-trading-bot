@@ -64,7 +64,7 @@ function CycleBar({ strategy }: { strategy: string }) {
 }
 
 // ─── Session card ─────────────────────────────────────────────────────────────
-function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefresh: () => void; key?: React.Key }) {
+function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefresh: () => Promise<void>; key?: React.Key }) {
   const [expanded, setExpanded] = useState(session.status === "starting" || session.status === "running")
   const [swapLogs, setSwapLogs] = useState<SwapEvent[]>([])
   const [copied, setCopied] = useState(false)
@@ -73,9 +73,33 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
   const [closeError, setCloseError] = useState("")
 
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const actionInFlight = useRef(false)
+  // One action at a time, including rapid double clicks. POST acknowledgments
+  // do not prove that a trade or wallet collection has finalized.
+  const runSessionAction = async (
+    action: string, request: () => Promise<unknown>, acceptedMessage: string,
+  ) => {
+    if (actionInFlight.current) return
+    actionInFlight.current = true
+    setActionLoading(action)
+    try {
+      await request()
+      if (action === "restart") setShowRestart(false)
+      toast(acceptedMessage, "success")
+    } catch (e: any) {
+      toast(e?.message || `Failed to ${action} session`, "error")
+    } finally {
+      try { await onRefresh() } finally {
+        actionInFlight.current = false
+        setActionLoading(null)
+      }
+    }
+  }
   const { balances, loading: balancesLoading, refresh: refreshBalances } = useWalletBalances(expanded ? session.id : null)
 
-  useEventStream(session.id, (event: SessionEvent) => {
+  // Only an expanded card needs its own detailed swap feed. The page has
+  // one global status stream; collapsed cards open no SSE connection.
+  useEventStream(expanded ? session.id : null, (event: SessionEvent) => {
     if (event.kind === 'swap') {
       setSwapLogs(prev => [event.data as SwapEvent, ...prev.slice(0, 19)])
     }
@@ -101,7 +125,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                 {session.status === "running" && <span className="inline-block w-1.5 h-1.5 rounded-full bg-buy ml-1.5 animate-pulse" />}
               </span>
               <span className="text-xs text-muted-foreground hidden sm:inline">
-                {session.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers+Vol" : "Vol Only"}
+                {session.strategy === "INCREASE_MAKERS_VOLUME" ? "Makers+Vol" : session.strategy === "INCREASE_HOLDERS" ? "Holders" : "Vol Only"}
               </span>
               <span className="text-xs text-muted-foreground hidden sm:inline">
                 Lap {session.lap}
@@ -121,33 +145,27 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
 
           <div className="flex items-center gap-1">
             {session.status === "running" && (
-              <button onClick={async () => {
-                setActionLoading("pause")
-                try { await api.pauseSession(session.id); onRefresh() } catch (e: any) { toast(e.message || "Failed to pause", "error") }
-                setActionLoading(null)
-              }}
+              <button onClick={() => runSessionAction(
+                "pause", () => api.pauseSession(session.id), "Pause acknowledged by the session manager"
+              )}
                 disabled={actionLoading !== null}
                 className="p-1.5 text-muted-foreground hover:text-yellow-400 transition-colors disabled:opacity-50" title="Pause (Ctrl+S in CLI)">
                 {actionLoading === "pause" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Pause className="w-3.5 h-3.5" />}
               </button>
             )}
             {session.status === "paused" && (
-              <button onClick={async () => {
-                setActionLoading("resume")
-                try { await api.resumeSession(session.id); onRefresh() } catch (e: any) { toast(e.message || "Failed to resume", "error") }
-                setActionLoading(null)
-              }}
+              <button onClick={() => runSessionAction(
+                "resume", () => api.resumeSession(session.id), "Resume requested — awaiting worker status"
+              )}
                 disabled={actionLoading !== null}
                 className="p-1.5 text-muted-foreground hover:text-buy transition-colors disabled:opacity-50" title="Resume">
                 {actionLoading === "resume" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               </button>
             )}
             {(session.status === "starting" || session.status === "running" || session.status === "paused") && (
-              <button onClick={async () => {
-                setActionLoading("stop")
-                try { await api.stopSession(session.id); onRefresh() } catch (e: any) { toast(e.message || "Failed to stop", "error") }
-                setActionLoading(null)
-              }}
+              <button onClick={() => runSessionAction(
+                "stop", () => api.stopSession(session.id), "Stop requested — awaiting wallet settlement"
+              )}
                 disabled={actionLoading !== null}
                 className="p-1.5 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50" title="Stop session">
                 {actionLoading === "stop" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
@@ -181,20 +199,17 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
           <div className="flex items-center gap-2 mb-3">
             <RotateCcw className="w-3.5 h-3.5 text-primary" />
             <span className="text-sm font-semibold">Restart from Checkpoint</span>
-            <span className="text-sm text-muted-foreground">— maps to sessionOpt 2 in index.ts</span>
+            <span className="text-sm text-muted-foreground">— worker startup checks wallet funding and transaction journals</span>
           </div>
           <div className="grid sm:grid-cols-2 gap-2">
             {RESTART_CHECKPOINTS.map((cp) => (
               <button key={cp.id}
-                onClick={async () => {
-                  setShowRestart(false)
-                  try {
-                    await api.startSession(session.id, cp.id)
-                    onRefresh()
-                  } catch (e: any) {
-                    toast(e.message || "Failed to start session from checkpoint", "error")
-                  }
-                }}
+                onClick={() => runSessionAction(
+                  "restart",
+                  () => api.startSession(session.id, cp.id),
+                  "Restart requested — awaiting verified worker readiness"
+                )}
+                disabled={actionLoading !== null}
                 className="flex items-start gap-3 p-3 rounded-md border border-border bg-card hover:border-primary/30 hover:bg-primary/5 text-left transition-colors">
                 <span className="text-sm font-mono font-bold text-primary shrink-0 mt-0.5">{cp.id}</span>
                 <div>
@@ -398,7 +413,12 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function SessionsPage() {
-  const { sessions, loading, refresh } = useSessions()
+  const { sessions, loading, error, refresh } = useSessions()
+  // Status controls follow worker events without waiting for the 30-second
+  // polling fallback. One owner-scoped stream serves the whole Sessions page.
+  useEventStream(undefined, (event: SessionEvent) => {
+    if (event.kind === "status" || event.kind === "error") void refresh()
+  }, false)
   const [filter, setFilter] = useState<"all" | "running" | "paused" | "completed">("all")
   const filtered = filter === "all" ? sessions : sessions.filter((s) => s.status === filter)
 
@@ -434,6 +454,12 @@ export default function SessionsPage() {
           </button>
         ))}
       </div>
+
+      {error && (
+        <div role="alert" className="text-sm text-destructive border border-destructive/20 bg-destructive/5 rounded-md p-3">
+          {error}. Displayed session status may be outdated. Use Refresh to reconnect.
+        </div>
+      )}
 
       {/* Session cards */}
       <div className="flex flex-col gap-3">
