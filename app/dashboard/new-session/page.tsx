@@ -9,8 +9,6 @@ import {
 import { useRouter } from "next/navigation"
 import * as api from "@/lib/api-client"
 import { toast } from "@/lib/components"
-import { Keypair } from "@solana/web3.js"
-import bs58 from "bs58"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Step = "token" | "strategy" | "wallets" | "fund" | "confirm"
@@ -124,12 +122,13 @@ export default function NewSessionPage() {
   const [showGenKey, setShowGenKey] = useState(false)
   const [nsGenPubkey, setNsGenPubkey] = useState("")
   const [nsGenPrivkey, setNsGenPrivkey] = useState("")
+  const [nsGenPlatformProof, setNsGenPlatformProof] = useState("")
   const [nsKeySaved, setNsKeySaved] = useState(false)
   const [nsKeyCopied, setNsKeyCopied] = useState(false)
   const [nsAddrCopied, setNsAddrCopied] = useState(false)
   const [nsGenWalletBalance, setNsGenWalletBalance] = useState<number | null>(null)
   const [nsGenWalletBalanceLoading, setNsGenWalletBalanceLoading] = useState(false)
-  const [previewTradingWallets, setPreviewTradingWallets] = useState<Array<{ number: number; address: string; privateKey: string; generationTimestamp: string }>>( [])
+  const [previewTradingWallets, setPreviewTradingWallets] = useState<Array<{ number: number; address: string; privateKey: string; generationTimestamp: string; platformProof:string }>>( [])
 
   // Step 4 — Funding
   const [solToDistribute, setSolToDistribute] = useState("2.0")
@@ -147,17 +146,20 @@ export default function NewSessionPage() {
   const goNext = () => { if (currentIdx < STEPS.length - 1) setStep(STEPS[currentIdx + 1].id) }
   const goBack = () => { if (currentIdx > 0) setStep(STEPS[currentIdx - 1].id) }
 
-  const generateAdminWallet = () => {
-    const kp = Keypair.generate()
-    const pub = kp.publicKey.toBase58()
-    const priv = bs58.encode(kp.secretKey)
-    setNsGenPubkey(pub)
-    setNsGenPrivkey(priv)
-    setAdminKey(priv)
-    setAdminPubkey(pub)
-    setNsKeySaved(false)
-    setNsKeyCopied(false)
-    setNsAddrCopied(false)
+  const generateAdminWallet = async () => {
+    try {
+      const issued=await api.generatePlatformWallets('admin',1)
+      const wallet=issued.data?.wallets[0]
+      if(!wallet?.platformProof)throw Error('Platform wallet generation was not verified')
+      setNsGenPubkey(wallet.address)
+      setNsGenPrivkey(wallet.privateKey)
+      setNsGenPlatformProof(wallet.platformProof)
+      setAdminKey(wallet.privateKey)
+      setAdminPubkey(wallet.address)
+      setNsKeySaved(false)
+      setNsKeyCopied(false)
+      setNsAddrCopied(false)
+    }catch(e:any){toast(e?.message||'Unable to generate platform wallet','error')}
   }
 
   useEffect(() => {
@@ -190,20 +192,23 @@ export default function NewSessionPage() {
       .finally(() => setNsGenWalletBalanceLoading(false))
   }, [nsGenPubkey, adminPubkey, adminKeyMode])
 
-  // Generate trading wallets client-side so user sees real addresses in step 3 immediately
+  // Show real platform-issued wallet addresses, with signed provenance.
   useEffect(() => {
-    const generated = Array.from({ length: walletCount }, (_, i) => {
-      const kp = Keypair.generate()
-      return {
-        number: i + 1,
-        address: kp.publicKey.toBase58(),
-        privateKey: bs58.encode(kp.secretKey),
-        generationTimestamp: new Date().toISOString(),
-      }
-    })
-    setPreviewTradingWallets(generated)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walletCount])
+    let cancelled=false
+    setPreviewTradingWallets([])
+    api.generatePlatformWallets('trading',walletCount)
+      .then(response=>{
+        if(cancelled)return
+        const issued=response.data?.wallets||[]
+        if(issued.length!==walletCount||issued.some(w=>!w.platformProof))
+          throw Error('Incomplete platform wallet generation')
+        setPreviewTradingWallets(issued)
+      })
+      .catch((error:any)=>{
+        if(!cancelled)toast(error?.message||'Unable to prepare trading wallets','error')
+      })
+    return ()=>{cancelled=true}
+  },[walletCount])
 
   // Real DexScreener + pool lookup via API
   const handleValidate = async () => {
@@ -649,7 +654,7 @@ export default function NewSessionPage() {
                         A fresh Solana wallet used only for this session. It receives SOL from your main wallet, funds the trading sub-wallets, and collects profits after each lap.
                       </p>
                       <div className="mt-1 flex flex-col gap-1.5 text-sm text-muted-foreground">
-                        <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Click Generate — creates a wallet in your browser</div>
+                        <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">1.</span> Click Generate — creates a temporary platform wallet</div>
                         <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">2.</span> Copy the address and send SOL to it from Phantom</div>
                         <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">3.</span> Save the private key — it controls those funds</div>
                         <div className="flex items-start gap-2"><span className="text-primary font-bold shrink-0">4.</span> Click Continue — private key is stored locally in the session file</div>
@@ -986,6 +991,12 @@ export default function NewSessionPage() {
                     return
                   }
                   setCreatePhase(`Writing session file and ${walletCount} trading wallet${walletCount === 1 ? "" : "s"}`)
+                  if(previewTradingWallets.length!==walletCount){
+                    setSubmitError('Trading wallets are still generating. Try again when their addresses appear.')
+                    setLaunching(false)
+                    setCreatePhase('')
+                    return
+                  }
                   const res = await api.createSession({
                     tokenAddress,
                     tokenName: tokenData?.name || "",
@@ -999,6 +1010,7 @@ export default function NewSessionPage() {
                     distributeTokens,
                     residualCustodyAccepted: recoveryTermsAccepted,
                     adminWalletGeneratedForSession: adminKeyMode === 'generate',
+                    adminWalletProof: adminKeyMode === 'generate' ? nsGenPlatformProof : undefined,
                     // The quote-only Jupiter path has no direct pool identity.
                     poolInfo: poolData?.poolId ? poolData : null,
                   })
