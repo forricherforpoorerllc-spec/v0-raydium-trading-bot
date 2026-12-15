@@ -73,6 +73,16 @@ describe('wallet generation is provably platform-issued and never includes exter
   fs.writeFileSync(path.join(dir,'RealSession_session.json'),JSON.stringify({userId}))
   expect(readPendingPlatformWallets(userId,time+1,dir)[0].assigned).toBe(true)
  })
+ it('rejects a late session claim after 12h even while the legacy HMAC signature remains valid',()=>{
+  const [wallet]=issuePlatformWallets(userId,'admin',1,time)
+  expect(verifyPlatformWalletProof(userId,'admin',wallet.address,wallet.platformProof,
+    time+12*3600_000)).toBe(true)
+  expect(()=>claimPlatformWalletProof(
+    userId,'admin',wallet.address,wallet.platformProof,
+    'ExpiredUnassignedClaim',dir,time+12*3600_000))
+    .toThrow('PLATFORM_WALLET_TEMPORARY_CLAIM_EXPIRED')
+  expect(fs.existsSync(path.join(dir,'.platform-issued-wallet-claims'))).toBe(false)
+ })
  it('rejects attempts to read a generated customer wallet using another identity',()=>{
   const [wallet]=issuePlatformWallets(userId,'admin',1,time)
   backupPendingPlatformWallets(userId,'admin',[wallet],dir)
