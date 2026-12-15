@@ -6,6 +6,7 @@ import { PublicKey } from '@solana/web3.js'
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token'
 import { readPublicRecoveryInventory } from '@/lib/wallet-recovery'
 import { assessOwnerRecoveryReview } from '@/lib/owner-recovery-review'
+import { assessTemporaryWalletScope } from '@/lib/temporary-wallet-inventory'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { getEligibleSweepDestination } from '@/lib/auto-sweep-guards'
 import { reconcileDueInterruptedSessions } from '@/lib/reconcile-interrupted-session'
@@ -39,7 +40,8 @@ export async function POST(req: NextRequest) {
     const due = new Set<string>()
     const authorized = new Set<string>()
     for (const record of readPublicRecoveryInventory()) {
-      if (assessOwnerRecoveryReview(record, now).reviewDue) {
+      if (assessOwnerRecoveryReview(record, now).reviewDue ||
+          assessTemporaryWalletScope(record,now,directory).recoveryCandidate) {
         due.add(record.publicKey)
         if (getEligibleSweepDestination({ ...record, createdAt: '' })) authorized.add(record.publicKey)
       }
