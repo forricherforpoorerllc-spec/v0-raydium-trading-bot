@@ -12,14 +12,14 @@ import RaydiumSwap,{toSwapBaseUnits} from './RaydiumSwap';
 import {getPoolInfoForToken,PoolState} from './pool-keys';
 import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
 import {verifiedLaunchLabPool} from './launch/verifiedLaunchLabDirectSwap';
+import {verifiedGraduatedLaunchLabCpmm} from './launch/verifiedGraduatedCpmm';
 import {executeUnderForwardWalletLock} from './authorizedSpotForward';
 import {swapConfig} from './swapConfig';
+import {directSlippageBps,recordFinalizedSlippageSuccess} from './smartSlippage';
 
 const SOL='So11111111111111111111111111111111111111112';
 const MAX_U64=(1n<<64n)-1n;
 const APPROVAL_MAX_AGE_MS=12000;
-const DIRECT_SLIPPAGE_FRACTION=0.02;
-const PUMP_MAX_SLIPPAGE_PERCENT=6; // fits the existing 9% gross-buy cap
 const NATIVE_FEE_AND_RENT_CEILING=16000000n;
 
 export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
@@ -28,13 +28,8 @@ export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
  * These venues were previously fixed at 2% even when the dashboard had 5%.
  * Keep the independently approved 9% SOL buy ceiling unchanged.
  */
-export function approvedDirectSlippageFraction(venue:DirectSpotVenue):number {
-  const pump=venue==='pumpswap-amm'||venue==='pump-bonding-curve'||venue==='launchlab-curve';
-  if(!pump)return DIRECT_SLIPPAGE_FRACTION;
-  const percent=swapConfig.SLIPPAGE_PERCENT;
-  if(!Number.isFinite(percent)||percent<=0||percent>PUMP_MAX_SLIPPAGE_PERCENT)
-    throw Error('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
-  return percent/100;
+export function approvedDirectSlippageFraction(venue:DirectSpotVenue,mint=''):number {
+  return directSlippageBps(venue,mint)/10000;
 }
 export interface DirectFallbackPlan {
   owner:string;tokenMint:string;direction:'buy'|'sell';
@@ -97,7 +92,21 @@ export async function prepareAuthorizedDirectFallback(
   finiteExactDecimal(request.inputAmountBaseUnits,decimals);
   // LaunchLab curve is derived from on-chain PDA, not DexScreener/Jupiter
   // discovery: fresh tokens can trade immediately with the real SDK builder.
-  const launchPool=await verifiedLaunchLabPool(conn,new PublicKey(request.tokenMint));
+  let launchPool:PoolState|null=null;
+  try{
+    launchPool=await verifiedLaunchLabPool(conn,new PublicKey(request.tokenMint));
+  }catch(error){
+    // Only a proven finished curve may switch to its verified migrated CPMM.
+    // Pending/unverified graduation blocks trading rather than guessing.
+    if(!(error instanceof Error) ||
+       error.message!=='LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION')
+      throw error;
+    launchPool=await verifiedGraduatedLaunchLabCpmm(
+      conn,new PublicKey(request.tokenMint),
+      request.inputAmountBaseUnits,request.direction);
+    if(!launchPool)
+      throw Error('LAUNCHLAB_MIGRATION_NOT_TRADABLE_NO_SEND');
+  }
   // The session's original fresh PumpSwap pool may predate public DEX index
   // discovery. Its persisted ID is just a hint: official on-chain PumpSwap
   // program, mint and SOL quote are checked by verifySolQuotedPumpMarket.
@@ -128,7 +137,7 @@ export async function prepareAuthorizedDirectFallback(
   return {owner:request.owner,tokenMint:request.tokenMint,
     direction:request.direction,inputAmountBaseUnits:request.inputAmountBaseUnits,
     tokenDecimals:request.tokenDecimals,checkedAt:Date.now(),pool,venue,
-    slippageFraction:approvedDirectSlippageFraction(venue)};
+    slippageFraction:approvedDirectSlippageFraction(venue,request.tokenMint)};
 }
 async function checkFinalizedDirectReceipt(
   conn:Connection,plan:DirectFallbackPlan,signature:string,
@@ -197,7 +206,7 @@ export async function executeAuthorizedDirectFallback(
     ((units(plan.inputAmountBaseUnits)*10000n)/10900n).toString():
     plan.inputAmountBaseUnits;
   const amount=finiteExactDecimal(effectiveUnits,decimals);
-  if(plan.slippageFraction!==approvedDirectSlippageFraction(plan.venue))
+  if(plan.slippageFraction!==approvedDirectSlippageFraction(plan.venue,plan.tokenMint))
     throw Error('DIRECT_SPOT_SLIPPAGE_POLICY_CHANGED');
   canonical(plan.tokenMint);
   const mapped=plan.pool.poolType==='AMM'?'raydium-amm':
@@ -217,6 +226,8 @@ export async function executeAuthorizedDirectFallback(
     const swap=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(signer.secretKey));
     const signature=await swap.swap(plan.direction,amount,plan.tokenMint,
       plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
-    return checkFinalizedDirectReceipt(conn,plan,signature);
+    const receipt=await checkFinalizedDirectReceipt(conn,plan,signature);
+    recordFinalizedSlippageSuccess(plan.venue,plan.tokenMint);
+    return receipt;
   });
 }

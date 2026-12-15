@@ -2,6 +2,22 @@
 const { spawn } = require('node:child_process')
 const { startRecoveryMonitor } = require('./recovery-monitor.cjs')
 
+// A production worker must not accept sessions on an ephemeral filesystem.
+// This reuses the existing full no-broadcast startup gate (including an actual
+// mountinfo check, fee wallets, encryption, and all fsync-capable journal paths).
+// Render configuration is intentionally NOT modified by this code change.
+if(process.env.NODE_ENV==='production'){
+  const {spawnSync}=require('node:child_process')
+  const checked=spawnSync(process.execPath,
+    [require.resolve('./check-release-readiness.cjs')],
+    {stdio:'inherit',env:process.env,timeout:30000})
+  if(checked.status!==0){
+    console.error('[startup] Persistent runtime preflight failed. No trading server started.')
+    process.exit(1)
+  }
+}
+
+
 const args = process.argv.slice(2)
 let port = process.env.PORT || '3000'
 for (let i = 0; i < args.length; i++) {

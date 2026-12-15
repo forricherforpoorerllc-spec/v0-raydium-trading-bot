@@ -58,6 +58,9 @@ export function validateSettingValue(key: string, input: string): string {
     }
     return value
   }
+  if (key === 'SLIPPAGE_MODE' && !['auto','manual'].includes(value)) {
+    throw new RangeError('SLIPPAGE_MODE must be auto or manual')
+  }
   if (key === 'JITO_ENABLED' && value !== 'true' && value !== 'false') {
     throw new RangeError('JITO_ENABLED must be true or false')
   }
@@ -81,6 +84,11 @@ export function validateSettingsRecord(settings: Record<string, string>): Record
   const result: Record<string, string> = {}
   for (const [key, value] of Object.entries(settings)) {
     result[key] = validateSettingValue(key, value)
+  }
+  if (result.SLIPPAGE_MODE==='manual' &&
+      (result.SLIPPAGE_PERCENT===undefined ||
+       Number(result.SLIPPAGE_PERCENT)<0.1 || Number(result.SLIPPAGE_PERCENT)>6)) {
+    throw new RangeError('Manual slippage must be between 0.1% and 6%')
   }
   for (const [minKey, maxKey] of [
     ['minPercentage', 'maxPercentage'],

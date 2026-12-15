@@ -70,7 +70,7 @@
  */
 
 import { test, expect } from '@playwright/test'
-import { BASE_URL, uniqueCookie, withCookie, createTestSession, waitForStatus } from './helpers'
+import { BASE_URL, uniqueCookie, getCookie, withCookie, createTestSession, waitForStatus } from './helpers'
 import { Keypair } from '@solana/web3.js'
 import bs58 from 'bs58'
 import * as fs from 'fs'
@@ -192,7 +192,7 @@ test.describe('PUMP.FUN — Launch Token', () => {
   })
 
   test('FC-3: pumpfun dry run with auto-trade enabled is side-effect free', async ({ request }) => {
-    const cookie = uniqueCookie()
+    const cookie = await getCookie(request)
     const adminKey = bs58.encode(Keypair.generate().secretKey)
     const sessions = async () => {
       const response = await request.get(`${BASE_URL}/api/sessions`, {headers: withCookie(cookie)})

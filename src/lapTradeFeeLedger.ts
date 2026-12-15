@@ -139,6 +139,19 @@ export async function accrueFinalizedLapTradeFee(
   catch(e:any){if(e?.code!=='EEXIST')throw e;return validate(assertFee(read<LapTradeFee>(file)!))}
   return expected
 }
+/** Every confirmed swap accrual, paid or outstanding, for restart-safe history.
+ * This is the authoritative trade notional ledger, never a dashboard counter.
+ */
+export function listSessionLapTradeFees(sessionId:string):LapTradeFee[]{
+  safeSession(sessionId)
+  const entries:LapTradeFee[]=[]
+  for(const name of fs.readdirSync(directory())){
+    if(!/^[0-9a-f]{64}\.json$/.test(name))continue
+    const item=assertFee(read<LapTradeFee>(path.join(directory(),name))!)
+    if(item.sessionId===sessionId)entries.push(item)
+  }
+  return entries.sort((a,b)=>a.swapSlot-b.swapSlot)
+}
 export function listOutstandingLapFees(
   sessionId:string,wallet:string,
 ):LapTradeFee[]{

@@ -18,6 +18,7 @@ import {lapWalletDisplaySol} from '../src/lapFeeBalance'
 import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import {listTradeJournal} from '../src/tradeJournal'
 import {confirmedSessionTransactionCounts} from './wallet-transaction-count'
+import {getSessionTradeCounters} from './analytics'
 import { clearUserRecoveryCompleted } from './recovery-window'
 import { assertRecoveryPersistentMount } from './recovery-storage'
 import { issueCustodyConsent } from './residual-custody-policy'
@@ -306,6 +307,7 @@ class SessionManager {
         if (userId && lease && isTemporaryLeaseExpired(lease)) continue
 
         const live = this.sessions.get(file)
+        const historical=getSessionTradeCounters(file.replace('_session.json',''))
         summaries.push({
           id: file.replace('_session.json', ''),
           fileName: file,
@@ -316,10 +318,10 @@ class SessionManager {
           status: live?.status || (this.interruptedSessionIds.has(file.replace('_session.json', ''))
             ? 'error' : raw.everStarted===false ? 'idle' : 'completed'),
           walletCount: raw.wallets?.length || 0,
-          lap: live?.lap || 0,
-          buys: live?.buys || 0,
-          sells: live?.sells || 0,
-          totalVolumeSol: live?.totalVolumeSol || 0,
+          lap: Math.max(live?.lap || 0, historical.lap),
+          buys: Math.max(live?.buys || 0, historical.buys),
+          sells: Math.max(live?.sells || 0, historical.sells),
+          totalVolumeSol: Math.max(live?.totalVolumeSol || 0, historical.totalVolumeSol),
           adminWallet: raw.admin?.address || '',
           startedAt: raw.timestamp || '',
           timestamp: raw.timestamp || '',
@@ -345,6 +347,7 @@ class SessionManager {
       const lease=readTemporaryLease(fileName.replace('_session.json',''),dir)
       if(lease && isTemporaryLeaseExpired(lease)) return null
       const live = this.sessions.get(fileName)
+      const historical=getSessionTradeCounters(fileName.replace('_session.json',''))
 
       // The funded custody checks cover every wallet generation, not only
       // the latest trading-wallet array. Expose the complete recoverable
@@ -383,10 +386,10 @@ class SessionManager {
         status: live?.status || (this.interruptedSessionIds.has(sessionId)
           ? 'error' : raw.everStarted===false ? 'idle' : 'completed'),
         walletCount: (raw.wallets || []).length,
-        lap: live?.lap || 0,
-        buys: live?.buys || 0,
-        sells: live?.sells || 0,
-        totalVolumeSol: live?.totalVolumeSol || 0,
+        lap: Math.max(live?.lap || 0, historical.lap),
+        buys: Math.max(live?.buys || 0, historical.buys),
+        sells: Math.max(live?.sells || 0, historical.sells),
+        totalVolumeSol: Math.max(live?.totalVolumeSol || 0, historical.totalVolumeSol),
         adminWallet: raw.admin?.address || '',
         startedAt: raw.timestamp || '',
         timestamp: raw.timestamp || '',
