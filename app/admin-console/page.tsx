@@ -166,9 +166,12 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
   const [wallets, setWallets] = useState<WalletRow[]>([])
   const [walletsLoading, setWalletsLoading] = useState(false)
   const [sessionFilter, setSessionFilter] = useState<string>('all')
+  const [availableSessions, setAvailableSessions] = useState<string[]>([])
+  const walletRequestId = useRef(0)
   const [checkingBalances, setCheckingBalances] = useState(false)
 
   const loadWallets = useCallback(async (user: UserRow, session = 'all') => {
+    const requestId = ++walletRequestId.current
     setWalletsLoading(true)
     setInventoryError(null)
     setWallets([])
@@ -179,36 +182,44 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
       const res = await fetch(`/api/admin/wallets${qs}`, { headers })
       if (res.status === 401) { onLogout(); return }
       const json = await res.json()
-      if (json.ok) setWallets(json.data.map((w: WalletRow) => ({ ...w, _selected: false })))
-      else setInventoryError(json.error || 'Wallet balances could not be verified')
+      if (requestId !== walletRequestId.current) return
+      if (json.ok) {
+        const verified = json.data as WalletRow[]
+        setWallets(verified.map(w => ({ ...w, _selected: false })))
+        if (session === 'all') setAvailableSessions([...new Set(verified.map(w => w.sessionId))])
+      } else setInventoryError(json.error || 'Wallet balances could not be verified')
     } catch {
-      setInventoryError('Wallet RPC check failed; balances are unknown, not zero.')
+      if (requestId === walletRequestId.current)
+        setInventoryError('Wallet RPC check failed; balances are unknown, not zero.')
     } finally {
-      setWalletsLoading(false)
+      if (requestId === walletRequestId.current) setWalletsLoading(false)
     }
   }, [token])
 
   function selectUser(user: UserRow) {
     setSelectedUser(user)
     setSessionFilter('all')
+    setAvailableSessions([])
     setDestination('')
     setSweepResult(null)
     loadWallets(user, 'all')
   }
 
   // ── Selection ─────────────────────────────────────────────────────────────
-  const allSelected = wallets.length > 0 && wallets.every(w => w._selected)
-  const someSelected = wallets.some(w => w._selected)
+  // Session-admin keys are excluded from the owner trading-wallet sweep API.
+  const selectableWallets = wallets.filter(w => w.role === 'trading')
+  const allSelected = selectableWallets.length > 0 && selectableWallets.every(w => w._selected)
+  const someSelected = selectableWallets.some(w => w._selected)
 
   function toggleAll() {
-    setWallets(ws => ws.map(w => ({ ...w, _selected: !allSelected })))
+    setWallets(ws => ws.map(w => w.role === 'trading' ? ({ ...w, _selected: !allSelected }) : w))
   }
   function toggleWallet(pk: string) {
-    setWallets(ws => ws.map(w => w.publicKey === pk ? { ...w, _selected: !w._selected } : w))
+    setWallets(ws => ws.map(w => w.role === 'trading' && w.publicKey === pk ? { ...w, _selected: !w._selected } : w))
   }
 
   // ── Session filter list ───────────────────────────────────────────────────
-  const sessions = ['all', ...Array.from(new Set(wallets.map(w => w.sessionId)))]
+  const sessions = ['all', ...availableSessions]
 
   function applySessionFilter(s: string) {
     setSessionFilter(s)
@@ -230,7 +241,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
 
   async function executeSweep() {
     if (!selectedUser || !destination) return
-    const selected = wallets.filter(w => w._selected)
+    const selected = selectableWallets.filter(w => w._selected)
     if (selected.length === 0) return
     // Backend enforces a single explicit stopped session per transfer.
     const selectedSessions = [...new Set(selected.map(w => w.sessionId))]
@@ -276,7 +287,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
   const totalSOL = wallets.reduce((s, w) => s + w.solBalance, 0)
   const nonEmpty = wallets.filter(w => w.solBalance > 0).length
   const reviewDueCount = wallets.filter(w => w.ownerRecoveryReview?.reviewDue).length
-  const selectedSOL = wallets.filter(w => w._selected).reduce((s, w) => s + w.solBalance, 0)
+  const selectedSOL = selectableWallets.filter(w => w._selected).reduce((s, w) => s + w.solBalance, 0)
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
@@ -396,6 +407,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                           <input
                             type="checkbox"
                             checked={allSelected}
+                            disabled={!selectableWallets.length}
                             onChange={toggleAll}
                             className="accent-emerald-500"
                           />
@@ -420,6 +432,8 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                             <input
                               type="checkbox"
                               checked={!!w._selected}
+                              disabled={w.role !== 'trading'}
+                              title={w.role !== 'trading' ? 'Session admin wallet excluded from trading-wallet recovery' : 'Select trading wallet'}
                               onChange={() => toggleWallet(w.publicKey)}
                               className="accent-emerald-500"
                             />
@@ -498,7 +512,7 @@ function AdminConsole({ token, onLogout }: { token: string; onLogout: () => void
                     />
                   </div>
                   <span className="text-white/30 text-xs whitespace-nowrap">
-                    {someSelected ? `${wallets.filter(w => w._selected).length} wallets · ${selectedSOL.toFixed(6)} SOL` : 'none selected'}
+                    {someSelected ? `${selectableWallets.filter(w => w._selected).length} wallets · ${selectedSOL.toFixed(6)} SOL` : 'none selected'}
                   </span>
                   <button
                     onClick={executeSweep}
