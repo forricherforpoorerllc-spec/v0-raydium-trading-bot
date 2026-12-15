@@ -99,9 +99,11 @@ function persistEvent(event:AnalyticsEvent):void {
   try {fs.writeFileSync(fd,JSON.stringify(event));fs.fsyncSync(fd)}
   finally {fs.closeSync(fd)}
   try {
-    // Idempotent by verified transaction signature; never add a second event.
-    if(!fs.existsSync(filename))fs.renameSync(tmp,filename)
-    else fs.unlinkSync(tmp)
+    // A hard link publishes complete fsynced bytes with O_EXCL semantics:
+    // concurrent workers cannot overwrite each other's same-signature event.
+    try{fs.linkSync(tmp,filename)}
+    catch(error:any){if(error.code!=='EEXIST')throw error}
+    fs.unlinkSync(tmp)
     const dfd=fs.openSync(dir,'r')
     try{fs.fsyncSync(dfd)}finally{fs.closeSync(dfd)}
   }finally{try{fs.unlinkSync(tmp)}catch{}}
@@ -260,7 +262,8 @@ export function getAnalyticsSummary(): AnalyticsSummary {
     if(event.txHash)feeBySignature.set(event.txHash,event)
   }
   const feeEvents=[...feeBySignature.values()]
-  const volEvents = store.events.filter((e): e is VolumeEvent => e.type === 'volume')
+  const volEvents = store.events.filter((e): e is VolumeEvent =>
+    e.type==='volume' && (e.swapType==='buy'||Boolean(e.signature)))
 
   // All-time totals
   const totalFeeSol = feeEvents.reduce((a, e) => a + e.feeSol, 0)
