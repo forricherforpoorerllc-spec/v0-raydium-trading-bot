@@ -378,6 +378,7 @@ interface LaunchBody {
   requestId?: string
   adminPrivateKey?: string
   adminWalletProof?:string
+  sourceLaunchRecoveryId?:string
   temporaryRecoveryAccepted?:boolean
   name: string
   symbol: string
@@ -680,8 +681,14 @@ export async function POST(req: NextRequest) {
         throw Error('TEMPORARY_LAUNCH_WALLET_MISMATCH')
       return
     }
-    const generated=!!body.adminWalletProof || !adminPrivateKey
-    if(body.adminWalletProof)claimPlatformWalletProof(
+    const source=body.sourceLaunchRecoveryId
+      ?readTemporaryLaunchWallet(body.sourceLaunchRecoveryId):null
+    if(body.sourceLaunchRecoveryId && (!source ||
+       source.userId!==launchUserId||source.adminAddress!==adminAddress))
+      throw Error('TEMPORARY_LAUNCH_SOURCE_WALLET_MISMATCH')
+    const inheritedGenerated=source?.adminOrigin==='verified_generated'
+    const generated=!!body.adminWalletProof || !adminPrivateKey||inheritedGenerated
+    if(body.adminWalletProof && source?.adminOrigin!=='verified_generated')claimPlatformWalletProof(
       launchUserId,'admin',adminAddress,body.adminWalletProof,launchRecoveryId,
       process.env.SESSION_DIR||path.join(process.cwd(),'sessions'))
     recordTemporaryLaunchWallet(launchRecoveryId,launchUserId,adminAddress,
