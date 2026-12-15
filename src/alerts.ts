@@ -18,7 +18,7 @@ interface AlertPayload {
  * No-op if ALERT_WEBHOOK_URL is not configured.
  * Never throws — alerts are best-effort.
  */
-export async function sendAlert(payload: AlertPayload): Promise<void> {
+export async function sendAlert(payload: AlertPayload, post: typeof fetch = fetch): Promise<void> {
   // Prefer the exact per-user process environment configured at worker start.
   // An explicit empty saved URL disables delivery, even if a legacy cached
   // config had an endpoint.
@@ -66,7 +66,7 @@ export async function sendAlert(payload: AlertPayload): Promise<void> {
   };
 
   try {
-    const resp = await fetch(url, {
+    const resp = await post(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
