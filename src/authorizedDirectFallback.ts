@@ -14,12 +14,11 @@ import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
 import {verifiedLaunchLabPool} from './launch/verifiedLaunchLabDirectSwap';
 import {executeUnderForwardWalletLock} from './authorizedSpotForward';
 import {swapConfig} from './swapConfig';
+import {directSlippageBps,recordFinalizedSlippageSuccess} from './smartSlippage';
 
 const SOL='So11111111111111111111111111111111111111112';
 const MAX_U64=(1n<<64n)-1n;
 const APPROVAL_MAX_AGE_MS=12000;
-const DIRECT_SLIPPAGE_FRACTION=0.02;
-const PUMP_MAX_SLIPPAGE_PERCENT=6; // fits the existing 9% gross-buy cap
 const NATIVE_FEE_AND_RENT_CEILING=16000000n;
 
 export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
@@ -28,13 +27,8 @@ export type DirectSpotVenue='raydium-amm'|'raydium-clmm'|'raydium-cpmm'|
  * These venues were previously fixed at 2% even when the dashboard had 5%.
  * Keep the independently approved 9% SOL buy ceiling unchanged.
  */
-export function approvedDirectSlippageFraction(venue:DirectSpotVenue):number {
-  const pump=venue==='pumpswap-amm'||venue==='pump-bonding-curve'||venue==='launchlab-curve';
-  if(!pump)return DIRECT_SLIPPAGE_FRACTION;
-  const percent=swapConfig.SLIPPAGE_PERCENT;
-  if(!Number.isFinite(percent)||percent<=0||percent>PUMP_MAX_SLIPPAGE_PERCENT)
-    throw Error('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
-  return percent/100;
+export function approvedDirectSlippageFraction(venue:DirectSpotVenue,mint=''):number {
+  return directSlippageBps(venue,mint)/10000;
 }
 export interface DirectFallbackPlan {
   owner:string;tokenMint:string;direction:'buy'|'sell';
@@ -128,7 +122,7 @@ export async function prepareAuthorizedDirectFallback(
   return {owner:request.owner,tokenMint:request.tokenMint,
     direction:request.direction,inputAmountBaseUnits:request.inputAmountBaseUnits,
     tokenDecimals:request.tokenDecimals,checkedAt:Date.now(),pool,venue,
-    slippageFraction:approvedDirectSlippageFraction(venue)};
+    slippageFraction:approvedDirectSlippageFraction(venue,request.tokenMint)};
 }
 async function checkFinalizedDirectReceipt(
   conn:Connection,plan:DirectFallbackPlan,signature:string,
