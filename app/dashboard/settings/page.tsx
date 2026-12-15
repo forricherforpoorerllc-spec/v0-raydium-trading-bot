@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { AlertCircle, CheckCircle, ChevronDown, Loader2, RotateCcw, Save, Shield, Zap, TrendingUp, Eye, SlidersHorizontal } from "lucide-react"
 import { useSettings } from "@/lib/hooks"
 import { toast } from "@/lib/components"
@@ -313,6 +313,8 @@ export default function SettingsPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
+  // A late settings GET must never erase an option the user already changed.
+  const userEditedRef = useRef(false)
   const [activePreset, setActivePreset] = useState<PresetId>("moderate")
 
   const [openStealth, setOpenStealth] = useState(true)
@@ -326,7 +328,7 @@ export default function SettingsPage() {
   const isDirty = useMemo(() => JSON.stringify(cfg) !== JSON.stringify(initialCfg), [cfg, initialCfg])
 
   useEffect(() => {
-    if (!settings) return
+    if (!settings || loading || userEditedRef.current) return
 
     const next: Config = {
       ...DEFAULTS,
@@ -375,9 +377,10 @@ export default function SettingsPage() {
     setCfg(next)
     setInitialCfg(next)
     setActivePreset(detectPreset(next))
-  }, [settings])
+  }, [settings, loading])
 
   const set = <K extends keyof Config>(key: K, value: Config[K]) => {
+    userEditedRef.current = true
     setCfg((p) => {
       const updated = { ...p, [key]: value }
       setActivePreset(detectPreset(updated))
@@ -387,6 +390,7 @@ export default function SettingsPage() {
   }
 
   const applyPreset = (id: PresetId) => {
+    userEditedRef.current = true
     if (id === "custom") {
       setActivePreset("custom")
       return
@@ -398,6 +402,7 @@ export default function SettingsPage() {
   }
 
   const reset = () => {
+    userEditedRef.current = true
     setCfg(DEFAULTS)
     setActivePreset("moderate")
     setSaved(false)
@@ -485,7 +490,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-3xl flex flex-col gap-6">
+    <div className="p-4 sm:p-6 max-w-3xl flex flex-col gap-6" inert={loading} aria-busy={loading}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold">Settings</h1>
