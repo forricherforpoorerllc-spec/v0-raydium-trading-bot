@@ -13,7 +13,7 @@ import { settleAccruedLapFeeOnReturn } from '@/src/lapFeeCustodyPayout'
 import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
 import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { reconcileCustodyJournal } from '@/src/custodyJournal'
-import { reconcileTradeJournal } from '@/src/tradeJournal'
+import { reviewManualRecoveryTradeReceipts } from '@/lib/manual-recovery-trade-receipts'
 import { recordUserRecoveryCompleted } from '@/lib/recovery-window'
 
 export const maxDuration = 300
@@ -74,9 +74,9 @@ export async function POST(
       const session = JSON.parse(fs.readFileSync(sessionFile,'utf8'))
       if (session.userId && session.userId !== userId) throw new Error('Session owner mismatch')
       const conn = await getConnectionWithFallback()
-      const trades = await reconcileTradeJournal(conn,id)
-      if (trades.unresolved > 0 || trades.failed > 0) {
-        return NextResponse.json({ok:false,error:'Unresolved trade/Jito receipts; sweeping is blocked until reconciliation',unresolved:trades.unresolved},{status:409})
+      const trades = await reviewManualRecoveryTradeReceipts(conn,id)
+      if (!trades.allowed) {
+        return NextResponse.json({ok:false,error:'Unresolved or unverified trade receipts; sweeping is blocked until reconciliation',unresolved:trades.unresolved,failed:trades.failed},{status:409})
       }
       const journal = await reconcileCustodyJournal(conn,id)
       if (journal.unresolved > 0 || journal.failed > 0) return NextResponse.json({
