@@ -43,6 +43,8 @@ Module._resolveFilename=function(id,parent,isMain,opts){
 const {Connection,Keypair,LAMPORTS_PER_SOL,PublicKey}=req('@solana/web3.js');
 const admin=Keypair.generate(),payee=Keypair.generate();
 process.env.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
+// The locally issued recovery-custody address is separate from fee revenue.
+process.env.PLATFORM_RECOVERY_PAYEE_WALLET=Keypair.generate().publicKey.toBase58();
 const bs58=req('bs58');
 const {NextRequest}=require('next/server');
 const {signUserCookie,UID_COOKIE}=require(path.join(root,'lib/user.ts'));
