@@ -6,6 +6,7 @@ import { resolveTokenProgram } from '@/src/walletTokenCustody'
 import { getPoolInfoForToken } from '@/src/pool-keys'
 import { getJupiterRouteQuote } from '@/src/jupiterQuote'
 import { requireAuth } from '@/lib/auth'
+import {selectVerifiedSolDisplayPair} from '@/lib/sol-price-pair'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -70,13 +71,14 @@ export async function GET(req:NextRequest) {
   const jupiterQuote=jupiterResult.status==='fulfilled'?jupiterResult.value:null
   const available=pairs.filter((pair:any)=>pair?.chainId==='solana' &&
     (pair?.baseToken?.address===address||pair?.quoteToken?.address===address))
-  const matched=pool?available.find((pair:any)=>pair.pairAddress===pool.poolId):undefined
-  const displayPair=matched||available.find((pair:any)=>
-    pair?.baseToken?.address===address && pair?.quoteToken?.address===WSOL)||
-    available[0]
-  const displayToken=displayPair?.baseToken?.address===address
-    ?displayPair.baseToken:displayPair?.quoteToken?.address===address
-    ?displayPair.quoteToken:null
+  // Pricing is ONLY from an exact mint/SOL pair. If an on-chain pool is
+  // known, match that pool ID too; another pool is not its current price.
+  const displayPair=selectVerifiedSolDisplayPair(available,address,pool?.poolId)
+  // Name/logo are metadata only and can come from any same-mint pair.
+  const metadataPair=displayPair||available[0]
+  const displayToken=metadataPair?.baseToken?.address===address
+    ?metadataPair.baseToken:metadataPair?.quoteToken?.address===address
+    ?metadataPair.quoteToken:null
   if(!mintInfo && !pool && !displayToken){
     return NextResponse.json({ok:false,
       error:'Solana mint not found or read-only token discovery unavailable. Verify the mint address and retry.',
@@ -112,7 +114,7 @@ export async function GET(req:NextRequest) {
     fdv:displayPair?.fdv||0,
     txns:{buys:displayPair?.txns?.h24?.buys||0,
       sells:displayPair?.txns?.h24?.sells||0},
-    pairUrl:matched?.url||(displayPair?.pairAddress===poolId?displayPair?.url:'')||'',
+    pairUrl:displayPair?.url||'',
   }
 
   return NextResponse.json({ok:true,data:{
@@ -121,7 +123,7 @@ export async function GET(req:NextRequest) {
       symbol:displayToken?.symbol||'',
       address,
       decimals:mintInfo?.decimals??null,
-      logoUrl:displayPair?.info?.imageUrl||null,
+      logoUrl:metadataPair?.info?.imageUrl||null,
     },
     priceUsd:market.priceUsd,
     poolInfo:market,
