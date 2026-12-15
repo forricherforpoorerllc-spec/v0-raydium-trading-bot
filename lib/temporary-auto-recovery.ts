@@ -20,7 +20,8 @@ import {transferResidualTokenAccounts} from './transfer-residual-tokens'
 import {acquireArchivedRecoveryFence} from '@/src/recoveryFence'
 import {submitCustodyTransfer} from '@/src/custodySettlement'
 import {reconcileCustodyJournal,findCustodyAtomicOperation,listCustodyJournal} from '@/src/custodyJournal'
-import {reconcileTradeJournal} from '@/src/tradeJournal'
+import {reconcileTradeJournal,listTradeJournal} from '@/src/tradeJournal'
+import {verifyFinalizedRejectedSwaps} from '@/src/finalizedFailedTradeGuard'
 import {custodyOperationId,readCustodyIntent,prepareCustodyIntent,confirmCustodyIntent} from './residual-custody-ledger'
 import {listOutstandingLapFees,readLapFeePayout} from '@/src/lapTradeFeeLedger'
 import {settleArchivedLapFeeOnRecovery} from '@/src/archivedLapFeePayout'
@@ -212,7 +213,13 @@ export async function sweepExpiredTemporaryWallets(
          fs.existsSync(path.join(dir,sessionId+'.interrupted')))
         throw Error('TEMPORARY_RECOVERY_ELIGIBILITY_CHANGED')
       const trades=await reconcileTradeJournal(conn,sessionId)
-      if(trades.unresolved||trades.failed)throw Error('TEMPORARY_RECOVERY_UNSETTLED_TRADES')
+      if(trades.unresolved)throw Error('TEMPORARY_RECOVERY_UNSETTLED_TRADES')
+      if(trades.failed){
+        const failed=listTradeJournal(sessionId).filter(t=>t.state==='failed')
+        if(failed.length!==trades.failed)
+          throw Error('TEMPORARY_RECOVERY_FAILED_TRADE_INVENTORY_MISMATCH')
+        await verifyFinalizedRejectedSwaps(conn,failed)
+      }
       const custody=await reconcileCustodyJournal(conn,sessionId)
       if(custody.unresolved||custody.failed)throw Error('TEMPORARY_RECOVERY_UNSETTLED_CUSTODY')
       for(const record of records){
@@ -276,8 +283,14 @@ export async function sweepExpiredTemporaryWallets(
         throw Error('TEMPORARY_LAUNCH_RECOVERY_CHANGED')
       const trades=await reconcileTradeJournal(conn,launchId)
       const custody=await reconcileCustodyJournal(conn,launchId)
-      if(trades.unresolved||trades.failed||custody.unresolved||custody.failed)
+      if(trades.unresolved||custody.unresolved||custody.failed)
         throw Error('TEMPORARY_LAUNCH_SIGNED_OUTCOME_UNSETTLED')
+      if(trades.failed){
+        const failed=listTradeJournal(launchId).filter(t=>t.state==='failed')
+        if(failed.length!==trades.failed)
+          throw Error('TEMPORARY_LAUNCH_FAILED_TRADE_INVENTORY_MISMATCH')
+        await verifyFinalizedRejectedSwaps(conn,failed)
+      }
       for(const record of records){
         if(record.userId!==manifest.userId||record.role==='mint'||
            !eligible.has(record.publicKey)||
