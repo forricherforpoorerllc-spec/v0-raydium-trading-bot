@@ -23,6 +23,7 @@ const NAV_SECTIONS = [
     items: [
       { href: "/dashboard/create-token",  icon: Coins,      label: "Create Token",       sub: "Mint SPL token on Solana" },
       { href: "/dashboard/create-pool",   icon: Droplets,   label: "Create Pool",        sub: "Raydium CPMM liquidity" },
+      { href: "/dashboard/launch",        icon: Rocket,     label: "LaunchLab / PumpSwap", sub: "Launch a curve or direct pool" },
     ],
   },
   {
