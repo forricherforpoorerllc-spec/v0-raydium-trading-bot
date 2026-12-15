@@ -174,6 +174,40 @@ async function distributeToTradingWallets(
   }
 }
 
+/** The same existing customer session manager/worker used by Raydium CPMM.
+ * No parallel strategy, no new session page, no independently submitted swaps.
+ * Called ONLY after the original launch and atomic platform fee finalize.
+ */
+async function startVerifiedLaunchedTradingSession(params:{
+  userId:string;name:string;symbol:string;tokenAddress:string;poolId:string;
+  poolType:'LaunchLab'|'PumpSwap';admin:Keypair;connection:Connection;
+  launchRecoveryId:string;walletCount:number;totalSol:number;
+  strategy:'INCREASE_MAKERS_VOLUME'|'INCREASE_VOLUME_ONLY';
+}):Promise<{sessionId:string;status:'created'|'starting'}>{
+  const {getSessionManager}=await import('@/lib/session-manager')
+  const mgr=getSessionManager()
+  const result=await mgr.createSession({
+    tokenAddress:params.tokenAddress,
+    tokenName:params.name,tokenSymbol:params.symbol,
+    strategy:params.strategy,walletCount:params.walletCount,
+    adminKeyMode:'import',adminPrivateKey:bs58.encode(params.admin.secretKey),
+    solToDistribute:params.totalSol,
+    temporaryRecoveryAccepted:true,residualCustodyAccepted:true,
+    userId:params.userId,
+    poolInfo:{
+      poolId:params.poolId,poolType:params.poolType,
+      baseMint:params.tokenAddress,
+      quoteMint:'So11111111111111111111111111111111111111112',
+    },
+  })
+  // The created session remains durably recoverable if funding or start fails.
+  await distributeToTradingWallets(params.admin,result.wallets,
+    params.totalSol,params.connection,params.launchRecoveryId)
+  if(!(await mgr.startSession(result.sessionId)))
+    throw Error('LAUNCH_TRADING_SESSION_START_NOT_ACCEPTED: '+result.sessionId)
+  return {sessionId:result.sessionId,status:'starting'}
+}
+
 // ── pump.fun helpers ──────────────────────────────────────────────────────────
 
 async function uploadToIPFS(params: {
