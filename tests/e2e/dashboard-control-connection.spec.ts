@@ -125,7 +125,7 @@ test('Wallets session switching never displays prior session balances',async({pa
       JSON.stringify({ok:true,data:[]})})
   })
   await page.goto('/dashboard/wallets')
-  await expect(page.getByText('2.0000')).toBeVisible()
+  await expect(page.getByText('2.0000').first()).toBeVisible()
   await page.getByRole('button',{name:'Second Wallet QA'}).click()
   await expect(page.getByText('2.0000')).toHaveCount(0)
   releaseSecond()
