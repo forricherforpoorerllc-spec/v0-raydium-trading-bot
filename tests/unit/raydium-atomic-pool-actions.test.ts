@@ -23,15 +23,17 @@ describe('strict Raydium pool action and LP burn defaults',()=>{
       "BURN_LP: process.env.LAUNCH_BURN_LP === 'true'",
     );
   });
-  test('backend rejects unavailable ordered Jito bundle purchase flow before any other side effects',()=>{
+  test('backend refuses unverified new-mint pool purchases before any chain side effects',()=>{
     const s=read('app/api/launch/route.ts');
-    const guard=s.indexOf("const poolRoute=selectPoolLaunchRoute(body.snipeCount ?? 0)");
+    const guard=s.indexOf("if(!body.existingMintAddress)");
     const dryRun=s.indexOf('if (dryRun) {');
     const mint=s.indexOf('// ── Raydium CPMM launch');
     expect(guard).toBeGreaterThan(0);
     expect(dryRun).toBeGreaterThan(guard);
     expect(mint).toBeGreaterThan(guard);
-    expect(s).toContain("candidatePoolTypes:poolRoute.candidateFamilies");
+    expect(s).toContain("AMMV4_EXISTING_CLASSIC_SPL_MINT_REQUIRED");
+    expect(s).toContain("AMMV4_UNVERIFIED_POST_LAUNCH_OPTION");
+    expect(s).toContain("const poolRoute=selectPoolLaunchRoute(0)");
   });
   test('CLI direct launch and configuration refuse sequential pool+buy execution',()=>{
     const src=read('src/launch/raydiumLaunch.ts');
