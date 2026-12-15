@@ -47,6 +47,8 @@ services:
         value: "1"
       - key: RECOVERY_MONITOR_ENABLED
         value: "true"
+      - key: TEMPORARY_SESSION_EXPIRY_ENABLED
+        value: "true" # scheduled idle expiry; does not authorize asset transfers
       - key: PERSISTENT_DATA_MOUNT
         value: /data
       - key: SESSION_DIR
