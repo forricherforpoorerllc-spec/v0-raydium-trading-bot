@@ -189,8 +189,13 @@ setTradingEventCallback((type,data)=>{
   }
 });
 setLapEventCallback((data)=>{
-  const {recordLapEvent}=require('../lib/analytics')
-  recordLapEvent(sessionId,data.lap)
+  try{
+    const {recordLapEvent}=require('../lib/analytics')
+    recordLapEvent(sessionId,data.lap)
+  }catch(error){
+    process.stderr.write('[sessionRunner] durable lap analytics failed: '+
+      (error instanceof Error?error.message:'unknown')+'\\n')
+  }
   emitEvent('lap',data)
 });
 
