@@ -21,6 +21,16 @@ interface AlertPayload {
 export async function sendAlert(payload: AlertPayload): Promise<void> {
   const url = swapConfig.ALERT_WEBHOOK_URL;
   if (!url) return;
+  // ALERT_TYPES is saved in the dashboard and inherited by this exact worker.
+  // An absent preference retains legacy behavior; an explicitly empty
+  // preference disables notifications without silently re-enabling them.
+  const configuredTypes = process.env.ALERT_TYPES;
+  if (configuredTypes !== undefined) {
+    const enabled = new Set(configuredTypes.split(',').map(v => v.trim()).filter(Boolean));
+    const category = payload.type === 'info' || payload.type === 'shutdown' ||
+      payload.type === 'sweep' ? 'status' : payload.type;
+    if (!enabled.has(category)) return;
+  }
 
   const emoji: Record<AlertType, string> = {
     crash: '🚨',
