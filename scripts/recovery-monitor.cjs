@@ -114,7 +114,7 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
         success = response.ok && report.ok
         let sweep = null
         // Only opt-in custodial sessions can be routed to the settlement API.
-        if (success && report.authorizedFunded > 0 &&
+        if (success &&
             env.AUTO_SWEEP_ENABLED === 'true' &&
             env.RECOVERY_CUSTODY_TRANSFERS_ENABLED === 'true' &&
             env.DRY_RUN !== 'true') {
