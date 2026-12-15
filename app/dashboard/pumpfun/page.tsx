@@ -126,6 +126,8 @@ export default function PumpfunLaunchPage() {
   const [jitoTip, setJitoTip] = useState("100000")
   const [dryRun, setDryRun] = useState(false)
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
+  const [temporaryRecoveryAccepted,setTemporaryRecoveryAccepted]=useState(false)
+  const [genWalletProof,setGenWalletProof]=useState('')
   const [adminPrivKey, setAdminPrivKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
   const [step2Errors, setStep2Errors] = useState<string[]>([])
@@ -172,10 +174,15 @@ export default function PumpfunLaunchPage() {
   const reviewStep = mode === "launch+volume" ? 4 : 3
   const successStep = mode === "launch+volume" ? 5 : 4
 
-  const generatePfWallet = () => {
-    const kp = Keypair.generate()
-    setGenPubkey(kp.publicKey.toBase58())
-    setGenPrivkey(bs58.encode(kp.secretKey))
+  const generatePfWallet = async () => {
+    if(!temporaryRecoveryAccepted){setLaunchError('Authorize generated-wallet recovery before issuance');return}
+    let wallet
+    try{const response=await api.generatePlatformWallets('admin',1,true);wallet=response.data?.wallets?.[0]
+      if(!wallet?.platformProof)throw Error('Platform wallet issuance proof missing')}
+    catch(e:any){setLaunchError(e?.message||'Wallet generation failed');return}
+    setGenPubkey(wallet.address)
+    setGenPrivkey(wallet.privateKey)
+    setGenWalletProof(wallet.platformProof)
     setGenKeySaved(false)
     setGenKeyCopied(false)
     setGenAddrCopied(false)
@@ -328,6 +335,7 @@ export default function PumpfunLaunchPage() {
   }
 
   const handleLaunch = async () => {
+    if(!dryRun && (adminKeyMode==='generate'||snipeCount>0||startTrading) && !temporaryRecoveryAccepted){setLaunchError('Authorize temporary recovery for generated wallets before launch');return}
     setLaunching(true)
     setLaunchError("")
     let stableRequestId: string|undefined
@@ -353,6 +361,8 @@ export default function PumpfunLaunchPage() {
       const res = await api.launchToken({
         mode: "pumpfun",
         requestId:stableRequestId,
+        adminWalletProof:adminKeyMode==='generate'?genWalletProof:undefined,
+        temporaryRecoveryAccepted,
         // Always pass the key — generate mode uses the client-side keypair so the wallet can be pre-funded
         adminPrivateKey: adminKeyMode === "import" ? adminPrivKey.trim() : (genPrivkey || undefined),
         name: name.trim(),
@@ -643,6 +653,7 @@ export default function PumpfunLaunchPage() {
             />
           </Field>
 
+          <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={temporaryRecoveryAccepted} onChange={e=>setTemporaryRecoveryAccepted(e.target.checked)} className="mt-0.5 accent-primary" /><span>I authorize recovery of remaining assets from platform-generated temporary wallets after their 12-hour expiry to the designated recovery custody wallet. Imported wallets are excluded; recovered funds remain mine to claim.</span></label>
           {/* Admin wallet */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-1.5">
@@ -668,7 +679,7 @@ export default function PumpfunLaunchPage() {
                 {!genPubkey ? (
                   <>
                     <div className="p-2.5 rounded-md bg-primary/5 border border-primary/15 text-xs text-muted-foreground leading-relaxed">
-                      A fresh keypair is created in your browser. Fund the address shown, then come back and launch.
+                      A temporary wallet is issued and backed up by the platform. Fund the address shown, then launch.
                     </div>
                     <button type="button" onClick={generatePfWallet}
                       className="w-fit flex items-center gap-2 px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors">
