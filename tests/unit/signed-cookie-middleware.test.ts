@@ -65,6 +65,31 @@ describe('Edge middleware and Node route owner identity agree', () => {
     expect(cron.status).not.toBe(403);
   });
 
+  test('live browser POST/PUT with a matching Host is not rejected when Next reports an internal origin',async()=>{
+    for(const method of ['POST','PUT']){
+      const response=await middleware(new NextRequest('http://localhost:3000/api/settings',{
+        method,headers:{
+          host:'127.0.0.1:3100',
+          origin:'http://127.0.0.1:3100',
+          'sec-fetch-site':'same-origin',
+          'content-type':'application/json',
+        },
+        body:'{}',
+      }))
+      expect(response.status).not.toBe(403)
+    }
+  })
+  test('a different Origin cannot mutate even with matching Sec-Fetch-Site',async()=>{
+    const response=await middleware(new NextRequest('http://localhost:3000/api/sessions',{
+      method:'POST',headers:{
+        host:'127.0.0.1:3100',
+        origin:'http://attacker.local:3100',
+        'sec-fetch-site':'same-origin',
+      },body:'{}',
+    }))
+    expect(response.status).toBe(403)
+  })
+
   test('without a stable auth secret, no unverified cookie is issued', async () => {
     delete process.env.SESSION_AUTH_SECRET
     const response = await middleware(new NextRequest('https://example.com/dashboard'))
