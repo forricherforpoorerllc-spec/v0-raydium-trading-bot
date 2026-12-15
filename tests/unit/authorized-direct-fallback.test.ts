@@ -113,22 +113,28 @@ describe('independent direct-venue spot fallback, real bot adapter',()=>{
       expect(result.direction).toBe('sell');
       expect(result.tokenDeltaBaseUnits).toBe('-500000');
     });
-  test('PumpSwap and LaunchLab use configured slippage; legacy Raydium remains 2%',()=>{
-    const previous=swapConfig.SLIPPAGE_PERCENT;
+  test('automatic direct slippage remains venue-aware; manual mode is bounded and consistent',()=>{
+    const oldMode=process.env.SLIPPAGE_MODE,oldPercent=process.env.SLIPPAGE_PERCENT;
     try{
-      swapConfig.SLIPPAGE_PERCENT=5;
+      delete process.env.SLIPPAGE_MODE;
       const {approvedDirectSlippageFraction}=require('../../src/authorizedDirectFallback');
       expect(approvedDirectSlippageFraction('pumpswap-amm')).toBe(0.05);
       expect(approvedDirectSlippageFraction('launchlab-curve')).toBe(0.05);
-      expect(approvedDirectSlippageFraction('pump-bonding-curve')).toBe(0.05);
+      expect(approvedDirectSlippageFraction('pump-bonding-curve')).toBe(0.04);
       expect(approvedDirectSlippageFraction('raydium-cpmm')).toBe(0.02);
-      swapConfig.SLIPPAGE_PERCENT=7;
+      process.env.SLIPPAGE_MODE='manual';
+      process.env.SLIPPAGE_PERCENT='3';
+      expect(approvedDirectSlippageFraction('pumpswap-amm')).toBe(0.03);
+      expect(approvedDirectSlippageFraction('raydium-cpmm')).toBe(0.03);
+      process.env.SLIPPAGE_PERCENT='7';
       expect(()=>approvedDirectSlippageFraction('pumpswap-amm'))
-        .toThrow('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
-      swapConfig.SLIPPAGE_PERCENT=0;
-      expect(()=>approvedDirectSlippageFraction('launchlab-curve'))
-        .toThrow('DIRECT_PUMP_SLIPPAGE_EXCEEDS_APPROVED_BUY_BUDGET');
-    }finally{swapConfig.SLIPPAGE_PERCENT=previous}
+        .toThrow('SLIPPAGE_MANUAL_OUTSIDE_FUNDED_BUY_LIMIT');
+    }finally{
+      if(oldMode===undefined)delete process.env.SLIPPAGE_MODE;
+      else process.env.SLIPPAGE_MODE=oldMode;
+      if(oldPercent===undefined)delete process.env.SLIPPAGE_PERCENT;
+      else process.env.SLIPPAGE_PERCENT=oldPercent;
+    }
   });
   test('Pump.fun active bonding curve is a first-class verified direct buy market',
     async()=>{
