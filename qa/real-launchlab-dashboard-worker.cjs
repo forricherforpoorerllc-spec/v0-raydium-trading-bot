@@ -52,6 +52,7 @@ const {getSessionManager}=require(path.join(root,'lib/session-manager.ts'));
 const {listTradeJournal}=require(path.join(root,'src/tradeJournal.ts'));
 const {listCustodyJournal}=require(path.join(root,'src/custodyJournal.ts'));
 const {readLapFeePayout,listOutstandingLapFees}=require(path.join(root,'src/lapTradeFeeLedger.ts'));
+const {launchPlatformFeeLamports}=require(path.join(root,'src/launch/launchPricing.ts'));
 const conn=new Connection(rpc,'confirmed');
 const assert=(condition,reason)=>{if(!condition)throw Error(reason)};
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -151,13 +152,14 @@ async function main(){
    }
  }
  const afterPayee=await conn.getBalance(payee.publicKey,'finalized');
- assert(earned>0n&&afterPayee===105_000_000+Number(earned),
+ assert(earned>0n&&afterPayee===launchPlatformFeeLamports('launchlab')+15_000_000+Number(earned),
    'LAUNCHLAB_REAL_LAUNCH_DISTRIBUTION_TRADE_FEE_MISMATCH_'+afterPayee);
  console.log('REAL_LAUNCHLAB_DASHBOARD_TO_WORKER_FINALIZED_PASS='+JSON.stringify({
    sessionId,mint:data.mintAddress,pool:data.poolId,
    launchSignature:data.platformFeeSignature,buyWallets:buys().size,
    sellWallets:sells().size,confirmedTrades:trades.filter(t=>t.state==='confirmed').length,
    originalWorker:true,stopped:true,tokenBalancesRecovered:true,
+   launchFeeLamports:launchPlatformFeeLamports('launchlab'),
    distributionFeeLamports:15_000_000,tradeFeesLamports:String(earned),
    payeeLamports:afterPayee,mainnetSolSpent:0,
  }));
