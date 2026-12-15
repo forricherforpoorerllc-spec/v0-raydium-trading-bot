@@ -190,6 +190,35 @@ describe('Jito real-source HTTP and signed bundle regression',()=>{
     expect(calls.some(x=>x.method==='getTipAccounts'&&x.path==='/api/v1/getTipAccounts')).toBe(true);
     expect(c.sendTransaction).not.toHaveBeenCalled();
   },25000);
+  test('staggered finalized RPC signatures do not cause false partial failure',async()=>{
+    const c=rpc(),admin=Keypair.generate(),txs=[signed(),signed()];
+    let polls=0;
+    reply=(method)=>{
+      if(method==='sendBundle')return {result:'rpc-propagation-bundle'};
+      if(method==='getInflightBundleStatuses')return {result:{value:[{
+        bundle_id:'rpc-propagation-bundle',status:'Landed',
+      }]}};
+      if(method==='getBundleStatuses')return {result:{value:[{
+        bundle_id:'rpc-propagation-bundle',err:{Ok:null},
+      }]}};
+      return {status:500};
+    };
+    c.getSignatureStatuses.mockImplementation(async(signatures:string[])=>{
+      polls++;
+      // Jito's actual on-chain receipts propagate unevenly among RPC nodes.
+      // Seeing the first finalized signature is not evidence of an uncle.
+      const allFinalized=polls>=2;
+      return {value:signatures.map((_:string,index:number)=>
+        allFinalized||index===0?{
+          slot:777,err:null,confirmationStatus:'finalized',
+        }:null)};
+    });
+    const result=await sendJitoBundle(txs,c as any,admin);
+    expect(result.status).toBe('landed');
+    expect(polls).toBeGreaterThanOrEqual(2);
+    expect(c.sendTransaction).not.toHaveBeenCalled();
+  },20000);
+
   test('HTTP 503 after attempted submission is unknown outcome, never direct fallback',async()=>{
     const c=rpc(),admin=Keypair.generate();
     reply=(method)=>method==='sendBundle'?{status:503}:{status:500};
