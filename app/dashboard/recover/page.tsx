@@ -99,7 +99,10 @@ export default function RecoverPage() {
     setCloseError("")
     try {
       const res = await api.closeAndBurnSession(selectedId)
-      setCloseResult(res.data)
+      if (res.data?.dryRun || res.data?.noTransactionSubmitted) {
+        setCloseResult(null)
+        setCloseError('Preview only: no accounts were closed, no SOL was transferred, and the session is preserved.')
+      } else setCloseResult(res.data)
     } catch (e: any) {
       setCloseError(e.message || "Unknown error")
     } finally {
