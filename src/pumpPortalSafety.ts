@@ -14,6 +14,13 @@ import { PumpMarketVenue } from './pumpMarketValidation'
 const PUMP = new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P')
 const PUMP_AMM = new PublicKey('pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA')
 const WSOL = new PublicKey('So11111111111111111111111111111111111111112')
+// PumpSwap IDL extend_account, discriminator sha256('global:extend_account')[0:8].
+// A legacy direct-created pool may need this account extension before Buy.
+// This is a pool-maintenance instruction, never a second trade.
+const PUMP_AMM_EXTEND_ACCOUNT = 'ea66c2cb96483ee5'
+const PUMP_AMM_EVENT_AUTHORITY = PublicKey.findProgramAddressSync(
+  [Buffer.from('__event_authority')], PUMP_AMM,
+)[0]
 const discriminators: Record<PumpMarketVenue, Record<'buy'|'sell', string[]>> = {
   'bonding-curve': {
     buy: [
@@ -104,6 +111,7 @@ export async function assertPumpPortalTradeIntent(
   }))
   const messageKeys = tx.message.getAccountKeys({addressLookupTableAccounts: lookups})
   let tradeCount = 0
+  let poolExtended = false
   let extraLamports = 0n
   let principalLamports = 0n
   let computeUnitLimit = 200_000n
@@ -125,6 +133,22 @@ export async function assertPumpPortalTradeIntent(
     if (program.equals(PUMP) || program.equals(PUMP_AMM)) {
       if (!program.equals(expectedProgram)) problem('unexpected Pump program for verified venue')
       const tag = data.subarray(0,8).toString('hex')
+      if (intent.venue === 'pump-amm' && tag === PUMP_AMM_EXTEND_ACCOUNT) {
+        // Official IDL: extend_account(account: pool, user: signer,
+        // system_program, event_authority, program). No args. Restrict the
+        // extension to the already verified pool and one occurrence; never
+        // allow it to name an arbitrary account, owner or executable.
+        if (poolExtended || data.length !== 8 || accounts.length !== 5 ||
+            !accounts[0].equals(expectedPool) ||
+            !accounts[1].equals(intent.signer) ||
+            !accounts[2].equals(SystemProgram.programId) ||
+            !accounts[3].equals(PUMP_AMM_EVENT_AUTHORITY) ||
+            !accounts[4].equals(PUMP_AMM)) {
+          problem('invalid PumpSwap pool extension instruction')
+        }
+        poolExtended = true
+        continue
+      }
       if (!discriminators[intent.venue][intent.direction].includes(tag)) {
         problem('unrecognized or wrong-direction Pump trade discriminator '+tag)
       }
