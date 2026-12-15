@@ -15,6 +15,7 @@ import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import { withTradingErrorContext } from './transactionErrorPropagation';
 import { isFinalizedAmmV4SlippageError } from './finalizedAmmV4Slippage';
 import { isFinalizedCpmmSlippageError } from './finalizedCpmmSlippage';
+import { isFinalizedPumpSwapSlippageError } from './finalizedPumpSwapSlippage';
 import WalletWithNumber from './wallet';
 import { chunkArray } from './jito';
 import { requestShutdown } from './shutdown';
@@ -211,7 +212,8 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
       // Do not abort the other funded wallets; do not replay the failed bytes.
       // Uncertain receipts and every other finalized failure still halt.
       if (isFinalizedAmmV4SlippageError(error) ||
-           isFinalizedCpmmSlippageError(error)) {
+           isFinalizedCpmmSlippageError(error) ||
+           isFinalizedPumpSwapSlippageError(error)) {
         console.log(chalk.yellow('Wallet '+walletNumber+
           ' — DEX order unfilled (finalized slippage); fresh quote on next trade.'));
         return null;
