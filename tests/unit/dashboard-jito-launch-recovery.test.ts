@@ -9,7 +9,7 @@ import bs58 from 'bs58'
 import {Keypair} from '@solana/web3.js'
 
 jest.mock('@/lib/auth',()=>({requireAuth:jest.fn(()=>null)}))
-jest.mock('@/lib/user',()=>({getUserId:jest.fn(()=>'qa-browser-jito-user')}))
+jest.mock('@/lib/user',()=>({getUserId:jest.fn(()=>'47c2f7f3be6042aa92036faddddc1058')}))
 jest.mock('@/lib/rpc',()=>({getConnection:jest.fn()}))
 jest.mock('@/lib/wallet-recovery',()=>({backupWalletsVerified:jest.fn()}))
 jest.mock('@/src/launch/pinataMetadata',()=>({
