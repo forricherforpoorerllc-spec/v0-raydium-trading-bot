@@ -517,7 +517,7 @@ export async function distributeSol(
   const feeWallet = swapConfig.PLATFORM_FEE_WALLET;
   const plan = planExactSolDistribution({
     grossLamports: totalLamports, walletCount: newWallets.length,
-    feeBps: 0, // lap platform revenue comes only from finalized 50-bps swaps
+    feeBps: swapConfig.PLATFORM_FEE_BPS, // preserve existing distribution charge, distinct from per-swap 50 bps
     jitterPercent: swapConfig.DIST_JITTER_PERCENT,
     minLamports: Math.floor(swapConfig.RENT_EXEMPT_SWAP_FEE * LAMPORTS_PER_SOL),
   });
