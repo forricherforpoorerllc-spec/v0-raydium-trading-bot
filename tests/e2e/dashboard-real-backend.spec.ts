@@ -152,6 +152,44 @@ test('real Sessions button -> HTTP start -> spawned worker PID -> SSE status -> 
   await expect(card.getByText(finalStatus,{exact:true})).toBeVisible({timeout:15_000})
 })
 
+test('Jito switch in existing Settings UI saves and reloads actual backend delivery choice',async({page})=>{
+  await page.goto('/dashboard/settings')
+  await page.getByRole('button',{name:/Jito Delivery/}).click()
+  const toggle=page.getByRole('switch',{name:'Use Jito bundles'})
+  await expect(toggle).toHaveAttribute('aria-checked','false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked','true')
+  await page.getByRole('button',{name:'Save Configuration'}).click()
+  await expect.poll(async()=>(
+    await (await page.request.get('/api/settings')).json()
+  ).data.JITO_ENABLED,{timeout:10_000}).toBe('true')
+  await page.reload()
+  await page.getByRole('button',{name:/Jito Delivery/}).click()
+  await expect(page.getByRole('switch',{name:'Use Jito bundles'}))
+    .toHaveAttribute('aria-checked','true')
+  await page.getByRole('switch',{name:'Use Jito bundles'}).click()
+  await page.getByRole('button',{name:'Save Configuration'}).click()
+  await expect.poll(async()=>(
+    await (await page.request.get('/api/settings')).json()
+  ).data.JITO_ENABLED,{timeout:10_000}).toBe('false')
+})
+
+test('actual browser on mobile preserves current dashboard layout and controls',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/dashboard/sessions')
+  const name='MobileRealQA'+Date.now().toString().slice(-7)
+  await createRealSession(page,name)
+  await page.reload()
+  await expect(page.getByText(name,{exact:true})).toBeVisible()
+  const dimensions=await page.evaluate(()=>({
+    documentWidth:document.documentElement.scrollWidth,windowWidth:window.innerWidth,
+  }))
+  expect(dimensions.documentWidth).toBeLessThanOrEqual(dimensions.windowWidth+2)
+  await page.screenshot({path:'test-results/dashboard-real-mobile.png',fullPage:true})
+  await page.setViewportSize({width:1440,height:900})
+  await page.screenshot({path:'test-results/dashboard-real-desktop.png',fullPage:true})
+})
+
 test('real owner-console login connects to authenticated users endpoint',async({page})=>{
   const ownerPath='/test-admin-console-path'
   await page.goto(ownerPath)
