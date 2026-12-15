@@ -29,7 +29,7 @@ import {acquireArchivedRecoveryFence} from '@/src/recoveryFence'
 import { calculateDistributionBudget, requestedSolToLamports, WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS } from '@/lib/distribution-budget'
 
 const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-const PLATFORM_FEE_BPS = 0 // no fee on redistribution; 0.5% accrues per finalized trade
+const PLATFORM_FEE_BPS = Number(process.env.PLATFORM_FEE_BPS ?? '150') // 1.5% initial funding; 0.5% separately per finalized trade
 const TX_FEE_BUFFER = WALLET_DISTRIBUTION_FEE_BUFFER_LAMPORTS // existing collection reserve
 const DIST_JITTER_PERCENT = 25
 const RECOVERY_BATCH = 10   // wallets processed concurrently; safe for all RPC tiers
@@ -241,6 +241,8 @@ export async function POST(
       // less than the amount the user configured.
       const distributionPlan=planExactSolDistribution({
         grossLamports:requestedLamports,walletCount:wallets.length,
+        // Requested SOL is the NET wallet distribution; budget reserves the
+        // separately collected 1.5% fee above it. Do not subtract it twice.
         feeBps:0,jitterPercent:DIST_JITTER_PERCENT,minLamports:2_000_000,
       })
       const fundingBudget = calculateDistributionBudget({
