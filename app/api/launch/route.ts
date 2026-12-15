@@ -1185,6 +1185,37 @@ export async function POST(req: NextRequest) {
           ?'PumpSwap direct pool finalized; platform fee '+(feeProven?'confirmed':'needs review')
           :'Original direct PumpSwap pool outcome unresolved; do not retry',
       })
+      let tradingSession:{sessionId:string;status:'created'|'starting'}|undefined
+      let tradingNote:string|undefined
+      if(body.startTrading){
+        if(!finalized||!feeProven)
+          tradingNote='Automatic trading not started until original signed pool and fee are finalized.'
+        else{
+          try{
+            const mintName=name?.trim()||'Token '+mint.toBase58().slice(0,8)
+            const mintSymbol=symbol?.trim()?.toUpperCase()||mint.toBase58().slice(0,6)
+            tradingSession=await startVerifiedLaunchedTradingSession({
+              userId:launchUserId,name:mintName,symbol:mintSymbol,
+              tokenAddress:mint.toBase58(),poolId,poolType:'PumpSwap',
+              admin:adminKeypair,connection,launchRecoveryId,
+              walletCount:body.tradingWalletCount??20,
+              totalSol:body.tradingSolToDistribute??1,
+              strategy:body.tradingStrategy||'INCREASE_MAKERS_VOLUME',
+            })
+          }catch(error:any){
+            tradingNote='PumpSwap pool confirmed; trading session requires retry/review: '+
+              String(error?.message||error).slice(0,180)
+          }
+        }
+      }
+      if(finalized){
+        recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
+          tradingSessionId:tradingSession?.sessionId,
+          note:tradingNote,
+          platformFeeStatus:feeProven?'confirmed':'needs_review',
+          platformFeeSignature:signature,
+        })
+      }
       return NextResponse.json({
         ok:finalized,
         ...(finalized?{}:{
@@ -1199,7 +1230,8 @@ export async function POST(req: NextRequest) {
           platformFeeStatus:feeProven?'confirmed':'needs_review',
           platformFeeSignature:signature,
           wrappedSolLamports:built.wsolTopUpLamports.toString(),
-          snipeCount:0,note:'PumpSwap direct pool created for existing SPL token.'
+          snipeCount:0,tradingSession,tradingNote,
+          note:'PumpSwap direct pool created for existing SPL token.'
         }
       },{status:finalized?200:202})
     }
