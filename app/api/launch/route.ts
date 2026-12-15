@@ -1464,6 +1464,8 @@ export async function POST(req: NextRequest) {
             adminKeyMode: 'import',
             adminPrivateKey: bs58.encode(adminKeypair.secretKey),
             solToDistribute: body.tradingSolToDistribute ?? 1,
+            temporaryRecoveryAccepted:body.temporaryRecoveryAccepted===true,
+            residualCustodyAccepted:body.temporaryRecoveryAccepted===true,
             userId,
             // A new Pump.fun token has no confirmed PumpSwap pool yet.
             // The worker independently discovers and prepares a real market route.
@@ -2038,6 +2040,8 @@ export async function POST(req: NextRequest) {
             adminKeyMode: 'import',
             adminPrivateKey: bs58.encode(adminKeypair.secretKey),
             solToDistribute: body.tradingSolToDistribute ?? 1,
+            temporaryRecoveryAccepted:body.temporaryRecoveryAccepted===true,
+            residualCustodyAccepted:body.temporaryRecoveryAccepted===true,
             userId,
             poolInfo: {
               poolId: poolId !== 'unknown' ? poolId : '',
