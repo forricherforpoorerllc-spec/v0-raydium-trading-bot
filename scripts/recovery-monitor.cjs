@@ -82,6 +82,30 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
       controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 285000)
       try {
+        let expiration = null
+        if (env.TEMPORARY_SESSION_EXPIRY_ENABLED === 'true') {
+          const expiryResponse = await fetcher(
+            'http://127.0.0.1:' + parsedPort + '/api/internal/session-expiry', {
+              method: 'POST', headers: { authorization: 'Bearer ' + secret },
+              signal: controller.signal, redirect: 'error',
+            })
+          const payload = await expiryResponse.json()
+          if (!payload || !Number.isSafeInteger(payload.due) ||
+              !Number.isSafeInteger(payload.stopRequested) ||
+              !Number.isSafeInteger(payload.expired) ||
+              !Number.isSafeInteger(payload.blocked) ||
+              !Number.isSafeInteger(payload.legacySkipped) ||
+              payload.transfers !== 0)
+            throw Error('INVALID_TEMPORARY_SESSION_EXPIRY_RESPONSE')
+          expiration = {
+            due: payload.due, stopRequested: payload.stopRequested,
+            expired: payload.expired, blocked: payload.blocked,
+          }
+          // An active child still shutting down is not a fatal scheduler
+          // failure; retry the next interval. No custody transfer is made.
+          if (!expiryResponse.ok && payload.blocked > 0)
+            log.info('[recovery-monitor] Temporary session stop needs retry')
+        }
         const response = await fetcher('http://127.0.0.1:' + parsedPort + '/api/internal/recovery-review', {
           method: 'POST', headers: { authorization: 'Bearer ' + secret },
           signal: controller.signal, redirect: 'error',
@@ -118,7 +142,7 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
           state: success ? 'complete' : 'incomplete',
           startedAt, finishedAt: new Date().toISOString(),
           lastSuccessAt: success ? new Date().toISOString() : previous?.lastSuccessAt || null,
-          report, sweep,
+          report, sweep, expiration,
         })
       } finally { clearTimeout(timeout); controller = undefined }
       log.info('[recovery-monitor] ' + (success ? 'Review complete' : 'Review incomplete'))
