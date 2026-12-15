@@ -138,6 +138,7 @@ const DEFAULTS = {
   logLevel: "info" as LogLevel,
 
   pumpswapPriorityFee: 0.00005,
+  jitoEnabled: false,
 
   slippagePercent: 5,
   maxLamports: 50000,
@@ -210,6 +211,9 @@ function Toggle({ checked, onChange, label, sub }: {
       <button
         type="button"
         onClick={() => onChange(!checked)}
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
         className={`w-10 h-5 rounded-full transition-colors relative shrink-0 ${checked ? "bg-primary" : "bg-secondary border border-border"}`}
       >
         <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${checked ? "translate-x-5" : "translate-x-0.5"}`} />
@@ -317,6 +321,7 @@ export default function SettingsPage() {
   const [openCold, setOpenCold] = useState(false)
   const [openLogging, setOpenLogging] = useState(false)
   const [openPumpSwap, setOpenPumpSwap] = useState(false)
+  const [openJito, setOpenJito] = useState(false)
 
   const isDirty = useMemo(() => JSON.stringify(cfg) !== JSON.stringify(initialCfg), [cfg, initialCfg])
 
@@ -357,6 +362,7 @@ export default function SettingsPage() {
       logLevel: (settings.LOG_LEVEL as LogLevel) || DEFAULTS.logLevel,
 
       pumpswapPriorityFee: settings.PUMPSWAP_PRIORITY_FEE_SOL ? parseFloat(settings.PUMPSWAP_PRIORITY_FEE_SOL) : DEFAULTS.pumpswapPriorityFee,
+      jitoEnabled: settings.JITO_ENABLED === 'true',
 
       slippagePercent: settings.SLIPPAGE_PERCENT ? parseInt(settings.SLIPPAGE_PERCENT, 10) : DEFAULTS.slippagePercent,
       maxLamports: settings.maxLamports ? parseInt(settings.maxLamports, 10) : DEFAULTS.maxLamports,
@@ -456,6 +462,7 @@ export default function SettingsPage() {
         LOG_LEVEL: cfg.logLevel,
 
         PUMPSWAP_PRIORITY_FEE_SOL: String(cfg.pumpswapPriorityFee),
+        JITO_ENABLED: cfg.jitoEnabled ? 'true' : 'false',
 
         SLIPPAGE_PERCENT: String(cfg.slippagePercent),
         maxLamports: String(cfg.maxLamports),
@@ -679,6 +686,11 @@ export default function SettingsPage() {
                 />
               </Field>
             </div>
+          </Collapsible>
+
+          <Collapsible title="Jito Delivery" desc="Optional bundled transaction delivery" open={openJito} setOpen={setOpenJito}>
+            <Toggle checked={cfg.jitoEnabled} onChange={(v) => set('jitoEnabled', v)}
+              label="Use Jito bundles" sub="Applies when starting the next session." />
           </Collapsible>
 
           <Collapsible title="PumpSwap" desc="pump.fun / PumpSwap route and fee settings" open={openPumpSwap} setOpen={setOpenPumpSwap}>
