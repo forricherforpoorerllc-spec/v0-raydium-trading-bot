@@ -19,7 +19,10 @@ interface AlertPayload {
  * Never throws — alerts are best-effort.
  */
 export async function sendAlert(payload: AlertPayload): Promise<void> {
-  const url = swapConfig.ALERT_WEBHOOK_URL;
+  // Prefer the exact per-user process environment configured at worker start.
+  // An explicit empty saved URL disables delivery, even if a legacy cached
+  // config had an endpoint.
+  const url = process.env.ALERT_WEBHOOK_URL ?? swapConfig.ALERT_WEBHOOK_URL;
   if (!url) return;
   // ALERT_TYPES is saved in the dashboard and inherited by this exact worker.
   // An absent preference retains legacy behavior; an explicitly empty
