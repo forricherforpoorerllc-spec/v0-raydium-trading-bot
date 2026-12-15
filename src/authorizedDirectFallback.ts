@@ -85,7 +85,16 @@ export async function prepareAuthorizedDirectFallback(
   // LaunchLab curve is derived from on-chain PDA, not DexScreener/Jupiter
   // discovery: fresh tokens can trade immediately with the real SDK builder.
   const launchPool=await verifiedLaunchLabPool(conn,new PublicKey(request.tokenMint));
-  const pool=launchPool??await getPoolInfoForToken(request.tokenMint);
+  // The session's original fresh PumpSwap pool may predate public DEX index
+  // discovery. Its persisted ID is just a hint: official on-chain PumpSwap
+  // program, mint and SOL quote are checked by verifySolQuotedPumpMarket.
+  const savedPumpPool=process.env.BOT_SESSION_POOL_TYPE==='PumpSwap'&&
+    process.env.TOKEN_ADDRESS===request.tokenMint&&
+    typeof process.env.BOT_SESSION_POOL_ID==='string'?
+    {poolType:'PumpSwap' as const,poolId:canonical(process.env.BOT_SESSION_POOL_ID),
+     poolInfo:{mint:request.tokenMint,dexId:'pump-amm',
+       pairAddress:process.env.BOT_SESSION_POOL_ID}}:null;
+  const pool=launchPool??savedPumpPool??await getPoolInfoForToken(request.tokenMint);
   if(!pool||!['AMM','CLMM','CPMM','PumpSwap','LaunchLab'].includes(pool.poolType))
     throw Error('DIRECT_SPOT_NO_VERIFIED_POOL');
   let venue:DirectSpotVenue;
