@@ -162,7 +162,7 @@ async function main(){
   for(const w of wallets)assert(
     (await conn.getBalance(new PublicKey(w.publicKey),'finalized'))>300_000_000,
     'REAL_SESSION_WALLET_NOT_FUNDED_'+w.publicKey);
-  assert(await conn.getBalance(payee.publicKey,'finalized')===90_000_000,
+  assert(await conn.getBalance(payee.publicKey,'finalized')===105_000_000,
     'REAL_SESSION_FUNDING_INCORRECT_PLATFORM_FEE');
   const off=mgr.events.on(sess.sessionId,e=>sessionEvents.push(e));
   const startRoute=require(path.join(root,'app/api/sessions/[id]/start/route.ts')).POST;
@@ -257,7 +257,7 @@ async function main(){
   process.env.BOT_SESSION_ID=sess.sessionId;
   const walletInventory=wallets.map(w=>({address:w.publicKey,privateKey:w.privateKey}));
   const beforePayee=await conn.getBalance(payee.publicKey,'finalized');
-  assert(beforePayee===90_000_000,'REAL_CRASH_FEE_COLLECTED_EARLY');
+  assert(beforePayee===105_000_000,'REAL_CRASH_FEE_COLLECTED_EARLY');
   const collect=await mgr.withCustodyLock(sess.sessionId,()=> 
     collectSolAndTokensFromTradingWallets(
       Wallet.fromPrivateKey(bs58.encode(admin.secretKey),0),
@@ -299,7 +299,7 @@ async function main(){
   assert(recoveredTokenUnits>0n,
     'REAL_CRASH_POSITIONS_NOT_RETURNED_TO_ADMIN_CUSTODY');
   const payeeFinal=await conn.getBalance(payee.publicKey,'finalized');
-  assert(earned>0n&&payeeFinal===90_000_000+Number(earned),
+  assert(earned>0n&&payeeFinal===105_000_000+Number(earned),
     'REAL_CRASH_PAYEE_FEES_NOT_SETTLED');
   const finalTradeSignatures=listTradeJournal(sess.sessionId)
     .filter(t=>t.kind==='swap').map(t=>t.signature).sort();
