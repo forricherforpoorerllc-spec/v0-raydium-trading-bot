@@ -333,10 +333,10 @@ export default function SettingsPage() {
     const next: Config = {
       ...DEFAULTS,
       alertWebhookUrl: settings.ALERT_WEBHOOK_URL || DEFAULTS.alertWebhookUrl,
-      alertCrash: (settings.ALERT_TYPES || "crash,whale,pnl,status").split(",").includes("crash"),
-      alertWhale: (settings.ALERT_TYPES || "crash,whale,pnl,status").split(",").includes("whale"),
-      alertPnl: (settings.ALERT_TYPES || "crash,whale,pnl,status").split(",").includes("pnl"),
-      alertStatus: (settings.ALERT_TYPES || "crash,whale,pnl,status").split(",").includes("status"),
+      alertCrash: (settings.ALERT_TYPES ?? "crash,whale,pnl,status").split(",").includes("crash"),
+      alertWhale: (settings.ALERT_TYPES ?? "crash,whale,pnl,status").split(",").includes("whale"),
+      alertPnl: (settings.ALERT_TYPES ?? "crash,whale,pnl,status").split(",").includes("pnl"),
+      alertStatus: (settings.ALERT_TYPES ?? "crash,whale,pnl,status").split(",").includes("status"),
 
       minBuyPct: settings.minPercentage ? parseInt(settings.minPercentage, 10) : DEFAULTS.minBuyPct,
       maxBuyPct: settings.maxPercentage ? parseInt(settings.maxPercentage, 10) : DEFAULTS.maxBuyPct,
