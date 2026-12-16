@@ -326,8 +326,12 @@ class SessionManager {
           startedAt: raw.timestamp || '',
           timestamp: raw.timestamp || '',
         })
-      } catch {
-        // skip corrupt files
+      } catch (error:any) {
+        // A malformed or unavailable sidecar must never fail invisibly.
+        // Retain per-file isolation and log the reason without wallet keys.
+        console.warn('SESSION_LIST_RECORD_OMITTED '+JSON.stringify({
+          file,error:String(error?.message||error).slice(0,160)
+        }))
       }
     }
 
