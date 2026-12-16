@@ -72,8 +72,7 @@ export async function settleArchivedLapFeeOnRecovery(
   assertSafe(observedBalanceLamports)
   const wallet=source.publicKey.toBase58()
   const payee=new PublicKey(swapConfig.PLATFORM_FEE_WALLET)
-  if(custody.equals(payee)||source.publicKey.equals(custody)||
-     source.publicKey.equals(payee))
+  if(source.publicKey.equals(custody)||source.publicKey.equals(payee))
     throw Error('ARCHIVE_LAP_FEE_DESTINATIONS_MUST_DIFFER')
   const saved=readLapFeePayout(sessionId,wallet)
   const due=listOutstandingLapFees(sessionId,wallet)
