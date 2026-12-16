@@ -1,10 +1,11 @@
-/** Native disclosure: visible server-rendered content, no client bundle or animation. */
+import { Plus } from "lucide-react"
+/** Native disclosure, accessible without client JavaScript. */
 export function MarketingFAQ({ items }: { items: readonly { question: string; answer: string }[] }) {
-  return <section aria-label="Frequently asked questions" className="space-y-3">
-    <h2 className="text-xl font-semibold">Frequently asked questions</h2>
-    {items.map(item => <details key={item.question} className="rounded-lg border border-border bg-card p-4">
-      <summary className="cursor-pointer font-medium">{item.question}</summary>
-      <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{item.answer}</p>
-    </details>)}
+  return <section aria-label="Frequently asked questions">
+    <h2 className="mb-5 text-2xl font-semibold tracking-tight">Frequently asked questions</h2>
+    <div className="sl-panel overflow-hidden">{items.map(item => <details key={item.question} className="group border-b border-border last:border-b-0 px-4 sm:px-5">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-4 text-sm font-medium sm:text-base">{item.question}<Plus size={17} className="shrink-0 text-primary transition-transform group-open:rotate-45"/></summary>
+      <p className="pb-5 text-sm leading-7 text-muted-foreground">{item.answer}</p>
+    </details>)}</div>
   </section>
 }

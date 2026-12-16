@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- RaydiumPump icon: 3 ascending volume bars, cyan on near-black -->
-  <rect width="32" height="32" rx="7" fill="#0a0a0a"/>
-  <rect x="5"    y="21" width="5" height="7"  rx="1" fill="#00ffff"/>
-  <rect x="13.5" y="15" width="5" height="13" rx="1" fill="#00ffff"/>
-  <rect x="22"   y="9"  width="5" height="19" rx="1" fill="#00ffff"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#00d9c7"/><path d="m10 16 14-8 14 8-14 8Z" fill="#0b1117"/><path d="m10 24 14 8 14-8M10 32l14 8 14-8" fill="none" stroke="#0b1117" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/></svg>

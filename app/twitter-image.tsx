@@ -34,20 +34,11 @@ export default function TwitterImage() {
           }}
         />
 
-        {/* 3-bar logo icon */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'center',
-            gap: 18,
-            marginBottom: 40,
-          }}
-        >
-          <div style={{ width: 36, height: 54, background: '#00ffff', borderRadius: 8 }} />
-          <div style={{ width: 36, height: 100, background: '#00ffff', borderRadius: 8 }} />
-          <div style={{ width: 36, height: 146, background: '#00ffff', borderRadius: 8 }} />
+        {/* Brand mark */}
+        <div style={{width:126,height:126,display:"flex",alignItems:"center",justifyContent:"center",borderRadius:28,background:"#00d9c7",marginBottom:32}}>
+          <svg width="94" height="94" viewBox="0 0 48 48" fill="none"><path d="m4 14 20-11 20 11-20 11Z" fill="#0b1117"/><path d="m4 25 20 11 20-11M4 36l20 11 20-11" stroke="#0b1117" strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </div>
+
 
         {/* Title */}
         <div

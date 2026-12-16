@@ -1,0 +1,3 @@
+# Stage 2 visual refinement
+
+Reviewed actual 390px screenshots from run 49931648565, artifact 17060307090. Original hero occupied roughly 1,000px before tool grid. New design moves tool grid ahead of conceptual diagram on mobile, tighter hierarchy, compact two-column cards at ≥370px, one column below, scoped marketing CSS, native disclosures, clearer feature navigation, consistent layered brand mark and social assets. Conceptual illustration explicitly identified, not presented as an application screenshot. Existing dark theme and backend unchanged. No live data, simulated market activity, new wallet/transaction paths or external marketing scripts. Real application screenshots and complete editorial/pricing review remain open. No deployment.

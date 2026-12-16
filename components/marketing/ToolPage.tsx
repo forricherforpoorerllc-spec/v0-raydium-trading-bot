@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowRight } from "lucide-react"
+import { ArrowRight, CheckCircle2, ChevronRight, Info } from "lucide-react"
 import { MarketingShell } from "./Shell"
 import { MarketingBreadcrumbs } from "./Breadcrumbs"
 import { MarketingFAQ } from "./FAQ"
@@ -7,14 +7,18 @@ import { MarketingToolCard } from "./ToolCard"
 import { getPublicTool, type PublicToolContent } from "@/lib/marketing/public-tool-content"
 export function MarketingToolPage({tool}:{tool:PublicToolContent}) {
   return <MarketingShell>
-    <div className="mx-auto max-w-7xl px-4 pt-7 sm:px-6"><MarketingBreadcrumbs items={[{label:"Tools",href:"/tools"},{label:tool.title}]}/></div>
-    <section className="border-b border-border"><div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:px-6 sm:py-16 lg:grid-cols-[1.25fr_0.75fr] lg:items-center">
-      <div><p className="text-xs font-semibold tracking-widest text-primary">{tool.tag}</p><h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">{tool.title}</h1><p className="mt-5 max-w-2xl text-lg leading-relaxed text-muted-foreground">{tool.desc}</p><Link prefetch={false} href={tool.href} className="mt-6 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-3 font-semibold text-primary-foreground">{tool.action}<ArrowRight size={17}/></Link></div>
-      <aside className="rounded-xl border border-border bg-card p-6"><h2 className="text-lg font-semibold">Before using this tool</h2><ul className="mt-4 list-disc space-y-3 pl-5 text-sm leading-relaxed text-muted-foreground"><li>Verify the token mint, program and account ownership.</li><li>Review permissions, transaction costs and irreversible effects.</li><li>Check the confirmed on-chain result before retrying.</li></ul></aside>
-    </div></section>
-    <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 lg:grid-cols-[minmax(0,1fr)_260px]">
-      <article className="space-y-9">{tool.sections.map(([heading,body],i)=><section key={heading} id={"topic-"+(i+1)}><h2 className="text-2xl font-semibold tracking-tight">{heading}</h2><p className="mt-3 max-w-3xl text-base leading-8 text-muted-foreground">{body}</p></section>)}<MarketingFAQ items={tool.faq.map(([question,answer])=>({question,answer}))}/><section><h2 className="text-xl font-semibold">Protocol references</h2><ul className="mt-3 space-y-2">{tool.refs.map(([label,url])=><li key={url}><a className="text-primary underline underline-offset-4" href={url}>{label}</a></li>)}</ul></section></article>
-      <aside className="h-fit rounded-xl border border-border bg-card p-5 lg:sticky lg:top-24"><h2 className="font-semibold">On this page</h2><nav aria-label="On this page" className="mt-3 space-y-3 text-sm text-muted-foreground">{tool.sections.map(([heading],i)=><a key={heading} href={"#topic-"+(i+1)} className="block hover:text-primary">{heading}</a>)}</nav></aside>
-    </div><section className="mx-auto max-w-7xl px-4 pb-12 sm:px-6"><h2 className="mb-5 text-2xl font-semibold">Related tools</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{tool.related.map((slug,i)=><MarketingToolCard key={slug} tool={getPublicTool(slug)} index={i}/>)}</div></section>
+    <section className="sl-hero relative overflow-hidden border-b border-border">
+      <div aria-hidden="true" className="sl-grid absolute inset-0"/>
+      <div className="relative mx-auto max-w-7xl px-5 pt-6 sm:px-8"><MarketingBreadcrumbs items={[{label:"Tools",href:"/tools"},{label:tool.title}]}/></div>
+      <div className="relative mx-auto grid max-w-7xl gap-5 px-5 pb-8 pt-8 sm:px-8 sm:pb-12 lg:grid-cols-[1.3fr_0.7fr] lg:items-center lg:gap-12">
+        <div><p className="sl-eyebrow">{tool.tag}</p><h1 className="mt-3 text-[clamp(2.3rem,4.3vw,3.7rem)] font-bold leading-[1.1] tracking-[-0.045em]">{tool.title}</h1><p className="mt-4 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">{tool.desc}</p><div className="mt-5 flex flex-wrap gap-3"><Link prefetch={false} href={tool.href} className="sl-primary">{tool.action}<ArrowRight size={16}/></Link><a href="#topic-1" className="sl-secondary">Read details</a></div></div>
+        <aside className="sl-panel p-4 sm:p-6"><div className="flex items-center gap-2"><Info size={18} className="text-primary"/><h2 className="text-sm font-semibold sm:text-base">Before using this tool</h2></div><ul className="mt-3 space-y-2.5 text-xs leading-5 text-muted-foreground sm:text-sm sm:leading-6">{["Verify the mint, program and account ownership.","Review permissions, costs and irreversible effects.","Check confirmed results before retrying."].map(t=><li key={t} className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-primary"/><span>{t}</span></li>)}</ul></aside>
+      </div>
+    </section>
+    <div className="mx-auto grid max-w-7xl gap-7 px-5 py-8 sm:px-8 sm:py-12 lg:grid-cols-[250px_minmax(0,1fr)] lg:gap-14">
+      <aside className="lg:sticky lg:top-24 lg:h-fit"><details open className="sl-panel p-4 sm:p-5"><summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold">On this page <ChevronRight size={16} className="text-primary"/></summary><nav aria-label="On this page" className="mt-3 grid gap-1 text-sm text-muted-foreground">{tool.sections.map(([heading],i)=><a key={heading} href={"#topic-"+(i+1)} className="rounded-md px-2 py-2 hover:bg-primary/5 hover:text-primary"><span className="mr-2 font-mono text-[11px] text-primary">{String(i+1).padStart(2,"0")}</span>{heading}</a>)}</nav></details></aside>
+      <article className="min-w-0 max-w-3xl space-y-8 sm:space-y-10">{tool.sections.map(([heading,body],i)=><section key={heading} id={"topic-"+(i+1)} className="border-b border-border pb-7 sm:pb-9"><div className="flex items-start gap-3"><span aria-hidden="true" className="mt-0.5 rounded-md border border-primary/15 bg-primary/5 px-2 py-1 text-xs font-mono text-primary">{String(i+1).padStart(2,"0")}</span><h2 className="text-xl font-semibold tracking-tight sm:text-2xl">{heading}</h2></div><p className="mt-3 text-base leading-7 text-muted-foreground sm:leading-8">{body}</p></section>)}<MarketingFAQ items={tool.faq.map(([question,answer])=>({question,answer}))}/><section className="sl-panel p-5"><h2 className="text-lg font-semibold">Protocol references</h2><ul className="mt-3 space-y-3">{tool.refs.map(([label,url])=><li key={url}><a className="break-words text-sm text-primary underline underline-offset-4" href={url}>{label}</a></li>)}</ul></section></article>
+    </div>
+    <section className="sl-band"><div className="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-12"><p className="sl-eyebrow">CONTINUE READING</p><h2 className="mb-5 mt-2 text-2xl font-semibold">Related tools</h2><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{tool.related.map((slug,i)=><MarketingToolCard key={slug} tool={getPublicTool(slug)} index={i}/>)}</div></div></section>
   </MarketingShell>
 }

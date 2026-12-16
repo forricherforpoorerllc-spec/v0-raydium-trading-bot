@@ -1,0 +1,35 @@
+/* Public-site visual system. Scoped to the marketing shell, not the dashboard. */
+.sl-public {
+  --sl-line: hsl(215 20% 22% / .8);
+  --sl-panel: hsl(220 15% 9%);
+  --sl-tint: hsl(174 100% 44% / .065);
+}
+.sl-public .sl-hero {
+  background: radial-gradient(ellipse at 79% 8%, hsl(174 100% 44% / .075), transparent 55%), linear-gradient(150deg, hsl(220 18% 8%), hsl(var(--background)) 70%);
+}
+.sl-public .sl-grid {
+  background-image: linear-gradient(hsl(174 100% 44% / .035) 1px, transparent 1px), linear-gradient(90deg,hsl(174 100% 44% / .035) 1px, transparent 1px);
+  background-size: 42px 42px;
+  mask-image: linear-gradient(to bottom,black,transparent);
+  pointer-events:none;
+}
+.sl-public .sl-panel {
+  border: 1px solid var(--sl-line);
+  border-radius: 14px;
+  background: linear-gradient(145deg,hsl(220 15% 11%),var(--sl-panel));
+  transition: border-color .16s ease, background-color .16s ease;
+}
+.sl-public a.sl-panel:hover { border-color: hsl(174 100% 44% / .52); }
+.sl-public .sl-primary,.sl-public .sl-secondary {
+  min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; border-radius: 9px; font-size: .875rem; font-weight: 650; transition: background-color .16s, border-color .16s;
+}
+.sl-public .sl-primary { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); border: 1px solid hsl(var(--primary)); }
+.sl-public .sl-primary:hover { background:hsl(174 85% 55%); }
+.sl-public .sl-secondary { background: var(--sl-panel); border: 1px solid var(--sl-line); color: hsl(var(--foreground)); }
+.sl-public .sl-secondary:hover { border-color: hsl(var(--primary)); }
+.sl-public .sl-eyebrow { color: hsl(var(--primary)); font-size: .6875rem; font-weight: 650; letter-spacing:.13em; }
+.sl-public .sl-band { border-block:1px solid var(--sl-line);background: linear-gradient(130deg,hsl(220 16% 9%),hsl(var(--background))); }
+.sl-public a:focus-visible,.sl-public summary:focus-visible { outline:2px solid hsl(var(--primary));outline-offset:4px; }
+.sl-public summary::-webkit-details-marker { display:none; }
+.sl-public section[id] { scroll-margin-top:90px; }
+@media(prefers-reduced-motion:reduce){ .sl-public *, .sl-public *::before,.sl-public *::after {transition:none!important;scroll-behavior:auto!important;} }
