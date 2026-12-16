@@ -117,9 +117,14 @@ export function getAutoTopUpTargetSol(id: string): number {
 export function getAutoTopUpView(id: string) {
   const settings = getAutoTopUpSettings(id)
   const ledger = getLedger(id)
+  // Legacy sessions may not contain a usable distribution amount. Keep the
+  // session readable, but do not invent a target for automatic refills.
+  let targetWalletSol = 0
+  try { targetWalletSol = getAutoTopUpTargetSol(id) }
+  catch { /* the settings endpoint rejects enabling without a target */ }
   return {
     ...settings,
-    targetWalletSol: getAutoTopUpTargetSol(id),
+    targetWalletSol,
     fundedSol: ledger.confirmedLamports / 1e9,
     reservedSol: ledger.reservedLamports / 1e9,
     unresolvedCount: ledger.reservations.filter(r => r.state === 'pending' || r.state === 'unknown').length,
