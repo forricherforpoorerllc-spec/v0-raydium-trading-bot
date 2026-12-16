@@ -10,6 +10,7 @@ import {
 import Link from "next/link"
 import { useSessions, useEventStream } from "@/lib/hooks"
 import { toast } from "@/lib/components"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import type { SessionEvent, SwapEvent, SessionSummary, WalletBalance } from "@/lib/types"
 
@@ -29,13 +30,20 @@ function fmtAge(ts: number) {
   return Math.floor(s / 60) + "m ago"
 }
 
+const statHelp: Record<string, string> = {
+  "Active Sessions": "Sessions that are currently running or paused; completed sessions are not included.",
+  "Total Volume": "Combined recorded swap volume, denominated in SOL, across your sessions.",
+  "Trading Wallets": "Total trading wallets allocated across listed sessions; this is not your admin wallet count.",
+  "Laps Completed": "Completed trading cycles recorded by active and past sessions.",
+}
+
 function StatCard({
   icon: Icon, label, value, sub, accent = false, trend,
 }: { icon: React.ElementType; label: string; value: string; sub: string; accent?: boolean; trend?: "up" | "down" | null }) {
   return (
     <div className={`p-4 rounded-lg border bg-card flex flex-col gap-3 transition-all hover:-translate-y-0.5 duration-200 ${accent ? "border-primary/30 glow-cyan-sm" : "border-border hover:border-primary/20"}`}>
       <div className="flex items-center justify-between">
-        <span className="text-sm text-muted-foreground">{label}</span>
+        <span className="flex items-center gap-1 text-sm text-muted-foreground">{label}<HelpTooltip compact label={label} text={statHelp[label] || "This metric is calculated from the sessions shown on this dashboard."} /></span>
         <div className={`w-7 h-7 rounded flex items-center justify-center ${accent ? "bg-primary/20" : "bg-primary/10"}`}>
           <Icon className="w-3.5 h-3.5 text-primary" />
         </div>
@@ -526,7 +534,7 @@ export default function DashboardOverview() {
         <div className="rounded-lg border border-border bg-card overflow-hidden">
           <div className="px-4 py-3 border-b border-border flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold">Live Swap Log</span>
+              <span className="text-sm font-semibold flex items-center gap-1">Live Swap Log <HelpTooltip compact label="Live Swap Log" text="New transaction events from your running session appear here. Open each confirmed transaction to inspect its explorer receipt." /></span>
               {swapLogs.length > 0 && <span className="w-1.5 h-1.5 rounded-full bg-buy animate-pulse" />}
             </div>
             <div className="flex items-center gap-1.5">
