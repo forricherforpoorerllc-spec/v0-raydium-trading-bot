@@ -173,12 +173,10 @@ function VolumeBotPageInner() {
   const [adminPrivKey, setAdminPrivKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
   const [preflightLoading, setPreflightLoading] = useState(false)
-  const [preflightResult, setPreflightResult] = useState<{
-    address: string
-    balanceSol: number
-    requiredSol: number
-    sufficient: boolean
-  } | null>(null)
+  const [fundingQuote, setFundingQuote] = useState<Awaited<ReturnType<typeof api.walletPreflight>>["data"] | null>(null)
+  const [fundingChecking, setFundingChecking] = useState(false)
+  const [fundingError, setFundingError] = useState("")
+  const [fundingRefresh, setFundingRefresh] = useState(0)
   // Generate wallet state
   const [genPubkey, setGenPubkey] = useState("")
   const [genPrivkey, setGenPrivkey] = useState("")
@@ -187,8 +185,6 @@ function VolumeBotPageInner() {
   const [genKeyCopied, setGenKeyCopied] = useState(false)
   const [genAddrCopied, setGenAddrCopied] = useState(false)
   const [showGenKey, setShowGenKey] = useState(false)
-  const [genBalance, setGenBalance] = useState<number | null>(null)
-  const [genBalanceLoading, setGenBalanceLoading] = useState(false)
   const [stealthOpen, setStealthOpen] = useState(false)
   const [startError, setStartError] = useState("")
   // A created session can hold funded child wallets even if the browser
@@ -208,25 +204,44 @@ function VolumeBotPageInner() {
       setGenKeyCopied(false)
       setGenAddrCopied(false)
       setShowGenKey(false)
-      setGenBalance(null)
+      setFundingQuote(null)
     }catch(e:any){toast(e?.message||'Wallet generation failed','error')}
   }
 
-  // Live balance for generated wallet — polls every 8s so user sees their funding land
-  const refreshGenBalance = () => {
-    if (!genPubkey || !genPrivkey) return
-    setGenBalanceLoading(true)
-    api.walletPreflight(genPrivkey, 0)
-      .then((res) => setGenBalance(res.data?.balanceSol ?? 0))
-      .catch(() => setGenBalance(null))
-      .finally(() => setGenBalanceLoading(false))
-  }
+  // Refresh the exact read-only server funding quote for either wallet type.
+  const fundingKey = adminKeyMode === "generate" ? genPrivkey : adminPrivKey.trim()
+  const fundingAmount = Number(solAmount)
   useEffect(() => {
-    if (!genPubkey || !genPrivkey) return
-    refreshGenBalance()
-    const timer = setInterval(refreshGenBalance, 8_000)
-    return () => clearInterval(timer)
-  }, [genPubkey]) // eslint-disable-line react-hooks/exhaustive-deps
+    setFundingQuote(null)
+    setFundingError("")
+    setFundingChecking(false)
+    if (view !== "setup" || !fundingKey || !Number.isFinite(fundingAmount) || fundingAmount <= 0) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    const check = async () => {
+      if (cancelled) return
+      setFundingChecking(true)
+      try {
+        const result = await api.walletPreflight(fundingKey, {solToDistribute: fundingAmount, walletCount, distributeTokens: false})
+        if (cancelled) return
+        setFundingQuote(result.data)
+        setFundingError("")
+      } catch {
+        if (cancelled) return
+        setFundingQuote(null)
+        setFundingError("Funding could not be verified. Check the wallet details and try again.")
+      } finally {
+        if (!cancelled) {
+          setFundingChecking(false)
+          timer = setTimeout(check, 8000)
+        }
+      }
+    }
+    timer = setTimeout(check, 450)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [view, fundingKey, fundingAmount, walletCount, fundingRefresh])
+
+  const formatFundingSol = (n: number) => n.toFixed(9).replace(/0+$/, "").replace(/\.$/, "") + " SOL"
 
   // Cockpit wallet actions
   const [walletBalances, setWalletBalances] = useState<any[]>([])
@@ -509,7 +524,7 @@ function VolumeBotPageInner() {
         walletCount,
         distributeTokens: false,
       })
-      setPreflightResult(preflight.data)
+      setFundingQuote(preflight.data)
       if (!preflight.data.sufficient) {
         setStartError(`Insufficient admin SOL: ${preflight.data.balanceSol.toFixed(4)} SOL — needs ${preflight.data.requiredSol.toFixed(4)} SOL. Fund the wallet and try again.`)
         return
@@ -989,6 +1004,9 @@ function VolumeBotPageInner() {
         </Field>
 
         {/* Wallet count */}
+        <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-5">
+          <div className="flex items-center gap-2"><Wallet className="w-4 h-4 text-primary" /><h2 className="text-sm font-semibold">Trading Wallets & Funding</h2></div>
+          <p className="text-sm text-muted-foreground -mt-3">Select the number of wallets and the total SOL to allocate. Trading wallets are created and funded automatically when the session starts.</p>
         <Field label="Wallet Count" tip="Number of trading wallets per lap. More wallets = more unique makers on DexScreener. Each wallet is a separate on-chain address.">
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap gap-2">
@@ -1013,7 +1031,7 @@ function VolumeBotPageInner() {
         </Field>
 
         {/* SOL amount */}
-        <Field label="SOL Amount" tip="Total SOL distributed evenly across trading wallets. This is trading capital, not the Jito tip. Recommend 1–5 SOL for organic volume profile.">
+        <Field label="Total SOL to Allocate" tip="SOL allocated across trading wallets, before the separately calculated distribution fee and funding reserves.">
           <div className="flex items-center gap-3">
             <input
               type="number" min={0.1} step={0.1} value={solAmount}
@@ -1024,6 +1042,10 @@ function VolumeBotPageInner() {
           </div>
         </Field>
 
+        </div>
+        <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-4">
+          <div className="flex items-center gap-2"><Wallet className="w-4 h-4 text-primary" /><h2 className="text-sm font-semibold">Admin Wallet</h2><HelpTooltip label="Admin Wallet" text="The wallet used to fund the session and collect remaining assets. Generate a temporary wallet or import one you control." /></div>
+          <p className="text-sm text-muted-foreground -mt-2">Use a new temporary wallet or a wallet you already own.</p>
         <label className="flex items-start gap-2 text-xs text-muted-foreground">
           <input type="checkbox" checked={recoveryTermsAccepted}
             onChange={e => setRecoveryTermsAccepted(e.target.checked)}
@@ -1031,8 +1053,8 @@ function VolumeBotPageInner() {
           <span>I authorize recovery of remaining assets from platform-generated temporary wallets, including generated admin, trading, and unassigned wallets, to the designated recovery custody wallet after their 12-hour expiry. Imported wallets are excluded. Recovered funds remain mine to claim.</span>
         </label>
         {/* Admin wallet */}
-        <Field label="Admin Wallet" tip="The admin wallet funds all trading wallets and collects proceeds each lap. Must have enough SOL for distribution + Jito tips.">
-          <div className="flex gap-2 mb-2">
+        <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {(["generate", "import"] as const).map((m) => (
               <button
                 key={m}
@@ -1040,27 +1062,17 @@ function VolumeBotPageInner() {
                 onClick={() => setAdminKeyMode(m)}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${adminKeyMode === m ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
               >
-                {m === "generate" ? "Generate new" : "Import existing"}
+                {m === "generate" ? "Generate New Wallet" : "Import Existing Wallet"}
               </button>
             ))}
           </div>
-          {/* Real funding requirement includes fee and per-wallet reserves.
-              Never imply that a guessed +0.01 SOL buffer passes preflight. */}
-          {tokenCard && (
-            <div className="flex items-center gap-1.5 text-xs mb-2 px-2.5 py-1.5 rounded-md bg-secondary/40 border border-border w-fit">
-              <span className="text-muted-foreground">Exact funding required is checked before start, including fees and wallet reserves.</span>
-              {adminKeyMode === "generate" && genBalance !== null && (
-                <span className="font-mono font-semibold text-foreground">Current: {genBalance.toFixed(4)} SOL</span>
-              )}
-            </div>
-          )}
           {adminKeyMode === "generate" ? (
             <div className="flex flex-col gap-3">
               {!genPubkey ? (
                 <>
                   <div className="p-3 rounded-md bg-background border border-border flex flex-col gap-2">
-                    <p className="text-xs font-semibold">One-time launch wallet</p>
-                    <p className="text-xs text-muted-foreground leading-relaxed">A fresh wallet generated in your browser. Copy the address, send SOL from Phantom, then start the bot.</p>
+                    <p className="text-xs font-semibold">New temporary admin wallet</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">Generate a temporary wallet, save its private key, then copy the public address to send SOL from your own wallet.</p>
                   </div>
                   <button type="button" onClick={generateVolWallet}
                     className="flex items-center gap-2 w-fit px-3.5 py-2 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors">
@@ -1071,7 +1083,7 @@ function VolumeBotPageInner() {
                 <div className="flex flex-col gap-2">
                   {/* Address */}
                   <div className="rounded-md border border-border bg-background p-3 flex flex-col gap-2">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Address — send SOL here</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Wallet address — send SOL here</p>
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-mono break-all flex-1 text-foreground">{genPubkey}</span>
                       <button type="button" onClick={() => { navigator.clipboard.writeText(genPubkey); setGenAddrCopied(true); setTimeout(() => setGenAddrCopied(false), 2000) }}
@@ -1082,25 +1094,6 @@ function VolumeBotPageInner() {
                         className="shrink-0 text-muted-foreground hover:text-primary transition-colors">
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
-                    </div>
-                    <div className="flex items-center gap-2 pt-1 border-t border-border mt-0.5">
-                      {genBalanceLoading ? (
-                        <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
-                      ) : genBalance !== null ? (
-                        <>
-                          <span className={`text-xs font-mono font-bold ${genBalance > 0 ? "text-buy" : "text-foreground"}`}>{genBalance.toFixed(4)} SOL</span>
-                          <span className="text-xs text-muted-foreground">on mainnet</span>
-                          {genBalance === 0 && <span className="text-xs text-amber-400 ml-1">— unfunded · send SOL before starting</span>}
-                          <button type="button" onClick={refreshGenBalance}
-                            className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Refresh</button>
-                        </>
-                      ) : (
-                        <>
-                          <span className="text-xs text-amber-400">Balance unavailable — retry RPC check</span>
-                          <button type="button" onClick={refreshGenBalance}
-                            className="ml-auto text-xs text-muted-foreground hover:text-primary transition-colors underline">Retry</button>
-                        </>
-                      )}
                     </div>
                   </div>
                   {/* Private key */}
@@ -1136,7 +1129,8 @@ function VolumeBotPageInner() {
                   value={adminPrivKey}
                   onChange={(e) => setAdminPrivKey(e.target.value)}
                   className={`${INPUT_CLS} pr-10`}
-                  placeholder="Base58 private key…"
+                  aria-label="Admin wallet private key"
+                  placeholder="Enter your existing wallet private key"
                 />
                 <button
                   type="button"
@@ -1146,19 +1140,31 @@ function VolumeBotPageInner() {
                   {showPrivKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
-              {preflightLoading && (
-                <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <Loader2 className="w-3 h-3 animate-spin" /> Checking wallet balance...
-                </p>
-              )}
-              {preflightResult && (
-                <p className={`text-xs ${preflightResult.sufficient ? "text-buy" : "text-destructive"}`}>
-                  Balance: {preflightResult.balanceSol.toFixed(4)} SOL (required {preflightResult.requiredSol.toFixed(4)} SOL)
-                </p>
-              )}
             </div>
           )}
-        </Field>
+        </div>
+        </div>
+
+        <section aria-label="Funding Summary" className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2"><Wallet className="w-4 h-4 text-primary" /><h2 className="text-sm font-semibold">Funding Summary</h2><HelpTooltip label="Funding Summary" text="The server calculates the initial distribution budget. Later transaction fees are separate." /></div>
+            <button type="button" onClick={() => setFundingRefresh(n => n + 1)} disabled={!fundingKey || fundingChecking} className="flex items-center gap-1 text-xs text-primary disabled:opacity-50"><RefreshCw className={`w-3.5 h-3.5 ${fundingChecking ? "animate-spin" : ""}`} /> Refresh</button>
+          </div>
+          <dl className="grid grid-cols-2 gap-y-2 gap-x-3 text-sm">
+            <dt className="text-muted-foreground">Admin wallet</dt><dd className="text-right font-medium">{adminKeyMode === "generate" ? (genPubkey ? "Generated wallet" : "Not generated") : (fundingKey ? "Imported wallet" : "Not imported")}</dd>
+            <dt className="text-muted-foreground">Trading wallets</dt><dd className="text-right font-mono">{walletCount}</dd>
+            <dt className="text-muted-foreground">SOL to allocate</dt><dd className="text-right font-mono">{Number.isFinite(fundingAmount) && fundingAmount > 0 ? formatFundingSol(fundingAmount) : "—"}</dd>
+            <dt className="text-muted-foreground">Distribution fee</dt><dd className="text-right font-mono">{fundingQuote?.distributionBudget ? formatFundingSol(fundingQuote.distributionBudget.feeLamports / 1e9) : "—"}</dd>
+            <dt className="text-muted-foreground">Funding reserves</dt><dd className="text-right font-mono">{fundingQuote?.distributionBudget ? formatFundingSol((fundingQuote.distributionBudget.txFeeBufferLamports + fundingQuote.distributionBudget.tokenAtaReserveLamports) / 1e9) : "—"}</dd>
+            <dt className="font-semibold border-t border-border pt-2">Total SOL required</dt><dd data-testid="funding-required" className="text-right font-mono font-semibold border-t border-border pt-2">{fundingQuote ? formatFundingSol(fundingQuote.requiredSol) : "—"}</dd>
+            <dt className="text-muted-foreground">Current wallet balance</dt><dd data-testid="funding-balance" className="text-right font-mono">{fundingQuote ? formatFundingSol(fundingQuote.balanceSol) : "—"}</dd>
+            <dt className="font-semibold">Additional SOL needed</dt><dd data-testid="funding-shortfall" className={`text-right font-mono font-semibold ${fundingQuote && !fundingQuote.sufficient ? "text-amber-400" : ""}`}>{fundingQuote ? formatFundingSol(Math.max(0, Math.round(fundingQuote.requiredSol * 1e9) - Math.round(fundingQuote.balanceSol * 1e9)) / 1e9) : "—"}</dd>
+          </dl>
+          <div role="status" className={`rounded-md border p-3 text-sm ${fundingQuote?.sufficient && !fundingChecking ? "border-buy/30 bg-buy/5 text-buy" : "border-border bg-background text-muted-foreground"}`}>
+            {!fundingKey ? "Generate or import an admin wallet to check funding." : fundingChecking ? "Checking wallet balance and funding requirement…" : fundingError ? fundingError : fundingQuote?.sufficient ? "Funding verified. Your wallet has enough SOL for the initial distribution." : fundingQuote ? "Send the additional SOL to your admin wallet. The balance updates automatically." : "Waiting for a valid funding amount."}
+          </div>
+          <p className="text-xs text-muted-foreground">Funding is checked again when you start. No SOL is transferred by this summary.</p>
+        </section>
 
         {/* Stealth settings */}
         <div className="rounded-lg border border-border bg-card overflow-hidden">

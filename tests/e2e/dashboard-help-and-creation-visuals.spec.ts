@@ -6,6 +6,7 @@ import fs from "node:fs"
 test("dashboard guidance is accessible and token/pool creation screens render cleanly", async ({ page }) => {
   test.setTimeout(110_000)
   fs.mkdirSync("artifacts", { recursive: true })
+  await page.addInitScript(() => localStorage.setItem("rv:recovery-seen", "1"))
   await page.route("**/api/sessions", route => route.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, data: [] }),
   }))
