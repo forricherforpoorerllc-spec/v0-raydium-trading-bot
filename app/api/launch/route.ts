@@ -963,7 +963,11 @@ export async function POST(req: NextRequest) {
       const funding=body.startTrading?
         BigInt(Math.floor((body.tradingSolToDistribute??1)*LAMPORTS_PER_SOL)):0n
       const fundingFee=funding*150n/10000n
-      const minimum=BigInt(amount+feeLamports)+120_000_000n+
+      // Verified local mainnet-BPF LaunchLab create+buy spent 0.0326996 SOL
+      // outside the creator buy and platform fee. Keep a modest 0.04 SOL
+      // rent/network cushion, then require a signed simulation before relay.
+      // The former 0.12 SOL gate rejected wallets that could actually launch.
+      const minimum=BigInt(amount+feeLamports)+40_000_000n+
         funding+fundingFee+(body.startTrading?20_000_000n:0n)
       const balance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
       if(BigInt(balance)<minimum)
@@ -1029,7 +1033,7 @@ export async function POST(req: NextRequest) {
       })
       possibleOnChainActivity=true
       const outcome=await submitVerifiedDirectPoolOnly(
-        built.transaction,connection,launchRecoveryId)
+        built.transaction,connection,launchRecoveryId,45000,'simulate-before-relay')
       let finalized=outcome.status==='landed'
       if(finalized){
         const [mintInfo,poolInfo]=await Promise.all([

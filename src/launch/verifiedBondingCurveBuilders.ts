@@ -187,9 +187,27 @@ export async function buildLaunchLabInitializeV2WithAtomicFee(params:{
   if(!Array.isArray(built.transactions)||built.transactions.length!==1)
     throw Error('LAUNCHLAB_UNEXPECTED_MULTI_TRANSACTION_CREATION')
   const transaction=(built.transactions[0] as any).transaction||built.transactions[0]
-  if(!(transaction instanceof VersionedTransaction))
+  if(!transaction || transaction.version!==0 ||
+    typeof transaction.serialize!=='function')
     throw Error('LAUNCHLAB_BUILDER_DID_NOT_PRODUCE_V0')
-  const signed=appendAtomicLaunchFee(transaction,params.owner,[params.mint],params.fee)
+  // Recent Raydium SDK builds emit v0 messages with address lookup tables.
+  // Fetch their on-chain contents before modifying the signed message; changing
+  // the compiled instructions without these tables used to abort every launch.
+  const lookupTables=[]
+  for(const lookup of transaction.message.addressTableLookups){
+    const resolved=await params.connection.getAddressLookupTable(
+      lookup.accountKey,{commitment:'confirmed'})
+    if(!resolved.value || !resolved.value.key.equals(lookup.accountKey))
+      throw Error('LAUNCHLAB_ADDRESS_LOOKUP_TABLE_UNAVAILABLE')
+    lookupTables.push(resolved.value)
+  }
+  // SDK account fetching/building can consume a large part of blockhash TTL.
+  // Refresh immediately before final signing; submitters must not cache the
+  // resulting signed bytes beyond the current blockhash validity window.
+  const {blockhash}=await params.connection.getLatestBlockhash('confirmed')
+  const signed=appendAtomicLaunchFee(transaction,params.owner,[params.mint],params.fee,{
+    addressLookupTableAccounts:lookupTables,recentBlockhash:blockhash
+  })
   return {...signed,
     poolId:getPdaLaunchpadPoolId(LAUNCHPAD_PROGRAM,params.mint.publicKey,NATIVE_MINT).publicKey,
     baseMint:params.mint.publicKey,quoteMint:NATIVE_MINT
