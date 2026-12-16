@@ -31,7 +31,7 @@ function Label({ children, tip }: { children: React.ReactNode; tip?: string }) {
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-sm font-medium text-muted-foreground uppercase tracking-wide">{children}</span>
-      {tip && <Tip text={tip} label={label} />}
+      {tip && <Tip text={tip} label={typeof children === "string" ? children : undefined} />}
     </div>
   )
 }
