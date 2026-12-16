@@ -519,22 +519,33 @@ export async function executeForwardJupiter(
     throw Error('FORWARD_CANDIDATE_EXPIRED_REQUOTE_AND_REAUTHORIZE');
   const tx=VersionedTransaction.deserialize(Buffer.from(
     candidate.order.transactionBase64,'base64'));
-  await inspectForwardTransaction(conn,tx,i,candidate.router);
-  if(candidate.venue==='jupiter-order'&&candidate.router==='metis')
-    await reviewStandaloneJupiterInstructions(candidate.order,conn);
-  if(candidate.venue==='jupiter-build'&&candidate.router!=='metis')
-    throw Error('FORWARD_BUILD_ROUTER_IDENTITY');
-  const valid=await conn.isBlockhashValid(tx.message.recentBlockhash,{commitment:'confirmed'});
-  if(!valid.value)throw Error('FORWARD_ORDER_STALE_BLOCKHASH_NO_SEND');
-  tx.sign([signer]);
-  if(tx.message.header.numRequiredSignatures!==1||
-    !tx.message.staticAccountKeys[0].equals(signer.publicKey))
-    throw Error('FORWARD_WRONG_SIGNING_ENVELOPE');
+  // Everything in this block is inspection or simulation only. A 429 (or
+  // expired quote) here proves that no network submission occurred. Mark it
+  // as such so the wallet's persistent lock can be released and the caller
+  // can safely request a fresh quote instead of becoming permanently stuck.
+  // NEVER apply this marker to errors after journal reservation / send.
+  try {
+    await inspectForwardTransaction(conn,tx,i,candidate.router);
+    if(candidate.venue==='jupiter-order'&&candidate.router==='metis')
+      await reviewStandaloneJupiterInstructions(candidate.order,conn);
+    if(candidate.venue==='jupiter-build'&&candidate.router!=='metis')
+      throw Error('FORWARD_BUILD_ROUTER_IDENTITY');
+    const valid=await conn.isBlockhashValid(tx.message.recentBlockhash,{commitment:'confirmed'});
+    if(!valid.value)throw Error('FORWARD_ORDER_STALE_BLOCKHASH_NO_SEND');
+    tx.sign([signer]);
+    if(tx.message.header.numRequiredSignatures!==1||
+      !tx.message.staticAccountKeys[0].equals(signer.publicKey))
+      throw Error('FORWARD_WRONG_SIGNING_ENVELOPE');
+    const checked=await conn.simulateTransaction(tx,{
+      commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
+    if(!checked.value||checked.value.err!==null)
+      throw Error('FORWARD_SIGNED_SIMULATION_FAILED');
+  } catch (error) {
+    const failure=error instanceof Error?error:new Error(String(error));
+    Object.defineProperty(failure,'noBroadcastProven',{value:true,enumerable:false});
+    throw failure;
+  }
   const signature=bs58.encode(Buffer.from(tx.signatures[0]));
-  const checked=await conn.simulateTransaction(tx,{
-    commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false});
-  if(!checked.value||checked.value.err!==null)
-    throw Error('FORWARD_SIGNED_SIMULATION_FAILED');
   const signedBytes=Buffer.from(tx.serialize());
   const signedMessage=Buffer.from(tx.message.serialize());
   prepareStandaloneSpotJournal(candidate.order,signature,signedBytes.toString('base64'));
