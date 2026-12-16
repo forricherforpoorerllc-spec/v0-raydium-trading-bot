@@ -45,6 +45,9 @@ export async function POST(req: NextRequest, context: Context) {
     const session = await result.mgr!.getSession(result.id!)
     if (!session || !['idle', 'starting', 'running', 'paused'].includes(session.status))
       return NextResponse.json({ ok: false, error: 'Session is no longer adjustable' }, { status: 409 })
+    if (input.enabled && getAutoTopUpView(result.id!).targetWalletSol <= 0)
+      return NextResponse.json({ ok: false,
+        error: 'This session has no verified wallet funding allocation' }, { status: 409 })
     setAutoTopUpSettings(result.id!, {
       enabled: input.enabled, maxSessionSol: input.maxSessionSol,
     })
