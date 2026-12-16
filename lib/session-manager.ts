@@ -15,6 +15,7 @@ import { buildSubprocessEnv } from './user-settings'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
 import {lapWalletDisplaySol} from '../src/lapFeeBalance'
+import { getSessionUiView, setSessionUiClockRunning, updateSessionUiProgress, completeSessionUiLap } from './session-ui-state'
 import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import {listTradeJournal} from '../src/tradeJournal'
 import {confirmedSessionTransactionCounts} from './wallet-transaction-count'
@@ -171,6 +172,8 @@ class SessionManager {
     const dfd=fs.openSync(dir,'r')
     try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) }
     this.interruptedSessionIds.add(sessionId)
+    try { setSessionUiClockRunning(sessionId, dir, false) }
+    catch (error) { console.warn('SESSION_UI_CLOCK_INTERRUPTED '+String(error)) }
   }
 
   private reapOrphanProcesses(): void {
@@ -406,6 +409,7 @@ class SessionManager {
           lpMint: raw.poolKeys.lpMint,
         } : null,
         wallets,
+        ...getSessionUiView(fileName.replace('_session.json', ''), dir),
       }
     } catch {
       return null
@@ -747,6 +751,8 @@ class SessionManager {
       }
       live.status='paused'
       live.pauseFlag.value=true
+      try { setSessionUiClockRunning(live.id,getSessionDir(),false) }
+      catch (error) { console.warn('SESSION_UI_CLOCK_PAUSE '+String(error)) }
       touchTemporaryLease(live.id,getSessionDir())
       this.events.emit(sessionId,{
         kind:'status',data:{status:'paused',sessionId},ts:Date.now(),
@@ -1224,6 +1230,12 @@ class SessionManager {
           live.status = 'error'
           live.tradingFlag.value = false
         }
+        // The clock follows actual worker readiness / pause / final settlement,
+        // never the last buy or sell transaction.
+        if (['running','selling','paused','completed','error'].includes(s)) {
+          try { setSessionUiClockRunning(live.id,getSessionDir(),s==='running'||s==='selling') }
+          catch (error) { console.warn('SESSION_UI_CLOCK_STATUS '+String(error)) }
+        }
         this.events.emit(live.id, { kind: 'status', data: { status: s as SessionStatus, sessionId: live.id }, ts: ev.ts ?? Date.now() })
         break
       }
@@ -1240,7 +1252,25 @@ class SessionManager {
       }
       case 'lap': {
         if (ev.data?.lap) live.lap = ev.data.lap
+        if (Number.isSafeInteger(ev.data?.lap) && Number.isFinite(ev.data?.totalSolCollected) &&
+            Number.isFinite(ev.data?.totalTokensCollected)) {
+          try { completeSessionUiLap(live.id,getSessionDir(),{
+            lap:ev.data.lap,totalSolCollected:ev.data.totalSolCollected,
+            totalTokensCollected:ev.data.totalTokensCollected,ts:ev.ts??Date.now(),
+          }) } catch(error) { console.warn('SESSION_UI_LAP '+String(error)) }
+        }
         this.events.emit(live.id, { kind: 'lap', data: { ...ev.data, sessionId: live.id }, ts: ev.ts ?? Date.now() })
+        break
+      }
+      case 'progress': {
+        if (Number.isSafeInteger(ev.data?.lap) &&
+            ['trading','collecting'].includes(ev.data?.stage)) {
+          try { updateSessionUiProgress(live.id,getSessionDir(),{
+            lap:ev.data.lap,stage:ev.data.stage,
+          }) } catch(error) { console.warn('SESSION_UI_PROGRESS '+String(error)) }
+          this.events.emit(live.id,{kind:'progress',
+            data:{lap:ev.data.lap,stage:ev.data.stage,sessionId:live.id},ts:ev.ts??Date.now()})
+        }
         break
       }
       case 'error': {
