@@ -27,6 +27,7 @@ import bs58 from 'bs58';
 
 import { decrypt } from './sessionEncryption';
 import { setTradingEventCallback, setTradingPaused, sellAllTokens, loadTradingConfig } from './startTrading';
+import { setAutoTopUpEventCallback } from './autoTopUp';
 import { setLapEventCallback, setLapProgressCallback, setWalletBackupCallback, dynamicTrade } from './dynamicTrade';
 import WalletWithNumber from './wallet';
 import { swapConfig } from './swapConfig';
@@ -171,6 +172,7 @@ function emitEvent(kind: string, data: object): void {
 
 // Wire event callbacks
 setLapProgressCallback((data) => emitEvent('progress', data));
+setAutoTopUpEventCallback((data) => emitEvent('funding', data));
 setTradingEventCallback((type,data)=>{
   emitEvent('swap',{type,...data})
   // The sell amount is a TOKEN quantity, never a SOL volume. Only count the
