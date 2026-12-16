@@ -187,7 +187,8 @@ export async function buildLaunchLabInitializeV2WithAtomicFee(params:{
   if(!Array.isArray(built.transactions)||built.transactions.length!==1)
     throw Error('LAUNCHLAB_UNEXPECTED_MULTI_TRANSACTION_CREATION')
   const transaction=(built.transactions[0] as any).transaction||built.transactions[0]
-  if(!(transaction instanceof VersionedTransaction))
+  if(!transaction || transaction.version!==0 ||
+    typeof transaction.serialize!=='function')
     throw Error('LAUNCHLAB_BUILDER_DID_NOT_PRODUCE_V0')
   // Recent Raydium SDK builds emit v0 messages with address lookup tables.
   // Fetch their on-chain contents before modifying the signed message; changing
