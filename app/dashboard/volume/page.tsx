@@ -9,7 +9,7 @@ import {
   Eye, EyeOff, Flame, AlertCircle, BarChart3, Cpu, Droplets,
   TrendingUp, Zap,
 } from "lucide-react"
-import { HelpTooltip } from "@/lib/dashboard-help"
+import { HelpTooltip, FIELD_HELP } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import { selectActiveTradingSession } from "@/lib/trading-session-selection"
 import { toast } from "@/lib/components"
@@ -1506,12 +1506,12 @@ function VolumeBotPageInner() {
           {/* Stats share the same label/value baselines on desktop and mobile. */}
           <div className="grid grid-cols-2 gap-2">
             <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-border bg-card/80 flex flex-col gap-1 min-w-0">
-              <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">Session Time</p>
+              <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">Session Time <HelpTooltip compact label="Session Time" text={FIELD_HELP["Session Time"]} /></p>
               <p data-testid="session-stat-value" aria-label="Session elapsed time" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums whitespace-nowrap">{sessionClock}</p>
             </div>
             <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-border bg-card/80 flex flex-col gap-1 min-w-0">
               <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">
-                <Wallet className="w-3 h-3 shrink-0" /> Wallets
+                <Wallet className="w-3 h-3 shrink-0" /> Wallets <HelpTooltip compact label="Wallets" text={FIELD_HELP.Wallets} />
               </p>
               <p data-testid="session-stat-value" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums">
                 {activeSession?.walletCount || 0}
@@ -1520,13 +1520,13 @@ function VolumeBotPageInner() {
             </div>
             <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-buy/20 bg-buy/5 flex flex-col gap-1 min-w-0">
               <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">
-                <ArrowUpRight className="w-3 h-3 shrink-0 text-buy" /> Buys
+                <ArrowUpRight className="w-3 h-3 shrink-0 text-buy" /> Buys <HelpTooltip compact label="Buys" text={FIELD_HELP.Buys} />
               </p>
               <p data-testid="session-stat-value" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums text-buy">{Math.max(activeSession?.buys ?? 0,buyCount)}</p>
             </div>
             <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-sell/20 bg-sell/5 flex flex-col gap-1 min-w-0">
               <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">
-                <ArrowDownRight className="w-3 h-3 shrink-0 text-sell" /> Sells
+                <ArrowDownRight className="w-3 h-3 shrink-0 text-sell" /> Sells <HelpTooltip compact label="Sells" text={FIELD_HELP.Sells} />
               </p>
               <p data-testid="session-stat-value" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums text-sell">{Math.max(activeSession?.sells ?? 0,sellCount)}</p>
             </div>
@@ -1567,7 +1567,7 @@ function VolumeBotPageInner() {
             <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${lowBalance ? "border-yellow-400/30 bg-yellow-400/5" : "border-border bg-card/80"}`}>
               <span className="flex flex-col gap-1 min-w-0">
                 <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <Zap className="w-3 h-3" /> Admin SOL
+                  <Zap className="w-3 h-3" /> Admin SOL <HelpTooltip compact label="Admin SOL" text={FIELD_HELP["Admin SOL"]} />
                 </span>
                 <span className="text-[11px] text-muted-foreground">
                   Trading wallets: {tradingWalletSol.toFixed(4)} SOL
@@ -1583,7 +1583,7 @@ function VolumeBotPageInner() {
           <div className="rounded-lg border border-border bg-card/80 p-3 space-y-2 min-w-0">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-sm font-semibold">Auto Top-Up</p>
+                <p className="text-sm font-semibold flex items-center gap-1">Auto Top-Up <HelpTooltip label="Auto Top-Up" text={FIELD_HELP["Auto Top-Up"]} compact /></p>
                 <p className="text-[11px] text-muted-foreground">
                   Refill low trading wallets from Admin SOL during a lap
                 </p>
@@ -1605,27 +1605,30 @@ function VolumeBotPageInner() {
               <div className="border-t border-border/50 pt-3 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1">
-                    <label htmlFor="auto-top-up-trigger" className="text-xs text-muted-foreground">
-                      Refill below (SOL)
-                    </label>
+                    <div className="flex items-center gap-1">
+                      <label htmlFor="auto-top-up-trigger" className="text-xs text-muted-foreground">Refill below (SOL)</label>
+                      <HelpTooltip compact label="Refill below (SOL)" text={FIELD_HELP["Refill below (SOL)"]} />
+                    </div>
                     <input id="auto-top-up-trigger" type="number" min="0.00002" max="1000" step="0.001"
                       value={autoTopUpTrigger} onChange={e=>setAutoTopUpTrigger(e.target.value)}
                       className="w-full rounded-md border border-border bg-input px-2 py-1.5 text-sm font-mono"
                       aria-label="Refill trigger available buy SOL" />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label htmlFor="auto-top-up-target" className="text-xs text-muted-foreground">
-                      Refill to (SOL)
-                    </label>
+                    <div className="flex items-center gap-1">
+                      <label htmlFor="auto-top-up-target" className="text-xs text-muted-foreground">Refill to (SOL)</label>
+                      <HelpTooltip compact label="Refill to (SOL)" text={FIELD_HELP["Refill to (SOL)"]} />
+                    </div>
                     <input id="auto-top-up-target" type="number" min="0.03" max="1000" step="0.005"
                       value={autoTopUpTarget} onChange={e=>setAutoTopUpTarget(e.target.value)}
                       className="w-full rounded-md border border-border bg-input px-2 py-1.5 text-sm font-mono"
                       aria-label="Target spendable wallet SOL after refill" />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label htmlFor="auto-top-up-cap" className="text-xs text-muted-foreground">
-                      Total refill budget (SOL)
-                    </label>
+                    <div className="flex items-center gap-1">
+                      <label htmlFor="auto-top-up-cap" className="text-xs text-muted-foreground">Total refill budget (SOL)</label>
+                      <HelpTooltip compact label="Total refill budget (SOL)" text={FIELD_HELP["Total refill budget (SOL)"]} />
+                    </div>
                     <input id="auto-top-up-cap" type="number" min="0.001" max="1000" step="0.05"
                       value={autoTopUpLimit} onChange={e => setAutoTopUpLimit(e.target.value)}
                       className="w-full rounded-md border border-border bg-input px-2 py-1.5 text-sm font-mono"
@@ -1653,7 +1656,7 @@ function VolumeBotPageInner() {
 
           {/* Controls */}
           <div className="flex flex-col gap-2 p-3 rounded-lg border border-border bg-card">
-            <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Controls</p>
+            <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1">Controls <HelpTooltip compact label="Session controls" text="Pause temporarily stops new trading, Stop ends the session after settlement, and Sell All requests liquidation of eligible positions." /></p>
             <div className="flex flex-wrap gap-2">
               {isRunning ? (
                 <button onClick={handlePause} disabled={actionLoading !== null} className="flex items-center gap-1.5 text-sm px-3.5 py-2 rounded-md border border-yellow-400/30 bg-yellow-400/10 text-yellow-400 hover:bg-yellow-400/20 transition-colors font-medium disabled:opacity-50">
