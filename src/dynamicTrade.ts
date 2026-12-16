@@ -24,9 +24,14 @@ const { TRADE_DURATION_MAKER, TRADE_DURATION_VOLUME, TRADE_DURATION_HOLDER, SESS
 
 // ── Lap event callback — set by sessionRunner for headless mode ───────────────
 type LapEventCallback = (data: {
-  lap: number; lapPnlSol: number; sessionPnlSol: number;
+  lap: number; lapPnlSol: number | null; sessionPnlSol: number | null;
   totalSolCollected: number; totalTokensCollected: number;
 }) => void;
+type LapProgressCallback = (data: { stage: 'trading' | 'collecting'; lap: number }) => void;
+let _lapProgressCallback: LapProgressCallback | null = null;
+export function setLapProgressCallback(fn: LapProgressCallback): void {
+  _lapProgressCallback = fn;
+}
 let _lapEventCallback: LapEventCallback | null = null;
 export function setLapEventCallback(fn: LapEventCallback): void {
   _lapEventCallback = fn;
@@ -417,6 +422,7 @@ export async function dynamicTrade(
       lapStartAdminSol = await getSolBalance(adminWallet, connection);
     } catch { /* use session start as fallback */ }
 
+    _lapProgressCallback?.({ stage: 'trading', lap: lapNumber });
     console.log(chalk.white(`Starting Trading Lap ${lapNumber}...`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
     if (isShutdownRequested()) {
@@ -497,6 +503,7 @@ export async function dynamicTrade(
       throw withTradingErrorContext('Unable to drain trading tasks before wallet collection', error);
     }
 
+    _lapProgressCallback?.({ stage: 'collecting', lap: lapNumber });
     let totalSolCollected = 0;
     let totalTokensCollected = 0;
     try {
@@ -507,11 +514,16 @@ export async function dynamicTrade(
       throw new Error('Wallet collection failed; wallet keys retained for manual recovery: ' + error.message);
     }
 
+    // Report the verified collection even if optional P&L valuation fails.
+    let lapNetForEvent: number | null = null;
+    let sessionNetForEvent: number | null = null;
     // ── P&L display — shown right after all SOL is back in admin wallet ─────
     try {
       const adminSolPostCollect = await getSolBalance(adminWallet, connection);
       const lapNetSol     = adminSolPostCollect - lapStartAdminSol;
       const sessionNetSol = adminSolPostCollect - sessionStartAdminSol;
+      lapNetForEvent = lapNetSol;
+      sessionNetForEvent = sessionNetSol;
       const lapColor  = lapNetSol     >= 0 ? chalk.green : chalk.red;
       const sessColor = sessionNetSol >= 0 ? chalk.green : chalk.red;
       const lapSign   = lapNetSol     >= 0 ? '+' : '';
@@ -524,14 +536,15 @@ export async function dynamicTrade(
       console.log(`  │  Tokens returned:         ${chalk.white(totalTokensCollected.toFixed(6))}`);
       console.log(chalk.bold.white('  └────────────────────────────────────────────────────┘\n'));
 
-      // Emit lap event for dashboard SSE (headless mode)
-      _lapEventCallback?.({ lap: lapNumber, lapPnlSol: lapNetSol, sessionPnlSol: sessionNetSol, totalSolCollected, totalTokensCollected });
-
       // P&L alert webhook (fire-and-forget)
       alertPnL(lapNumber, lapNetSol, sessionNetSol).catch(() => {});
     } catch (err: any) {
       console.log(chalk.yellow(`  [P&L] Could not compute P&L: ${err.message}`));
     }
+    _lapEventCallback?.({
+      lap: lapNumber, lapPnlSol: lapNetForEvent, sessionPnlSol: sessionNetForEvent,
+      totalSolCollected, totalTokensCollected,
+    });
 
     if (totalSolCollected === 0 && totalTokensCollected === 0) {
       console.log(chalk.red('No funds collected. Stopping trading.'));
