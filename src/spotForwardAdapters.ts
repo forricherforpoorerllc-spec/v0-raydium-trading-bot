@@ -590,11 +590,23 @@ export async function executeForwardJupiter(
     finally{clearTimeout(timer);}
   }else{
     try{
+      // This exact signed message already passed explicit sigVerify:true
+      // simulation above. RPC preflight can fail on a different bank slot,
+      // and maxRetries:0 can silently drop a transaction before the leader.
+      // Let the RPC rebroadcast this SAME signature (never re-sign/requote).
+      // Solana executes a signature at most once; the durable journal retains
+      // the original signature if finality remains uncertain.
       const returned=await conn.sendRawTransaction(signedBytes,{
-        maxRetries:0,skipPreflight:false});
+        maxRetries:8,skipPreflight:true,preflightCommitment:'confirmed'});
       reason=returned===signature?'RPC_ACKNOWLEDGED':
         'RPC_DIFFERENT_SIGNATURE_UNKNOWN';
-    }catch{reason='RPC_SUBMISSION_OUTCOME_UNKNOWN';}
+    }catch(error){
+      // Keep the submission-unknown replay lock, but preserve a sanitized
+      // reason in the journal so a transport failure is diagnosable.
+      markStandaloneSpotJournal(signature,'unknown',
+        'RPC_SUBMISSION_ERROR_'+sanitize(error));
+      reason='RPC_SUBMISSION_OUTCOME_UNKNOWN';
+    }
   }
   const submissionUnknown=reason.endsWith('UNKNOWN');
   markStandaloneSpotJournal(signature,submissionUnknown?'unknown':'submitted',reason);
