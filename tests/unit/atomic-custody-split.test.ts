@@ -62,7 +62,7 @@ describe('atomic two-recipient custody payout',()=>{
       {recoverableLamports:'10.3',accruedFeeLamports:'1'},
       {recoverableLamports:'9007199254740992',accruedFeeLamports:'1'},
     ])expect(()=>planAtomicCustodySplit({...base,...pair})).toThrow();
-    expect(()=>planAtomicCustodySplit({...base,platform:p.administrator,
+    expect(()=>planAtomicCustodySplit({...base,platform:p.source,
       recoverableLamports:'100',accruedFeeLamports:'1',
     })).toThrow('ATOMIC_SPLIT_DESTINATIONS_MUST_DIFFER');
   });
