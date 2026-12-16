@@ -19,6 +19,7 @@ if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(rpc||'')||
    process.env.DRY_RUN!=='false'||process.env.JITO_ENABLED!=='false')
   throw Error('REAL_GRADUATED_CPMM_LOCAL_BPF_ONLY');
 process.env.NODE_ENV='test';
+process.env.RPC_URL=rpc;
 const scratch=fs.mkdtempSync(path.join(os.homedir(),'real-graduated-cpmm-'));
 process.env.SESSION_DIR=path.join(scratch,'sessions');
 process.env.TRADE_JOURNAL_DIR=path.join(scratch,'trades');
