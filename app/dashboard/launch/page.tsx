@@ -4,6 +4,7 @@ import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { HelpTooltip, FIELD_HELP } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import {useAmmV4LaunchRecovery} from "@/lib/use-amm-v4-launch-recovery"
 import {
@@ -21,22 +22,12 @@ type LaunchMode = "pumpfun" | "raydium" | "pumpswap" | "launchlab"
 function Field({ label, tooltip, children, required }: {
   label: string; tooltip?: string; children: React.ReactNode; required?: boolean
 }) {
-  const [show, setShow] = useState(false)
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
         <label className="text-sm font-medium text-muted-foreground uppercase tracking-wide">{label}</label>
         {required && <span className="text-sm text-destructive">*</span>}
-        {tooltip && (
-          <div className="relative group">
-            <button onClick={() => setShow(!show)}>
-              <Info className="w-3.5 h-3.5 text-muted-foreground cursor-help" />
-            </button>
-            <div className={`absolute left-0 bottom-full mb-1 w-64 p-2.5 rounded-md bg-card border border-border text-sm text-muted-foreground z-20 shadow-xl ${show ? "block" : "hidden group-hover:block"}`}>
-              {tooltip}
-            </div>
-          </div>
-        )}
+        {(tooltip || FIELD_HELP[label]) && <HelpTooltip label={label} text={tooltip || FIELD_HELP[label]} />}
       </div>
       {children}
     </div>
