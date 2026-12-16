@@ -62,7 +62,9 @@ export async function runAuthorizedOneShotSpotTrade(
   const url=process.env.RPC_URL;
   if(!url?.startsWith('https://'))throw Error('SPOT_RPC_URL_REQUIRED');
   const signer=keyFromFile(request.walletFile);
-  const conn=new Connection(url,{commitment:'confirmed',disableRetryOnRateLimit:true});
+  // Allow web3.js to back off on transient HTTP 429 responses. A quote
+  // that expires during a retry is re-priced before any signature is sent.
+  const conn=new Connection(url,{commitment:'confirmed'});
   const decimals=request.direction==='buy'?9:await (async()=>{
     const r=await conn.getParsedAccountInfo(new PublicKey(token),'confirmed');
     const info=r.value?.data;
