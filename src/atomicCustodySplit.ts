@@ -50,7 +50,9 @@ export function planAtomicCustodySplit(input:AtomicCustodySplitInput):AtomicCust
   const source=input.source.toBase58();
   const admin=input.administrator.toBase58();
   const platform=input.platform.toBase58();
-  if(source===admin||source===platform||admin===platform)
+  // Custody principal and accrued trading fee may share the platform payee.
+  // They remain separate on-chain transfer instructions and ledger entries.
+  if(source===admin||source===platform)
     throw Error('ATOMIC_SPLIT_DESTINATIONS_MUST_DIFFER');
   const total=positiveLamports(input.recoverableLamports,'TOTAL');
   const fee=positiveLamports(input.accruedFeeLamports,'FEE');
