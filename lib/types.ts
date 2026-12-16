@@ -61,6 +61,7 @@ export interface SessionSummary {
 export interface SessionDetail extends SessionSummary {
   autoTopUp?: {
     enabled: boolean; maxSessionSol: number; targetWalletSol: number
+    refillBelowSol: number; refillToSol: number
     reservedSol: number; fundedSol: number; unresolvedCount: number
     lastSuccess: FundingEvent | null; lastIssue: FundingEvent | null
   }
