@@ -73,13 +73,32 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
   await expect(page.getByText('Admin SOL', {exact:true})).toBeVisible()
   await expect(page.getByText('Auto Top-Up', {exact:true})).toBeVisible()
+  await expect(page.getByText('Auto-refill budget (SOL)')).toBeVisible()
+  await expect(page.getByText('Combined limit for all automatic refills this session, including the 1.5% funding fee.')).toBeVisible()
   await expect(page.getByText(/Wallet 5 refilled with 0.0250 SOL/)).toBeVisible()
+  const cards=page.getByTestId('session-stat-card')
+  await expect(cards).toHaveCount(4)
+  const metricLayout=await cards.evaluateAll(elements=>elements.map(card=>{
+    const label=card.querySelector('[data-testid="session-stat-label"]')!
+    const value=card.querySelector('[data-testid="session-stat-value"]')!
+    const top=card.getBoundingClientRect().top
+    return {
+      labelOffset:Math.round(label.getBoundingClientRect().top-top),
+      valueOffset:Math.round(value.getBoundingClientRect().top-top),
+      fontSize:getComputedStyle(value).fontSize,
+      height:Math.round(card.getBoundingClientRect().height),
+    }
+  }))
+  expect(new Set(metricLayout.map(x=>x.labelOffset)).size).toBe(1)
+  expect(new Set(metricLayout.map(x=>x.valueOffset)).size).toBe(1)
+  expect(new Set(metricLayout.map(x=>x.fontSize)).size).toBe(1)
+  expect(new Set(metricLayout.map(x=>x.height)).size).toBe(1)
   const toggle=page.getByRole('switch',{name:'ON'})
   await expect(toggle).toHaveAttribute('aria-checked','true')
   await toggle.click()
   await expect(page.getByRole('switch',{name:'OFF'})).toHaveAttribute('aria-checked','false')
   await page.getByRole('switch',{name:'OFF'}).click()
-  await page.getByLabel('Maximum SOL that Auto Top-Up can use this session').fill('0.65')
+  await page.getByLabel('Combined Auto-refill budget for all wallets in this session').fill('0.65')
   await page.getByRole('button',{name:'Save',exact:true}).click()
   await expect(page.getByText(/0.0250 \/ 0.65 SOL allocated/)).toBeVisible()
   await expect(page.getByText('Volume trend')).toHaveCount(0)
@@ -93,6 +112,15 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await page.waitForTimeout(400)
   await expect(page.getByText('Session Time')).toBeVisible()
   await expect(page.getByText('Admin SOL', {exact:true})).toBeVisible()
+  const mobileLayout=await cards.evaluateAll(elements=>elements.map(card=>{
+    const value=card.querySelector('[data-testid="session-stat-value"]')!
+    return {
+      top:Math.round(value.getBoundingClientRect().top-card.getBoundingClientRect().top),
+      size:getComputedStyle(value).fontSize,
+    }
+  }))
+  expect(new Set(mobileLayout.map(x=>x.top)).size).toBe(1)
+  expect(new Set(mobileLayout.map(x=>x.size)).size).toBe(1)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
   await page.screenshot({path:'artifacts/volume-dashboard-mobile.png',fullPage:true})
 
