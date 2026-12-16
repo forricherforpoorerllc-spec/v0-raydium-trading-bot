@@ -234,7 +234,14 @@ export async function sweepExpiredTemporaryWallets(
           if(outcome.signatures.length){result.walletsSwept++;result.totalSweptLamports+=outcome.lamports;
             result.txs.push(...outcome.signatures)}
           else result.walletsSkipped++
-        }catch{
+        }catch(error){
+          // Preserve the original per-wallet failure reason in operator logs,
+          // while keeping the public scheduler response free of private keys,
+          // RPC credentials and raw transaction data.
+          const raw=error instanceof Error?error.message:'unknown'
+          const reason=raw.replace(/https?:\\/\\/[^\\s"'<>]+/gi,'[RPC URL redacted]').slice(0,250)
+          console.error('[temporary-recovery] session=%s wallet=%s failed: %s',
+            sessionId,record.publicKey,reason)
           result.walletsFailed++;result.errors.push('generated-session-wallet-recovery-failed')
         }
       }
