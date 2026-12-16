@@ -9,6 +9,7 @@ on:
       - qa/unified-trading-engine-2026-12-12
       - fix/volume-bot-audit-p0-2026-12-13
       - feature/verified-launch-suite-2026-12-14
+      - feature/live-session-activity-ui-2026-12-16
     paths:
       - 'app/**'
       - 'lib/**'
@@ -152,3 +153,14 @@ jobs:
             tests/e2e/dashboard-launch-dryrun-safe.spec.ts \
             tests/e2e/create-token-mint-funding-safe.spec.ts \
             --project=chromium --workers=1 --reporter=line
+      - name: Verify live activity display on desktop and mobile; screenshot both
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/playwright test tests/e2e/volume-dashboard-activity.spec.ts --project=chromium --workers=1 --reporter=line
+      - name: Upload actual browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-volume-dashboard-desktop-mobile
+          path: artifacts/volume-dashboard-*.png
+          if-no-files-found: warn
