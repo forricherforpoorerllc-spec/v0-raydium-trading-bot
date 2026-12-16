@@ -25,6 +25,7 @@ import {
   getAssociatedTokenAddressSync,
   getMint,
   getAccount,
+  NATIVE_MINT,
   getMinimumBalanceForRentExemptMint,
   MINT_SIZE,
 } from '@solana/spl-token'
@@ -1134,17 +1135,57 @@ export async function POST(req: NextRequest) {
         process.env.PLATFORM_FEE_WALLET||
         '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s')
       const balance=await connection.getBalance(adminKeypair.publicKey,'confirmed')
-      // Conservative buffer covers WSOL ATA, PumpSwap accounts and tx rent.
+      // Do not require an invented reserve. Check only unavoidable funding
+      // (native WSOL top-up, live rent, the configured fee, and network fee),
+      // then use an actual signed BPF simulation to prove the pool's CPI rent
+      // and instruction costs before reserving a launch or sending any SOL.
+      const ownerWsolAta=getAssociatedTokenAddressSync(
+        NATIVE_MINT,adminKeypair.publicKey)
+      const currentWsol=await connection.getAccountInfo(ownerWsolAta,'confirmed')
+      const wrappedLamports=currentWsol
+        ?(await getAccount(connection,ownerWsolAta,'confirmed')).amount:0n
+      const nativeTopUp=liquidity.solLamports>wrappedLamports
+        ?liquidity.solLamports-wrappedLamports:0n
+      const rentAta=currentWsol?0n:
+        BigInt(await connection.getMinimumBalanceForRentExemption(165,'confirmed'))
+      const systemReserve=BigInt(await connection.getMinimumBalanceForRentExemption(0,'confirmed'))
       const funding=body.startTrading?
         BigInt(Math.floor((body.tradingSolToDistribute??1)*LAMPORTS_PER_SOL)):0n
       const fundingFee=funding*150n/10000n
-      const needed=liquidity.solLamports+BigInt(feeLamports)+200_000_000n+
+      const needed=nativeTopUp+rentAta+systemReserve+BigInt(feeLamports)+5_000n+
         funding+fundingFee+(body.startTrading?20_000_000n:0n)
       if(BigInt(balance)<needed)
         return NextResponse.json({ok:false,
-          error:'Insufficient SOL for PumpSwap quote liquidity, platform fee and pool rent.',
+          error:'Insufficient SOL for PumpSwap liquidity, actual WSOL rent, platform fee, and requested trading funds.',
           details:{balanceSol:balance/LAMPORTS_PER_SOL,
             requiredSol:Number(needed)/LAMPORTS_PER_SOL}
+        },{status:400})
+      const built=await buildVerifiedPumpSwapDirectPool({
+        connection,owner:adminKeypair,baseMint:mint,
+        baseUnits:liquidity.tokenUnits,solLamports:liquidity.solLamports,
+        poolIndex:body.poolIndex,fee:{recipient,lamports:feeLamports}
+      })
+      verifySignedVersionedTransaction(built.transaction)
+      if(built.feeAmountLamports!==feeLamports||
+        built.feeRecipient!==recipient.toBase58())
+        throw Error('PUMPSWAP_ATOMIC_SIGNED_PLATFORM_FEE_MISMATCH')
+      const signedFee=await connection.getFeeForMessage(
+        built.transaction.message,'confirmed')
+      if(signedFee.value===null||!Number.isSafeInteger(signedFee.value))
+        return NextResponse.json({ok:false,
+          error:'PumpSwap signed transaction network fee unavailable; nothing submitted.'
+        },{status:503})
+      const checked=await connection.simulateTransaction(built.transaction,{
+        sigVerify:true,commitment:'confirmed'
+      })
+      if(checked.value.err)
+        return NextResponse.json({ok:false,
+          error:'PumpSwap pool creation cannot execute with the current wallet state; no SOL sent.',
+          details:{simulationError:checked.value.err,
+            balanceSol:balance/LAMPORTS_PER_SOL,
+            requiredNativeFloorSol:Number(needed)/LAMPORTS_PER_SOL,
+            transactionFeeLamports:signedFee.value,
+          }
         },{status:400})
       try{
         reserveLaunchAttempt(launchUserId,launchRecoveryId,
@@ -1163,15 +1204,6 @@ export async function POST(req: NextRequest) {
           error:'PumpSwap request registry unavailable: '+String(error?.message||error).slice(0,160)
         },{status:503})
       }
-      const built=await buildVerifiedPumpSwapDirectPool({
-        connection,owner:adminKeypair,baseMint:mint,
-        baseUnits:liquidity.tokenUnits,solLamports:liquidity.solLamports,
-        poolIndex:body.poolIndex,fee:{recipient,lamports:feeLamports}
-      })
-      verifySignedVersionedTransaction(built.transaction)
-      if(built.feeAmountLamports!==feeLamports||
-        built.feeRecipient!==recipient.toBase58())
-        throw Error('PUMPSWAP_ATOMIC_SIGNED_PLATFORM_FEE_MISMATCH')
       const signature=bs58.encode(Buffer.from(built.transaction.signatures[0]))
       const poolId=built.poolId.toBase58()
       updateLaunchAttempt(launchUserId,launchRecoveryId,{
