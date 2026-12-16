@@ -132,6 +132,17 @@ export function getAutoTopUpView(id: string) {
     lastIssue: ledger.lastIssue,
   }
 }
+/** Gross amount debited from admin for one existing-fee wallet distribution. */
+export function grossTopUpLamports(netLamports: number, feeBps: number): number {
+  if (!Number.isSafeInteger(netLamports) || netLamports <= 0 ||
+      !Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps >= 10000)
+    throw Error('TOP_UP_INVALID_FUNDING_PLAN')
+  let gross = Math.ceil(netLamports * 10000 / (10000 - feeBps))
+  if (gross - Math.floor(gross * feeBps / 10000) < netLamports) gross++
+  if (!Number.isSafeInteger(gross)) throw Error('TOP_UP_GROSS_EXCEEDS_SAFE_LAMPORTS')
+  return gross
+}
+
 export function planAutoTopUp(spendableSol: number, buyBudgetSol: number, targetSol: number): number {
   if (![spendableSol, buyBudgetSol, targetSol].every(Number.isFinite) ||
       spendableSol < 0 || buyBudgetSol < 0 || targetSol <= 0)
