@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import {
   AlertCircle,
@@ -21,24 +22,7 @@ import {
 } from "lucide-react"
 
 function Tip({ text }: { text: string }) {
-  const [show, setShow] = useState(false)
-  return (
-    <div className="relative inline-block">
-      <button
-        type="button"
-        onMouseEnter={() => setShow(true)}
-        onMouseLeave={() => setShow(false)}
-        className="text-muted-foreground hover:text-foreground transition-colors"
-      >
-        <Info className="w-3.5 h-3.5" />
-      </button>
-      {show && (
-        <div className="absolute left-0 bottom-full mb-1.5 w-64 p-2.5 rounded-md bg-card border border-border text-xs text-muted-foreground z-30 shadow-xl pointer-events-none">
-          {text}
-        </div>
-      )}
-    </div>
-  )
+  return <HelpTooltip text={text} />
 }
 
 function Field({ label, tip, required, children }: { label: string; tip?: string; required?: boolean; children: React.ReactNode }) {
