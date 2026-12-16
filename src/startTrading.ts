@@ -70,6 +70,7 @@ export function setTradeStrategy(strategy: string): void {
 }
 
 const sleepMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+let lastLaunchLabPhaseLogged:'curve'|'cpmm'|'pending'|null=null;
 /** The same read-only graduation gate applies to standard and Jito loops.
  * A protocol-controlled migration pauses new signing, not the trading worker.
  */
@@ -81,6 +82,8 @@ async function awaitSessionLaunchLabMarket(
   return waitForLaunchLabMarket(conn,new PublicKey(tokenAddress),
     ()=>flag.value,{
     onChange:state=>{
+      if(lastLaunchLabPhaseLogged===state)return;
+      lastLaunchLabPhaseLogged=state;
       if(state==='pending')console.log(chalk.yellow(
         '[LaunchLab] Raydium graduation pending; new swaps paused, wallets retained'));
       if(state==='cpmm')console.log(chalk.green(
@@ -1013,6 +1016,10 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
     verifyWritableLiveSpotJournals(swapConfig.SESSION_DIR);
   }
   loadTradingConfig();
+  // Headless workers never install a stdin listener, but the same live flag
+  // must still stop any LaunchLab migration wait before recovery starts.
+  currentTradingFlag=globalTradingFlag;
+  lastLaunchLabPhaseLogged=null;
 
   // If wallets are passed directly (lap 2+), override the env-sourced keys.
   // Fixes the critical bug where lap 2+ swapLoops read stale lap-1 private keys
