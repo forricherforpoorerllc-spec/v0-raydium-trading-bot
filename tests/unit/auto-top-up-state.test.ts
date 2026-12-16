@@ -28,7 +28,7 @@ describe('Auto Top-Up funding budget and durable duplicate protection', () => {
     expect(getAutoTopUpSettings(session)).toEqual({ enabled: false, maxSessionSol: 0.5 })
     expect(getAutoTopUpTargetSol(session)).toBeCloseTo(0.04925, 5)
     expect(planAutoTopUp(0.05, 0.03, 0.04925)).toBe(0)
-    expect(planAutoTopUp(0.03, 0.01, 0.04925)).toBe(19_250_000)
+    expect(planAutoTopUp(0.03, 0.009, 0.04925)).toBe(19_250_000)
     expect(planAutoTopUp(0.04925, 0, 0.04925)).toBe(0)
   })
   test('positive session limit prevents accidental unbounded payments', () => {
