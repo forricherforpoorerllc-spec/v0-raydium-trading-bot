@@ -1492,32 +1492,32 @@ function VolumeBotPageInner() {
               <p className="text-xs text-muted-foreground mt-1">Lap {displayedLap} · {Math.max(activeSession?.buys ?? 0,buyCount)} buys · {Math.max(activeSession?.sells ?? 0,sellCount)} sells</p>
             </div>
           </div>
-          {/* Stats grid */}
+          {/* Stats share the same label/value baselines on desktop and mobile. */}
           <div className="grid grid-cols-2 gap-2">
-            <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5 min-w-0">
-              <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Session Time</p>
-              <p aria-label="Session elapsed time" className="font-mono font-bold text-xl sm:text-2xl tabular-nums whitespace-nowrap mt-1">{sessionClock}</p>
+            <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-border bg-card/80 flex flex-col gap-1 min-w-0">
+              <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">Session Time</p>
+              <p data-testid="session-stat-value" aria-label="Session elapsed time" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums whitespace-nowrap">{sessionClock}</p>
             </div>
-            <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
-                <Wallet className="w-2.5 h-2.5" /> Wallets
+            <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-border bg-card/80 flex flex-col gap-1 min-w-0">
+              <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">
+                <Wallet className="w-3 h-3 shrink-0" /> Wallets
               </p>
-              <p className="text-lg font-bold font-mono tabular-nums mt-0.5 leading-tight">
+              <p data-testid="session-stat-value" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums">
                 {activeSession?.walletCount || 0}
                 <span className="text-xs text-muted-foreground ml-1 font-normal">active</span>
               </p>
             </div>
-            <div className="p-3 rounded-lg border border-buy/20 bg-buy/5 flex flex-col gap-0.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
-                <ArrowUpRight className="w-2.5 h-2.5 text-buy" /> Buys
+            <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-buy/20 bg-buy/5 flex flex-col gap-1 min-w-0">
+              <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">
+                <ArrowUpRight className="w-3 h-3 shrink-0 text-buy" /> Buys
               </p>
-              <p className="text-lg font-bold font-mono tabular-nums text-buy mt-0.5 leading-tight">{Math.max(activeSession?.buys ?? 0,buyCount)}</p>
+              <p data-testid="session-stat-value" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums text-buy">{Math.max(activeSession?.buys ?? 0,buyCount)}</p>
             </div>
-            <div className="p-3 rounded-lg border border-sell/20 bg-sell/5 flex flex-col gap-0.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
-                <ArrowDownRight className="w-2.5 h-2.5 text-sell" /> Sells
+            <div data-testid="session-stat-card" className="p-3 min-h-[80px] rounded-lg border border-sell/20 bg-sell/5 flex flex-col gap-1 min-w-0">
+              <p data-testid="session-stat-label" className="h-4 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground uppercase tracking-wide">
+                <ArrowDownRight className="w-3 h-3 shrink-0 text-sell" /> Sells
               </p>
-              <p className="text-lg font-bold font-mono tabular-nums text-sell mt-0.5 leading-tight">{Math.max(activeSession?.sells ?? 0,sellCount)}</p>
+              <p data-testid="session-stat-value" className="mt-1 text-lg leading-6 font-mono font-bold tabular-nums text-sell">{Math.max(activeSession?.sells ?? 0,sellCount)}</p>
             </div>
           </div>
 
@@ -1593,13 +1593,14 @@ function VolumeBotPageInner() {
             {autoTopUp?.enabled && (
               <div className="flex items-center gap-2 flex-wrap border-t border-border/50 pt-2">
                 <label htmlFor="auto-top-up-cap" className="text-xs text-muted-foreground">
-                  Session limit (SOL)
+                  Auto-refill budget (SOL)
                 </label>
                 <input id="auto-top-up-cap" type="number" min="0.001" max="1000" step="0.05"
                   value={autoTopUpLimit}
                   onChange={e => setAutoTopUpLimit(e.target.value)}
                   className="w-24 min-w-0 rounded-md border border-border bg-input px-2 py-1 text-sm font-mono"
-                  aria-label="Maximum SOL that Auto Top-Up can use this session" />
+                  aria-label="Combined Auto-refill budget for all wallets in this session"
+                  aria-describedby="auto-top-up-budget-help" />
                 <button type="button" onClick={() => saveAutoTopUp(true)}
                   disabled={autoTopUpSaving}
                   className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:text-primary disabled:opacity-50">
@@ -1608,6 +1609,9 @@ function VolumeBotPageInner() {
                 <span className="text-[11px] text-muted-foreground sm:ml-auto">
                   {autoTopUp.reservedSol.toFixed(4)} / {autoTopUp.maxSessionSol} SOL allocated
                 </span>
+                <p id="auto-top-up-budget-help" className="basis-full text-[11px] leading-4 text-muted-foreground">
+                  Combined limit for all automatic refills this session, including the 1.5% funding fee.
+                </p>
               </div>
             )}
           </div>
