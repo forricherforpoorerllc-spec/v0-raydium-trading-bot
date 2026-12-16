@@ -150,7 +150,6 @@ function VolumeBotPageInner() {
   const [sessionDetail, setSessionDetail] = useState<any | null>(null)
   const [sessionEvents, setSessionEvents] = useState<SwapEvent[]>([])
   const [cpLap, setCpLap] = useState(0)
-  const [cpPhase, setCpPhase] = useState<"buy" | "sell">("buy")
   const [buyCount, setBuyCount] = useState(0)
   const [sellCount, setSellCount] = useState(0)
   const [clockNow,setClockNow] = useState(Date.now())
@@ -380,7 +379,6 @@ function VolumeBotPageInner() {
         if (event.kind === "swap") {
           const swap = event.data as SwapEvent
           setSessionEvents((prev) => [swap, ...prev].slice(0, 80))
-          setCpPhase(swap.type === "buy" ? "buy" : "sell")
           if (swap.type === "buy") {
             setBuyCount((c) => c + 1)
           } else {
@@ -569,7 +567,7 @@ function VolumeBotPageInner() {
         startedAt: new Date().toISOString(),
         timestamp: new Date().toISOString(),
       })
-      setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0)
+      setCpLap(0); setSessionEvents([]); setBuyCount(0); setSellCount(0)
       setCurrentProgress(null); setLastCompletedLap(null); setSellAllRequested(false)
       // The server returns 202 for an unverified child. Preserve the original
       // session ID and its recovery fence until authoritative readiness.
@@ -1442,14 +1440,14 @@ function VolumeBotPageInner() {
             <span className={`w-2.5 h-2.5 shrink-0 rounded-full ${isRunning?"bg-buy animate-pulse":isPaused?"bg-amber-400":"bg-muted-foreground"}`}/>
             <div className="min-w-0 flex-1">
               <p className="font-bold text-xs tracking-wide uppercase">
-                {isRunning?'BUY & SELL · RUNNING':isPaused?'PAUSED':isStarting?'STARTING':
+                {isRunning?'TRADING · RUNNING':isPaused?'PAUSED':isStarting?'STARTING':
                   activeSession?.status==='stopping'?'FINISHING':
                   activeSession?.status==='completed'?'COMPLETED':'SESSION'}
               </p>
-              <p className="text-xs text-muted-foreground mt-1">Lap {displayedLap} · {buyCount} buys · {sellCount} sells</p>
+              <p className="text-xs text-muted-foreground mt-1">Lap {displayedLap} · {Math.max(activeSession?.buys ?? 0,buyCount)} buys · {Math.max(activeSession?.sells ?? 0,sellCount)} sells</p>
             </div>
           </div>
-          {/* Stats grid */}          {/* Stats grid */}
+          {/* Stats grid */}
           <div className="grid grid-cols-2 gap-2">
             <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5 min-w-0">
               <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Session Time</p>
@@ -1468,13 +1466,13 @@ function VolumeBotPageInner() {
               <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
                 <ArrowUpRight className="w-2.5 h-2.5 text-buy" /> Buys
               </p>
-              <p className="text-lg font-bold font-mono tabular-nums text-buy mt-0.5 leading-tight">{buyCount}</p>
+              <p className="text-lg font-bold font-mono tabular-nums text-buy mt-0.5 leading-tight">{Math.max(activeSession?.buys ?? 0,buyCount)}</p>
             </div>
             <div className="p-3 rounded-lg border border-sell/20 bg-sell/5 flex flex-col gap-0.5">
               <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
                 <ArrowDownRight className="w-2.5 h-2.5 text-sell" /> Sells
               </p>
-              <p className="text-lg font-bold font-mono tabular-nums text-sell mt-0.5 leading-tight">{sellCount}</p>
+              <p className="text-lg font-bold font-mono tabular-nums text-sell mt-0.5 leading-tight">{Math.max(activeSession?.sells ?? 0,sellCount)}</p>
             </div>
           </div>
 
@@ -1484,14 +1482,21 @@ function VolumeBotPageInner() {
             <p className="mt-1.5 text-sm font-medium">{activityLabel}</p>
             {lastCompletedLap && (
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                <span className="text-buy font-medium">✓ Lap {lastCompletedLap.lap} completed</span>
-                <span className="block sm:inline sm:ml-1">· Collected {fmtCollection(lastCompletedLap.totalSolCollected,6)} SOL
-                  {lastCompletedLap.totalTokensCollected !== 0
-                    ? ` and ${fmtCollection(lastCompletedLap.totalTokensCollected)} tokens` : ''}</span>
+                <span className={lastCompletedLap.totalSolCollected === 0 && lastCompletedLap.totalTokensCollected === 0
+                  ? 'text-amber-400 font-medium' : 'text-buy font-medium'}>
+                  {lastCompletedLap.totalSolCollected === 0 && lastCompletedLap.totalTokensCollected === 0
+                    ? `Lap ${lastCompletedLap.lap}: No funds collected`
+                    : `✓ Lap ${lastCompletedLap.lap} completed`}
+                </span>
+                {(lastCompletedLap.totalSolCollected !== 0 || lastCompletedLap.totalTokensCollected !== 0) && (
+                  <span className="block sm:inline sm:ml-1">· Collected {fmtCollection(lastCompletedLap.totalSolCollected,6)} SOL
+                    {lastCompletedLap.totalTokensCollected !== 0
+                      ? ` and ${fmtCollection(lastCompletedLap.totalTokensCollected)} tokens` : ''}</span>
+                )}
               </p>
             )}
           </div>
-          {/* Admin SOL */}          {/* Admin SOL */}
+          {/* Admin SOL */}
           {adminSol !== null && (
             <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${lowBalance ? "border-yellow-400/30 bg-yellow-400/5" : "border-border bg-card/80"}`}>
               <span className="flex items-center gap-1.5 text-muted-foreground">
