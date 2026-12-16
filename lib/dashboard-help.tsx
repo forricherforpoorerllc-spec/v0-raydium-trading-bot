@@ -14,6 +14,8 @@ export function HelpTooltip({ text, label = "this setting", compact = false }: {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ left: 12, top: 48, above: false, width: 288 })
+  // Signal readiness to browser tests; this does not affect rendering or form values.
+  useEffect(() => { buttonRef.current?.setAttribute("data-help-ready", "true") }, [])
 
   useEffect(() => {
     if (!open) return
@@ -56,8 +58,8 @@ export function HelpTooltip({ text, label = "this setting", compact = false }: {
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}
         className={`inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground/80 hover:text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 transition-colors ${compact ? "h-4 w-4" : "h-6 w-6"}`}
-        onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
+        onPointerEnter={(event) => { if (event.pointerType === "mouse") setOpen(true) }}
+        onPointerLeave={(event) => { if (event.pointerType === "mouse") setOpen(false) }}
         onFocus={(event) => {
           if (event.currentTarget.matches(":focus-visible")) setOpen(true)
         }}
@@ -65,8 +67,9 @@ export function HelpTooltip({ text, label = "this setting", compact = false }: {
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          const hoverCapable = window.matchMedia("(hover: hover) and (pointer: fine)").matches
-          setOpen((wasOpen) => hoverCapable || !wasOpen)
+          // A touch tap may also synthesize mouse/focus events. Opening is
+          // idempotent; outside pointerdown, blur and Escape dismiss it.
+          setOpen(true)
         }}
       >
         <CircleHelp className={compact ? "h-[12px] w-[12px]" : "h-[15px] w-[15px]"} aria-hidden="true" strokeWidth={1.8} />

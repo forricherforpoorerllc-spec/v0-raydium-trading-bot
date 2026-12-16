@@ -15,6 +15,7 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await page.goto("/dashboard/create-token", { waitUntil: "domcontentloaded" })
   const tokenHelp = page.getByRole("button", { name: "Help: Token Program" })
   await expect(tokenHelp).toBeVisible()
+  await expect(tokenHelp).toHaveAttribute("data-help-ready", "true")
   await tokenHelp.hover()
   await expect(page.getByRole("tooltip")).toContainText("Classic SPL")
   await page.mouse.move(1, 1)
@@ -48,7 +49,9 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/dashboard/create-token", { waitUntil: "domcontentloaded" })
   const mobileHelp = page.getByRole("button", { name: "Help: Token Program" })
+  await expect(mobileHelp).toHaveAttribute("data-help-ready", "true")
   await mobileHelp.click()
+  await expect(mobileHelp).toHaveAttribute("aria-expanded", "true")
   await expect(page.getByRole("tooltip")).toContainText("Classic SPL")
   // Click outside dismisses; the help panel never creates horizontal overflow.
   await page.locator("h1").last().click()
@@ -59,4 +62,25 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await page.goto("/dashboard/create-pool", { waitUntil: "domcontentloaded" })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true)
   await page.screenshot({ path: "artifacts/creation-pool-mobile.png", fullPage: true })
+})
+
+// Exercise genuine touch input, not merely a desktop viewport resize.
+test("contextual help opens on touch and dismisses without altering token selection", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
+  try {
+    const page = await context.newPage()
+    await page.addInitScript(() => localStorage.setItem("rv:recovery-seen", "1"))
+    await page.route("**/api/sessions", route => route.fulfill({json:{ok:true,data:[]}}))
+    if (!baseURL) throw new Error("Playwright baseURL required")
+    await page.goto(new URL("/dashboard/create-token", baseURL).href, { waitUntil: "domcontentloaded" })
+    const button = page.getByRole("button", { name: "Help: Token Program" })
+    await expect(button).toHaveAttribute("data-help-ready", "true")
+    const selection = page.locator("button").filter({hasText:/^Classic SPL$/})
+    const before = await selection.getAttribute("class")
+    await button.tap()
+    await expect(page.getByRole("tooltip")).toContainText("Classic SPL")
+    await page.getByRole("heading", {name:"Create Solana Token"}).tap()
+    await expect(page.getByRole("tooltip")).toHaveCount(0)
+    expect(await selection.getAttribute("class")).toBe(before)
+  } finally { await context.close() }
 })
