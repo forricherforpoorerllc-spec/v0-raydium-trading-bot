@@ -9,19 +9,21 @@ import {
 import {
   signLaunchLabJitoTrade,finalizeLaunchLabJitoTrade,
 } from '../../src/launch/launchLabJitoTrade';
-import {buildVerifiedLaunchLabTrade} from '../../src/launch/verifiedLaunchLabDirectSwap';
+import {buildVerifiedLaunchLabTrade,verifiedLaunchLabPool} from '../../src/launch/verifiedLaunchLabDirectSwap';
 import {
   checkFinalizedDirectReceipt,approvedDirectSlippageFraction,
 } from '../../src/authorizedDirectFallback';
 jest.mock('../../src/launch/verifiedLaunchLabDirectSwap',()=>({
   ...jest.requireActual('../../src/launch/verifiedLaunchLabDirectSwap'),
   buildVerifiedLaunchLabTrade:jest.fn(),
+  verifiedLaunchLabPool:jest.fn(),
 }));
 jest.mock('../../src/authorizedDirectFallback',()=>({
   ...jest.requireActual('../../src/authorizedDirectFallback'),
   checkFinalizedDirectReceipt:jest.fn(),
 }));
 const build=buildVerifiedLaunchLabTrade as jest.Mock;
+const readCurve=verifiedLaunchLabPool as jest.Mock;
 const finalize=checkFinalizedDirectReceipt as jest.Mock;
 const owner=Keypair.generate(),mint=Keypair.generate().publicKey.toBase58();
 const pool=Keypair.generate().publicKey.toBase58();
@@ -62,6 +64,7 @@ describe('LaunchLab signed direct market packet for original Jito transport',()=
     process.env.TOKEN_ADDRESS=mint;
     process.env.DRY_RUN='false';
     build.mockImplementation(async()=>realSigned());
+    readCurve.mockResolvedValue({poolType:'LaunchLab'});
     finalize.mockImplementation(async(_c:any,_p:any,sig:string)=>({
       venue:'launchlab-curve',direction:'buy',signature:sig,slot:888,
       tokenDeltaBaseUnits:'10000',netSolDeltaLamports:'-900000',
@@ -102,6 +105,15 @@ describe('LaunchLab signed direct market packet for original Jito transport',()=
     conn.simulateTransaction.mockResolvedValueOnce({value:{err:{InstructionError:[0,1]}}});
     await expect(signLaunchLabJitoTrade(p(),owner,conn))
       .rejects.toThrow('LAUNCHLAB_JITO_SIGNED_PREFLIGHT_REJECTED');
+    expect(conn.sendRawTransaction).not.toHaveBeenCalled();
+  });
+  test('migration between signed SDK build and simulation triggers safe re-quote',async()=>{
+    conn.simulateTransaction.mockResolvedValueOnce({value:{err:{InstructionError:[0,6005]}}});
+    readCurve.mockRejectedValueOnce(Error(
+      'LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION'));
+    await expect(signLaunchLabJitoTrade(p(),owner,conn))
+      .rejects.toThrow('LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION');
+    expect(readCurve).toHaveBeenCalledTimes(1);
     expect(conn.sendRawTransaction).not.toHaveBeenCalled();
   });
   test('expired signed quote cannot silently mutate into new order',async()=>{
