@@ -24,20 +24,22 @@ interface Reservation {
   id: string
   wallet: number
   address: string
-  lamports: number
-  state: 'pending' | 'confirmed' | 'unknown'
+  lamports: number // gross funding allocation, includes existing distribution charge
+  creditedLamports?: number
+  state: 'pending' | 'confirmed' | 'unknown' | 'failed'
   ts: number
   signature?: string
 }
 interface Ledger {
   reservedLamports: number
+  confirmedLamports: number
   reservations: Reservation[]
   lastSuccess: AutoTopUpNotice | null
   lastIssue: AutoTopUpNotice | null
 }
 const DEFAULT_SETTINGS: AutoTopUpSettings = { enabled: false, maxSessionSol: 0.5 }
 const EMPTY_LEDGER = (): Ledger => ({
-  reservedLamports: 0, reservations: [], lastSuccess: null, lastIssue: null,
+  reservedLamports: 0, confirmedLamports: 0, reservations: [], lastSuccess: null, lastIssue: null,
 })
 const ROOT = () => process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
 function safeId(id: string): string {
@@ -90,6 +92,9 @@ function getLedger(id: string): Ledger {
   if (!Number.isSafeInteger(raw.reservedLamports) || raw.reservedLamports < 0 ||
       !Array.isArray(raw.reservations))
     throw new Error('Invalid persisted Auto Top-Up funding ledger')
+  if (!Number.isSafeInteger(raw.confirmedLamports) || raw.confirmedLamports < 0)
+    raw.confirmedLamports = raw.reservations.filter((r: Reservation) => r.state === 'confirmed')
+      .reduce((sum: number, r: Reservation) => sum + (r.creditedLamports ?? r.lamports), 0)
   return raw as Ledger
 }
 function saveLedger(id: string, ledger: Ledger): void {
@@ -115,10 +120,9 @@ export function getAutoTopUpView(id: string) {
   return {
     ...settings,
     targetWalletSol: getAutoTopUpTargetSol(id),
-    fundedSol: ledger.reservations.filter(r => r.state === 'confirmed')
-      .reduce((s, r) => s + r.lamports, 0) / 1e9,
+    fundedSol: ledger.confirmedLamports / 1e9,
     reservedSol: ledger.reservedLamports / 1e9,
-    unresolvedCount: ledger.reservations.filter(r => r.state !== 'confirmed').length,
+    unresolvedCount: ledger.reservations.filter(r => r.state === 'pending' || r.state === 'unknown').length,
     lastSuccess: ledger.lastSuccess,
     lastIssue: ledger.lastIssue,
   }
@@ -131,23 +135,24 @@ export function planAutoTopUp(spendableSol: number, buyBudgetSol: number, target
   const floor = Math.max(0.00002, Math.max(0, targetSol - 0.016) * 0.3)
   if (buyBudgetSol >= floor) return 0
   const refill = Math.ceil(Math.max(0, targetSol - spendableSol) * 1e9)
-  return refill >= 100_000 ? refill : 0 // no dust-sized repeated transfers
+  return refill >= 2_000_000 ? refill : 0 // preserve original 0.002 SOL distribution minimum
 }
-export function reserveAutoTopUp(id: string, wallet: number, address: string, lamports: number):
+export function reserveAutoTopUp(id: string, wallet: number, address: string, lamports: number, creditedLamports = lamports):
   { id: string } | { reason: 'pending' | 'limit' } {
   const ledger = getLedger(id)
   const settings = getAutoTopUpSettings(id)
   if (!settings.enabled) return { reason: 'limit' }
   if (!Number.isSafeInteger(lamports) || lamports <= 0 ||
+      !Number.isSafeInteger(creditedLamports) || creditedLamports <= 0 || creditedLamports > lamports ||
       !Number.isSafeInteger(wallet) || wallet <= 0 || !address)
     throw new Error('Invalid Auto Top-Up reservation')
-  if (ledger.reservations.some(r => r.address === address && r.state !== 'confirmed'))
+  if (ledger.reservations.some(r => r.address === address && (r.state === 'pending' || r.state === 'unknown')))
     return { reason: 'pending' }
   if (ledger.reservedLamports + lamports > Math.floor(settings.maxSessionSol * 1e9))
     return { reason: 'limit' }
   const entry: Reservation = {
     id: randomBytes(12).toString('hex'), wallet, address,
-    lamports, state: 'pending', ts: Date.now(),
+    lamports, creditedLamports, state: 'pending', ts: Date.now(),
   }
   ledger.reservedLamports += lamports
   ledger.reservations.push(entry)
@@ -155,27 +160,42 @@ export function reserveAutoTopUp(id: string, wallet: number, address: string, la
   return { id: entry.id }
 }
 export function settleAutoTopUp(id: string, reservationId: string,
-  state: 'confirmed' | 'unknown', signature?: string): AutoTopUpNotice {
+  state: 'confirmed' | 'unknown' | 'failed', signature?: string): AutoTopUpNotice {
   const ledger = getLedger(id)
   const item = ledger.reservations.find(r => r.id === reservationId)
-  if (!item || item.state !== 'pending')
+  if (!item || (item.state !== 'pending' && !(item.state === 'unknown' && state !== 'unknown')))
     throw new Error('Auto Top-Up reservation missing or previously settled')
   item.state = state
   if (signature) item.signature = signature
+  if (state === 'confirmed') ledger.confirmedLamports += item.creditedLamports ?? item.lamports
+  if (state === 'failed') ledger.reservedLamports -= item.lamports
   const notice: AutoTopUpNotice = {
     kind: state === 'confirmed' ? 'refilled' : 'verifying',
-    wallet: item.wallet, amountSol: item.lamports / 1e9,
+    wallet: item.wallet, amountSol: (item.creditedLamports ?? item.lamports) / 1e9,
     ...(signature ? { signature } : {}),
     message: state === 'confirmed'
-      ? 'Wallet ' + item.wallet + ' refilled with ' + (item.lamports / 1e9).toFixed(4) + ' SOL'
+      ? 'Wallet ' + item.wallet + ' refilled with ' + ((item.creditedLamports ?? item.lamports) / 1e9).toFixed(4) + ' SOL'
+      : state === 'failed'
+      ? 'Wallet ' + item.wallet + ' refill did not send; it can safely retry'
       : 'Wallet ' + item.wallet + ' funding requires verification; no duplicate transfer will be sent',
     ts: Date.now(),
   }
   if (state === 'confirmed') { ledger.lastSuccess = notice; ledger.lastIssue = null }
-  else ledger.lastIssue = notice
+  else if (state === 'unknown') ledger.lastIssue = notice
   saveLedger(id, ledger)
   return notice
 }
+export function getPendingAutoTopUp(id: string, address: string):
+  { id: string; state: 'pending' | 'unknown'; lamports: number; creditedLamports: number } | null {
+  const ledger = getLedger(id)
+  const item = ledger.reservations.find(r => r.address === address &&
+    (r.state === 'pending' || r.state === 'unknown'))
+  return item ? {
+    id: item.id, state: item.state, lamports: item.lamports,
+    creditedLamports: item.creditedLamports ?? item.lamports,
+  } : null
+}
+
 export function noticeAutoTopUpIssue(id: string, kind: 'admin_low' | 'limit',
   wallet: number, message: string): AutoTopUpNotice | null {
   const ledger = getLedger(id)
