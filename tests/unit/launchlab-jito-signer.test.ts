@@ -5,7 +5,7 @@
 import {
   Keypair,TransactionMessage,TransactionInstruction,
   PublicKey,VersionedTransaction,
-} from '@solana/web3.js';
+} from '../../src/node_modules/@solana/web3.js';
 import {
   signLaunchLabJitoTrade,finalizeLaunchLabJitoTrade,
 } from '../../src/launch/launchLabJitoTrade';
