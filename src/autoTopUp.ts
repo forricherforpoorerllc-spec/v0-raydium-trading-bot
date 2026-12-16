@@ -73,6 +73,14 @@ export async function maybeTopUpForBuy(params: {
       return 0
     }
     if (!canFund()) return currentBudget
+    // Any read-only preflight must finish BEFORE reserving the transaction,
+    // otherwise an RPC outage creates a false unresolved custody transfer.
+    const preTransferLamports = swapConfig.DRY_RUN ? 0
+      : await connection.getBalance(wallet, 'confirmed')
+    if (!swapConfig.DRY_RUN &&
+        (!Number.isSafeInteger(preTransferLamports) || preTransferLamports < 0))
+      throw new Error('TOP_UP_RECIPIENT_PREFLIGHT_UNVERIFIABLE')
+    if (!canFund()) return currentBudget
     const reservation = reserveAutoTopUp(sessionId, walletNumber, owner, lamports)
     if ('reason' in reservation) {
       if (reservation.reason === 'limit') {
@@ -85,14 +93,8 @@ export async function maybeTopUpForBuy(params: {
 
     let signature: string | undefined
     try {
-      // Read the real pre-transfer balance: spendable SOL excludes accrued
-      // fees and would give a falsely low verification threshold.
-      const preTransferLamports = swapConfig.DRY_RUN ? 0
-        : await connection.getBalance(wallet, 'confirmed')
-      if (!swapConfig.DRY_RUN &&
-          (!Number.isSafeInteger(preTransferLamports) || preTransferLamports < 0))
-        throw new Error('TOP_UP_RECIPIENT_PREFLIGHT_UNVERIFIABLE')
-      if (!canFund()) return 0
+      // Preflight has already completed, and the transfer is now durably
+      // reserved before the first signed custody submission.
       const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivateKey, 0)
       signature = await sendSol(adminWallet, wallet, lamports / LAMPORTS_PER_SOL,
         connection, lamports)
