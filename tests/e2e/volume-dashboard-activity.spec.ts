@@ -71,7 +71,7 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await expect(page.getByText('Session Time')).toBeVisible({timeout:30000})
   await expect(page.getByText(/Lap 3 completed/)).toBeVisible()
   await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
-  await expect(page.getByText('Admin SOL')).toBeVisible()
+  await expect(page.getByText('Admin SOL', {exact:true})).toBeVisible()
   await expect(page.getByText('Auto Top-Up', {exact:true})).toBeVisible()
   await expect(page.getByText(/Wallet 5 refilled with 0.0250 SOL/)).toBeVisible()
   const toggle=page.getByRole('switch',{name:'ON'})
@@ -92,7 +92,7 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await page.setViewportSize({width:390,height:844})
   await page.waitForTimeout(400)
   await expect(page.getByText('Session Time')).toBeVisible()
-  await expect(page.getByText('Admin SOL')).toBeVisible()
+  await expect(page.getByText('Admin SOL', {exact:true})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
   await page.screenshot({path:'artifacts/volume-dashboard-mobile.png',fullPage:true})
 
