@@ -6,7 +6,7 @@
  * transaction (or accepted atomic transaction group) as the launch.
  */
 import {
-  Keypair, PublicKey, SystemProgram, SystemInstruction, TransactionInstruction, TransactionMessage,
+  AddressLookupTableAccount, Keypair, PublicKey, SystemProgram, SystemInstruction, TransactionInstruction, TransactionMessage,
   VersionedTransaction, LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 
@@ -38,13 +38,27 @@ export function appendAtomicLaunchFee(
   payer:Keypair,
   additionalSigners:Keypair[],
   fee:AtomicLaunchFee|null,
+  options?:{addressLookupTableAccounts?:AddressLookupTableAccount[];recentBlockhash?:string},
 ):LaunchFeeAdjustedTransaction{
   validateAtomicLaunchFee(fee,payer.publicKey)
   if(!(original instanceof VersionedTransaction))
     throw Error('LAUNCH_ATOMIC_FEE_REQUIRES_V0_TRANSACTION')
-  if(original.message.addressTableLookups.length>0)
-    throw Error('LAUNCH_ATOMIC_FEE_ADDRESS_TABLE_REQUIRES_EXPLICIT_RESOLUTION')
-  const decoded=TransactionMessage.decompile(original.message)
+  // Preserve SDK-provided address lookups; never reinterpret ALT indices as
+  // static addresses. The caller must supply the real, fetched ALT accounts.
+  const lookups=original.message.addressTableLookups
+  const byAddress=new Map((options?.addressLookupTableAccounts||[]).map(
+    account=>[account.key.toBase58(),account]))
+  const tables:AddressLookupTableAccount[]=lookups.map(lookup=>{
+    const table=byAddress.get(lookup.accountKey.toBase58())
+    if(!table)throw Error('LAUNCH_ATOMIC_FEE_UNRESOLVED_ADDRESS_TABLE')
+    for(const index of [...lookup.writableIndexes,...lookup.readonlyIndexes])
+      if(index>=table.state.addresses.length)
+        throw Error('LAUNCH_ATOMIC_FEE_INVALID_ADDRESS_TABLE_INDEX')
+    return table
+  })
+  const decoded=lookups.length
+    ?TransactionMessage.decompile(original.message,{addressLookupTableAccounts:tables})
+    :TransactionMessage.decompile(original.message)
   if(!decoded.payerKey.equals(payer.publicKey))
     throw Error('LAUNCH_ATOMIC_FEE_UNEXPECTED_PAYER')
   // No duplicate fee instruction: fee settlement is wholly embedded in the
@@ -68,9 +82,10 @@ export function appendAtomicLaunchFee(
     }))
   }
   const message=new TransactionMessage({
-    payerKey:payer.publicKey,recentBlockhash:decoded.recentBlockhash,
+    payerKey:payer.publicKey,
+    recentBlockhash:options?.recentBlockhash||decoded.recentBlockhash,
     instructions:nextInstructions
-  }).compileToV0Message()
+  }).compileToV0Message(tables)
   const transaction=new VersionedTransaction(message)
   const extra=additionalSigners.filter(x=>!x.publicKey.equals(payer.publicKey))
   const signingKeys=[payer,...extra]
