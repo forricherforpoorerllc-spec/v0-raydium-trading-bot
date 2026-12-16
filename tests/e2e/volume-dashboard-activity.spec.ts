@@ -65,12 +65,13 @@ async function mockSession(page: Page) {
     status:200,contentType:'text/html',
     body:'<html><body style="background:#101318;color:#8c97a4;font-family:Arial;display:flex;align-items:center;justify-content:center;height:100%;margin:0"><div style="text-align:center"><b>DexScreener iframe</b><p>External market data omitted from QA screenshot</p></div></body></html>',
   }))
+  return topUp
 }
 
 test('real volume dashboard renders verified activity, timer and wallet controls on desktop and phones',async({page})=>{
   test.setTimeout(80_000)
   fs.mkdirSync('artifacts',{recursive:true})
-  await mockSession(page)
+  const topUp=await mockSession(page)
 
   await page.setViewportSize({width:1440,height:900})
   await page.goto('/dashboard/volume',{waitUntil:'domcontentloaded'})
