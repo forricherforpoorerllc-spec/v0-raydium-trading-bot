@@ -120,7 +120,9 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   const walletsToggle=page.getByRole('button',{name:/Wallet Balances & Actions/})
   await walletsToggle.click()
   await expect(page.getByText('Below refill trigger').first()).toBeVisible()
-  await page.screenshot({path:'artifacts/volume-dashboard-trigger-wallets.png',fullPage:true})
+  await walletsToggle.locator('xpath=..').screenshot({
+    path:'artifacts/volume-dashboard-trigger-wallets.png',
+  })
   await walletsToggle.click()
   const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
   expect(before).toMatch(/^\d+:\d\d(?::\d\d)?$/)
@@ -146,7 +148,9 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   // Capture it directly so the label and actual controls are reviewable.
   await page.getByText('Auto Top-Up',{exact:true}).scrollIntoViewIfNeeded()
   await expect(page.getByText('Refill wallet to (SOL)')).toBeInViewport()
-  await page.screenshot({path:'artifacts/volume-dashboard-mobile-auto-top-up.png'})
+  await page.getByText('Auto Top-Up',{exact:true}).locator('xpath=../../..').screenshot({
+    path:'artifacts/volume-dashboard-mobile-auto-top-up.png',
+  })
 
   await page.setViewportSize({width:320,height:720})
   await page.waitForTimeout(400)
