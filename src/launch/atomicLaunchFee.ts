@@ -41,11 +41,16 @@ export function appendAtomicLaunchFee(
   options?:{addressLookupTableAccounts?:AddressLookupTableAccount[];recentBlockhash?:string},
 ):LaunchFeeAdjustedTransaction{
   validateAtomicLaunchFee(fee,payer.publicKey)
-  if(!(original instanceof VersionedTransaction))
+  // Next.js and src install separate copies of @solana/web3.js.
+  // instanceof incorrectly rejects genuine v0 transactions across them.
+  // Rehydrate to our pinned web3.js type before decoding/rewriting.
+  if(!original || original.version!==0 ||
+    typeof original.serialize!=='function')
     throw Error('LAUNCH_ATOMIC_FEE_REQUIRES_V0_TRANSACTION')
+  const canonical=VersionedTransaction.deserialize(original.serialize())
   // Preserve SDK-provided address lookups; never reinterpret ALT indices as
   // static addresses. The caller must supply the real, fetched ALT accounts.
-  const lookups=original.message.addressTableLookups
+  const lookups=canonical.message.addressTableLookups
   const byAddress=new Map((options?.addressLookupTableAccounts||[]).map(
     account=>[account.key.toBase58(),account]))
   const tables:AddressLookupTableAccount[]=lookups.map(lookup=>{
@@ -57,8 +62,8 @@ export function appendAtomicLaunchFee(
     return table
   })
   const decoded=lookups.length
-    ?TransactionMessage.decompile(original.message,{addressLookupTableAccounts:tables})
-    :TransactionMessage.decompile(original.message)
+    ?TransactionMessage.decompile(canonical.message,{addressLookupTableAccounts:tables})
+    :TransactionMessage.decompile(canonical.message)
   if(!decoded.payerKey.equals(payer.publicKey))
     throw Error('LAUNCH_ATOMIC_FEE_UNEXPECTED_PAYER')
   // No duplicate fee instruction: fee settlement is wholly embedded in the
