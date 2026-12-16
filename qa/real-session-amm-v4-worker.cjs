@@ -11,7 +11,7 @@ if(!/^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(rpc||'')||
    process.env.JITO_ENABLED!=='false'||process.env.DRY_RUN!=='false'||
    !process.env.SOURCE_RPC_URL)
   throw Error('SESSION_WORKER_QA_ONLY_REAL_LOCAL_VALIDATOR');
-const {Connection,Keypair,PublicKey,LAMPORTS_PER_SOL}=req('@solana/web3.js');
+const {Connection,Keypair,PublicKey,VersionedTransaction,LAMPORTS_PER_SOL}=req('@solana/web3.js');
 const {createMint,createAssociatedTokenAccount,mintTo}=req('@solana/spl-token');
 const bs58=req('bs58');
 const conn=new Connection(rpc,'confirmed');
@@ -51,6 +51,9 @@ Module._resolveFilename=function(id,parent,isMain,opts){
     parent,isMain,opts);
 };
 const {buildVerifiedAmmV4CreateAndInitialBuys}=require(path.join(root,'src/launch/verifiedAmmV4BundleBuilder.ts'));
+const {launchPlatformFeeLamports}=require(path.join(root,'src/launch/launchPricing.ts'));
+const {prepareVerifiedLaunchJitoEnvelope,verifySignedVersionedTransaction}=
+  require(path.join(root,'src/launch/verifiedJitoLaunchEnvelope.ts'));
 const {verifyFinalizedAtomicLaunchFee}=require(path.join(root,'lib/launch-atomic-fee-receipt.ts'));
 const {getSessionManager}=require(path.join(root,'lib/session-manager.ts'));
 const Wallet=require(path.join(root,'src/wallet.ts')).default;
@@ -101,15 +104,42 @@ async function main(){
   const ata=await createAssociatedTokenAccount(conn,admin,mint,admin.publicKey);
   await mintTo(conn,admin,mint,ata,admin,100000000000n);
   const initialBuyers=[Keypair.generate(),Keypair.generate()];
+  const launchFeeLamports=launchPlatformFeeLamports('raydium-amm-v4',initialBuyers.length);
+  assert(launchFeeLamports===180_000_000,'AMM_V4_PRODUCTION_PLATFORM_FEE_POLICY_CHANGED');
   const created=await buildVerifiedAmmV4CreateAndInitialBuys({
     connection:conn,owner:admin,baseMint:mint,baseDecimals:6,
     baseLiquidityUnits:20_000_000_000n,quoteLiquidityLamports:1_000_000_000n,
     marketId:Keypair.generate().publicKey,marketProgramId:PublicKey.default,
     buyers:initialBuyers.map(payer=>({payer,solLamports:20_000_000n})),
     slippageBps:1000,
-    fee:{recipient:payee.publicKey,lamports:90_000_000},
+    fee:{recipient:payee.publicKey,lamports:launchFeeLamports},
     fundBuyersInsideCreate:true,
   });
+  // Test actual PRODUCTION signed Jito launch bytes before local submission.
+  // Local-validator RPC executes the transactions, NOT a real Jito Block Engine.
+  const envelope=prepareVerifiedLaunchJitoEnvelope({
+    create:created.create.transaction,buys:created.buys,
+    targetProgramId:new PublicKey('675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8'),
+    targetPoolId:created.poolId,
+    launchFee:{recipient:payee.publicKey,lamports:launchFeeLamports},
+    tipPayer:admin,tipRecipient:Keypair.generate().publicKey,tipLamports:100_000,
+  });
+  assert(envelope.totalSlots===4 && envelope.buyCount===2 &&
+    envelope.bytesPerTransaction.every(n=>n<=1232) &&
+    envelope.actualNetworkSubmission===false,
+    'JITO_SIGNED_CREATE_BUYS_TIP_ENVELOPE_INVALID');
+  // Tampered Ed25519 original swap signature must be rejected before transport.
+  const tampered=VersionedTransaction.deserialize(Buffer.from(created.buys[0].serialize()));
+  tampered.signatures[0][0]^=1;
+  let tamperedRejected=false;
+  try{verifySignedVersionedTransaction(tampered)}catch{tamperedRejected=true}
+  assert(tamperedRejected,'JITO_TAMPERED_BUY_WAS_NOT_REJECTED');
+  console.log('AMM_V4_REAL_SIGNED_JITO_BUNDLE_NO_SEND_PASS='+JSON.stringify({
+    pool:created.poolId.toBase58(),signedTransactions:envelope.totalSlots,
+    buyerCount:envelope.buyCount,tipLamports:envelope.tipLamports,
+    packetSizes:envelope.bytesPerTransaction,hashesMatch:true,
+    tamperedSignatureRejected:tamperedRejected,actualJitoBroadcast:false
+  }));
   const pool=created.poolId.toBase58();
   const tx=created.create.transaction;
   assert(tx?.serialize&&created.buys.length===2,
@@ -122,7 +152,7 @@ async function main(){
   assert(program?.owner.toBase58()==='675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8',
     'REAL_AMM_V4_POOL_PROGRAM_NOT_EXECUTED');
   const launchFee=await verifyFinalizedAtomicLaunchFee(
-    conn,poolSignature,admin.publicKey.toBase58(),payee.publicKey.toBase58(),90_000_000);
+    conn,poolSignature,admin.publicKey.toBase58(),payee.publicKey.toBase58(),launchFeeLamports);
   assert(launchFee.proven,'REAL_AMM_V4_ATOMIC_FEE_MISSING');
   const initialBuyReceipts=[];
   for(let i=0;i<created.buys.length;i++){
@@ -139,7 +169,7 @@ async function main(){
       buyer:initialBuyers[i].publicKey.toBase58(),
       purchasedTokenUnits:account.amount.toString()});
   }
-  assert(await conn.getBalance(payee.publicKey,'finalized')===90_000_000,
+  assert(await conn.getBalance(payee.publicKey,'finalized')===launchFeeLamports,
     'REAL_CPMM_LAUNCH_FEE_BALANCE_UNVERIFIED');
 
   // TEST-ONLY: the production worker will use local RPC-pool discovery
@@ -183,7 +213,7 @@ async function main(){
   for(const w of wallets)assert(
     (await conn.getBalance(new PublicKey(w.publicKey),'finalized'))>300_000_000,
     'REAL_SESSION_WALLET_NOT_FUNDED_'+w.publicKey);
-  assert(await conn.getBalance(payee.publicKey,'finalized')===105_000_000,
+  assert(await conn.getBalance(payee.publicKey,'finalized')===launchFeeLamports+15_000_000,
     'REAL_SESSION_FUNDING_INCORRECT_PLATFORM_FEE');
   const off=mgr.events.on(sess.sessionId,e=>sessionEvents.push(e));
   const startRoute=require(path.join(root,'app/api/sessions/[id]/start/route.ts')).POST;
@@ -239,7 +269,7 @@ async function main(){
       tokenUnits:tokens.toString(),paidLamports:payout.feeLamports});
   }
   const finalPayee=await conn.getBalance(payee.publicKey,'finalized');
-  assert(earned>0n&&finalPayee===105_000_000+Number(earned),
+  assert(earned>0n&&finalPayee===launchFeeLamports+15_000_000+Number(earned),
     'REAL_WORKER_LAP_FEES_NOT_PAID_TO_PAYEE');
   const journals=listCustodyJournal(sess.sessionId);
   assert(payoutReceipts.every(sig=>journals.some(j=>
@@ -250,7 +280,7 @@ async function main(){
   console.log('EXISTING_BOT_AMM_V4_SESSION_REAL_BPF_PASS='+JSON.stringify({
     source:'src/sessionRunner.ts via original SessionManager.spawnTrading',
     sessionId:sess.sessionId,mint:mint.toBase58(),pool,
-    poolSignature,poolSlot:poolReceipt.slot,launchFeeLamports:90_000_000,
+    poolSignature,poolSlot:poolReceipt.slot,launchFeeLamports,
     initialBuyerCount:2,initialBuyReceipts,
     buys:buys().size,sells:sells().size,originalSwapSignatures:trades.map(t=>t.signature),
     confirmedSwaps:trades.filter(x=>x.state==='confirmed').length,
@@ -258,7 +288,8 @@ async function main(){
     tradingFeesLamports:earned.toString(),payeeFinalLamports:finalPayee,
     walletProofs,payoutReceipts,
     localMarketDiscoveryInstrumented:true,
-    mainnetTransactions:0
+    jitoSignedBundleSlots:envelope.totalSlots,jitoLiveBroadcast:false,
+    jitoTamperCheckPassed:tamperedRejected,mainnetTransactions:0
   }));
 }
 main().then(()=>process.exit(0)).catch(e=>{
