@@ -1,0 +1,77 @@
+import { test, expect, Page } from '@playwright/test'
+import * as fs from 'fs'
+import * as path from 'path'
+
+const sessionId='ui-dashboard-preview'
+const mint='So11111111111111111111111111111111111111112'
+const session={
+  id:sessionId,fileName:sessionId+'_session.json',token:'UI Preview Token',
+  symbol:'UIP',tokenAddress:mint,strategy:'INCREASE_MAKERS_VOLUME',
+  status:'running',walletCount:20,lap:4,buys:148,sells:132,
+  totalVolumeSol:0,adminWallet:'AdminOnlyUI1234567890',
+  startedAt:'2026-12-16T12:00:00.000Z',timestamp:'2026-12-16T12:00:00.000Z',
+}
+async function mockSession(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('rv:recovery-seen','1'))
+  // This fixture is a real Next.js render with mocked read-only session data.
+  // It never creates a session, signs a transaction, or broadcasts to Solana.
+  await page.route('**/api/sessions',route=>route.fulfill({
+    status:200,contentType:'application/json',body:JSON.stringify({ok:true,data:[session]}),
+  }))
+  await page.route('**/api/sessions/'+sessionId,route=>route.fulfill({
+    status:200,contentType:'application/json',body:JSON.stringify({ok:true,data:{
+      ...session,poolInfo:{poolId:mint,poolType:'CPMM',baseMint:mint,quoteMint:mint},
+      wallets:[],elapsedTradingMs:755000,clockRunning:true,clockAsOfMs:Date.now(),
+      currentProgress:{stage:'trading',lap:4},
+      lastCompletedLap:{lap:3,totalSolCollected:0.8421,totalTokensCollected:8420,ts:Date.now()-60000},
+    }}),
+  }))
+  await page.route('**/api/sessions/'+sessionId+'/wallets',route=>route.fulfill({
+    status:200,contentType:'application/json',body:JSON.stringify({ok:true,data:[
+      {number:0,address:'AdminOnlyUI1234567890',role:'admin',sol:0.5932,tokens:0,tokenSymbol:'UIP',txCount:0},
+      ...Array.from({length:20},(_,i)=>({
+        number:i+1,address:'UIOnlyWallet'+String(i+1).padStart(3,'0'),role:'trading',
+        sol:0.0123,tokens:1250,tokenSymbol:'UIP',txCount:3,
+      })),
+    ]}),
+  }))
+  await page.route('**/api/sessions/events?session=*',route=>route.fulfill({status:204,body:''}))
+  // A third-party chart cannot be made deterministic in a CI screenshot.
+  // Its iframe is retained; do not show synthetic market data as real.
+  await page.route('https://dexscreener.com/**',route=>route.fulfill({
+    status:200,contentType:'text/html',
+    body:'<html><body style="background:#101318;color:#8c97a4;font-family:Arial;display:flex;align-items:center;justify-content:center;height:100%;margin:0"><div style="text-align:center"><b>DexScreener iframe</b><p>External market data omitted from QA screenshot</p></div></body></html>',
+  }))
+}
+
+test('real volume dashboard renders verified activity, timer and wallet controls on desktop and phones',async({page})=>{
+  test.setTimeout(80_000)
+  fs.mkdirSync('artifacts',{recursive:true})
+  await mockSession(page)
+
+  await page.setViewportSize({width:1440,height:900})
+  await page.goto('/dashboard/volume',{waitUntil:'domcontentloaded'})
+  await expect(page.getByText('Session Time')).toBeVisible({timeout:30000})
+  await expect(page.getByText(/Lap 3 completed/)).toBeVisible()
+  await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
+  await expect(page.getByText('Admin SOL')).toBeVisible()
+  await expect(page.getByText('Volume trend')).toHaveCount(0)
+  const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
+  await page.waitForTimeout(1300)
+  const after=await page.locator('[aria-label="Session elapsed time"]').textContent()
+  expect(before).toMatch(/^\d+:\d\d(?::\d\d)?$/)
+  expect(after).not.toBe(before)
+  await page.screenshot({path:'artifacts/volume-dashboard-desktop.png',fullPage:true})
+
+  await page.setViewportSize({width:390,height:844})
+  await page.waitForTimeout(400)
+  await expect(page.getByText('Session Time')).toBeVisible()
+  await expect(page.getByText('Admin SOL')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
+  await page.screenshot({path:'artifacts/volume-dashboard-mobile.png',fullPage:true})
+
+  await page.setViewportSize({width:320,height:720})
+  await page.waitForTimeout(400)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
+  await page.screenshot({path:'artifacts/volume-dashboard-small-phone.png',fullPage:true})
+})
