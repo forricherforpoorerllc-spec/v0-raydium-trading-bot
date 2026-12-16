@@ -26,6 +26,7 @@ interface Reservation {
   address: string
   lamports: number // gross funding allocation, includes existing distribution charge
   creditedLamports?: number
+  journalPurpose?: string
   state: 'pending' | 'confirmed' | 'unknown' | 'failed'
   ts: number
   signature?: string
@@ -170,6 +171,7 @@ export function reserveAutoTopUp(id: string, wallet: number, address: string, la
     id: randomBytes(12).toString('hex'), wallet, address,
     lamports, creditedLamports, state: 'pending', ts: Date.now(),
   }
+  entry.journalPurpose = 'autotopup_' + entry.id
   ledger.reservedLamports += lamports
   ledger.reservations.push(entry)
   saveLedger(id, ledger)
@@ -202,13 +204,14 @@ export function settleAutoTopUp(id: string, reservationId: string,
   return notice
 }
 export function getPendingAutoTopUp(id: string, address: string):
-  { id: string; state: 'pending' | 'unknown'; lamports: number; creditedLamports: number } | null {
+  { id: string; state: 'pending' | 'unknown'; lamports: number; creditedLamports: number; journalPurpose?: string } | null {
   const ledger = getLedger(id)
   const item = ledger.reservations.find(r => r.address === address &&
     (r.state === 'pending' || r.state === 'unknown'))
   return item ? {
     id: item.id, state: item.state, lamports: item.lamports,
     creditedLamports: item.creditedLamports ?? item.lamports,
+    journalPurpose: item.journalPurpose,
   } : null
 }
 
