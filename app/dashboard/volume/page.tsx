@@ -9,6 +9,7 @@ import {
   Eye, EyeOff, Flame, AlertCircle, BarChart3, Cpu, Droplets,
   TrendingUp, Zap,
 } from "lucide-react"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import { selectActiveTradingSession } from "@/lib/trading-session-selection"
 import { toast } from "@/lib/components"
@@ -23,24 +24,7 @@ function truncate(addr: string, chars = 4) {
 
 // ── Tooltip ───────────────────────────────────────────────────────────────────
 function Tip({ text }: { text: string }) {
-  const [show, setShow] = useState(false)
-  return (
-    <div className="relative group inline-block">
-      <button
-        type="button"
-        onMouseEnter={() => setShow(true)}
-        onMouseLeave={() => setShow(false)}
-        className="text-muted-foreground hover:text-foreground transition-colors"
-      >
-        <Info className="w-3.5 h-3.5" />
-      </button>
-      {show && (
-        <div className="absolute left-0 bottom-full mb-1.5 w-60 p-2.5 rounded-md bg-card border border-border text-xs text-muted-foreground z-30 shadow-xl pointer-events-none">
-          {text}
-        </div>
-      )}
-    </div>
-  )
+  return <HelpTooltip text={text} />
 }
 
 function Label({ children, tip }: { children: React.ReactNode; tip?: string }) {
