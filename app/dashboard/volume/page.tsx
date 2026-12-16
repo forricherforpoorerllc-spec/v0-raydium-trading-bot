@@ -70,6 +70,14 @@ function formatSessionElapsed(ms: number): string {
 function fmtCollection(n: number, precision = 4): string {
   return n.toLocaleString(undefined,{maximumFractionDigits:precision})
 }
+// Wallet balance from session-manager is already net of unpaid trade fees.
+// Match the production 0.016 SOL transaction/rent reserve and 50-bps buy
+// reserve when highlighting wallets below the user's refill trigger.
+function availableBuySolFromSpendable(spendableSol: number): number {
+  const lamports = Math.round(spendableSol * 1e9)
+  if (!Number.isSafeInteger(lamports) || lamports <= 16_000_000) return 0
+  return Number(((BigInt(lamports) - 16_000_000n) * 10_000n) / 10_050n) / 1e9
+}
 const INPUT_CLS = "bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors w-full"
 
 const POOL_COLORS: Record<string, string> = {
@@ -1788,9 +1796,13 @@ function VolumeBotPageInner() {
                         </td>
                         <td className="px-3 py-1.5 text-right font-mono">
                           {w.sol?.toFixed(4) ?? "—"}
-                          {w.role === 'trading' && autoTopUp?.targetWalletSol &&
-                            typeof w.sol === 'number' && w.sol < autoTopUp.targetWalletSol * 0.35 && (
-                            <span className="block text-[10px] text-amber-400">Low</span>
+                          {w.role === 'trading' && autoTopUp &&
+                            autoTopUp.refillBelowSol > 0 &&
+                            typeof w.sol === 'number' && Number.isFinite(w.sol) &&
+                            availableBuySolFromSpendable(w.sol) < autoTopUp.refillBelowSol && (
+                            <span className="block text-[10px] text-amber-400">
+                              {autoTopUp.enabled ? 'Below refill trigger' : 'Low buying balance'}
+                            </span>
                           )}
                         </td>
                         <td className="px-3 py-1.5 text-right font-mono text-muted-foreground">{w.tokens?.toFixed(0) ?? "—"}</td>
