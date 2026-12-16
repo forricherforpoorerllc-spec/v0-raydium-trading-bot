@@ -6,7 +6,7 @@
  * acceptance does not constitute execution. This helper uses confirmed
  * signature status, including lookup of the history cache.
  */
-import { Connection, Keypair, Transaction, TransactionMessage, VersionedTransaction, SystemProgram } from '@solana/web3.js';
+import { Connection, Keypair, Transaction, TransactionMessage, VersionedTransaction, SystemProgram, SystemInstruction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { prepareCustodyJournal, markCustodyJournal } from './custodyJournal';
 
@@ -63,7 +63,7 @@ export async function submitCustodyTransfer(
   if (isSpotFee) {
     if (signers.length !== 0 || transaction.instructions.length !== 1 ||
         !transaction.instructions[0].programId.equals(SystemProgram.programId) ||
-        SystemProgram.decodeInstructionType(transaction.instructions[0]) !== 'Transfer' ||
+        SystemInstruction.decodeInstructionType(transaction.instructions[0]) !== 'Transfer' ||
         !transaction.instructions[0].keys[0]?.pubkey.equals(feePayer.publicKey))
       throw Error('CUSTODY_SPOT_FEE_MUST_BE_SINGLE_PAYER_TRANSFER');
     const probeMessage = new TransactionMessage({
