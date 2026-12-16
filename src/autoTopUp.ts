@@ -55,6 +55,10 @@ async function reconcilePrevious(connection: Connection, sessionId: string,
     e.purpose === purpose || e.purpose === purpose + '_fee')
   const recipient = matches.find(e => e.purpose === purpose)
   if (!recipient) {
+    // Older reservations that predate purpose-tagged funding may have used
+    // untagged custody transfers. Never assume those unsigned-looking records
+    // are safe to repeat. New reservations always carry this journal purpose.
+    if (previous.journalPurpose !== purpose) return 'blocked'
     // The custody journal is durably created BEFORE any network send.
     // No matching signature means no refill transfer was broadcast.
     settleAutoTopUp(sessionId, previous.id, 'failed')
