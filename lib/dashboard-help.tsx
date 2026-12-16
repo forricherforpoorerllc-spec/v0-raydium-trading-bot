@@ -9,7 +9,7 @@ import { CircleHelp } from "lucide-react"
  * Portals avoid clipping inside cards, modals, tables and sidebars.
  * Text is informational only: opening help never changes form values.
  */
-export function HelpTooltip({ text, label = "this setting" }: { text: string; label?: string }) {
+export function HelpTooltip({ text, label = "this setting", compact = false }: { text: string; label?: string; compact?: boolean }) {
   const tooltipId = useId()
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -55,7 +55,7 @@ export function HelpTooltip({ text, label = "this setting" }: { text: string; la
         aria-label={`Help: ${label}`}
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}
-        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/80 hover:text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 transition-colors"
+        className={`inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground/80 hover:text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 transition-colors ${compact ? "h-4 w-4" : "h-6 w-6"}`}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
         onFocus={(event) => {
@@ -69,7 +69,7 @@ export function HelpTooltip({ text, label = "this setting" }: { text: string; la
           setOpen((wasOpen) => hoverCapable || !wasOpen)
         }}
       >
-        <CircleHelp className="h-[15px] w-[15px]" aria-hidden="true" strokeWidth={1.8} />
+        <CircleHelp className={compact ? "h-[12px] w-[12px]" : "h-[15px] w-[15px]"} aria-hidden="true" strokeWidth={1.8} />
       </button>
       {open && typeof document !== "undefined" && createPortal(
         <div
