@@ -7,7 +7,7 @@
 import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js';
 import bs58 from 'bs58';
 import RaydiumSwap,{toSwapBaseUnits} from '../RaydiumSwap';
-import {buildVerifiedLaunchLabTrade} from './verifiedLaunchLabDirectSwap';
+import {buildVerifiedLaunchLabTrade,verifiedLaunchLabPool} from './verifiedLaunchLabDirectSwap';
 import {
   DirectFallbackPlan,DirectFallbackReceipt,checkFinalizedDirectReceipt,
   approvedDirectSlippageFraction,
@@ -73,8 +73,21 @@ export async function signLaunchLabJitoTrade(
   const simulated=await conn.simulateTransaction(tx,{
     commitment:'confirmed',sigVerify:true,replaceRecentBlockhash:false,
   });
-  if(!simulated?.value||simulated.value.err!==null)
+  if(!simulated?.value||simulated.value.err!==null){
+    // The real curve can complete in the few slots between an approved
+    // quote and signed simulation. Confirm the original PDA has graduated
+    // before classifying this as a temporary migration pause. No Jito
+    // submission has happened yet, so the original group may safely re-quote.
+    if(plan.venue==='launchlab-curve'){
+      try{await verifiedLaunchLabPool(conn,new PublicKey(plan.tokenMint))}
+      catch(error){
+        if(error instanceof Error&&error.message===
+           'LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION')
+          throw error
+      }
+    }
     throw Error('LAUNCHLAB_JITO_SIGNED_PREFLIGHT_REJECTED');
+  }
   return {directPlan:plan,transaction:tx,
     signature:bs58.encode(Buffer.from(tx.signatures[0])),
     signedMessage:Buffer.from(tx.message.serialize())};
