@@ -13,6 +13,13 @@ const session={
 }
 async function mockSession(page: Page) {
   const clockStart = Date.now()
+  const topUp = {
+    enabled: true, maxSessionSol: 0.5, targetWalletSol: 0.04925,
+    fundedSol: 0.025, reservedSol: 0.025, unresolvedCount: 0,
+    lastSuccess: { kind: 'refilled', wallet: 5, amountSol: 0.025,
+      message: 'Wallet 5 refilled with 0.0250 SOL', ts: Date.now() },
+    lastIssue: null,
+  }
   await page.addInitScript(() => localStorage.setItem('rv:recovery-seen','1'))
   // This fixture is a real Next.js render with mocked read-only session data.
   // It never creates a session, signs a transaction, or broadcasts to Solana.
@@ -23,10 +30,19 @@ async function mockSession(page: Page) {
     status:200,contentType:'application/json',body:JSON.stringify({ok:true,data:{
       ...session,poolInfo:{poolId:mint,poolType:'CPMM',baseMint:mint,quoteMint:mint},
       wallets:[],elapsedTradingMs:755000+Math.max(0,Date.now()-clockStart),clockRunning:true,clockAsOfMs:Date.now(),
-      currentProgress:{stage:'trading',lap:4},
+      currentProgress:{stage:'trading',lap:4},autoTopUp:topUp,
       lastCompletedLap:{lap:3,totalSolCollected:0.8421,totalTokensCollected:8420,ts:Date.now()-60000},
     }}),
   }))
+  await page.route('**/api/sessions/'+sessionId+'/auto-top-up',route=>{
+    if(route.request().method()==='POST'){
+      const body=route.request().postDataJSON()
+      topUp.enabled=body.enabled
+      topUp.maxSessionSol=body.maxSessionSol
+    }
+    return route.fulfill({status:200,contentType:'application/json',
+      body:JSON.stringify({ok:true,data:topUp})})
+  })
   await page.route('**/api/sessions/'+sessionId+'/wallets',route=>route.fulfill({
     status:200,contentType:'application/json',body:JSON.stringify({ok:true,data:[
       {number:0,address:'AdminOnlyUI1234567890',role:'admin',sol:0.5932,tokens:0,tokenSymbol:'UIP',txCount:0},
@@ -56,6 +72,16 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await expect(page.getByText(/Lap 3 completed/)).toBeVisible()
   await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
   await expect(page.getByText('Admin SOL')).toBeVisible()
+  await expect(page.getByText('Auto Top-Up', {exact:true})).toBeVisible()
+  await expect(page.getByText(/Wallet 5 refilled with 0.0250 SOL/)).toBeVisible()
+  const toggle=page.getByRole('switch',{name:'ON'})
+  await expect(toggle).toHaveAttribute('aria-checked','true')
+  await toggle.click()
+  await expect(page.getByRole('switch',{name:'OFF'})).toHaveAttribute('aria-checked','false')
+  await page.getByRole('switch',{name:'OFF'}).click()
+  await page.getByLabel('Maximum SOL that Auto Top-Up can use this session').fill('0.65')
+  await page.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(page.getByText(/0.0250 \/ 0.65 SOL allocated/)).toBeVisible()
   await expect(page.getByText('Volume trend')).toHaveCount(0)
   await page.screenshot({path:'artifacts/volume-dashboard-desktop.png',fullPage:true})
   const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
