@@ -161,8 +161,8 @@ function detectPreset(cfg: Config): PresetId {
 
 type Config = typeof DEFAULTS
 
-function Tip({ text }: { text: string }) {
-  return <HelpTooltip text={text} />
+function Tip({ text, label }: { text: string; label?: string }) {
+  return <HelpTooltip text={text} label={label} />
 }
 
 function Field({ label, tooltip, children }: { label: string; tooltip?: string; children: React.ReactNode }) {
@@ -170,7 +170,7 @@ function Field({ label, tooltip, children }: { label: string; tooltip?: string; 
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
         <label className="text-sm font-medium text-muted-foreground uppercase tracking-wide">{label}</label>
-        {tooltip && <Tip text={tooltip} />}
+        {tooltip && <Tip text={tooltip} label={label} />}
       </div>
       {children}
     </div>
