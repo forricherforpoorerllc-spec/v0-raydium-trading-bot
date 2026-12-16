@@ -32,7 +32,7 @@ services:
       - key: JUPITER_API_KEY
         sync: false
       - key: PLATFORM_RECOVERY_PAYEE_WALLET
-        sync: false # distinct from earned fee wallet
+        value: '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s' # same destination as 12h generated-wallet recovery and earned fees
       - key: AUTO_SWEEP_ENABLED
         value: "true"
       - key: RECOVERY_CUSTODY_TRANSFERS_ENABLED
