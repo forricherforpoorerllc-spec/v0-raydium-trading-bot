@@ -70,6 +70,10 @@ async function main(){
  process.env.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
  swapConfig.PLATFORM_FEE_WALLET=payee.publicKey.toBase58();
  await finalized(await conn.requestAirdrop(creator.publicKey,5*LAMPORTS_PER_SOL));
+ // A brand-new empty system account cannot receive a sub-rent-exempt 0.5%
+ // transfer in an otherwise successful swap test. Real configured payee
+ // wallets already exist; fund the local fixture so the fee can settle.
+ await finalized(await conn.requestAirdrop(payee.publicKey,1*LAMPORTS_PER_SOL));
  const approval={approvedFeeBps:50,sessionId:'graduated-cpmm-original-worker',
    settlementMode:'immediate'};
  const freshMint=mint.toBase58(),owner=creator.publicKey.toBase58();
