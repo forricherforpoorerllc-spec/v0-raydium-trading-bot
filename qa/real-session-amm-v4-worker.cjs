@@ -277,6 +277,72 @@ async function main(){
     'REAL_WORKER_ATOMIC_PAYOUTS_NOT_JOURNALED');
   assert(new Set(payoutReceipts).size===2,
     'REAL_WORKER_PAYOUT_SIGNATURE_DUPLICATE');
+  // Final creator-pool acceptance: redeem REAL AMM V4 LP tokens with
+  // the installed Raydium SDK against its actual cloned mainnet BPF.
+  // This is after the signed worker buy/sell and platform fee collection.
+  const {Raydium,TxVersion}=req('@raydium-io/raydium-sdk-v2');
+  const {getAccount,getAssociatedTokenAddressSync,NATIVE_MINT}=req('@solana/spl-token');
+  const BN=req('bn.js');
+  const creatorLpAta=getAssociatedTokenAddressSync(created.lpMint,admin.publicKey);
+  const creatorLpBefore=(await getAccount(conn,creatorLpAta,'finalized')).amount;
+  assert(creatorLpBefore>0n,'AMM_V4_CREATOR_LP_TOKENS_NOT_CREATED');
+  const ownerBaseBefore=(await getAccount(conn,ata,'finalized')).amount;
+  const ownerSolBefore=await conn.getBalance(admin.publicKey,'finalized');
+  const quoteAta=getAssociatedTokenAddressSync(NATIVE_MINT,admin.publicKey);
+  const quoteBeforeAccount=await conn.getAccountInfo(quoteAta,'finalized');
+  const quoteBefore=quoteBeforeAccount?(await getAccount(conn,quoteAta,'finalized')).amount:0n;
+  const ammSdk=await Raydium.load({
+    owner:admin,connection:conn,cluster:'mainnet',
+    disableFeatureCheck:true,disableLoadToken:true,
+    blockhashCommitment:'confirmed'
+  });
+  await ammSdk.account.fetchWalletTokenAccounts({forceUpdate:true});
+  const fetched=await ammSdk.liquidity.getPoolInfoFromRpc({poolId:pool});
+  assert(fetched.poolInfo?.id===pool,'AMM_V4_LP_OWNER_WRONG_POOL');
+  const removal=await ammSdk.liquidity.removeLiquidity({
+    poolInfo:fetched.poolInfo,poolKeys:fetched.poolKeys,
+    lpAmount:new BN(creatorLpBefore.toString()),
+    baseAmountMin:new BN(1),quoteAmountMin:new BN(1),
+    txVersion:TxVersion.V0,
+    computeBudgetConfig:{units:500000,microLamports:50000}
+  });
+  const lpTx=removal.transaction;
+  assert(lpTx?.serialize,'AMM_V4_SDK_LP_REMOVE_NO_TRANSACTION');
+  lpTx.sign([admin,...(removal.signers||[])]);
+  verifySignedVersionedTransaction(lpTx);
+  const lpSimulation=await conn.simulateTransaction(lpTx,{
+    sigVerify:true,commitment:'confirmed'
+  });
+  assert(!lpSimulation.value.err,'AMM_V4_REAL_LP_WITHDRAW_SIGNED_SIM_FAILED_'+
+    JSON.stringify({err:lpSimulation.value.err,
+      logs:lpSimulation.value.logs?.slice(-16)}));
+  const lpWithdrawalSignature=await conn.sendRawTransaction(lpTx.serialize(),{
+    skipPreflight:false,preflightCommitment:'confirmed',maxRetries:15
+  });
+  const lpWithdrawalReceipt=await waitSignature(lpWithdrawalSignature);
+  const ownerLpAfterInfo=await conn.getAccountInfo(creatorLpAta,'finalized');
+  const ownerLpAfter=ownerLpAfterInfo
+    ?(await getAccount(conn,creatorLpAta,'finalized')).amount:0n;
+  const ownerBaseAfter=(await getAccount(conn,ata,'finalized')).amount;
+  const ownerSolAfter=await conn.getBalance(admin.publicKey,'finalized');
+  const quoteAfterAccount=await conn.getAccountInfo(quoteAta,'finalized');
+  const quoteAfter=quoteAfterAccount?(await getAccount(conn,quoteAta,'finalized')).amount:0n;
+  assert(ownerLpAfter===0n,'AMM_V4_LP_REMAINING_AFTER_FULL_WITHDRAWAL');
+  assert(ownerBaseAfter>ownerBaseBefore,'AMM_V4_CREATOR_BASE_NOT_RECOVERED');
+  assert(ownerSolAfter>ownerSolBefore||quoteAfter>quoteBefore,
+    'AMM_V4_CREATOR_SOL_NOT_RECOVERED');
+  const lpRecoveryProof={
+    pool,lpMint:created.lpMint.toBase58(),
+    signature:lpWithdrawalSignature,slot:lpWithdrawalReceipt.slot,
+    lpBurnedUnits:creatorLpBefore.toString(),
+    lpRemainingUnits:ownerLpAfter.toString(),
+    baseRecoveredUnits:(ownerBaseAfter-ownerBaseBefore).toString(),
+    nativeSolChangeLamports:ownerSolAfter-ownerSolBefore,
+    wrappedSolChangeLamports:(quoteAfter-quoteBefore).toString(),
+    mainnetTransactions:0
+  };
+  console.log('AMM_V4_REAL_BPF_CREATOR_LP_WITHDRAWAL_PASS='+JSON.stringify(lpRecoveryProof));
+
   console.log('EXISTING_BOT_AMM_V4_SESSION_REAL_BPF_PASS='+JSON.stringify({
     source:'src/sessionRunner.ts via original SessionManager.spawnTrading',
     sessionId:sess.sessionId,mint:mint.toBase58(),pool,
@@ -288,6 +354,7 @@ async function main(){
     tradingFeesLamports:earned.toString(),payeeFinalLamports:finalPayee,
     walletProofs,payoutReceipts,
     localMarketDiscoveryInstrumented:true,
+    lpWithdrawalSignature,creatorLpRecovered:true,
     jitoSignedBundleSlots:envelope.totalSlots,jitoLiveBroadcast:false,
     jitoTamperCheckPassed:tamperedRejected,mainnetTransactions:0
   }));
