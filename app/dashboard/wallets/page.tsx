@@ -6,6 +6,7 @@ import {
   ArrowUpFromLine, AlertTriangle, ShieldCheck, Users, Zap
 } from "lucide-react"
 import { useSessions, useWalletBalances } from "@/lib/hooks"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 
 type Wallet = {
@@ -137,7 +138,7 @@ export default function WalletsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Wallets</h2>
+          <h2 className="text-lg font-semibold flex items-center gap-1">Wallets <HelpTooltip label="Wallets" text="See wallets assigned to each session, including roles, SOL, token balances and explorer links." /></h2>
           <p className="text-sm text-muted-foreground">Admin + trading wallets for each session</p>
         </div>
         <button onClick={refresh} className="flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-3 py-1.5 hover:bg-secondary transition-colors">
@@ -200,9 +201,9 @@ export default function WalletsPage() {
               <tr className="border-b border-border bg-secondary/30">
                 <th className="text-left text-sm text-muted-foreground font-medium px-4 py-2.5">#</th>
                 <th className="text-left text-sm text-muted-foreground font-medium px-4 py-2.5">Address</th>
-                <th className="text-right text-sm text-muted-foreground font-medium px-4 py-2.5">SOL</th>
+                <th className="text-right text-sm text-muted-foreground font-medium px-4 py-2.5">SOL <HelpTooltip compact label="SOL balance" text="SOL balance reported for this wallet. Available buy funds may be smaller after reserves and owed fees." /></th>
                 <th className="text-right text-sm text-muted-foreground font-medium px-4 py-2.5 hidden sm:table-cell">Tokens</th>
-                <th className="text-right text-sm text-muted-foreground font-medium px-4 py-2.5 hidden md:table-cell">Txns</th>
+                <th className="text-right text-sm text-muted-foreground font-medium px-4 py-2.5 hidden md:table-cell">Txns <HelpTooltip compact label="Transactions" text="Recorded finalized transaction count for this wallet, excluding unconfirmed or failed attempts." /></th>
                 <th className="text-right text-sm text-muted-foreground font-medium px-4 py-2.5">Solscan</th>
               </tr>
             </thead>
