@@ -6,7 +6,7 @@
  * acceptance does not constitute execution. This helper uses confirmed
  * signature status, including lookup of the history cache.
  */
-import { Connection, Keypair, Transaction } from '@solana/web3.js';
+import { Connection, Keypair, Transaction, TransactionMessage, VersionedTransaction, SystemProgram } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { prepareCustodyJournal, markCustodyJournal } from './custodyJournal';
 
@@ -53,6 +53,32 @@ export async function submitCustodyTransfer(
     await new Promise<void>(r=>setTimeout(r,200));
   }
   if (!latest) throw Error('CUSTODY_RPC_FRESH_BLOCKHASH_UNAVAILABLE');
+
+  // The mainnet public RPC may reject an otherwise valid small platform fee
+  // during sendRawTransaction preflight on a different load-balanced backend.
+  // Validate the EXACT single-system-transfer instructions using the live RPC
+  // without signing, then allow the ORIGINAL signed fee packet to be submitted
+  // without a second server-side preflight. Other custody sends stay unchanged.
+  const isSpotFee = /^spotfee_[0-9a-f]{32}$/.test(options.purpose || '');
+  if (isSpotFee) {
+    if (signers.length !== 0 || transaction.instructions.length !== 1 ||
+        !transaction.instructions[0].programId.equals(SystemProgram.programId) ||
+        SystemProgram.decodeInstructionType(transaction.instructions[0]) !== 'Transfer' ||
+        !transaction.instructions[0].keys[0]?.pubkey.equals(feePayer.publicKey))
+      throw Error('CUSTODY_SPOT_FEE_MUST_BE_SINGLE_PAYER_TRANSFER');
+    const probeMessage = new TransactionMessage({
+      payerKey:feePayer.publicKey,
+      recentBlockhash:latest.value.blockhash,
+      instructions:transaction.instructions,
+    }).compileToV0Message();
+    const probe = await connection.simulateTransaction(new VersionedTransaction(probeMessage), {
+      sigVerify:false,replaceRecentBlockhash:true,commitment:'confirmed',
+    });
+    if (probe.value.err !== null) {
+      throw Error('CUSTODY_SPOT_FEE_READONLY_SIMULATION_FAILED_'+
+        JSON.stringify(probe.value.err).slice(0,200));
+    }
+  }
   transaction.feePayer = feePayer.publicKey;
   transaction.recentBlockhash = latest.value.blockhash;
   transaction.sign(feePayer, ...signers);
@@ -84,7 +110,10 @@ export async function submitCustodyTransfer(
   try {
     const submittedSignature = await Promise.race([
       connection.sendRawTransaction(transaction.serialize(), {
-        skipPreflight: false,
+        // Spot-fee transfers have already passed a fresh read-only
+        // simulation with identical instructions and payer. Avoid a second
+        // load-balanced preflight rejecting the same signed blockhash.
+        skipPreflight: isSpotFee,
         preflightCommitment: 'confirmed',
         // Do not force the blockhash fetch backend's context slot on an
         // RPC load balancer's different submission backend. The same RPC
