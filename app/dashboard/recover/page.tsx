@@ -7,6 +7,7 @@ import {
 } from "lucide-react"
 import type { SessionSummary } from "@/lib/types"
 import Link from "next/link"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -156,7 +157,7 @@ export default function RecoverPage() {
     <div className="p-4 sm:p-6 max-w-2xl flex flex-col gap-6">
       {/* Header */}
       <div>
-        <h2 className="text-sm font-semibold">Recovery & Cleanup</h2>
+        <h2 className="text-sm font-semibold flex items-center gap-1">Recovery & Cleanup <HelpTooltip label="Recovery and Cleanup" text="Check the original session and its outstanding transactions before closing or recovering platform-generated wallets. Never assume an unknown transaction failed." /></h2>
         <p className="text-xs text-muted-foreground">
           Resume saved sessions, close empty token accounts, recover rent and sweep SOL. Token burns are a separate explicit operation.
         </p>
