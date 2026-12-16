@@ -13,7 +13,7 @@ import * as api from "@/lib/api-client"
 import { selectActiveTradingSession } from "@/lib/trading-session-selection"
 import { toast } from "@/lib/components"
 import type { SessionSummary, SessionEvent, SwapEvent, LapEvent } from "@/lib/types"
-import { AreaChart, Area, ResponsiveContainer } from "recharts"
+
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function truncate(addr: string, chars = 4) {
@@ -61,6 +61,15 @@ function Field({ label, tip, children }: { label: string; tip?: string; children
   )
 }
 
+function formatSessionElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60)
+  const sec = String(s % 60).padStart(2, "0")
+  return h ? `${h}:${String(m).padStart(2,"0")}:${sec}` : `${m}:${sec}`
+}
+function fmtCollection(n: number, precision = 4): string {
+  return n.toLocaleString(undefined,{maximumFractionDigits:precision})
+}
 const INPUT_CLS = "bg-input border border-border rounded-md px-3 py-2 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors w-full"
 
 const POOL_COLORS: Record<string, string> = {
@@ -87,17 +96,17 @@ function SwapRow({ ev, fresh }: { ev: SwapEvent; fresh?: boolean }) {
     ? new Date(ev.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
     : ""
   return (
-    <div className={`flex items-center gap-2.5 py-1.5 border-b border-border/30 text-xs transition-all ${fresh ? "bg-primary/5" : ""}`}>
+    <div className={`flex items-center gap-2 sm:gap-2.5 py-1.5 border-b border-border/30 text-xs min-w-0 transition-all ${fresh ? "bg-primary/5" : ""}`}>
       <span className={`flex items-center gap-0.5 font-bold min-w-[42px] ${isBuy ? "text-buy" : "text-sell"}`}>
         {isBuy ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
         {isBuy ? "BUY" : "SELL"}
       </span>
-      <span className="font-mono font-semibold">
-        {ev.amount} {isBuy ? "SOL" : (ev.token || "TOK")}
+      <span className="font-mono font-semibold truncate min-w-0" title={String(ev.amount)}>
+        {ev.amount} {isBuy ? "SOL" : "tokens"}
       </span>
       {ev.wallet !== undefined && <span className="text-muted-foreground/70">W{ev.wallet}</span>}
       <div className="ml-auto flex items-center gap-2 shrink-0">
-        {ts && <span className="text-muted-foreground/40 font-mono">{ts}</span>}
+        {ts && <span className="hidden sm:inline text-muted-foreground/40 font-mono">{ts}</span>}
         {ev.tx && ev.tx.length > 10 && (
           <a
             href={`https://solscan.io/tx/${ev.tx}`}
@@ -142,10 +151,12 @@ function VolumeBotPageInner() {
   const [sessionEvents, setSessionEvents] = useState<SwapEvent[]>([])
   const [cpLap, setCpLap] = useState(0)
   const [cpPhase, setCpPhase] = useState<"buy" | "sell">("buy")
-  const [volumeSol, setVolumeSol] = useState(0)
   const [buyCount, setBuyCount] = useState(0)
   const [sellCount, setSellCount] = useState(0)
-  const [volHistory, setVolHistory] = useState<{ i: number; v: number }[]>([])
+  const [clockNow,setClockNow] = useState(Date.now())
+  const [currentProgress,setCurrentProgress] = useState<{stage:'trading'|'collecting';lap:number}|null>(null)
+  const [lastCompletedLap,setLastCompletedLap] = useState<{lap:number;totalSolCollected:number;totalTokensCollected:number;ts:number}|null>(null)
+  const [sellAllRequested,setSellAllRequested] = useState(false)
   // All hooks must precede the setup/starting conditional returns. Creating
   // this state only when entering the cockpit crashes the dashboard with
   // "Rendered more hooks than during the previous render."
@@ -349,6 +360,11 @@ function VolumeBotPageInner() {
     lookupTimeout.current = setTimeout(() => doLookup(normalized, generation), 600)
   }
 
+  useEffect(() => {
+    if (view !== "cockpit") return
+    const timer=setInterval(()=>setClockNow(Date.now()),1000)
+    return ()=>clearInterval(timer)
+  },[view,activeSession?.id])
   // SSE subscription
   useEffect(() => {
     if (view !== "cockpit" || !activeSession) {
@@ -367,21 +383,24 @@ function VolumeBotPageInner() {
           setCpPhase(swap.type === "buy" ? "buy" : "sell")
           if (swap.type === "buy") {
             setBuyCount((c) => c + 1)
-            const amt = parseFloat(swap.amount || "0")
-            setVolumeSol((v) => v + amt)
-            setVolHistory((h) => {
-              const last = h[h.length - 1]
-              return [...h.slice(-39), { i: h.length, v: (last?.v ?? 0) + amt }]
-            })
           } else {
             setSellCount((c) => c + 1)
           }
         } else if (event.kind === "lap") {
           const lap = event.data as LapEvent
           setCpLap(lap.lap)
+          setCurrentProgress(null)
+          if (Number.isFinite(lap.totalSolCollected) && Number.isFinite(lap.totalTokensCollected)) {
+            setLastCompletedLap({lap:lap.lap,totalSolCollected:lap.totalSolCollected,
+              totalTokensCollected:lap.totalTokensCollected,ts:event.ts})
+          }
+        } else if (event.kind === "progress") {
+          const progress = event.data as {stage:'trading'|'collecting';lap:number}
+          setCurrentProgress({stage:progress.stage,lap:progress.lap})
         } else if (event.kind === "status") {
           const d = event.data as any
-          setActiveSession((s) => s ? { ...s, status: d.status } : s)
+          setActiveSession((s) => s ? { ...s, status: d.status === 'selling' ? 'stopping' : d.status } : s)
+          if (d.status === 'completed') setSellAllRequested(false)
           // The worker's authoritative state change completes the control
           // transition even when a browser fetch is still draining. A stale
           // loading flag must never trap Pause/Resume/Stop disabled.
@@ -412,8 +431,11 @@ function VolumeBotPageInner() {
       try {
         const res = await api.getSession(activeSession.id)
         if (!cancelled) {
-          setSessionDetail(res.data)
+          setSessionDetail({ ...res.data, clockReceivedAtMs: Date.now() })
           const d = res.data as any
+          if (d?.currentProgress !== undefined) setCurrentProgress(d.currentProgress)
+          if (d?.lastCompletedLap !== undefined) setLastCompletedLap(d.lastCompletedLap)
+          if (d?.status === 'completed') setSellAllRequested(false)
           setActiveSession((s) => s ? { ...s, ...d } : d)
           // Status polling is the fallback when the live SSE event is missed.
           if (['paused','running','stopping','completed','error'].includes(d?.status))
@@ -547,7 +569,8 @@ function VolumeBotPageInner() {
         startedAt: new Date().toISOString(),
         timestamp: new Date().toISOString(),
       })
-      setVolumeSol(0); setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0); setVolHistory([])
+      setCpLap(0); setCpPhase("buy"); setSessionEvents([]); setBuyCount(0); setSellCount(0)
+      setCurrentProgress(null); setLastCompletedLap(null); setSellAllRequested(false)
       // The server returns 202 for an unverified child. Preserve the original
       // session ID and its recovery fence until authoritative readiness.
       setView("cockpit")
@@ -597,6 +620,7 @@ function VolumeBotPageInner() {
     setSellAllLoading(true)
     try {
       await api.sellAllSession(activeSession.id)
+      setSellAllRequested(true)
       setActiveSession((s) => s ? { ...s, status: "stopping" } : s)
       toast("Sell All requested — awaiting transaction receipts and final balances", "success")
     } catch (e: any) { toast(e.message || "Sell all failed", "error") }
@@ -1210,6 +1234,19 @@ function VolumeBotPageInner() {
   const lapTotal = (sessionDetail as any)?.lap || cpLap
   const graduated = (sessionDetail as any)?.poolInfo?.pumpStage === "graduated" || (sessionDetail as any)?.poolInfo?.poolType === "PumpSwap"
   const adminSol = walletBalances.find((w: any) => w.role === "admin")?.sol ?? null
+  const clockData=sessionDetail as any
+  const elapsedBase=clockData?.elapsedTradingMs ?? 0
+  const elapsedSincePoll=clockData?.clockRunning &&
+    !['paused','completed','error'].includes(activeSession?.status || '')
+    ? Math.max(0,clockNow-(clockData?.clockReceivedAtMs||clockNow)) : 0
+  const sessionClock=formatSessionElapsed(elapsedBase+elapsedSincePoll)
+  const displayedLap=currentProgress?.lap||lapTotal||1
+  const activityLabel=sellAllRequested&&activeSession?.status==='stopping'?'Selling remaining tokens…'
+    :activeSession?.status==='stopping'?'Finishing and collecting funds…'
+    :currentProgress?.stage==='collecting'?`Lap ${displayedLap}: Collecting funds…`
+    :isPaused?'Trading paused':isStarting?'Starting trading worker…'
+    :isRunning?`Lap ${displayedLap}: Trading in progress`
+    :activeSession?.status==='completed'?'Session completed':'Session activity'
   const lowBalance = adminSol !== null && adminSol < parseFloat(solAmount) * 0.5
 
   return (
@@ -1289,7 +1326,7 @@ function VolumeBotPageInner() {
       {/* Chart + side panel */}
       <div className="flex flex-col lg:flex-row gap-4">
         {/* DexScreener tabbed panel (60%) */}
-        <div className="lg:w-[60%] shrink-0 flex flex-col">
+        <div className="lg:w-[60%] min-w-0 shrink-0 flex flex-col">
           {/* Tab bar */}
           <div className="flex items-center gap-0 border border-border rounded-t-lg overflow-hidden bg-card/60 shrink-0">
             <button
@@ -1347,7 +1384,7 @@ function VolumeBotPageInner() {
           </div>
 
           {/* Iframe container — both iframes stay mounted, tab switches via CSS */}
-          <div className="relative rounded-b-lg border-x border-b border-border overflow-hidden h-[480px] bg-card">
+          <div className="relative rounded-b-lg border-x border-b border-border overflow-hidden h-[290px] sm:h-[380px] lg:h-[480px] bg-card">
             {/* Chart tab iframe */}
             <div className={`absolute inset-0 transition-opacity duration-150 ${chartTab === "chart" ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}>
               {dexUrlChart ? (
@@ -1399,42 +1436,24 @@ function VolumeBotPageInner() {
         </div>
 
         {/* Side panel */}
-        <div className="flex-1 flex flex-col gap-3">
-          {/* Phase banner */}
-          <div className={`relative overflow-hidden rounded-lg border p-3 flex items-center gap-3 transition-colors ${
-            cpPhase === "buy"
-              ? "border-buy/30 bg-buy/5"
-              : "border-sell/30 bg-sell/5"
-          }`}>
-            <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${isRunning ? (cpPhase === "buy" ? "bg-buy animate-pulse" : "bg-sell animate-pulse") : "bg-muted-foreground"}`} />
-            <div className="flex-1 min-w-0">
-              <p className={`text-xs font-bold uppercase tracking-widest ${cpPhase === "buy" ? "text-buy" : "text-sell"}`}>
-                {cpPhase === "buy" ? "Buy Phase" : "Sell Phase"}
-                {isRunning && <span className="ml-2 text-muted-foreground font-normal normal-case tracking-normal">· running</span>}
-                {isPaused && <span className="ml-2 text-yellow-400 font-normal normal-case tracking-normal">· paused</span>}
+        <div className="flex-1 min-w-0 flex flex-col gap-3">
+          {/* Verified session state, not inferred from most recent trade. */}
+          <div className="rounded-lg border border-border bg-card/80 p-3 flex items-center gap-3 min-w-0">
+            <span className={`w-2.5 h-2.5 shrink-0 rounded-full ${isRunning?"bg-buy animate-pulse":isPaused?"bg-amber-400":"bg-muted-foreground"}`}/>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-xs tracking-wide uppercase">
+                {isRunning?'BUY & SELL · RUNNING':isPaused?'PAUSED':isStarting?'STARTING':
+                  activeSession?.status==='stopping'?'FINISHING':
+                  activeSession?.status==='completed'?'COMPLETED':'SESSION'}
               </p>
-              <p className="text-[10px] text-muted-foreground mt-0.5">{buyCount}B · {sellCount}S · Lap {lapTotal}</p>
+              <p className="text-xs text-muted-foreground mt-1">Lap {displayedLap} · {buyCount} buys · {sellCount} sells</p>
             </div>
-            {(buyCount + sellCount) > 0 && (
-              <div className="w-14 h-1.5 rounded-full bg-secondary/60 overflow-hidden shrink-0">
-                <div
-                  className="h-full bg-buy transition-all duration-500 rounded-full"
-                  style={{ width: `${Math.round((buyCount / (buyCount + sellCount)) * 100)}%` }}
-                />
-              </div>
-            )}
           </div>
-
-          {/* Stats grid */}
+          {/* Stats grid */}          {/* Stats grid */}
           <div className="grid grid-cols-2 gap-2">
-            <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
-                <TrendingUp className="w-2.5 h-2.5" /> Volume
-              </p>
-              <p className="text-lg font-bold font-mono tabular-nums mt-0.5 leading-tight">
-                {(activeSession?.totalVolumeSol || volumeSol).toFixed(3)}
-                <span className="text-xs text-muted-foreground ml-1 font-normal">SOL</span>
-              </p>
+            <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5 min-w-0">
+              <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Session Time</p>
+              <p aria-label="Session elapsed time" className="font-mono font-bold text-xl sm:text-2xl tabular-nums whitespace-nowrap mt-1">{sessionClock}</p>
             </div>
             <div className="p-3 rounded-lg border border-border bg-card/80 flex flex-col gap-0.5">
               <p className="text-[10px] text-muted-foreground uppercase tracking-widest flex items-center gap-1">
@@ -1459,43 +1478,26 @@ function VolumeBotPageInner() {
             </div>
           </div>
 
-          {/* Volume sparkline */}
-          {volHistory.length > 2 && (
-            <div className="rounded-lg border border-border bg-card/80 px-3 pt-2 pb-1">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-widest mb-1.5 flex items-center gap-1">
-                <Activity className="w-2.5 h-2.5" /> Volume trend
+          {/* Milestones are shown here; individual trades remain in the feed. */}
+          <div className="rounded-lg border border-border bg-card/80 p-3 min-w-0" aria-live="polite">
+            <p className="text-[11px] text-muted-foreground font-semibold uppercase tracking-wide">Session Activity</p>
+            <p className="mt-1.5 text-sm font-medium">{activityLabel}</p>
+            {lastCompletedLap && (
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                <span className="text-buy font-medium">✓ Lap {lastCompletedLap.lap} completed</span>
+                <span className="block sm:inline sm:ml-1">· Collected {fmtCollection(lastCompletedLap.totalSolCollected,6)} SOL
+                  {lastCompletedLap.totalTokensCollected !== 0
+                    ? ` and ${fmtCollection(lastCompletedLap.totalTokensCollected)} tokens` : ''}</span>
               </p>
-              <div className="h-[52px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={volHistory} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="hsl(var(--buy))" stopOpacity={0.35} />
-                        <stop offset="95%" stopColor="hsl(var(--buy))" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <Area
-                      type="monotone"
-                      dataKey="v"
-                      stroke="hsl(var(--buy))"
-                      strokeWidth={1.5}
-                      fill="url(#volGrad)"
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          )}
-
-          {/* Admin SOL */}
+            )}
+          </div>
+          {/* Admin SOL */}          {/* Admin SOL */}
           {adminSol !== null && (
             <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${lowBalance ? "border-yellow-400/30 bg-yellow-400/5" : "border-border bg-card/80"}`}>
               <span className="flex items-center gap-1.5 text-muted-foreground">
                 <Zap className="w-3 h-3" /> Admin SOL
               </span>
-              <span className={`font-mono font-semibold ${lowBalance ? "text-yellow-400" : "text-foreground"}`}>
+              <span className={`font-mono font-bold text-xl sm:text-2xl tabular-nums ${lowBalance ? "text-yellow-400" : "text-foreground"}`}>
                 {adminSol.toFixed(4)} SOL
               </span>
             </div>
@@ -1614,7 +1616,7 @@ function VolumeBotPageInner() {
                   <thead>
                     <tr className="border-b border-border bg-secondary/20">
                       <th className="px-3 py-2 text-left font-medium text-muted-foreground">#</th>
-                      <th className="px-3 py-2 text-left font-medium text-muted-foreground">Address</th>
+                      <th className="hidden sm:table-cell px-3 py-2 text-left font-medium text-muted-foreground">Address</th>
                       <th className="px-3 py-2 text-right font-medium text-muted-foreground">SOL</th>
                       <th className="px-3 py-2 text-right font-medium text-muted-foreground">Tokens</th>
                     </tr>
@@ -1622,8 +1624,8 @@ function VolumeBotPageInner() {
                   <tbody className="divide-y divide-border/40">
                     {walletBalances.map((w: any) => (
                       <tr key={w.address} className="hover:bg-secondary/20 transition-colors">
-                        <td className="px-3 py-1.5 font-mono">{w.number}</td>
-                        <td className="px-3 py-1.5 font-mono text-muted-foreground">
+                        <td className="px-3 py-1.5 font-mono"><button type="button" onClick={() => copy(w.address)} title="Copy wallet address" className="hover:text-primary">{w.number}</button></td>
+                        <td className="hidden sm:table-cell px-3 py-1.5 font-mono text-muted-foreground">
                           <button onClick={() => copy(w.address)} className="hover:text-foreground transition-colors flex items-center gap-1">
                             {truncate(w.address, 6)} <Copy className="w-2.5 h-2.5" />
                           </button>
