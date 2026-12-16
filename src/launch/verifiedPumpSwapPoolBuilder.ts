@@ -87,7 +87,11 @@ export async function buildVerifiedPumpSwapDirectPool(params:{
     await connection.getMinimumBalanceForRentExemption(165,'confirmed')
   const fees=BigInt(fee?.lamports||0)
   const ownerLamports=await connection.getBalance(owner.publicKey,'confirmed')
-  if(BigInt(ownerLamports)<wsolTopUpLamports+BigInt(rent)+fees+15_000_000n)
+  // Check only unavoidable native outlays here. The exact signed pool
+  // creation is simulated by the launch API before it reserves or broadcasts
+  // the original transaction. No arbitrary 0.015 SOL or 0.20 SOL wallet gate.
+  const feeQuoteReserve=BigInt(await connection.getMinimumBalanceForRentExemption(0,'confirmed'))
+  if(BigInt(ownerLamports)<wsolTopUpLamports+BigInt(rent)+fees+feeQuoteReserve+5_000n)
     throw Error('PUMPSWAP_OWNER_UNDERFUNDED_FOR_ATOMIC_WSOL_WRAP_AND_FEE')
   const wsolPrep:TransactionInstruction[]=[]
   if(!existingQuote){
