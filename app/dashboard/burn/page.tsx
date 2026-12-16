@@ -6,6 +6,7 @@ import {
   Flame, AlertCircle, CheckCircle, Loader2, Eye, EyeOff, Copy,
   ExternalLink, AlertTriangle, X, Info,
 } from "lucide-react"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -167,7 +168,7 @@ function BurnPageInner() {
       <div>
         <div className="flex items-center gap-2 mb-1">
           <Flame className="w-5 h-5 text-destructive" />
-          <h1 className="text-lg font-semibold">Burn Tokens</h1>
+          <h1 className="text-lg font-semibold flex items-center gap-1">Burn Tokens <HelpTooltip label="Burn Tokens" text="A burn permanently reduces the token amount in the source account and the token supply. Review the exact amount before signing." /></h1>
         </div>
         <p className="text-sm text-muted-foreground">
           Permanently burn classic SPL or Token-2022 tokens from your wallet. Burned tokens cannot be recovered.
@@ -178,7 +179,7 @@ function BurnPageInner() {
       <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">1</div>
-          <label className="text-sm font-semibold">Token Mint Address</label>
+          <div className="flex items-center gap-1"><label className="text-sm font-semibold">Token Mint Address</label><HelpTooltip compact label="Token Mint Address" text="The token mint whose supply you want to reduce. Verify it before any burn." /></div>
         </div>
         <p className="text-sm text-muted-foreground -mt-1">Paste the Solana token address you want to burn.</p>
         <input
@@ -214,7 +215,7 @@ function BurnPageInner() {
       <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">2</div>
-          <label className="text-sm font-semibold">Wallet Private Key</label>
+          <div className="flex items-center gap-1"><label className="text-sm font-semibold">Wallet Private Key</label><HelpTooltip compact label="Wallet Private Key" text="The private key for the wallet holding the tokens. Keep this secret and confirm you are using the intended wallet." /></div>
         </div>
         <p className="text-sm text-muted-foreground -mt-1">
           The wallet holding the tokens you want to burn.
@@ -264,7 +265,7 @@ function BurnPageInner() {
       <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">3</div>
-          <label className="text-sm font-semibold">Burn Amount</label>
+          <div className="flex items-center gap-1"><label className="text-sm font-semibold">Burn Amount</label><HelpTooltip compact label="Burn Amount" text="Number of tokens removed permanently. Check the balance and supply after accounting for token decimals." /></div>
         </div>
 
         <div className="flex items-center gap-3">
