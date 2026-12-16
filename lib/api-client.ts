@@ -139,6 +139,14 @@ export async function sellAllSession(id: string) {
   return apiFetch<void>(`/api/sessions/${encodeURIComponent(id)}/sell-all`, { method: 'POST' })
 }
 
+// Auto Top-Up is a session setting, not a new client-side funding process.
+export async function updateAutoTopUp(sessionId: string, enabled: boolean, maxSessionSol: number) {
+  return apiFetch<any>(`/api/sessions/${encodeURIComponent(sessionId)}/auto-top-up`, {
+    method: 'POST',
+    body: JSON.stringify({ enabled, maxSessionSol }),
+  })
+}
+
 // ─── Wallets ───────────────────────────────────────────────────────────────
 export async function getWalletBalances(sessionId: string) {
   return apiFetch<any[]>(`/api/sessions/${encodeURIComponent(sessionId)}/wallets`)
