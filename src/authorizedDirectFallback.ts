@@ -13,7 +13,7 @@ import {getPoolInfoForToken,PoolState} from './pool-keys';
 import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
 import {verifiedLaunchLabPool} from './launch/verifiedLaunchLabDirectSwap';
 import {verifiedGraduatedLaunchLabCpmm} from './launch/verifiedGraduatedCpmm';
-import {executeUnderForwardWalletLock} from './authorizedSpotForward';
+import {executeUnderForwardWalletLock,noBroadcastProven} from './authorizedSpotForward';
 import {swapConfig} from './swapConfig';
 import {directSlippageBps,recordFinalizedSlippageSuccess} from './smartSlippage';
 
@@ -230,8 +230,19 @@ export async function executeAuthorizedDirectFallback(
     // CPMM use SDK-built V0 transactions; Pump stages are revalidated
     // against the official on-chain program before any external builder.
     const swap=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(signer.secretKey));
-    const signature=await swap.swap(plan.direction,amount,plan.tokenMint,
-      plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
+    let signature:string;
+    try{
+      signature=await swap.swap(plan.direction,amount,plan.tokenMint,
+        plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
+    }catch(error){
+      // This exact LaunchLab status error is raised by the read-only curve
+      // validation BEFORE the signer or submitter can send a transaction.
+      // Preserve the durable lock on every unknown submission or other error.
+      if(plan.venue==='launchlab-curve'&&error instanceof Error&&
+         error.message==='LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION')
+        throw noBroadcastProven(error);
+      throw error;
+    }
     const receipt=await checkFinalizedDirectReceipt(conn,plan,signature);
     recordFinalizedSlippageSuccess(plan.venue,plan.tokenMint);
     return receipt;
