@@ -24,6 +24,7 @@ import * as path from 'path';
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
 import {getLapBuyBudgetSol,getLapWalletSpendableSol} from './lapFeeBalance';
 import {maybeTopUpForBuy} from './autoTopUp';
+import {getAutoTopUpSettings} from '../lib/auto-top-up-state';
 import {
   isLaunchLabTradingSession,isLaunchLabMigrationPending,
   waitForLaunchLabMarket,
@@ -415,6 +416,17 @@ const buyBudgetForWallet=async(swap:RaydiumSwap,walletNumber:number):Promise<num
   });
 };
 
+// SELL signing still needs SOL for ordinary network/priority costs. Only
+// engage this guard when the customer enabled Auto Top-Up; otherwise preserve
+// the pre-existing sell path. It shares the same serialized funding worker.
+const ensureSellFeeFunds = async (swap: RaydiumSwap, walletNumber: number): Promise<boolean> => {
+  if (!getAutoTopUpSettings(process.env.BOT_SESSION_ID || 'standalone').enabled) return true;
+  const required = swapConfig.RENT_EXEMPT_SWAP_FEE * 2;
+  if (await displayedSolForWallet(swap) >= required) return true;
+  await buyBudgetForWallet(swap, walletNumber);
+  return await displayedSolForWallet(swap) >= required;
+};
+
 const getRandomAmount = (minPercentage: number, maxPercentage: number, baseAmount: number) => {
   const minAmount = baseAmount * (minPercentage / 100);
   const maxAmount = baseAmount * (maxPercentage / 100);
@@ -525,6 +537,11 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
         if (tokenBalance > 0.001) {
+          if (!await ensureSellFeeFunds(raydiumSwap, walletNumber)) {
+            console.log(chalk.yellow(`Wallet ${walletNumber} — SOL needed for sell fees; refill pending or unavailable`));
+            await sleepMs(swapConfig.loopInterval);
+            continue;
+          }
           const sellAmount = getRandomSellAmount(swapConfig.minSellPercentage, swapConfig.maxSellPercentage, tokenBalance);
           const sellTxHash = await performSwap(raydiumSwap, 'sell', sellAmount, walletNumber);
           if (sellTxHash) {
@@ -602,6 +619,7 @@ export const routedJitoSellPhase = async (
         const attempts=await Promise.allSettled(group.map(async({swap,number})=>{
           const tokenBalance=await getTokenBalance(swap,tokenAddress);
           if(tokenBalance<=0.001)return null;
+          if(!await ensureSellFeeFunds(swap,number))return null;
           const amount=getRandomSellAmount(
             swapConfig.minSellPercentage,swapConfig.maxSellPercentage,tokenBalance);
           const decimals=await swap.getTokenDecimals(tokenAddress);
