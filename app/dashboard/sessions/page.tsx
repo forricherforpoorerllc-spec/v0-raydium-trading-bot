@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 import { useSessions, useEventStream, useWalletBalances } from "@/lib/hooks"
 import { toast } from "@/lib/components"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import type { SessionSummary, SwapEvent, SessionEvent } from "@/lib/types"
 
@@ -274,7 +275,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
           {/* Wallet balances */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm text-muted-foreground uppercase tracking-wide">Wallet Balances</span>
+              <span className="text-sm text-muted-foreground uppercase tracking-wide flex items-center gap-1">Wallet Balances <HelpTooltip compact label="Wallet Balances" text="Wallet SOL and token balances for this session; values may update as transactions finalize." /></span>
               <button
                 onClick={refreshBalances}
                 className="text-xs text-muted-foreground hover:text-primary transition-colors"
@@ -436,7 +437,7 @@ export default function SessionsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Sessions</h2>
+          <h2 className="text-lg font-semibold flex items-center gap-1">Sessions <HelpTooltip label="Sessions" text="Review active and completed sessions. Pause, resume or stop from each session only when that action is available." /></h2>
           <p className="text-sm text-muted-foreground">
             {sessions.length} sessions total · {counts.running} running · {counts.paused} paused
           </p>
