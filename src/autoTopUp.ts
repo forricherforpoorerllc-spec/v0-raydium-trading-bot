@@ -1,18 +1,20 @@
 /**
- * Serialized SOL refills for the existing per-wallet / grouped-Jito buy paths.
- * No separate funding worker, no new swap route, no duplicate unsigned retry.
- * The worker survives a dashboard refresh and reads ON/OFF each check.
+ * Mid-lap refills through the EXISTING verified funding/distribution path.
+ * One worker serializes in-session refills, records the exact gross spend
+ * and never resubmits an uncertain signed transaction.
  */
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js'
 import bs58 from 'bs58'
 import WalletWithNumber from './wallet'
-import { sendSol } from './utility'
+import { distributeSol } from './utility'
 import { getLapBuyBudgetSol, getLapWalletSpendableSol } from './lapFeeBalance'
 import { getSimSolBalance } from './RaydiumSwap'
+import { listCustodyJournal, markCustodyJournal, CustodyJournalEntry } from './custodyJournal'
 import { swapConfig } from './swapConfig'
 import {
   AutoTopUpNotice, getAutoTopUpSettings, getAutoTopUpTargetSol,
-  noticeAutoTopUpIssue, planAutoTopUp, reserveAutoTopUp, settleAutoTopUp,
+  getPendingAutoTopUp, noticeAutoTopUpIssue, planAutoTopUp,
+  reserveAutoTopUp, settleAutoTopUp,
 } from '../lib/auto-top-up-state'
 
 let notification: ((event: AutoTopUpNotice) => void) | null = null
@@ -28,101 +30,165 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
 function notify(event: AutoTopUpNotice | null): void {
   if (event) notification?.(event)
 }
+async function finalState(connection: Connection, sessionId: string,
+  entry: CustodyJournalEntry): Promise<'confirmed' | 'failed' | 'unknown'> {
+  if (entry.state === 'confirmed' || entry.state === 'failed') return entry.state
+  const data = await connection.getSignatureStatuses([entry.signature],
+    { searchTransactionHistory: true })
+  const status = data.value[0]
+  if (!status || status.confirmationStatus !== 'finalized') return 'unknown'
+  const result = status.err ? 'failed' : 'confirmed'
+  markCustodyJournal(entry.signature, result,
+    result === 'confirmed' ? 'Auto Top-Up original receipt finalized'
+      : 'Auto Top-Up original receipt rejected on-chain', sessionId)
+  return result
+}
+/** Never sign another refill until the original reservation is resolved.
+ * There is no unsigned second attempt after an ambiguous RPC outcome.
+ */
+async function reconcilePrevious(connection: Connection, sessionId: string,
+  wallet: string): Promise<'clear' | 'blocked' | 'completed'> {
+  const previous = getPendingAutoTopUp(sessionId, wallet)
+  if (!previous) return 'clear'
+  const purpose = 'autotopup_' + previous.id
+  const matches = listCustodyJournal(sessionId).filter(e =>
+    e.purpose === purpose || e.purpose === purpose + '_fee')
+  const recipient = matches.find(e => e.purpose === purpose)
+  if (!recipient) {
+    // The custody journal is durably created BEFORE any network send.
+    // No matching signature means no refill transfer was broadcast.
+    settleAutoTopUp(sessionId, previous.id, 'failed')
+    return 'clear'
+  }
+  const recipientState = await finalState(connection, sessionId, recipient)
+  if (recipientState === 'failed') {
+    settleAutoTopUp(sessionId, previous.id, 'failed', recipient.signature)
+    return 'clear'
+  }
+  if (recipientState !== 'confirmed') return 'blocked'
+  const feeExpected = swapConfig.PLATFORM_FEE_BPS > 0 && !!swapConfig.PLATFORM_FEE_WALLET
+  const fee = matches.find(e => e.purpose === purpose + '_fee')
+  if (feeExpected) {
+    if (!fee || await finalState(connection, sessionId, fee) !== 'confirmed')
+      return 'blocked'
+  }
+  notify(settleAutoTopUp(sessionId, previous.id, 'confirmed', recipient.signature))
+  return 'completed'
+}
+export function grossTopUpLamports(netLamports: number, feeBps: number): number {
+  if (!Number.isSafeInteger(netLamports) || netLamports <= 0 ||
+      !Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps >= 10000)
+    throw Error('TOP_UP_INVALID_FUNDING_PLAN')
+  let gross = Math.ceil(netLamports * 10000 / (10000 - feeBps))
+  if (gross - Math.floor(gross * feeBps / 10000) < netLamports) gross++
+  if (!Number.isSafeInteger(gross)) throw Error('TOP_UP_GROSS_EXCEEDS_SAFE_LAMPORTS')
+  return gross
+}
 export async function maybeTopUpForBuy(params: {
   sessionId: string
   connection: Connection
   adminPrivateKey: string
-  wallet: PublicKey
+  walletKeypair: Keypair
   walletNumber: number
   buyBudgetSol: number
   canFund: () => boolean
 }): Promise<number> {
-  const { sessionId, connection, adminPrivateKey, wallet, walletNumber,
+  const { sessionId, connection, adminPrivateKey, walletKeypair, walletNumber,
     buyBudgetSol, canFund } = params
   if (!canFund() || !getAutoTopUpSettings(sessionId).enabled) return buyBudgetSol
-  // The inexpensive early check avoids queuing healthy wallets.
   const targetSol = getAutoTopUpTargetSol(sessionId)
-  const fastFloor = Math.max(0.00002, Math.max(0, targetSol - 0.016) * 0.3)
-  if (buyBudgetSol >= fastFloor) return buyBudgetSol
+  const floor = Math.max(0.00002, Math.max(0, targetSol - 0.016) * 0.3)
+  if (buyBudgetSol >= floor) return buyBudgetSol
 
   return serialized(async () => {
     if (!canFund() || !getAutoTopUpSettings(sessionId).enabled) return buyBudgetSol
+    const wallet = walletKeypair.publicKey
     const owner = wallet.toBase58()
-    const currentSpendable = swapConfig.DRY_RUN
-      ? getSimSolBalance(owner)
+    // A completed but unacknowledged refill can be reconciled read-only by
+    // its ORIGINAL custody signatures. Unknown outcomes still block.
+    try {
+      if (await reconcilePrevious(connection, sessionId, owner) === 'blocked') return 0
+    } catch {
+      return 0 // network uncertainty must not trigger another signed payment
+    }
+    const currentSpendable = swapConfig.DRY_RUN ? getSimSolBalance(owner)
       : await getLapWalletSpendableSol(connection, wallet, sessionId)
     const currentBudget = swapConfig.DRY_RUN
       ? Math.max(0, currentSpendable - swapConfig.RENT_EXEMPT_SWAP_FEE)
       : await getLapBuyBudgetSol(connection, wallet, sessionId)
-    const lamports = planAutoTopUp(currentSpendable, currentBudget, targetSol)
-    if (lamports === 0) return currentBudget
-
+    const netLamports = planAutoTopUp(currentSpendable, currentBudget, targetSol)
+    if (netLamports === 0) return currentBudget
+    // The 1.5% (or currently configured) distribution charge applies once
+    // to a refill, exactly as it does to the initial and rotated wallets.
+    // Per-finalized-trade 0.5% fees remain governed by the trading router.
+    const grossLamports = grossTopUpLamports(netLamports, swapConfig.PLATFORM_FEE_BPS)
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminPrivateKey))
     const currentAdmin = swapConfig.DRY_RUN
       ? Math.floor(getSimSolBalance(adminKeypair.publicKey.toBase58()) * LAMPORTS_PER_SOL)
       : await connection.getBalance(adminKeypair.publicKey, 'confirmed')
     if (!Number.isSafeInteger(currentAdmin) || currentAdmin < 0)
       throw new Error('Auto Top-Up admin balance could not be verified')
-    // The admin retains enough SOL to pay future normal network fees / Jito
-    // tips. This is a reserve, not another platform fee.
     const adminReserve = Math.max(20_000_000,
       swapConfig.JITO_ENABLED ? swapConfig.JITO_TIP_LAMPORTS * 6 : 0)
-    if (currentAdmin < lamports + adminReserve) {
+    if (currentAdmin < grossLamports + adminReserve) {
       notify(noticeAutoTopUpIssue(sessionId, 'admin_low', walletNumber,
         'Admin SOL is insufficient for the next wallet refill. Add SOL to the admin wallet.'))
       return 0
     }
     if (!canFund()) return currentBudget
-    // Any read-only preflight must finish BEFORE reserving the transaction,
-    // otherwise an RPC outage creates a false unresolved custody transfer.
-    const preTransferLamports = swapConfig.DRY_RUN ? 0
-      : await connection.getBalance(wallet, 'confirmed')
-    if (!swapConfig.DRY_RUN &&
-        (!Number.isSafeInteger(preTransferLamports) || preTransferLamports < 0))
-      throw new Error('TOP_UP_RECIPIENT_PREFLIGHT_UNVERIFIABLE')
+    // Do all independent RPC preflight reads before reserving money.
+    if (!swapConfig.DRY_RUN) {
+      const pre = await connection.getBalance(wallet, 'confirmed')
+      if (!Number.isSafeInteger(pre) || pre < 0)
+        throw new Error('TOP_UP_RECIPIENT_PREFLIGHT_UNVERIFIABLE')
+    }
     if (!canFund()) return currentBudget
-    const reservation = reserveAutoTopUp(sessionId, walletNumber, owner, lamports)
+    const reservation = reserveAutoTopUp(sessionId, walletNumber, owner,
+      grossLamports, grossLamports - Math.floor(grossLamports * swapConfig.PLATFORM_FEE_BPS / 10000))
     if ('reason' in reservation) {
       if (reservation.reason === 'limit') {
         notify(noticeAutoTopUpIssue(sessionId, 'limit', walletNumber,
           'Auto Top-Up session limit reached. Increase the limit or fund wallets manually after trading stops.'))
       }
-      // Unknown previous transfer or cap: never send a second transfer.
       return 0
     }
 
-    let signature: string | undefined
+    const purpose = 'autotopup_' + reservation.id
     try {
-      // Preflight has already completed, and the transfer is now durably
-      // reserved before the first signed custody submission.
       const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivateKey, 0)
-      signature = await sendSol(adminWallet, wallet, lamports / LAMPORTS_PER_SOL,
-        connection, lamports)
-      if (!swapConfig.DRY_RUN) {
-        // Confirm both the signed custody receipt and recipient credit.
-        // If a later RPC is stale, retain the original transaction identity.
-        const expected = preTransferLamports + lamports
-        let credited = false
-        for (let i = 0; i < 4; i++) {
-          const observed = await connection.getBalance(wallet, 'confirmed')
-          if (observed >= expected) { credited = true; break }
-          await new Promise(resolve => setTimeout(resolve, 350))
-        }
-        if (!credited) throw new Error('TOP_UP_RECIPIENT_BALANCE_UNVERIFIED')
+      const targetWallet = WalletWithNumber.fromPrivateKey(
+        bs58.encode(walletKeypair.secretKey), walletNumber)
+      const result = await distributeSol(adminWallet, [targetWallet],
+        grossLamports / LAMPORTS_PER_SOL, connection,
+        { exactTotalLamports: grossLamports, requireUnfunded: false,
+          maxConcurrency: 1, purpose })
+      const signature = result.recipientSignatures?.[0] || undefined
+      notify(settleAutoTopUp(sessionId, reservation.id, 'confirmed', signature))
+      return swapConfig.DRY_RUN
+        ? Math.max(0, getSimSolBalance(owner) - swapConfig.RENT_EXEMPT_SWAP_FEE)
+        : await getLapBuyBudgetSol(connection, wallet, sessionId)
+    } catch {
+      // If no custody signature was durably prepared, nothing went on-chain
+      // and the reservation may be safely released for a future attempt.
+      // Otherwise, keep the reserved amount blocked pending reconciliation.
+      let signed: CustodyJournalEntry[] = []
+      try {
+        signed = listCustodyJournal(sessionId).filter(e =>
+          e.purpose === purpose || e.purpose === purpose + '_fee')
+      } catch {
+        // A failed journal read must NEVER be interpreted as no send.
+        const notice = settleAutoTopUp(sessionId, reservation.id, 'unknown')
+        notify(notice)
+        return 0
       }
-    } catch (error) {
-      // An RPC timeout after signing does NOT prove a failed transfer.
-      // Persist "unknown", emit one actionable notice, and never replay it.
-      const event = settleAutoTopUp(sessionId, reservation.id, 'unknown', signature)
-      notify(event)
+      if (signed.length === 0) {
+        settleAutoTopUp(sessionId, reservation.id, 'failed')
+        return 0
+      }
+      const notice = settleAutoTopUp(sessionId, reservation.id, 'unknown',
+        signed.find(e => e.purpose === purpose)?.signature)
+      notify(notice)
       return 0
     }
-    // Once confirmed, never reclassify a completed transfer because a
-    // subsequent read-only trading budget check happened to fail.
-    const event = settleAutoTopUp(sessionId, reservation.id, 'confirmed', signature)
-    notify(event)
-    return swapConfig.DRY_RUN
-      ? Math.max(0, getSimSolBalance(owner) - swapConfig.RENT_EXEMPT_SWAP_FEE)
-      : await getLapBuyBudgetSol(connection, wallet, sessionId)
   })
 }
