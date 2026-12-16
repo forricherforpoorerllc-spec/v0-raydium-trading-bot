@@ -23,8 +23,8 @@ import * as api from "@/lib/api-client"
 import {useAmmV4LaunchRecovery} from "@/lib/use-amm-v4-launch-recovery"
 
 /* ── Shared helpers ───────────────────────────────────────────────────────── */
-function Tip({ text }: { text: string }) {
-  return <HelpTooltip text={text} />
+function Tip({ text, label }: { text: string; label?: string }) {
+  return <HelpTooltip text={text} label={label} />
 }
 
 function Field({ label, tip, required, children }: { label: string; tip?: string; required?: boolean; children: React.ReactNode }) {
@@ -33,7 +33,7 @@ function Field({ label, tip, required, children }: { label: string; tip?: string
       <div className="flex items-center gap-1.5">
         <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</span>
         {required && <span className="text-xs text-destructive">*</span>}
-        {tip && <Tip text={tip} />}
+        {tip && <Tip text={tip} label={label} />}
       </div>
       {children}
     </div>
