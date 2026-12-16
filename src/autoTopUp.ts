@@ -85,13 +85,21 @@ export async function maybeTopUpForBuy(params: {
 
     let signature: string | undefined
     try {
+      // Read the real pre-transfer balance: spendable SOL excludes accrued
+      // fees and would give a falsely low verification threshold.
+      const preTransferLamports = swapConfig.DRY_RUN ? 0
+        : await connection.getBalance(wallet, 'confirmed')
+      if (!swapConfig.DRY_RUN &&
+          (!Number.isSafeInteger(preTransferLamports) || preTransferLamports < 0))
+        throw new Error('TOP_UP_RECIPIENT_PREFLIGHT_UNVERIFIABLE')
+      if (!canFund()) return 0
       const adminWallet = WalletWithNumber.fromPrivateKey(adminPrivateKey, 0)
       signature = await sendSol(adminWallet, wallet, lamports / LAMPORTS_PER_SOL,
         connection, lamports)
       if (!swapConfig.DRY_RUN) {
-        // Signed custody submission is confirmed by sendSol. Confirm credited
-        // lamports independently; do not issue a replacement on stale RPC.
-        const expected = Math.floor(currentSpendable * LAMPORTS_PER_SOL) + lamports
+        // Confirm both the signed custody receipt and recipient credit.
+        // If a later RPC is stale, retain the original transaction identity.
+        const expected = preTransferLamports + lamports
         let credited = false
         for (let i = 0; i < 4; i++) {
           const observed = await connection.getBalance(wallet, 'confirmed')
@@ -100,11 +108,6 @@ export async function maybeTopUpForBuy(params: {
         }
         if (!credited) throw new Error('TOP_UP_RECIPIENT_BALANCE_UNVERIFIED')
       }
-      const event = settleAutoTopUp(sessionId, reservation.id, 'confirmed', signature)
-      notify(event)
-      return swapConfig.DRY_RUN
-        ? Math.max(0, getSimSolBalance(owner) - swapConfig.RENT_EXEMPT_SWAP_FEE)
-        : await getLapBuyBudgetSol(connection, wallet, sessionId)
     } catch (error) {
       // An RPC timeout after signing does NOT prove a failed transfer.
       // Persist "unknown", emit one actionable notice, and never replay it.
@@ -112,5 +115,12 @@ export async function maybeTopUpForBuy(params: {
       notify(event)
       return 0
     }
+    // Once confirmed, never reclassify a completed transfer because a
+    // subsequent read-only trading budget check happened to fail.
+    const event = settleAutoTopUp(sessionId, reservation.id, 'confirmed', signature)
+    notify(event)
+    return swapConfig.DRY_RUN
+      ? Math.max(0, getSimSolBalance(owner) - swapConfig.RENT_EXEMPT_SWAP_FEE)
+      : await getLapBuyBudgetSol(connection, wallet, sessionId)
   })
 }
