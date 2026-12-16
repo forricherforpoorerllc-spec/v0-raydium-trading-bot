@@ -37,7 +37,7 @@ describe('12h archived-wallet auto sweep: no real sends',()=>{
   let dir:string
   const id='archived-qa'
   const admin=Keypair.generate(),archived=Keypair.generate()
-  const active=Keypair.generate(),holder=Keypair.generate(),payee=Keypair.generate(),fee=Keypair.generate()
+  const active=Keypair.generate(),holder=Keypair.generate(),fee=Keypair.generate(),payee=fee
   const request={headers:{get:()=> 'Bearer offline-secret'}} as any
   const inventory=listRecoveryUsers as jest.Mock
   const records=readRecoveryFile as jest.Mock
