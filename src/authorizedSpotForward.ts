@@ -337,9 +337,13 @@ export async function executeForwardSpotPlan(
     }else receipt=await executeForwardJupiter(plan.candidate,signer,conn,sessionJournalId);
     verified=true;
     return {plan,receipt};
+  }catch(error){
+    // A pre-send RPC 429/expired blockhash has no submitted signature;
+    // releasing only these explicitly attested no-broadcast failures keeps
+    // the wallet usable. Signed or unknown outcomes keep the durable lock.
+    if(isNoBroadcastProven(error))verified=true;
+    throw error;
   }finally{
-    // Keep the persistent lock on ANY failure or uncertain outcome, even
-    // pre-signing, until the operator inspects/reconciles the intended order.
     if(verified)unlock();
   }
 }
