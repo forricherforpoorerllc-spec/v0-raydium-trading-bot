@@ -14,7 +14,7 @@ import { swapConfig } from './swapConfig'
 import {
   AutoTopUpNotice, getAutoTopUpSettings, getAutoTopUpTargetSol,
   getPendingAutoTopUp, noticeAutoTopUpIssue, planAutoTopUp,
-  reserveAutoTopUp, settleAutoTopUp,
+  reserveAutoTopUp, settleAutoTopUp, grossTopUpLamports,
 } from '../lib/auto-top-up-state'
 
 let notification: ((event: AutoTopUpNotice) => void) | null = null
@@ -74,15 +74,6 @@ async function reconcilePrevious(connection: Connection, sessionId: string,
   }
   notify(settleAutoTopUp(sessionId, previous.id, 'confirmed', recipient.signature))
   return 'completed'
-}
-export function grossTopUpLamports(netLamports: number, feeBps: number): number {
-  if (!Number.isSafeInteger(netLamports) || netLamports <= 0 ||
-      !Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps >= 10000)
-    throw Error('TOP_UP_INVALID_FUNDING_PLAN')
-  let gross = Math.ceil(netLamports * 10000 / (10000 - feeBps))
-  if (gross - Math.floor(gross * feeBps / 10000) < netLamports) gross++
-  if (!Number.isSafeInteger(gross)) throw Error('TOP_UP_GROSS_EXCEEDS_SAFE_LAMPORTS')
-  return gross
 }
 export async function maybeTopUpForBuy(params: {
   sessionId: string
