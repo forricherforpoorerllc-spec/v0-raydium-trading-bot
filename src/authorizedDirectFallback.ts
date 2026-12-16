@@ -139,8 +139,9 @@ export async function prepareAuthorizedDirectFallback(
     tokenDecimals:request.tokenDecimals,checkedAt:Date.now(),pool,venue,
     slippageFraction:approvedDirectSlippageFraction(venue,request.tokenMint)};
 }
-async function checkFinalizedDirectReceipt(
+export async function checkFinalizedDirectReceipt(
   conn:Connection,plan:DirectFallbackPlan,signature:string,
+  expectedSignedMessage?:Buffer,
 ):Promise<DirectFallbackReceipt>{
   // A signature may already be finalized before an RPC backend has indexed
   // its full parsed transaction. Retry READS of that SAME signature only.
@@ -156,6 +157,11 @@ async function checkFinalizedDirectReceipt(
   if(!tx||!tx.meta||tx.meta.err||tx.transaction.signatures[0]!==signature||
      tx.transaction.message.staticAccountKeys[0]?.toBase58()!==plan.owner)
     throw Error('DIRECT_SPOT_FINALIZED_RECEIPT_UNRESOLVED_'+signature);
+  // An externally delivered Jito transaction must match the exact signed
+  // v0 message, not just the original wallet and its signature string.
+  if(expectedSignedMessage && !Buffer.from(tx.transaction.message.serialize())
+      .equals(expectedSignedMessage))
+    throw Error('DIRECT_JITO_FINALIZED_SIGNED_MESSAGE_MISMATCH_'+signature);
   const ownerIndex=0;
   if(tx.meta.preBalances.length<=ownerIndex||
      tx.meta.postBalances.length<=ownerIndex)
