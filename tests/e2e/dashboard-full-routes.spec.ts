@@ -64,9 +64,20 @@ test('Settings ALL alerts OFF -> saved worker config -> reload stays OFF',async(
 test('Recovery UI cannot report completed custody when the actual server sent zero transactions',async({page})=>{
   await page.goto('/dashboard/sessions')
   const id=await savedSession(page)
+  // Confirm the exact server-side session is in the owner's real listing
+  // BEFORE testing the browser. This distinguishes a custody UI defect from
+  // session ownership, expiry and Next middleware cookie propagation.
+  const serverList=await page.request.get('/api/sessions')
+  const inventory=await serverList.json()
+  expect(serverList.status(),'owner sessions HTTP '+JSON.stringify(inventory)).toBe(200)
+  expect(inventory.ok).toBe(true)
+  expect((inventory.data as Array<{id:string}>).map(row=>row.id),
+    'new session must be visible to the SAME owner').toContain(id)
   await page.goto('/dashboard/recover?session='+encodeURIComponent(id))
+  const selector=page.locator('select').first()
+  await expect(selector,'recovery must retain requested original owner session').toHaveValue(id,{timeout:15000})
   const close=page.getByRole('button',{name:'Close Empty Accounts & Recover SOL'})
-  await expect(close).toBeVisible()
+  await expect(close).toBeVisible({timeout:15000})
   const [response]=await Promise.all([
     page.waitForResponse(r=>r.url().endsWith('/api/sessions/'+id+'/close')&&r.request().method()==='POST'),
     close.click(),
