@@ -26,6 +26,7 @@ export async function submitVerifiedDirectPoolOnly(
   connection:Connection,
   sessionId:string,
   timeoutMs=45000,
+  preflightMode:'standard'|'simulate-before-relay'='standard',
 ):Promise<VerifiedDirectCpmmOutcome>{
   if(process.env.DRY_RUN==='true')
     throw Error('CPMM_DIRECT_DRY_RUN_BROADCAST_FORBIDDEN')
@@ -34,6 +35,18 @@ export async function submitVerifiedDirectPoolOnly(
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>120000)
     throw Error('CPMM_DIRECT_INVALID_RECEIPT_TIMEOUT')
   verifySignedVersionedTransaction(transaction)
+  if(preflightMode==='simulate-before-relay'){
+    // Mainnet public RPC pools can simulate a fresh blockhash successfully
+    // and reject the SAME bytes on their second, load-balanced preflight.
+    // Verify signed bytes ourselves first; only skip the duplicate RPC
+    // preflight, never bypass the signed simulation or finality checks.
+    const simulation=await connection.simulateTransaction(transaction,{
+      sigVerify:true,commitment:'confirmed'
+    })
+    if(simulation.value.err)
+      throw Error('LAUNCH_DIRECT_SIGNED_SIMULATION_FAILED: '+
+        JSON.stringify(simulation.value.err).slice(0,240))
+  }
   const signature=bs58.encode(Buffer.from(transaction.signatures[0]))
   const bundleId='RPC_DIRECT_'+signature
   // This durable record precedes any network submission.
@@ -43,7 +56,8 @@ export async function submitVerifiedDirectPoolOnly(
   let sentSignature:string
   try{
     sentSignature=await connection.sendRawTransaction(transaction.serialize(),{
-      skipPreflight:false,preflightCommitment:'confirmed',maxRetries:20
+      skipPreflight:preflightMode==='simulate-before-relay',
+      preflightCommitment:'confirmed',maxRetries:20
     })
   }catch(error:any){
     markTradeJournal(signature,'unknown',sessionId,'Original pool-create transport outcome ambiguous; do not resend')
