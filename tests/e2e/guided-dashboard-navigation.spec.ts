@@ -1,0 +1,28 @@
+import { test, expect } from "@playwright/test"
+import fs from "node:fs"
+
+test("new user navigation and venue-specific forms without wallet operations", async ({ page }) => {
+  fs.mkdirSync("artifacts", { recursive: true })
+  await page.addInitScript(() => localStorage.setItem("rv:recovery-seen", "1"))
+  await page.route("**/api/sessions", route => route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,data:[]})}))
+  await page.setViewportSize({width:1440,height:900})
+  await page.goto("/dashboard")
+  await expect(page.getByRole("heading",{name:"Welcome to RaydiumPump"})).toBeVisible()
+  await page.screenshot({path:"artifacts/guided-home.png",fullPage:true})
+  await page.getByRole("link",{name:/^PumpSwap Pool Add liquidity/}).click()
+  await expect(page).toHaveURL(/\/dashboard\/pumpswap$/)
+  await expect(page.getByRole("heading",{name:"Create a PumpSwap Pool"})).toBeVisible()
+  await expect(page.getByText("Existing SPL Mint Address",{exact:true})).toBeVisible()
+  await expect(page.getByText("Token Name",{exact:true})).toHaveCount(0)
+  await page.screenshot({path:"artifacts/guided-pumpswap.png",fullPage:true})
+  await page.getByRole("link",{name:/^LaunchLab Launch on/}).click()
+  await expect(page).toHaveURL(/\/dashboard\/launchlab$/)
+  await expect(page.getByRole("heading",{name:"Launch on Raydium LaunchLab"})).toBeVisible()
+  await expect(page.getByText("Token Name",{exact:true})).toBeVisible()
+  await expect(page.getByText("Existing SPL Mint Address",{exact:true})).toHaveCount(0)
+  await page.screenshot({path:"artifacts/guided-launchlab.png",fullPage:true})
+  await page.getByRole("button",{name:"Restore Access",exact:true}).click()
+  await expect(page.getByRole("heading",{name:"Restore Your Access"})).toBeVisible()
+  await expect(page.getByRole("textbox",{name:"Recovery code"})).toBeVisible()
+  await page.screenshot({path:"artifacts/guided-restore.png",fullPage:true})
+})

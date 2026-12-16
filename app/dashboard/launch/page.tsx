@@ -4,6 +4,7 @@ import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 import { HelpTooltip, FIELD_HELP } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import {useAmmV4LaunchRecovery} from "@/lib/use-amm-v4-launch-recovery"
@@ -73,7 +74,9 @@ function Toggle({ checked, onChange, label, sub }: {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function LaunchPage() {
-  const [mode, setMode] = useState<LaunchMode>("pumpfun")
+  const pathname = usePathname()
+  const initialMode: LaunchMode = pathname === "/dashboard/pumpswap" ? "pumpswap" : pathname === "/dashboard/launchlab" ? "launchlab" : "pumpfun"
+  const [mode, setMode] = useState<LaunchMode>(initialMode)
 
   // Token metadata
   const [name, setName] = useState("")
@@ -98,7 +101,7 @@ export default function LaunchPage() {
   const raydiumExistingSnipe=mode==="raydium"&&raydiumAction==="pool-and-snipe"
 
   // Snipe config
-  const [snipeCount, setSnipeCount] = useState(2)
+  const [snipeCount, setSnipeCount] = useState(initialMode === "pumpfun" ? 2 : 0)
   const [snipeSolPerWallet, setSnipeSolPerWallet] = useState("0.5")
 
   // Existing maker/volume/holder engine, not a separate trading mode.
@@ -108,8 +111,8 @@ export default function LaunchPage() {
   const [tradingStrategy,setTradingStrategy]=useState<'INCREASE_MAKERS_VOLUME'|'INCREASE_VOLUME_ONLY'|'INCREASE_HOLDERS'>('INCREASE_MAKERS_VOLUME')
 
   // Post-launch actions
-  const [revokeMint, setRevokeMint] = useState(true)
-  const [revokeFreeze, setRevokeFreeze] = useState(true)
+  const [revokeMint, setRevokeMint] = useState(initialMode === "pumpfun")
+  const [revokeFreeze, setRevokeFreeze] = useState(initialMode === "pumpfun")
 
   // Jito
   const [jitoTip, setJitoTip] = useState("100000")
@@ -118,7 +121,7 @@ export default function LaunchPage() {
   const [dryRun, setDryRun] = useState(false)
 
   // Admin key
-  const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
+  const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">(initialMode === "pumpswap" ? "import" : "generate")
   const [temporaryRecoveryAccepted,setTemporaryRecoveryAccepted]=useState(false)
   const [genWalletProof,setGenWalletProof]=useState('')
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
@@ -585,9 +588,9 @@ export default function LaunchPage() {
     <div className="p-4 sm:p-6 max-w-2xl flex flex-col gap-6">
       {/* Header */}
       <div>
-        <h2 className="text-lg font-semibold">Launch Token</h2>
+        <h2 className="text-lg font-semibold">{pathname === "/dashboard/launch" ? "Launch Token" : mode === "pumpswap" ? "Create a PumpSwap Pool" : mode === "launchlab" ? "Launch on Raydium LaunchLab" : mode === "raydium" ? "Create a Raydium Pool" : "Launch on Pump.fun"}</h2>
         <p className="text-sm text-muted-foreground">
-          Launch on Pump.fun or Raydium LaunchLab, create a CPMM/PumpSwap pool, or initialize an AMM v4 pool with 1–3 native-SOL-funded initial buys in one Jito bundle.
+          {pathname === "/dashboard/launch" ? "Select the platform for your token or liquidity pool." : mode === "pumpswap" ? "Add liquidity to a classic Solana token you already own." : mode === "launchlab" ? "Create a new token on Raydium’s bonding curve." : "Review your selected launch details before submitting."}
         </p>
       </div>
 
@@ -602,7 +605,7 @@ export default function LaunchPage() {
       )}
 
       {/* Mode selector */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {pathname === "/dashboard/launch" && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {(["pumpfun", "launchlab", "raydium", "pumpswap"] as const).map((m) => (
           <button
             key={m}
@@ -625,7 +628,7 @@ export default function LaunchPage() {
             </p>
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Token metadata — not required for an existing PumpSwap token */}
       {mode!=="pumpswap"&&!raydiumExistingSnipe && <Section title="Token Metadata" icon={Rocket} sub="These fields are uploaded to pump.fun IPFS or set on-chain">

@@ -120,7 +120,9 @@ export const FIELD_HELP: Record<string, string> = {
 }
 
 export const PAGE_HELP: Record<string, string> = {
-  "/dashboard": "A single overview of active sessions, balances and recent activity. Open a tool from the left navigation to begin.",
+  "/dashboard": "Start with an available tool or return to your current sessions and wallet activity.",
+  "/dashboard/pumpswap": "Add liquidity to an existing compatible SPL token on PumpSwap.",
+  "/dashboard/launchlab": "Create a new token using the Raydium LaunchLab bonding curve.",
   "/dashboard/create-token": "Create a new Solana token in steps: token details, permissions, final review, then on-chain result.",
   "/dashboard/create-pool": "Select an existing token, choose pool configuration, review SOL and token liquidity, then submit the pool.",
   "/dashboard/pumpfun": "Create a token through the pump.fun launch flow. Your choices and launch costs are reviewed before submission.",

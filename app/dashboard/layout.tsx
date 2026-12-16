@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import {
   Zap, LayoutDashboard, Rocket, Coins, Droplets, TrendingUp, Snowflake,
   Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink,
-  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame
+  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame, Key
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -14,23 +14,24 @@ import { HelpTooltip, PAGE_HELP } from "@/lib/dashboard-help"
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
   {
-    label: "pump.fun",
+    label: "Pump.fun",
     items: [
-      { href: "/dashboard/pumpfun",      icon: Rocket,     label: "Launch Token",       sub: "Bonding curve + Jito snipe" },
+      { href: "/dashboard/pumpfun",      icon: Rocket,     label: "Launch Token",       sub: "Create a token on Pump.fun" },
+      { href: "/dashboard/pumpswap",     icon: Droplets,   label: "PumpSwap Pool",       sub: "Add liquidity to a token" },
     ],
   },
   {
     label: "Raydium",
     items: [
-      { href: "/dashboard/create-token",  icon: Coins,      label: "Create Token",       sub: "Mint SPL token on Solana" },
-      { href: "/dashboard/create-pool",   icon: Droplets,   label: "Create Pool",        sub: "Raydium CPMM liquidity" },
-      { href: "/dashboard/launch",        icon: Rocket,     label: "LaunchLab / PumpSwap", sub: "Launch a curve or direct pool" },
+      { href: "/dashboard/create-token",  icon: Coins,      label: "Create Token",       sub: "Create a Solana token" },
+      { href: "/dashboard/create-pool",   icon: Droplets,   label: "Create Liquidity Pool", sub: "Add liquidity on Raydium" },
+      { href: "/dashboard/launchlab",     icon: Rocket,     label: "LaunchLab",          sub: "Launch on Raydium’s curve" },
     ],
   },
   {
-    label: "Grow",
+    label: "Volume",
     items: [
-      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Any token, any pool type" },
+      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Set up & monitor volume sessions" },
     ],
   },
   {
@@ -41,35 +42,36 @@ const NAV_SECTIONS = [
     ],
   },
   {
-    label: "Protect",
+    label: "Token Management",
     items: [
-      { href: "/dashboard/freeze",        icon: Snowflake,  label: "Freeze Authority",   sub: "Scan + freeze holders" },
+      { href: "/dashboard/freeze",        icon: Snowflake,  label: "Freeze / Unfreeze",  sub: "Manage token account status" },
       { href: "/dashboard/burn",          icon: Flame,      label: "Burn Tokens",        sub: "Permanently burn supply" },
     ],
   },
   {
-    label: "Manage",
+    label: "Wallets & Sessions",
     items: [
-      { href: "/dashboard/sessions",      icon: ListOrdered, label: "Sessions",           sub: "Browse & control sessions" },
-      { href: "/dashboard/wallets",        icon: Wallet,      label: "Wallets",            sub: "Balances & fund management" },
-      { href: "/dashboard/recover",        icon: LifeBuoy,    label: "Recover",            sub: "Sweep, close & resume" },
+      { href: "/dashboard/sessions",      icon: ListOrdered, label: "Manage Sessions",    sub: "View, resume or stop sessions" },
+      { href: "/dashboard/wallets",        icon: Wallet,      label: "Manage Wallets",     sub: "View balances & manage funds" },
+      { href: "/dashboard/recover",        icon: LifeBuoy,    label: "Recover Funds",      sub: "Recover eligible wallet funds" },
     ],
   },
 ]
 
 const BOTTOM_NAV = [
-  { href: "/dashboard",              icon: LayoutDashboard, label: "Trader Dashboard" },
   { href: "/dashboard/settings",     icon: Settings,        label: "Settings" },
 ]
 
-const ALL_NAV = [...NAV_SECTIONS.flatMap(s => s.items), ...BOTTOM_NAV]
+const ALL_NAV = [{ href: "/dashboard", icon: LayoutDashboard, label: "Home" }, ...NAV_SECTIONS.flatMap(s => s.items), { href: "/dashboard/launch", icon: Rocket, label: "Launch Token" }, ...BOTTOM_NAV]
 
 const SUBTITLES: Record<string, string> = {
-  "/dashboard":              "Your temporary trading session",
+  "/dashboard":              "Get started or view your session activity",
+  "/dashboard/pumpswap":     "Create a PumpSwap pool for an existing token",
+  "/dashboard/launchlab":    "Launch a token on Raydium LaunchLab",
   "/dashboard/pumpfun":      "Launch a bonding curve token on pump.fun",
   "/dashboard/create-token": "Mint a new SPL token on Solana",
-  "/dashboard/create-pool":  "Create a Raydium CPMM liquidity pool",
-  "/dashboard/volume":       "Generate volume on any Solana token",
+  "/dashboard/create-pool":  "Create a Raydium liquidity pool",
+  "/dashboard/volume":       "Configure and monitor your volume session",
   "/dashboard/freeze":       "Freeze, thaw & monitor token holders",
   "/dashboard/burn":         "Permanently burn SPL tokens from supply",
   "/dashboard/token2022/metadata": "Manage Token-2022 on-mint metadata and authority",
@@ -123,15 +125,16 @@ function useTps() {
 
 /* ── Mobile bottom tab config ──────────────────────────────────────────────── */
 const MOBILE_TABS = [
-  { href: "/dashboard",              icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/dashboard",              icon: LayoutDashboard, label: "Home" },
   { href: "/dashboard/pumpfun",      icon: Rocket,          label: "Launch" },
-  { href: "/dashboard/volume",       icon: TrendingUp,      label: "Volume" },
+  { href: "/dashboard/volume",       icon: TrendingUp,      label: "Volume Bot" },
   { href: "/dashboard/settings",     icon: Settings,        label: "More" },
 ]
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [restoreRequest, setRestoreRequest] = useState(0)
   const [pendingHref, setPendingHref] = useState<string | null>(null)
   const pathname = usePathname()
   const router = useRouter()
@@ -179,6 +182,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Nav sections */}
       <nav className="flex-1 px-2 py-3 flex flex-col gap-3 overflow-y-auto">
+        <Link href="/dashboard" onClick={() => handleNav("/dashboard")} aria-current={isActive("/dashboard") ? "page" : undefined} title={collapsed ? "Home" : undefined} className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm ${isActive("/dashboard") ? "bg-primary/10 text-primary border border-primary/20" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"}`}>
+          <LayoutDashboard className="w-4 h-4 shrink-0" />{!collapsed && <span className="font-medium">Home</span>}
+        </Link>
         {NAV_SECTIONS.map((section) => (
           <div key={section.label}>
             {!collapsed && (
@@ -193,6 +199,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     key={item.href}
                     href={item.href}
                     onClick={() => handleNav(item.href)}
+                    aria-current={active ? "page" : undefined}
                     title={collapsed ? item.label : undefined}
                     className={`group flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm transition-all duration-100 ${
                       active
@@ -204,7 +211,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     {!collapsed && (
                       <div className="flex flex-col min-w-0">
                         <span className="truncate font-medium text-sm">{item.label}</span>
-                        <span className="text-xs text-muted-foreground/60 truncate">{item.sub}</span>
+                        <span className="text-xs text-muted-foreground/80 leading-snug">{item.sub}</span>
                       </div>
                     )}
                   </Link>
@@ -217,6 +224,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Bottom nav items + branding */}
       <div className="px-2 pb-3 border-t border-border pt-3 flex flex-col gap-1">
+        <button type="button" title={collapsed ? "Restore Access" : undefined} aria-label="Restore Access" onClick={() => { setMobileOpen(false); setRestoreRequest(n => n + 1) }} className="flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 text-left">
+          <Key className="w-4 h-4 shrink-0" />{!collapsed && <span className="flex flex-col min-w-0"><span className="font-medium">Restore Access</span><span className="text-xs text-muted-foreground/70">Use your recovery code</span></span>}
+        </button>
         {BOTTOM_NAV.map((item) => {
           const active = isActive(item.href)
           const pending = pendingHref === item.href
@@ -325,7 +335,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <main className="flex-1 overflow-y-auto pb-16 md:pb-0">
           {children}
         </main>
-        <RecoveryBanner />
+        <RecoveryBanner restoreRequest={restoreRequest} />
 
         {/* Mobile bottom tabs */}
         <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-card/95 backdrop-blur-md border-t border-border flex items-center justify-around h-14 z-40">
@@ -335,6 +345,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <Link
                 key={tab.href}
                 href={tab.href}
+                onClick={tab.label === "More" ? (event) => { event.preventDefault(); setMobileOpen(true) } : undefined}
                 className={`flex flex-col items-center gap-0.5 px-2 py-1.5 text-xs transition-colors ${
                   active ? "text-primary" : "text-muted-foreground"
                 }`}

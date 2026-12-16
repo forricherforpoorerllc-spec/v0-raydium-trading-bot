@@ -346,9 +346,9 @@ export default function DashboardOverview() {
     return (
       <div className="p-4 sm:p-8 flex flex-col items-center gap-8 max-w-3xl mx-auto">
         <div className="text-center">
-          <h2 className="text-lg font-bold mb-1">Welcome to the Solana Volume Bot Dashboard</h2>
+          <h2 className="text-lg font-bold mb-1">Welcome to RaydiumPump</h2>
           <p className="text-sm text-muted-foreground max-w-xs mx-auto">
-            Choose a pipeline to get started. You can always create more sessions later.
+            Create or launch a token, add liquidity, or open the Volume Bot. All tools are available in the menu.
           </p>
         </div>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
@@ -356,32 +356,48 @@ export default function DashboardOverview() {
             {
               href: "/dashboard/pumpfun",
               icon: Flame,
-              title: "pump.fun Launch",
-              desc: "Zero liquidity launch via pump.fun bonding curve. No SOL needed upfront.",
+              title: "Launch on Pump.fun",
+              desc: "Create and launch a new token using Pump.fun’s bonding curve.",
               accent: "border-orange-500/30 hover:bg-orange-500/5",
               iconCls: "text-orange-400 bg-orange-500/10",
             },
             {
-              href: "/dashboard/launch",
+              href: "/dashboard/launchlab",
               icon: Rocket,
-              title: "LaunchLab / PumpSwap",
-              desc: "Create a LaunchLab bonding-curve token or a PumpSwap pool for an existing token.",
+              title: "Launch on Raydium LaunchLab",
+              desc: "Create a new token using Raydium’s bonding curve.",
               accent: "border-primary/30 hover:bg-primary/5",
               iconCls: "text-primary bg-primary/10",
             },
             {
               href: "/dashboard/create-token",
               icon: Droplets,
-              title: "Raydium Pool",
-              desc: "Mint a new SPL token and immediately deploy a Raydium CPMM pool.",
+              title: "Create a Token",
+              desc: "Create your own Solana token with its name, image and supply.",
+              accent: "border-primary/30 hover:bg-primary/5",
+              iconCls: "text-primary bg-primary/10",
+            },
+            {
+              href: "/dashboard/create-pool",
+              icon: Droplets,
+              title: "Create a Raydium Pool",
+              desc: "Add liquidity to a token you already own.",
+              accent: "border-primary/30 hover:bg-primary/5",
+              iconCls: "text-primary bg-primary/10",
+            },
+            {
+              href: "/dashboard/pumpswap",
+              icon: Droplets,
+              title: "Create a PumpSwap Pool",
+              desc: "Add liquidity to an existing classic Solana token on PumpSwap.",
               accent: "border-primary/30 hover:bg-primary/5",
               iconCls: "text-primary bg-primary/10",
             },
             {
               href: "/dashboard/volume",
               icon: Activity,
-              title: "Have a Token?",
-              desc: "Already have a pool? Start the multi-wallet volume bot directly.",
+              title: "Volume Bot",
+              desc: "Configure or open a volume session for an existing token.",
               accent: "border-buy/30 hover:bg-buy/5",
               iconCls: "text-buy bg-buy/10",
             },

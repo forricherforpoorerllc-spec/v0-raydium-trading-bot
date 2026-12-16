@@ -11,7 +11,7 @@ const SEEN_KEY = "rv:recovery-seen"
  * so we fetch it from /api/recover. Without this code, clearing browser
  * cookies = permanent loss of all sessions and wallet keys for that browser.
  */
-export default function RecoveryBanner() {
+export default function RecoveryBanner({ restoreRequest = 0 }: { restoreRequest?: number }) {
   const [open, setOpen] = useState(false)
   const [uid, setUid] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -37,6 +37,10 @@ export default function RecoveryBanner() {
     return () => { cancelled = true }
   }, [])
 
+  useEffect(() => {
+    if (restoreRequest > 0) { setOpen(false); setRestoreOpen(true) }
+  }, [restoreRequest])
+
   function dismiss() {
     localStorage.setItem(SEEN_KEY, "1")
     setOpen(false)
@@ -55,7 +59,7 @@ export default function RecoveryBanner() {
     setRestoreErr(null)
     const code = restoreVal.trim().toLowerCase()
     if (!/^[0-9a-f]{32}$/.test(code)) {
-      setRestoreErr("Code must be 32 hex characters.")
+      setRestoreErr("Enter your complete 32-character recovery code.")
       return
     }
     try {
@@ -77,20 +81,8 @@ export default function RecoveryBanner() {
     }
   }
 
-  // Floating "Restore account" button is always available in the corner.
   return (
     <>
-      {!open && !restoreOpen && (
-        <button
-          onClick={() => setRestoreOpen(true)}
-          className="fixed bottom-20 right-4 md:bottom-4 md:right-4 z-30 px-3 py-2 rounded-full bg-card border border-border text-xs text-muted-foreground hover:text-foreground hover:border-primary/50 shadow-lg flex items-center gap-1.5"
-          title="Restore your account using a recovery code"
-        >
-          <LifeBuoy className="w-3.5 h-3.5" />
-          Restore
-        </button>
-      )}
-
       {open && uid && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-card border border-border rounded-xl max-w-md w-full p-6 shadow-2xl">
@@ -105,7 +97,7 @@ export default function RecoveryBanner() {
             </div>
 
             <p className="text-sm text-muted-foreground mb-4">
-              This code is the only way to access your sessions and wallet keys. If you clear cookies or switch browsers without it, your funds are unrecoverable.
+              Save this code somewhere private. You need it to restore access to your previous sessions and associated wallets if you switch browsers or clear cookies. It does not extend the temporary wallet recovery window.
             </p>
 
             <div className="bg-secondary/40 border border-border rounded-md p-3 font-mono text-xs break-all mb-3">
@@ -125,6 +117,7 @@ export default function RecoveryBanner() {
             >
               I&apos;ve saved it — don&apos;t show again
             </button>
+            <button type="button" onClick={() => { setOpen(false); setRestoreOpen(true) }} className="w-full mt-3 text-sm text-primary hover:underline">Already have a recovery code? Restore access</button>
           </div>
         </div>
       )}
@@ -135,10 +128,10 @@ export default function RecoveryBanner() {
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-2">
                 <LifeBuoy className="w-5 h-5 text-primary" />
-                <h2 className="text-lg font-semibold">Restore account</h2>
+                <h2 className="text-lg font-semibold">Restore Your Access</h2>
               </div>
               <button
-                onClick={() => { setRestoreOpen(false); setRestoreErr(null); setRestoreOk(false); setRestoreVal("") }}
+                onClick={() => { setRestoreOpen(false); setRestoreErr(null); setRestoreOk(false); setRestoreVal(""); if (uid && !localStorage.getItem(SEEN_KEY)) setOpen(true) }}
                 className="text-muted-foreground hover:text-foreground"
               >
                 <X className="w-4 h-4" />
@@ -146,14 +139,15 @@ export default function RecoveryBanner() {
             </div>
 
             <p className="text-sm text-muted-foreground mb-4">
-              Paste the 32-character recovery code you saved earlier. For safety, restore works on a fresh browser profile (or after clearing cookies), not by switching identities in-place.
+              Enter your saved 32-character recovery code to regain access to previous sessions and associated wallets. Use a fresh browser profile if you already have an identity in this browser. Restoring access does not move funds or extend temporary wallet expiry.
             </p>
 
             <input
               type="text"
               value={restoreVal}
               onChange={(e) => setRestoreVal(e.target.value)}
-              placeholder="0123456789abcdef..."
+              aria-label="Recovery code"
+              placeholder="Enter your 32-character recovery code"
               className="w-full mb-3 px-3 py-2 rounded-md bg-secondary/40 border border-border font-mono text-xs"
               autoComplete="off"
               spellCheck={false}
@@ -171,7 +165,7 @@ export default function RecoveryBanner() {
               disabled={restoreOk}
               className="w-full px-3 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 disabled:opacity-50"
             >
-              Restore
+              Restore Access
             </button>
           </div>
         </div>
