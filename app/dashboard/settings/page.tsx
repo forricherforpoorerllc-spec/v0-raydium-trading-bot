@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { AlertCircle, CheckCircle, ChevronDown, Loader2, RotateCcw, Save, Shield, Zap, TrendingUp, Eye, SlidersHorizontal } from "lucide-react"
 import { useSettings } from "@/lib/hooks"
 import { toast } from "@/lib/components"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 
 type TabId = "alerts" | "advanced"
@@ -161,19 +162,7 @@ function detectPreset(cfg: Config): PresetId {
 type Config = typeof DEFAULTS
 
 function Tip({ text }: { text: string }) {
-  const [show, setShow] = useState(false)
-  return (
-    <div className="relative inline-block">
-      <button type="button" onMouseEnter={() => setShow(true)} onMouseLeave={() => setShow(false)} onClick={() => setShow((v) => !v)}>
-        <span className="text-xs text-muted-foreground">?</span>
-      </button>
-      {show && (
-        <div className="absolute left-0 bottom-full mb-1.5 w-64 p-2.5 rounded-md bg-card border border-border text-sm text-muted-foreground z-30 shadow-xl pointer-events-none">
-          {text}
-        </div>
-      )}
-    </div>
-  )
+  return <HelpTooltip text={text} />
 }
 
 function Field({ label, tooltip, children }: { label: string; tooltip?: string; children: React.ReactNode }) {
