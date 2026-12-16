@@ -59,6 +59,11 @@ export interface SessionSummary {
 }
 
 export interface SessionDetail extends SessionSummary {
+  autoTopUp?: {
+    enabled: boolean; maxSessionSol: number; targetWalletSol: number
+    reservedSol: number; fundedSol: number; unresolvedCount: number
+    lastSuccess: FundingEvent | null; lastIssue: FundingEvent | null
+  }
   poolInfo: PoolInfo | null
   wallets: WalletInfo[]
   elapsedTradingMs?: number
@@ -88,11 +93,19 @@ export interface LapEvent {
   ts: number
 }
 
+export interface FundingEvent {
+  kind: 'refilled' | 'admin_low' | 'limit' | 'verifying'
+  wallet: number
+  amountSol?: number
+  signature?: string
+  message: string
+  ts: number
+}
 export interface SessionEvent {
-  kind: 'swap' | 'lap' | 'status' | 'error' | 'pnl' | 'progress'
+  kind: 'swap' | 'lap' | 'status' | 'error' | 'pnl' | 'progress' | 'funding'
   data: SwapEvent | LapEvent | { status: SessionStatus; sessionId: string } |
     { message: string; sessionId: string } |
-    { stage: 'trading' | 'collecting'; lap: number; sessionId: string }
+    { stage: 'trading' | 'collecting'; lap: number; sessionId: string } | FundingEvent
   ts: number
 }
 
