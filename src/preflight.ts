@@ -123,7 +123,9 @@ async function main() {
       addResult('Raydium pool discovery', 'pass', `${poolState.poolType} ${poolState.poolId}`);
 
       if (adminWalletKey) {
-        const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, adminWalletKey);
+        // Use the same configured primary/fallback selection as the RPC preflight.
+        // Instantiating directly from RPC_URL silently bypassed configured backups.
+        const raydiumSwap = await RaydiumSwap.create(adminWalletKey);
         const decimals = await raydiumSwap.getTokenDecimals(tokenAddress);
         addResult('Token decimals lookup', 'pass', `${decimals} decimals`);
       }

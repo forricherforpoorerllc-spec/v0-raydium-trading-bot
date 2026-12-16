@@ -1,9 +1,11 @@
-import { getSolBalance, appendWalletsToSession, distributeSol, distributeTokens, getOrCreateAssociatedTokenAccount } from './utility';
+import { getSolBalance, appendWalletsToSession, distributeSol, distributeTokens, getOrCreateAssociatedTokenAccount, advanceWalletRotationStage } from './utility';
 import { swapConfig } from './swapConfig';
 import chalk from 'chalk';
 import { Connection, PublicKey, Transaction, Keypair, sendAndConfirmTransaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { createTransferCheckedInstruction } from '@solana/spl-token';
-import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy } from './startTrading';
+import { readTokenCustodySnapshot, planTokenRecovery } from './walletTokenCustody';
+import { submitCustodyTransfer } from './custodySettlement';
+import { startTrading, getTokenBalance, listenForPauseCommand, clearPoolCache, setTradeStrategy, waitForTradingSettlement } from './startTrading';
 import { getPoolInfoForToken } from './pool-keys';
 import RaydiumSwap, { getSimSolBalance, setSimSolBalance, getSimTokenBalance, setSimTokenBalance } from './RaydiumSwap';
 import * as path from 'path';
@@ -11,6 +13,8 @@ import WalletWithNumber from './wallet';
 import bs58 from 'bs58';
 import { isShutdownRequested } from './shutdown';
 import { sweepToColdWallet, shouldSweepOnLap } from './coldSweep';
+import { planNextLapFunding } from './rotationFunding';
+import { runBoundedFailClosed, retryReadOnlyRpc } from './boundedCustodyBatch';
 import { alertPnL, alertCrash } from './alerts';
 import { createLogger } from './logger';
 
@@ -60,7 +64,7 @@ export function getRedistributionGuard(adminBalanceSol: number, walletCount: num
   };
 }
 
-async function collectSolAndTokensFromTradingWallets(
+export async function collectSolAndTokensFromTradingWallets(
   adminWallet: WalletWithNumber,
   tradingWallets: WalletWithNumber[],
   tokenAddress: string,
@@ -97,137 +101,135 @@ async function collectSolAndTokensFromTradingWallets(
   // ───────────────────────────────────────────────────────────────────────
 
   const sendTokenTransaction = async (wallet: WalletWithNumber) => {
-    const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
-    const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, walletInstance.privateKey);
-    let tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-    let attempt = 0;
+    const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
+    const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
+    const mint = new PublicKey(tokenAddress);
+    const snapshot = await retryReadOnlyRpc(() => readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint));
 
+    // TOKEN_TRANSFER_THRESHOLD is expressed in whole tokens; all collection
+    // calculations below use integer base units to prevent rounding overspends.
+    if (!Number.isSafeInteger(TOKEN_TRANSFER_THRESHOLD) || TOKEN_TRANSFER_THRESHOLD < 0) {
+      throw new Error('Invalid token transfer threshold; refusing collection');
+    }
     const retainFraction = dustHolderSet.has(wallet.publicKey)
-      ? Math.max(0, Math.min(1, retainPercent / 100))
+      ? Math.max(0, Math.min(100, retainPercent))
       : 0;
-
-    let success = false;
-    while (attempt < maxRetries) {
-      attempt++;
-      const decimals = await raydiumSwap.getTokenDecimals(tokenAddress);
-      const retainAmount = Math.max(TOKEN_TRANSFER_THRESHOLD, tokenBalance * retainFraction);
-      const amountToSend = Math.max(0, tokenBalance - retainAmount);
-      if (amountToSend <= 0) { success = true; break; } // nothing to send = success
-      const fromTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(
-        connection,
-        adminWallet, // Admin wallet as fee payer
-        walletInstance,
-        new PublicKey(tokenAddress)
-      );
-      const toTokenAccountPubkey = await getOrCreateAssociatedTokenAccount(
-        connection,
-        adminWallet, // Admin wallet as fee payer
-        adminWallet,
-        new PublicKey(tokenAddress)
-      );
-      const transaction = new Transaction().add(
-        createTransferCheckedInstruction(
-          fromTokenAccountPubkey,
-          new PublicKey(tokenAddress),
-          toTokenAccountPubkey,
-          new PublicKey(walletInstance.publicKey),
-          BigInt(Math.floor(amountToSend * Math.pow(10, decimals))), // Convert token balance to integer
-          decimals
-        )
-      );
-
-      const keypair = Keypair.fromSecretKey(bs58.decode(walletInstance.privateKey));
-      const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-
-      try {
-        await sendAndConfirmTransaction(connection, transaction, [keypair, adminKeypair]);
-        console.log(chalk.cyanBright(`Transferred tokens from ${chalk.gray(wallet.publicKey)} to ${chalk.gray(adminWallet.publicKey)}`));
-        success = true;
-        break; // Exit the loop on success
-      } catch (error) {
-        console.log(chalk.red(`Attempt ${chalk.cyan(attempt)} failed to transfer tokens from ${chalk.gray(wallet.publicKey)}: ${chalk.red(error.message)}`));
-        if (attempt >= maxRetries) {
-          console.log(chalk.red(`Failed to transfer tokens from ${chalk.gray(wallet.publicKey)} after ${chalk.white(maxRetries)} attempts. Moving on.`));
-        }
+    const retentionPpm = Math.round(retainFraction * 10000);
+    const minimumKeepUnits = BigInt(TOKEN_TRANSFER_THRESHOLD) * 10n ** BigInt(snapshot.decimals);
+    const planned = planTokenRecovery(snapshot.accounts, retentionPpm, minimumKeepUnits);
+    const instructions = planned.filter(p => p.sendUnits > 0n);
+    if (instructions.length === 0) return true;
+    for (const plan of instructions) {
+      const source = snapshot.accounts.find(a => a.address.equals(plan.address));
+      if (!source || source.isFrozen) {
+        throw new Error('Cannot recover tokens from frozen or missing source account: ' + plan.address.toBase58());
       }
-
-      tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-      await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
     }
 
-    return success;
+    // This is a destination ATA, not a source ATA: wallets may hold tokens
+    // in any number of non-associated token accounts.
+    const destination = await getOrCreateAssociatedTokenAccount(connection, adminWallet, adminWallet, mint);
+    for (const plan of instructions) {
+      const tx = new Transaction().add(
+        createTransferCheckedInstruction(
+          plan.address,
+          mint,
+          destination,
+          walletKeypair.publicKey,
+          plan.sendUnits,
+          snapshot.decimals,
+          [],
+          snapshot.programId,
+        ),
+      );
+      // Fee payer is the admin, source authority is the trading wallet.
+      // Receipt is verified for this exact signature. UNKNOWN outcomes are
+      // never automatically resent or treated as successful recovery.
+      const signature = await submitCustodyTransfer(connection, tx, adminKeypair, [walletKeypair]);
+      console.log(chalk.cyanBright(`Recovered ${plan.sendUnits.toString()} base token units from ${wallet.publicKey}: ${signature}`));
+    }
+
+    // Re-query all accounts after confirmations. Never mark a wallet cleared
+    // based only on a send response or local accounting.
+    const remaining = await retryReadOnlyRpc(() => readTokenCustodySnapshot(connection, walletKeypair.publicKey, mint));
+    const expectedMax = planned.reduce((s, p) => s + p.keepUnits, 0n);
+    if (remaining.totalAmount > expectedMax) {
+      throw new Error('Token recovery incomplete after confirmed receipts: ' +
+        remaining.totalAmount.toString() + ' units remain (expected max ' + expectedMax.toString() + ')');
+    }
+    return true;
   };
 
   const sendSolTransaction = async (wallet: WalletWithNumber) => {
-    const walletInstance = WalletWithNumber.fromPrivateKey(wallet.privateKey, wallet.number);
-    const solBalance = await getSolBalance(walletInstance, connection);
-    const amountToSend = Math.floor(solBalance * LAMPORTS_PER_SOL) - maxLamports - RENT_EXEMPT_FEE; // Only subtract necessary fees once
-
-    let attempt = 0;
-    let success = amountToSend <= 0; // nothing to send = immediate success
-
-    while (amountToSend > 0 && attempt < maxRetries) {
-      attempt++;
-      const transaction = new Transaction();
-      const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
-      const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
-      transaction.add(
-        SystemProgram.transfer({
-          fromPubkey: new PublicKey(walletInstance.publicKey),
-          toPubkey: new PublicKey(adminWallet.publicKey),
-          lamports: amountToSend
-        })
-      );
-
-      try {
-        await sendAndConfirmTransaction(connection, transaction, [walletKeypair, adminKeypair]);
-        console.log(chalk.blueBright(`Transferred ${chalk.white(amountToSend / LAMPORTS_PER_SOL)} SOL from ${chalk.gray(wallet.publicKey)} to ${chalk.gray(adminWallet.publicKey)}`));
-        success = true;
-        break; // Exit the loop on success
-      } catch (error) {
-        console.log(chalk.red(`Attempt ${chalk.blueBright(attempt)} failed to transfer SOL from ${chalk.cyan(wallet.publicKey)}: ${chalk.red(error.message)}`));
-        if (attempt >= maxRetries) {
-          console.log(chalk.red(`Failed to transfer SOL from ${chalk.gray(wallet.publicKey)} after ${chalk.white(maxRetries)} attempts. Moving on.`));
-        }
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 700)); // 0.7-second delay
+    const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
+    const walletKeypair = Keypair.fromSecretKey(bs58.decode(wallet.privateKey));
+    const balanceLamports = await retryReadOnlyRpc(() => connection.getBalance(walletKeypair.publicKey, 'confirmed'));
+    if (!Number.isSafeInteger(balanceLamports) || balanceLamports < 0) {
+      throw new Error('Invalid SOL balance returned by RPC');
     }
-
-    return success;
+    const keepLamports = maxLamports + RENT_EXEMPT_FEE;
+    if (!Number.isSafeInteger(keepLamports) || keepLamports < 0) {
+      throw new Error('Invalid SOL retention reserve');
+    }
+    const sendLamports = balanceLamports - keepLamports;
+    if (sendLamports <= 0) return true;
+    const transaction = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: walletKeypair.publicKey,
+        toPubkey: adminKeypair.publicKey,
+        lamports: sendLamports,
+      }),
+    );
+    const signature = await submitCustodyTransfer(connection, transaction, adminKeypair, [walletKeypair]);
+    const remainingLamports = await retryReadOnlyRpc(() => connection.getBalance(walletKeypair.publicKey, 'confirmed'));
+    if (remainingLamports > keepLamports) {
+      throw new Error('SOL recovery incomplete after confirmed receipt: ' + remainingLamports + ' lamports remain');
+    }
+    console.log(chalk.blueBright(`Recovered ${sendLamports / LAMPORTS_PER_SOL} SOL from ${wallet.publicKey}: ${signature}`));
+    return true;
   };
 
-  // Process tokens first
-  console.log(chalk.white('Starting token transfers...'));
-  await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const tokenResults = await Promise.all(
-    tradingWallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
-      return sendTokenTransaction(wallet);
-    })
-  );
-  await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay after token transfers
-  const tokenFailCount = tokenResults.filter(r => !r).length;
+  // Best-effort recovery differs from funding: we must attempt to recover
+  // each remaining wallet even if another wallet fails. Cap concurrency so
+  // 20/50/100-wallet collections do not overload RPC or fee-payer signatures.
+  // NO retry is performed around signed sends: a failed/unknown receipt stays
+  // failed for this lap and the next rotation is blocked.
+  console.log(chalk.white('Starting bounded token recovery...'));
+  const tokenResults = await runBoundedFailClosed(tradingWallets.length, async index => {
+    const wallet = tradingWallets[index];
+    try {
+      return await sendTokenTransaction(wallet);
+    } catch (error: any) {
+      console.log(chalk.red(`  [Collect] Token recovery unresolved for wallet ${wallet.publicKey}: ${error?.message ?? String(error)}`));
+      return false;
+    }
+  }, { concurrency: 3, minStartSpacingMs: 120 });
+  const tokenFailCount = tokenResults.filter(result =>
+    result.status !== 'fulfilled' || result.value !== true
+  ).length;
   if (tokenFailCount > 0) {
-    console.log(chalk.red(`  [Collect] ${tokenFailCount}/${tradingWallets.length} token transfers FAILED — funds may be stuck in trading wallets.`));
+    console.log(chalk.red(`  [Collect] ${tokenFailCount}/${tradingWallets.length} token recoveries incomplete — halt the next lap.`));
   }
-  console.log(chalk.greenBright('Token transfer phase completed.'));
 
-  // Process SOL next
-  console.log(chalk.white('Starting SOL transfers...'));
-  await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const solResults = await Promise.all(
-    tradingWallets.map(async (wallet, index) => {
-      await new Promise(resolve => setTimeout(resolve, Math.min(index * 700, 5000)));
-      return sendSolTransaction(wallet);
-    })
-  );
-  await new Promise(resolve => setTimeout(resolve, 5000)); // 5-second delay after SOL transfers
-  const solFailCount = solResults.filter(r => !r).length;
+  // Once all token recoveries have settled, attempt SOL recovery from ALL
+  // wallets (even ones whose token recovery failed). Admin is fee payer for
+  // token transfers so remaining tokens can still be recovered manually.
+  console.log(chalk.white('Starting bounded SOL recovery...'));
+  const solResults = await runBoundedFailClosed(tradingWallets.length, async index => {
+    const wallet = tradingWallets[index];
+    try {
+      return await sendSolTransaction(wallet);
+    } catch (error: any) {
+      console.log(chalk.red(`  [Collect] SOL recovery unresolved for wallet ${wallet.publicKey}: ${error?.message ?? String(error)}`));
+      return false;
+    }
+  }, { concurrency: 3, minStartSpacingMs: 120 });
+  const solFailCount = solResults.filter(result =>
+    result.status !== 'fulfilled' || result.value !== true
+  ).length;
   if (solFailCount > 0) {
-    console.log(chalk.red(`  [Collect] ${solFailCount}/${tradingWallets.length} SOL transfers FAILED — funds may be stuck in trading wallets.`));
+    console.log(chalk.red(`  [Collect] ${solFailCount}/${tradingWallets.length} SOL recoveries incomplete — halt the next lap.`));
   }
-  console.log(chalk.greenBright('SOL transfer phase completed.'));
 
   return {
     tokenTransfersCompleted: tokenFailCount === 0,
@@ -245,14 +247,14 @@ async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallet
     totalSolBalance += solBalance;
 
     const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, wallet.privateKey);
-    const tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+    const tokenBalance = await raydiumSwap.getTokenBalance(tokenAddress);
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
     totalTokenBalance += tokenBalance;
   }
 
   const adminSolBalanceBefore = await getSolBalance(adminWallet, connection);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const adminTokenBalanceBefore = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey), tokenAddress);
+  const adminTokenBalanceBefore = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey).getTokenBalance(tokenAddress);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
   
   console.log(chalk.cyanBright(`Trading Lap ${lapNumber} Results:
@@ -266,13 +268,12 @@ async function logTradingLapResults(adminWallet: WalletWithNumber, tradingWallet
   const collectionResults = await collectSolAndTokensFromTradingWallets(adminWallet, tradingWallets, tokenAddress, connection, dustHolderSet, retainPercent);
 
   if (!collectionResults.tokenTransfersCompleted || !collectionResults.solTransfersCompleted) {
-    console.log(chalk.red('Error in collecting SOL or Tokens. Aborting trading lap.'));
-    return { totalSolCollected: 0, totalTokensCollected: 0 };
+    throw new Error('Wallet recovery incomplete: one or more token/SOL transfers failed or were unconfirmed');
   }
 
   const adminSolBalanceAfter = await getSolBalance(adminWallet, connection);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-  const adminTokenBalanceAfter = await getTokenBalance(new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey), tokenAddress);
+  const adminTokenBalanceAfter = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey).getTokenBalance(tokenAddress);
   await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
   const totalSolCollected = adminSolBalanceAfter - adminSolBalanceBefore;
@@ -363,7 +364,7 @@ export async function dynamicTrade(
   // Register stdin pause listener once for the entire session.
   // Was previously called inside startTrading() — that caused a duplicate
   // listener to be added every lap, eventually flooding process.stdin.
-  listenForPauseCommand();
+  listenForPauseCommand(globalTradingFlag);
 
   while (continueTrading) {
     let elapsedTime = 0;
@@ -399,14 +400,24 @@ export async function dynamicTrade(
 
     console.log(chalk.white(`Starting Trading Lap ${lapNumber}...`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-    globalTradingFlag.value = true;
-    // Propagate strategy into swapLoop/sellPhase so sell duration is correct.
-    setTradeStrategy(tradeStrategy);
-    // Pass current tradingWallets so swapLoop uses the correct private keys
-    // each lap — not the stale lap-1 keys still sitting in process.env.
-    await startTrading(globalTradingFlag, tradingWallets);
+    if (isShutdownRequested()) {
+      // A signal can arrive during the pre-lap delay. Do not accidentally
+      // restart trading after shutdown; collect already funded wallets.
+      continueTrading = false;
+      globalTradingFlag.value = false;
+    } else {
+      globalTradingFlag.value = true;
+      setTradeStrategy(tradeStrategy);
+      try {
+        await startTrading(globalTradingFlag, tradingWallets);
+      } catch (error: any) {
+        globalTradingFlag.value = false;
+        throw new Error('Failed to initialize trading; wallet keys retained for recovery: ' +
+          (error instanceof Error ? error.message : String(error)));
+      }
+    }
 
-    while (elapsedTime < duration) {
+    while (elapsedTime < duration && !isShutdownRequested()) {
       // ── Graceful shutdown check ────────────────────────────────────────────
       if (isShutdownRequested()) {
         console.log(chalk.yellow('  [Shutdown] Graceful shutdown requested — finishing current lap...'));
@@ -415,15 +426,12 @@ export async function dynamicTrade(
       }
 
       if (!globalTradingFlag.value) {
-        const pauseStartTime = Date.now();
-        pauseStartTimes.push(pauseStartTime);
-
-        while (!globalTradingFlag.value) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        }
-
-        const resumeTime = Date.now();
-        resumeTimes.push(resumeTime);
+        // A cleared flag means shutdown or a wallet-task failure. Pausing uses
+        // the separate tradingPaused flag in startTrading.ts; awaiting a flag
+        // that cannot recover made Stop & Collect hang indefinitely.
+        console.log(chalk.yellow('  [Handoff] Trading flag cleared; draining wallet tasks before collection.'));
+        continueTrading = false;
+        break;
       }
 
       elapsedTime = getElapsedTime(lapStartTime, pauseStartTimes, resumeTimes);
@@ -463,14 +471,21 @@ export async function dynamicTrade(
 
     globalTradingFlag.value = false;
 
+    // Funds must not be collected until every in-flight swap has finished.
+    try {
+      await waitForTradingSettlement();
+    } catch (error: any) {
+      throw new Error('Unable to drain trading tasks before wallet collection: ' + error.message);
+    }
+
     let totalSolCollected = 0;
     let totalTokensCollected = 0;
     try {
-      const results = await timeoutPromise(logTradingLapResults(adminWallet, tradingWallets, tokenAddress, connection, lapNumber, dustHolderSet, holderRetainPercent), TIMEOUT_DURATION);
+      const results = await logTradingLapResults(adminWallet, tradingWallets, tokenAddress, connection, lapNumber, dustHolderSet, holderRetainPercent);
       totalSolCollected = results.totalSolCollected;
       totalTokensCollected = results.totalTokensCollected;
     } catch (error) {
-      console.log(chalk.red(`Error or timeout during SOL and token collection: ${error.message}`));
+      throw new Error('Wallet collection failed; wallet keys retained for manual recovery: ' + error.message);
     }
 
     // ── P&L display — shown right after all SOL is back in admin wallet ─────
@@ -505,18 +520,23 @@ export async function dynamicTrade(
       continue;
     }
 
-    // ── Cold wallet auto-sweep ─────────────────────────────────────────────────
-    if (shouldSweepOnLap(lapNumber)) {
-      try {
-        await sweepToColdWallet(adminWallet, connection);
-      } catch (err: any) {
-        console.log(chalk.yellow(`  [Cold Sweep] Failed: ${err.message}`));
-      }
-    }
+    // Do not cold-sweep before the next lap has been funded and its token
+    // accounts initialized. Previously this could consume the exact SOL
+    // needed to finish a half-completed wallet rotation.
 
     // ── Graceful shutdown after collect ─────────────────────────────────────────
     if (isShutdownRequested()) {
       console.log(chalk.yellow('  [Shutdown] Funds collected. Exiting cleanly.'));
+      continueTrading = false;
+      continue;
+    }
+
+    // A lap may have spent almost all its working SOL while recovering
+    // mostly tokens. The next cycle is impossible to fund from that SOL.
+    // Stop with collected assets in admin BEFORE assigning fresh wallets or
+    // distributing tokens, instead of stranding tokens in unfunded wallets.
+    if (!Number.isFinite(totalSolCollected) || totalSolCollected < swapConfig.RENT_EXEMPT_SWAP_FEE) {
+      console.log(chalk.yellow('  [Guard] Collected SOL below minimum new-wallet funding; keep recovered funds and tokens in admin.'));
       continueTrading = false;
       continue;
     }
@@ -529,11 +549,37 @@ export async function dynamicTrade(
     const baseCount = tradingWallets.length;
     const numWallets = pickNextLapWalletCount(baseCount);
     const variance = numWallets - baseCount;
-    const newWallets = Array.from({ length: numWallets }, () => new WalletWithNumber());
-    tradingWallets = newWallets;
 
-    // Backup new wallets immediately after generation (lap N+1 wallets)
-    try { _walletBackupCallback?.(newWallets, lapNumber + 1); } catch { /* non-fatal */ }
+    // Preflight BEFORE creating/reassigning wallet identities or transferring
+    // any token. Reserve network fees, ATA rent and admin operational SOL.
+    // A low-funds lap simply stops with collected assets in the admin wallet.
+    let fundingPlan: ReturnType<typeof planNextLapFunding>;
+    try {
+      const availableAdminSol = await getSolBalance(adminWallet, connection);
+      fundingPlan = planNextLapFunding({
+        adminBalanceLamports: Math.floor(availableAdminSol * LAMPORTS_PER_SOL),
+        collectedLamports: Math.floor(totalSolCollected * LAMPORTS_PER_SOL),
+        walletCount: numWallets,
+        feeBps: swapConfig.PLATFORM_FEE_WALLET ? swapConfig.PLATFORM_FEE_BPS : 0,
+        needsTokenAccounts: tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0,
+      });
+    } catch (error: any) {
+      if (String(error?.message).startsWith('ROTATION_UNFUNDABLE')) {
+        console.log(chalk.yellow('  [Rotation] Cannot fund every wallet and preserve rent/fees; collected assets remain with admin.'));
+        continueTrading = false;
+        continue;
+      }
+      throw new Error('Wallet rotation funding preflight failed before any transfer: ' + (error?.message ?? String(error)));
+    }
+    const newWallets = Array.from({ length: numWallets }, () => new WalletWithNumber());
+
+    // Persist keys before any subsequent funding. A failed recovery backup
+    // must halt the session rather than allow new funded wallets to vanish.
+    try {
+      _walletBackupCallback?.(newWallets, lapNumber + 1);
+    } catch (error: any) {
+      throw new Error('Wallet recovery backup failed before distribution: ' + error.message);
+    }
 
     console.log(chalk.green(`Generated ${numWallets} new wallets for next trading round (base: ${baseCount}, Δ${variance >= 0 ? '+' : ''}${variance}).`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
@@ -546,9 +592,10 @@ export async function dynamicTrade(
       ? path.join(SESSION_DIR, sessionFileName.endsWith('_session.json') ? sessionFileName : `${sessionFileName}_session.json`)
       : path.join(SESSION_DIR, `${tokenName.replace(/[^a-zA-Z0-9]/g, '')}_${sessionTimestamp}_session.json`);
     if (!await appendWalletsToSession(newWallets, currentSessionFilePath, persistentHolders)) {
-      console.log(chalk.redBright('Error saving session after new wallet generation. Exiting...'));
-      return;
+      throw new Error('Failed to persist newly generated wallet keys; funding halted');
     }
+    tradingWallets = newWallets;
+    const newWalletAddresses = newWallets.map(w => w.publicKey);
 
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
@@ -558,60 +605,70 @@ export async function dynamicTrade(
     console.log(chalk.blueBright(`Total Tokens collected: ${chalk.white(totalTokensCollected.toFixed(6))} Tokens`));
     await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
 
-    // Notify before distributing tokens
-    // INCREASE_HOLDERS: skip token distribution — new wallets buy tokens fresh
-    // from the market at the start of the next lap. Redistributing tokens would
-    // mean retired holder wallets effectively "transferred" their dust to new
-    // wallets, undermining the holder-count compounding effect.
-    let successWallets: WalletWithNumber[] = [];
-    if (tradeStrategy !== 'INCREASE_HOLDERS') {
-      console.log(chalk.white('Starting token distribution...'));
-      try {
-        await timeoutPromise(distributeTokens(adminWallet, new PublicKey(adminWallet.publicKey), tradingWallets, new PublicKey(tokenAddress), totalTokensCollected, 9, connection), TIMEOUT_DURATION);
-        console.log(chalk.greenBright(`Successfully distributed Tokens to ${chalk.white(tradingWallets.length)} wallets for the next round.`));
-      } catch (error) {
-        console.log(chalk.red(`Error or timeout during token distribution: ${error.message}`));
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-    } else {
-      console.log(chalk.gray('  [Holders] Token distribution skipped — new wallets buy from market'));
-    }
-
-    // ── Low-balance guard ──────────────────────────────────────────────────────
-    // Admin must have enough SOL above the collected amount to pay the N
-    // distribution transaction fees. If not, stop rather than fail silently
-    // and leave wallets unfunded.
+    // 1. FUND THE FULL NEXT LAP BEFORE TOKEN TRANSFERS. No wallet gets tokens
+    // until every intended recipient has confirmed spendable SOL. If the
+    // funding batch is partial/unknown, all newly generated keys are stored,
+    // the custody journal preserves receipts, and trading stops for recovery.
+    console.log(chalk.white('Funding all next-lap wallets (before token distribution)...'));
+    let successWallets: WalletWithNumber[];
     try {
-      const adminBalancePreDist = await getSolBalance(adminWallet, connection);
-      const guard = getRedistributionGuard(adminBalancePreDist, tradingWallets.length);
-      if (!guard.ok) {
-        console.log(chalk.red(
-          `  [Guard] Admin wallet balance (${adminBalancePreDist.toFixed(6)} SOL) is too low to ` +
-          `cover distribution fees for ${tradingWallets.length} wallets ` +
-          `(~${guard.requiredSol.toFixed(3)} SOL needed). Stopping trading.`
-        ));
-        continueTrading = false;
-        continue;
+      const result = await distributeSol(
+        adminWallet, tradingWallets, fundingPlan.grossLamports / LAMPORTS_PER_SOL,
+        connection, { requireUnfunded: true, exactTotalLamports: fundingPlan.grossLamports },
+      );
+      successWallets = result.successWallets;
+      if (successWallets.length !== tradingWallets.length) {
+        throw new Error('SOL_DISTRIBUTION_INCOMPLETE: recipient count mismatch');
       }
-    } catch { /* non-fatal — proceed and let distribution surface the error */ }
-
-    // Notify before distributing SOL
-    console.log(chalk.white('Starting SOL distribution...'));
-    try {
-      const distributeResult = await timeoutPromise(distributeSol(adminWallet, tradingWallets, totalSolCollected, connection), TIMEOUT_DURATION);
-      successWallets = distributeResult.successWallets;
-      console.log(chalk.greenBright(`Successfully distributed SOL to ${chalk.white(successWallets.length)} wallets for the next round.`));
-    } catch (error) {
-      console.log(chalk.red(`Error or timeout during SOL distribution: ${error.message}`));
+      console.log(chalk.greenBright(`Confirmed SOL funding for ${successWallets.length} next-lap wallets.`));
+    } catch (error: any) {
+      throw new Error('SOL funding interrupted before token distribution; reconcile saved wallet keys, receipt journal and balances: ' +
+        (error?.message ?? String(error)));
     }
-    await new Promise(resolve => setTimeout(resolve, 2000)); // 2-second delay
-
     tradingWallets = successWallets;
+    // If the checkpoint cannot be persisted, STOP with all funded wallets
+    // recoverable. Never distribute tokens to an uncheckpointed generation.
+    await advanceWalletRotationStage(
+      currentSessionFilePath, newWalletAddresses, 'prepared', 'sol-funded',
+    );
 
-    if (tradingWallets.length === 0) {
-      console.log(chalk.red('SOL distribution failed for all wallets — no wallets funded for next lap. Stopping trading.'));
-      continueTrading = false;
-      continue;
+    // 2. DISTRIBUTE TOKENS ONLY TO SOL-FUNDED WALLETS. Failure leaves keys
+    // recoverable and MUST NOT advance to a new trading lap. Each token
+    // transfer uses the signed custody journal, with no automatic re-send.
+    if (tradeStrategy !== 'INCREASE_HOLDERS' && totalTokensCollected > 0) {
+      console.log(chalk.white('Starting token distribution to confirmed funded wallets...'));
+      try {
+        const realDecimals = await new RaydiumSwap(swapConfig.RPC_URL, adminWallet.privateKey)
+          .getTokenDecimals(tokenAddress);
+        await distributeTokens(
+          adminWallet, new PublicKey(adminWallet.publicKey),
+          tradingWallets, new PublicKey(tokenAddress),
+          totalTokensCollected, realDecimals, connection,
+        );
+      } catch (error: any) {
+        throw new Error('Token redistribution interrupted after SOL funding; preserve keys and reconcile all receipts/balances: ' +
+          (error?.message ?? String(error)));
+      }
+    } else if (tradeStrategy === 'INCREASE_HOLDERS') {
+      console.log(chalk.gray('  [Holders] Token redistribution skipped; recovered tokens remain with admin.'));
+    }
+
+    await advanceWalletRotationStage(
+      currentSessionFilePath, newWalletAddresses, 'sol-funded', 'complete',
+    );
+
+    // 3. ONLY AFTER both stages succeed may surplus SOL be sent to cold
+    // storage. A partial funding/token handoff never triggers a cold sweep.
+    if (shouldSweepOnLap(lapNumber) && !isShutdownRequested()) {
+      try {
+        await sweepToColdWallet(adminWallet, connection);
+      } catch (error: any) {
+        // No funds required for this transition remain unallocated. An
+        // uncertain cold sweep still requires journal reconciliation before
+        // a future manual operation; do not perform any automatic replacement.
+        throw new Error('Cold-wallet sweep outcome unresolved after rotation; reconcile signature: ' +
+          (error?.message ?? String(error)));
+      }
     }
 
     lapNumber++;

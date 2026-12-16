@@ -9,7 +9,12 @@ import {
 import * as api from "@/lib/api-client"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function fmtBal(n: number) {
+function fmtBal(n: number | string) {
+  if(typeof n==='string'){
+    const [whole,decimal]=n.split('.')
+    const grouped=whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')
+    return decimal?grouped+'.'+decimal:grouped
+  }
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(2)}K`
@@ -57,6 +62,9 @@ function BurnPageInner() {
   const [showKey, setShowKey] = useState(false)
   const [amount, setAmount] = useState("")
   const [burnAll, setBurnAll] = useState(false)
+  const [closing,setClosing]=useState(false)
+  const [closeReceipt,setCloseReceipt]=useState('')
+  const [closeError,setCloseError]=useState('')
 
   // Resolved admin wallet address + balance
   const [adminAddr, setAdminAddr] = useState("")
@@ -67,8 +75,9 @@ function BurnPageInner() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [result, setResult] = useState<{
-    burned: number; mint: string; wallet: string; tx: string
-    remainingBalance?: number; dryRun?: boolean
+    burned: string | number; mint: string; wallet: string; tx: string
+    remainingBalance?: string | number; dryRun?: boolean
+    isToken2022?:boolean
   } | null>(null)
 
   const [tokenCard, setTokenCard] = useState<any | null>(null)
@@ -111,7 +120,7 @@ function BurnPageInner() {
       const res = await api.burnTokens({
         mint: mintAddress.trim(),
         adminPrivateKey: adminKey.trim(),
-        ...(burnAll ? { burnAll: true } : { amount: parseFloat(amount) }),
+        ...(burnAll ? { burnAll: true } : { amount: amount.trim() }),
       })
       setResult(res.data)
     } catch (e: any) {
@@ -119,6 +128,20 @@ function BurnPageInner() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const closeEmptyAta = async()=>{
+    if(closing || !result || String(result.remainingBalance)!=='0'||result.dryRun)return
+    setCloseError('');setCloseReceipt('');setClosing(true)
+    try{
+      const response=await api.closeOwnedTokenAccount({
+        mint:mintAddress.trim(),adminPrivateKey:adminKey.trim(),
+      })
+      setCloseReceipt(response.data?.signature||'Account closed')
+    }catch(error:any){
+      setCloseError((error?.message||'Account close outcome uncertain')+
+        ' Do not repeat until the original receipt and account state are checked.')
+    }finally{setClosing(false)}
   }
 
   const copyTx = () => {
@@ -147,7 +170,7 @@ function BurnPageInner() {
           <h1 className="text-lg font-semibold">Burn Tokens</h1>
         </div>
         <p className="text-sm text-muted-foreground">
-          Permanently burn SPL tokens from your wallet. Burned tokens are removed from circulation forever.
+          Permanently burn classic SPL or Token-2022 tokens from your wallet. Burned tokens cannot be recovered.
         </p>
       </div>
 
@@ -258,9 +281,8 @@ function BurnPageInner() {
 
         {!burnAll && (
           <input
-            type="number"
-            min={0}
-            step="any"
+            type="text"
+            inputMode="decimal"
             className="w-full bg-input border border-border rounded-md px-3 py-2.5 text-sm font-mono placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30 transition-colors"
             placeholder="Amount to burn (human-readable, e.g. 1000000)"
             value={amount}
@@ -333,6 +355,21 @@ function BurnPageInner() {
               )}
             </div>
           </div>
+          {!result.dryRun&&String(result.remainingBalance)==='0'&&(
+            <div className="border-t border-border pt-3 flex flex-col gap-2">
+              <p className="text-sm font-semibold">Reclaim empty token-account rent</p>
+              <p className="text-xs text-muted-foreground">
+                After the token balance is zero, close your owned associated token account
+                and return its reclaimable rent to this same wallet. No other tokens will be burned.
+              </p>
+              <button onClick={closeEmptyAta} disabled={closing||!!closeReceipt}
+                className="rounded-lg border border-border bg-card px-4 py-2.5 text-sm disabled:opacity-50">
+                {closing?'Closing and verifying…':closeReceipt?'Account closure verified':'Close Empty Token Account'}
+              </button>
+              {closeReceipt&&<p className="text-xs font-mono break-all text-buy">{closeReceipt}</p>}
+              {closeError&&<p role="alert" className="text-xs text-destructive">{closeError}</p>}
+            </div>
+          )}
         </div>
       )}
     </div>

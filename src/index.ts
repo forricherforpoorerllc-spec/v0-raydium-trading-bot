@@ -6,11 +6,16 @@ import promptSync from 'prompt-sync';
 import { closeTokenAccountsAndSendBalance } from './addedOptions';
 import { getPoolInfoForToken } from './pool-keys';
 import { swapConfig } from './swapConfig';
+import { reconcileCustodyJournal } from './custodyJournal';
+import { reconcileTradeJournal } from './tradeJournal';
+import { journalSessionIds } from './sessionIdentity';
+import { acquireRecoveryPidFence } from './recoveryFence';
 import RaydiumSwap, { createConnection } from './RaydiumSwap';
 import {
   formatTimestampToEST,
   distributeSol,
   loadSession,
+  loadSessionForRecovery,
   getSolBalance,
   distributeTokens,
   saveSession,
@@ -19,7 +24,7 @@ import {
 } from './utility';
 import { dynamicTrade } from './dynamicTrade';
 import axios from 'axios';
-import { getTokenBalance } from './startTrading';
+import { getTokenBalance, stopListeningForPauseCommand } from './startTrading';
 import WalletWithNumber from './wallet';
 import { runWithAutoRestart as runWithAutoRestartGeneric } from './restartRunner';
 import {
@@ -38,7 +43,7 @@ import {
   printHolderTable,
   monitorAndFreeze,
 } from './launch';
-import { installShutdownHandlers, onShutdown } from './shutdown';
+import { installShutdownHandlers, finishGracefulShutdown } from './shutdown';
 import { alertCrash, alertShutdown } from './alerts';
 import { closeLogStream } from './logger';
 
@@ -127,6 +132,19 @@ async function runWithAutoRestart(
   name: string,
   sessionFileName?: string
 ): Promise<void> {
+  // Reconstruct durable receipts for THIS session before accepting any
+  // restart; stale wallet balances are not proof that a trade never landed.
+  const journalIds = journalSessionIds(sessionFileName);
+  process.env.BOT_SESSION_ID = journalIds[0];
+  for (const journalId of journalIds) {
+    const custodyReceipts = await reconcileCustodyJournal(conn,journalId);
+    const tradeReceipts = await reconcileTradeJournal(conn,journalId);
+    if (custodyReceipts.unresolved > 0 || custodyReceipts.failed > 0 ||
+        tradeReceipts.unresolved > 0 || tradeReceipts.failed > 0) {
+      throw new Error('CLI restart blocked: unresolved custody/trade receipts for ' +
+        journalId + '. Reconcile signatures and balances before trading');
+    }
+  }
   await runWithAutoRestartGeneric({
     initialState: {
       admin,
@@ -278,7 +296,8 @@ async function main() {
         if (importAdmin === '1') {    
           const adminPrivateKey = prompt('Enter admin wallet private key: ');
           adminWallet = createWalletWithNumber(adminPrivateKey, 0);
-          log(`Admin wallet imported\nPublic Key: ${adminWallet.publicKey}\nPrivate Key: ${adminWallet.privateKey}`, 'white');
+          log(`Admin wallet imported\nPublic Key: ${adminWallet.publicKey}`, 'white');
+        log('Wallet private key stored in encrypted session recovery; never print secrets to process logs.', 'yellow');
 
           log(`Updating session file with admin wallet details: ${currentSessionFileName}`, 'cyanBright');
           if (!await saveSession(adminWallet, [], SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
@@ -295,7 +314,8 @@ async function main() {
         } else {
           log('Creating admin wallet...', 'cyanBright');
           adminWallet = new WalletWithNumber();
-          log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}\nPrivate Key: ${adminWallet.privateKey}`, 'white');
+          log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}`, 'white');
+        log('Wallet private key stored in encrypted session recovery; never print secrets to process logs.', 'yellow');
 
           log(`Updating session file with admin wallet details: ${currentSessionFileName}`, 'cyanBright');
           if (!await saveSession(adminWallet, [], SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
@@ -380,31 +400,60 @@ async function main() {
       const fileOpt = parseInt(prompt('Choose Number: '), 10);
       const selectedFile = sessionFiles[fileOpt - 1];
 
-      // Load session data
-      const sessionData = await loadSession(selectedFile) as SessionData;
+      if (!selectedFile) throw new Error('Invalid session selection');
+      console.log(chalk.blueBright('Select a point to restart or recover:'));
+      console.log(chalk.white('[1] After token discovery\n[2] After admin wallet creation\n[3] After wallet generation\n[4] After wallet funding\n[5] Token transfer to wallets\n[6] Recover all archived/active wallet assets'));
+      const restartOpt = parseInt(prompt('Choose Number: '), 10);
 
-      // Initialize admin wallet
-      adminWallet = createWalletWithNumber(sessionData.admin.privateKey, sessionData.admin.number);
+      if (restartOpt === 6) {
+        // Never load a stopped/interrupted generation through the regular
+        // trading restart loader: it deliberately rejects partial rotations.
+        const journalIds = journalSessionIds(selectedFile);
+        const custodySessionId = journalIds[0];
+        const releaseFence = acquireRecoveryPidFence(SESSION_DIR, custodySessionId);
+        try {
+        const recovery = await loadSessionForRecovery(selectedFile);
+        process.env.BOT_SESSION_ID = custodySessionId;
+        for (const journalId of journalIds) {
+          const custody = await reconcileCustodyJournal(connection, journalId);
+          const trades = await reconcileTradeJournal(connection, journalId);
+          if (custody.unresolved > 0 || trades.unresolved > 0) {
+            throw new Error('CUSTODY_RECOVERY_UNRESOLVED_RECEIPTS: ' + journalId +
+              ' has unknown signatures; inspect original transactions before any new transfer');
+          }
+          if (custody.failed > 0 || trades.failed > 0) {
+            console.log(chalk.yellow('[Recovery] ' + journalId +
+              ' has confirmed failed receipts; do not resend old transactions. Read balances afresh.'));
+          }
+        }
+        console.log(chalk.cyan('[Recovery] Loaded ' + recovery.wallets.length +
+          ' unique active/archived/holder wallets; rotation=' + (recovery.rotationStage??'none')));
+        await closeTokenAccountsAndSendBalance(recovery.admin,recovery.wallets,'',connection);
+        console.log(chalk.green('Recovered all enumerated wallets without burning tokens.'));
+        } finally {
+          releaseFence();
+        }
+        return;
+      }
 
-      // Initialize trading wallets
+      // Ordinary trading restart still refuses interrupted rotations.
+      const sessionData = await loadSession(selectedFile) as SessionData | null;
+      if (!sessionData) throw new Error('Session restart could not load wallet keys');
+      adminWallet = createWalletWithNumber(sessionData.admin.privateKey,sessionData.admin.number);
       tradingWallets = sessionData.wallets.map(wallet =>
-        createWalletWithNumber(wallet.privateKey, wallet.number)
+        createWalletWithNumber(wallet.privateKey,wallet.number)
       );
-
       tokenAddress = sessionData.tokenAddress;
       tokenName = sessionData.tokenName;
       poolKeys = sessionData.poolKeys;
       sessionTimestamp = sessionData.timestamp;
       currentSessionFileName = selectedFile;
 
-      console.log(chalk.blueBright('Select a point to restart:'));
-      console.log(chalk.white('[1] After token discovery\n[2] After admin wallet creation\n[3] After wallet generation\n[4] After wallet funding\n[5] Token transfer to wallets\n[6] Close Token Account & Send Balance to Admin'));
-      const restartOpt = parseInt(prompt('Choose Number: '), 10);
-
       if (restartOpt === 1) {
         log('Creating admin wallet...', 'cyanBright');
         adminWallet = new WalletWithNumber();
-        log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}\nPrivate Key: ${adminWallet.privateKey}`, 'white');
+        log(`Admin wallet generated\nPublic Key: ${adminWallet.publicKey}`, 'white');
+        log('Wallet private key stored in encrypted session recovery; never print secrets to process logs.', 'yellow');
 
         log(`Updating session file with admin wallet details: ${currentSessionFileName}`, 'cyanBright');
         if (!await saveSession(adminWallet, [], SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
@@ -441,7 +490,7 @@ async function main() {
           return;
         }
 
-        const amountToDisperse = solToSend / numWallets;
+        const amountToDisperse = solToSend;
         log(`Dispersing ${amountToDisperse.toFixed(6)} SOL to ${numWallets} wallets...`, 'cyanBright');
         const { successWallets } = await distributeSol(adminWallet, tradingWallets, amountToDisperse, connection);
         tradingWallets = successWallets;
@@ -515,15 +564,6 @@ async function main() {
         }
       }
 
-      if (restartOpt === 6) {
-        try {
-          await closeTokenAccountsAndSendBalance(adminWallet, tradingWallets, tokenAddress, connection);
-          console.log(chalk.green('All token accounts closed and balances sent to admin wallet.'));
-        } catch (error) {
-          console.log(chalk.red(`Error in closing token accounts and sending balances: ${error.message}`));
-        }
-      }
-
     } else if (sessionOpt === 3) {
       // ── OPTION 3: Launch a new token ──────────────────────────────────────
       console.log(chalk.bold.white('\n╔══════════════════════════════════════════════════════════════╗'));
@@ -588,9 +628,18 @@ async function main() {
 
       // Estimate required SOL
       const snipeTotal = launchConfig.SNIPE_WALLET_COUNT * launchConfig.SNIPE_SOL_PER_WALLET;
+      // Cover actual Raydium CPMM mainnet creation fee (0.15 SOL), vault
+      // rent and metadata overhead BEFORE funding snipe wallets. The old
+      // 0.05 SOL estimate underfunded working launch routes.
+      const snipeGas=launchConfig.SNIPE_WALLET_COUNT*0.005;
+      const launchTips=(launchConfig.LAUNCH_TIP_LAMPORTS/1e9)*
+        (mode==='raydium'?(launchConfig.SNIPE_WALLET_COUNT>0?1:0):1);
       const launchCosts = mode === 'raydium'
-        ? launchConfig.INITIAL_LIQUIDITY_SOL + snipeTotal + 0.05 // pool creation fee ~0.05
-        : launchConfig.PUMPFUN_DEV_BUY_SOL + snipeTotal + 0.02;
+        ? launchConfig.INITIAL_LIQUIDITY_SOL+snipeTotal+snipeGas+
+          0.15+0.05+ // paid pool creation and pool/vault rent
+          Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)+0.05+launchTips
+        : launchConfig.PUMPFUN_DEV_BUY_SOL+snipeTotal+snipeGas+
+          Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)+0.02+launchTips;
       if (adminSolBal < launchCosts) {
         log(`Warning: admin has ${adminSolBal.toFixed(4)} SOL but launch needs ~${launchCosts.toFixed(4)} SOL`, 'red');
         if (!swapConfig.DRY_RUN) {
@@ -606,6 +655,17 @@ async function main() {
       }
       log(`Generated ${snipeWallets.length} snipe wallets`, 'magentaBright');
 
+      // Persist all generated launch keys BEFORE funding wallets, minting,
+      // submitting a Jito bundle or charging launch fees. This is a durable
+      // encrypted recovery copy even if the launch crashes mid-operation.
+      const launchRecoveryTime = new Date().toISOString();
+      const launchRecoveryFile = 'LaunchRecovery_' + Date.now() + '_' + require('crypto').randomBytes(3).toString('hex') + '_session.json';
+      if (!await saveSession(adminWallet, snipeWallets, SESSION_DIR,
+        'LaunchRecovery', launchRecoveryTime, 'PENDING_LAUNCH', null, launchRecoveryFile)) {
+        throw new Error('Encrypted launch wallet recovery file was not saved; funding aborted');
+      }
+      process.env.BOT_SESSION_ID = journalSessionIds(launchRecoveryFile)[0];
+
       // Fund snipe wallets
       if (snipeWallets.length > 0) {
         const fundPerWallet = launchConfig.SNIPE_SOL_PER_WALLET + 0.005; // +0.005 for fees
@@ -620,6 +680,7 @@ async function main() {
       // ── Execute launch ──────────────────────────────────────────────────
       let mintAddress: string;
       let lpMintAddress: string | null = null;
+      let raydiumSnipeNeedsReview = false;
 
       if (mode === 'pumpfun') {
         const result = await launchPumpfun(adminWallet, snipeWallets, connection);
@@ -635,8 +696,11 @@ async function main() {
         lpMintAddress = result.lpMint !== 'unknown' ? result.lpMint : null;
 
         if (result.bundleResult.status !== 'landed') {
-          log(`Launch bundle ${result.bundleResult.status} — aborting. Check on-chain.`, 'red');
-          return;
+          // launchRaydium() already confirmed the CPMM pool. The returned
+          // bundleResult describes only the optional snipe bundle; never
+          // skip LP burn or authority revocations because a snipe failed.
+          raydiumSnipeNeedsReview = true;
+          log(`Raydium pool confirmed; optional snipe bundle ${result.bundleResult.status}. Post-launch operations will still run.`, 'yellow');
         }
       }
 
@@ -646,6 +710,14 @@ async function main() {
 
       // ── Post-launch operations (revoke, burn) ───────────────────────────
       await runPostLaunch(adminWallet, mintAddress, lpMintAddress, connection);
+
+      if (raydiumSnipeNeedsReview) {
+        // Pool creation was successful; optional snipe receipts still need
+        // reconciliation. LaunchRecovery was durably saved before any send.
+        // Do not start unrelated trades while an optional snipe is unresolved.
+        log('Raydium pool post-launch actions completed. Check the optional Jito snipe receipts and wallet recovery before starting a trading session.', 'yellow');
+        return;
+      }
 
       // ── Save session ────────────────────────────────────────────────────
       sessionTimestamp = new Date().toISOString();
@@ -674,7 +746,7 @@ async function main() {
       }
 
       if (!await saveSession(adminWallet, snipeWallets, SESSION_DIR, tokenName, sessionTimestamp, tokenAddress, poolKeys, currentSessionFileName)) {
-        log('Error saving session. Continuing to trading...', 'red');
+        throw new Error('Launch wallet recovery file was not saved; refusing subsequent trading');
       }
 
       // ── Transition to volume trading ────────────────────────────────────
@@ -981,15 +1053,21 @@ async function main() {
       return;
     }
   } catch (error) {
+    process.exitCode = 1;
     log('Unhandled error in main function', 'redBright');
     log(error, 'redBright');
     alertCrash(error instanceof Error ? error : new Error(String(error)), 'main').catch(() => {});
   } finally {
-    closeLogStream();
+    try { await finishGracefulShutdown(); }
+    finally {
+      stopListeningForPauseCommand();
+      closeLogStream();
+    }
   }
 }
 
 main().catch(error => {
+  process.exitCode = 1;
   log('Unhandled error in main function', 'redBright');
   log(error, 'redBright');
   alertCrash(error instanceof Error ? error : new Error(String(error)), 'main:uncaught').catch(() => {});

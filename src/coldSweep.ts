@@ -19,7 +19,8 @@ const log = createLogger('cold-sweep');
  */
 export async function sweepToColdWallet(
   adminWallet: WalletWithNumber,
-  connection: Connection
+  connection: Connection,
+  reservedForNextLapSol = 0,
 ): Promise<number> {
   const coldAddress = swapConfig.COLD_WALLET_ADDRESS;
   if (!coldAddress) return 0;
@@ -40,8 +41,20 @@ export async function sweepToColdWallet(
   }
 
   const adminBalance = await getSolBalance(adminWallet, connection);
-  const keepAmount = swapConfig.COLD_WALLET_MIN_KEEP_SOL;
-  const sweepAmount = adminBalance - keepAmount;
+  const configuredKeep = swapConfig.COLD_WALLET_MIN_KEEP_SOL;
+  if (!Number.isFinite(reservedForNextLapSol) || reservedForNextLapSol < 0) {
+    throw new Error('Invalid next-lap funding reserve; refusing cold sweep');
+  }
+  const keepAmount = Math.max(configuredKeep, reservedForNextLapSol);
+  if (!Number.isFinite(keepAmount) || keepAmount < 0) {
+    throw new Error('Invalid cold-wallet minimum keep amount');
+  }
+  // The admin pays the network fee. Do not sweep the entire excess and
+  // accidentally dip below the configured minimum after confirmation.
+  const transactionFeeReserveSol = swapConfig.DRY_RUN ? 0 : 0.00005;
+  const sweepAmount = Math.max(0, Math.floor(
+    (adminBalance - keepAmount - transactionFeeReserveSol) * 1e9,
+  ) / 1e9);
 
   if (sweepAmount < 0.01) {
     log.debug(`Admin balance ${adminBalance.toFixed(6)} SOL — nothing to sweep (keep: ${keepAmount})`);
@@ -61,7 +74,7 @@ export async function sweepToColdWallet(
     return sweepAmount;
   } catch (err: any) {
     log.error(`Cold wallet sweep failed: ${err.message}`);
-    return 0;
+    throw new Error('Cold-wallet sweep outcome not confirmed: ' + err.message);
   }
 }
 

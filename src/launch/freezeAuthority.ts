@@ -18,19 +18,17 @@ import {
   Keypair,
   PublicKey,
   Transaction,
-  sendAndConfirmTransaction,
 } from '@solana/web3.js';
 import {
   createFreezeAccountInstruction,
   createThawAccountInstruction,
-  TOKEN_PROGRAM_ID,
-  TOKEN_2022_PROGRAM_ID,
-  AccountLayout,
-} from '@solana/spl-token';
+ } from '@solana/spl-token';
 import bs58 from 'bs58';
 import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
 import WalletWithNumber from '../wallet';
+import {submitCustodyTransfer} from '../custodySettlement';
+import {readFreezeMintState,requireFreezeAuthority,inspectFreezeTokenAccount,readFreezeHolderAccounts} from './freezeProgramSafety';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -67,34 +65,16 @@ export async function getTokenHolders(
     ];
   }
 
-  // Query both Token Program and Token-2022 — many new mints use Token-2022
-  const filters = [
-    { dataSize: AccountLayout.span },                       // token accounts only
-    { memcmp: { offset: 0, bytes: mint.toBase58() } },      // matching mint
-  ];
-
-  let accounts: Awaited<ReturnType<Connection['getProgramAccounts']>>;
-  try {
-    const [legacy, token2022] = await Promise.all([
-      connection.getProgramAccounts(TOKEN_PROGRAM_ID, { filters }),
-      connection.getProgramAccounts(TOKEN_2022_PROGRAM_ID, { filters }).catch(() => []),
-    ]);
-    accounts = [...legacy, ...token2022];
-  } catch {
-    // Fallback: some RPCs don't support Token-2022 getProgramAccounts
-    accounts = await connection.getProgramAccounts(TOKEN_PROGRAM_ID, { filters });
-  }
-
-  const holders: TokenHolder[] = [];
-  for (const { pubkey, account } of accounts) {
-    const decoded = AccountLayout.decode(account.data);
-    holders.push({
-      tokenAccount: pubkey.toBase58(),
-      owner: new PublicKey(decoded.owner).toBase58(),
-      balance: decoded.amount,
-      isFrozen: decoded.state === 2, // AccountState.Frozen === 2
-    });
-  }
+  // Use the SAME mint-owner program selection and extension-aware
+  // enumeration as the authenticated dashboard. Token-2022 token accounts
+  // may be larger than the classic 165-byte account layout.
+  const state=await readFreezeMintState(connection,mint);
+  const accounts=await readFreezeHolderAccounts(connection,mint,state);
+  const holders: TokenHolder[]=accounts.map(account=>({
+    tokenAccount:account.address.toBase58(),
+    owner:account.owner.toBase58(),
+    balance:account.amount,isFrozen:account.isFrozen,
+  }));
 
   // Sort by balance descending
   holders.sort((a, b) => (b.balance > a.balance ? 1 : b.balance < a.balance ? -1 : 0));
@@ -117,16 +97,18 @@ export async function freezeAccount(
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
   const mint = new PublicKey(mintAddress);
   const tokenAccount = new PublicKey(tokenAccountAddress);
-
+  const state=await readFreezeMintState(connection,mint);
+  requireFreezeAuthority(state,adminKeypair.publicKey);
+  const current=await inspectFreezeTokenAccount(connection,tokenAccount,mint,state);
+  if(current.isFrozen)throw Error('Account is already frozen');
   const tx = new Transaction().add(
     createFreezeAccountInstruction(
-      tokenAccount,   // account to freeze
-      mint,           // mint
-      adminKeypair.publicKey,  // freeze authority
+      tokenAccount,mint,adminKeypair.publicKey,[],state.programId,
     ),
   );
-
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{
+    sessionId:'freeze_'+mintAddress,
+  });
   console.log(chalk.cyan(`  Froze account ${tokenAccountAddress} — tx: ${sig}`));
   return sig;
 }
@@ -147,16 +129,18 @@ export async function thawAccount(
   const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWallet.privateKey));
   const mint = new PublicKey(mintAddress);
   const tokenAccount = new PublicKey(tokenAccountAddress);
-
+  const state=await readFreezeMintState(connection,mint);
+  requireFreezeAuthority(state,adminKeypair.publicKey);
+  const current=await inspectFreezeTokenAccount(connection,tokenAccount,mint,state);
+  if(!current.isFrozen)throw Error('Account is not frozen');
   const tx = new Transaction().add(
     createThawAccountInstruction(
-      tokenAccount,   // account to thaw
-      mint,           // mint
-      adminKeypair.publicKey,  // freeze authority
+      tokenAccount,mint,adminKeypair.publicKey,[],state.programId,
     ),
   );
-
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair]);
+  const sig = await submitCustodyTransfer(connection,tx,adminKeypair,[],{
+    sessionId:'freeze_'+mintAddress,
+  });
   console.log(chalk.cyan(`  Thawed account ${tokenAccountAddress} — tx: ${sig}`));
   return sig;
 }

@@ -1,73 +1,39 @@
 #!/usr/bin/env node
 /**
- * scripts/cleanup-sessions.mjs
+ * Aged-session retention audit — intentionally NEVER deletes wallet records.
  *
- * Run nightly via cron / systemd timer. Deletes session JSON files and their
- * sidecar files (.pid, _sellall.flag) older than CLEANUP_DAYS (default 30) so
- * SESSION_DIR doesn't grow unbounded.
+ * Recovery must not be based on file age. A trading session may have tokens,
+ * uncollected SOL, unresolved receipts, or an interrupted rotation months
+ * after its last modification. Verified close moves files to .closed; only
+ * a separate explicitly authorized recovery/retention workflow may purge.
  *
- * Wallet recovery CSVs in RECOVERY_DIR are NEVER touched — those are the
- * permanent backup the user/operator falls back to.
- *
- * Usage:
- *   node scripts/cleanup-sessions.mjs
- *   CLEANUP_DAYS=60 SESSION_DIR=/data/sessions node scripts/cleanup-sessions.mjs
- *   DRY_RUN=true   node scripts/cleanup-sessions.mjs   # report only
+ * This cron-safe script counts old sessions without touching session JSON,
+ * PID sentinels, sell-all requests, Jito/custody journals or backup keys.
  */
-
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-const SESSION_DIR  = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
-const CLEANUP_DAYS = Math.max(1, parseInt(process.env.CLEANUP_DAYS || '30', 10))
-const DRY_RUN      = process.env.DRY_RUN === 'true'
-const cutoff       = Date.now() - CLEANUP_DAYS * 24 * 60 * 60 * 1000
+const SESSION_DIR = process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
+const cleanupDays = Number(process.env.CLEANUP_DAYS || '30')
+if (!Number.isSafeInteger(cleanupDays) || cleanupDays < 1) {
+  throw new Error('Invalid CLEANUP_DAYS: expected a positive integer')
+}
+const cutoff = Date.now() - cleanupDays * 86400_000
 
 if (!fs.existsSync(SESSION_DIR)) {
-  console.log(`[cleanup] session dir not found: ${SESSION_DIR} — nothing to do`)
+  console.log('[cleanup] session directory absent; no files touched')
   process.exit(0)
 }
-
-const all = fs.readdirSync(SESSION_DIR)
-const sessions = all.filter(f => f.endsWith('_session.json'))
-const sidecarSuffixes = ['.pid', '_sellall.flag']
-
-let deleted = 0
-let kept    = 0
-let bytes   = 0
-
-for (const file of sessions) {
-  const full = path.join(SESSION_DIR, file)
-  let stat
-  try { stat = fs.statSync(full) } catch { continue }
-
-  if (stat.mtimeMs >= cutoff) { kept++; continue }
-
-  // Skip if a pid file still exists for this session — it might be running
-  const sessionId = file.replace(/_session\.json$/, '')
-  const pidPath = path.join(SESSION_DIR, `${sessionId}.pid`)
-  if (fs.existsSync(pidPath)) {
-    let pidAlive = false
-    try {
-      const pid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
-      if (Number.isFinite(pid)) {
-        try { process.kill(pid, 0); pidAlive = true } catch { /* dead */ }
-      }
-    } catch { /* ignore */ }
-    if (pidAlive) { kept++; continue }
-  }
-
-  bytes += stat.size
-  if (DRY_RUN) {
-    console.log(`[cleanup] would delete ${file} (${Math.round(stat.size / 1024)} KB)`)
-  } else {
-    try { fs.unlinkSync(full) } catch { /* ignore */ }
-    for (const suf of sidecarSuffixes) {
-      try { fs.unlinkSync(path.join(SESSION_DIR, `${sessionId}${suf}`)) } catch { /* ignore */ }
-    }
-  }
-  deleted++
+let old = 0, recent = 0, bytes = 0
+for (const entry of fs.readdirSync(SESSION_DIR, { withFileTypes: true })) {
+  if (!entry.isFile() || !entry.name.endsWith('_session.json')) continue
+  const file = path.join(SESSION_DIR, entry.name)
+  const stat = fs.statSync(file)
+  if (stat.mtimeMs < cutoff) {
+    old++
+    bytes += stat.size
+  } else recent++
 }
-
-const verb = DRY_RUN ? 'would delete' : 'deleted'
-console.log(`[cleanup] ${verb} ${deleted} session(s) older than ${CLEANUP_DAYS}d, freeing ~${Math.round(bytes / 1024)} KB. Kept ${kept}.`)
+console.log('[cleanup] audit only: ' + old + ' sessions older than ' +
+  cleanupDays + ' days (' + bytes + ' bytes), ' + recent + ' newer')
+console.log('[cleanup] 0 wallet/session records deleted. Verified close/archive is required before retention cleanup.')

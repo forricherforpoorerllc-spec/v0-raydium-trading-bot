@@ -5,7 +5,7 @@ import {
   Activity, Wallet, BarChart3, ArrowUpRight, ExternalLink,
   PlayCircle, RefreshCw, Zap, ChevronRight, Repeat2, Flame,
   TrendingUp, TrendingDown, PauseCircle, StopCircle, XCircle, X,
-  AlertTriangle, Coins, RotateCcw, Droplets, Loader2,
+  AlertTriangle, Coins, RotateCcw, Droplets, Loader2, ArrowLeftRight,
 } from "lucide-react"
 import Link from "next/link"
 import { useSessions, useEventStream } from "@/lib/hooks"
@@ -309,8 +309,16 @@ export default function DashboardOverview() {
             Choose a pipeline to get started. You can always create more sessions later.
           </p>
         </div>
-        <div className="grid sm:grid-cols-3 gap-4 w-full">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
           {[
+            {
+              href: "/dashboard/spot",
+              icon: ArrowLeftRight,
+              title: "Swap Preview",
+              desc: "Enter a token and amount. Solana routes are found automatically.",
+              accent: "border-primary/30 hover:bg-primary/5",
+              iconCls: "text-primary bg-primary/10",
+            },
             {
               href: "/dashboard/pumpfun",
               icon: Flame,
@@ -565,8 +573,9 @@ export default function DashboardOverview() {
       </div>
 
       {/* Quick actions */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {[
+          { href: "/dashboard/spot",        icon: ArrowLeftRight, label: "Swap Preview", desc: "Automatic Solana routing" },
           { href: "/dashboard/pumpfun",     icon: Flame,     label: "New pump.fun Launch", desc: "Launch on bonding curve" },
           { href: "/dashboard/volume",      icon: Activity,  label: "New Volume Bot",       desc: "Multi-wallet volume" },
           { href: "/dashboard/create-pool", icon: Droplets,  label: "Create Pool",          desc: "Raydium CPMM deploy" },

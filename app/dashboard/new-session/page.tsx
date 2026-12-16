@@ -30,7 +30,7 @@ interface TokenData {
 
 interface PoolData {
   poolId: string; poolType: string; baseMint: string; quoteMint: string
-  dex?: string; priceUsd?: string; volume24h?: number; liquidity?: number; fdv?: number
+  pumpStage?: 'bonding-curve' | 'graduated'; dex?: string; priceUsd?: string; volume24h?: number; liquidity?: number; fdv?: number
 }
 
 
@@ -82,7 +82,7 @@ function PoolDetectionStatus({ done }: { done: boolean }) {
     <div className="p-3 rounded-md bg-background border border-border">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-mono text-muted-foreground">
-          {done ? "Pool keys confirmed" : `Scanning Raydium V4... (${attempt}/${MAX})`}
+          {done ? "Pool identified" : `Scanning Solana trading venues... (${attempt}/${MAX})`}
         </span>
         {done
           ? <CheckCircle className="w-3.5 h-3.5 text-buy" />
@@ -240,7 +240,8 @@ export default function NewSessionPage() {
           setPoolFound(true)
           setPoolData({
             poolId: p.poolId,
-            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : (p.poolType || "AMM"),
+            poolType: p.poolType === "bonding-curve" ? "PumpSwap" : p.poolType,
+            pumpStage: p.pumpStage,
             baseMint: p.baseMint || tokenAddress,
             quoteMint: p.quoteMint || "So11111111111111111111111111111111111111112",
             dex: p.dex,
@@ -250,7 +251,7 @@ export default function NewSessionPage() {
             fdv: p.fdv,
           })
         } else {
-          setTokenError("No Raydium pool found for this token.")
+          setTokenError("Mint found, but no supported SOL-quoted trading pool is available yet.")
         }
       }
     } catch (err: any) {
@@ -281,6 +282,7 @@ export default function NewSessionPage() {
   // Confirm step — pre-submit error
   const [submitError, setSubmitError] = useState("")
   const [createPhase, setCreatePhase] = useState("")
+  const [createdDistributionIssue, setCreatedDistributionIssue] = useState<string | null>(null)
 
   // Session creation result — holds the real admin key returned by the API
   const [createdAdminKey, setCreatedAdminKey] = useState<string | null>(null)
@@ -878,7 +880,7 @@ export default function NewSessionPage() {
             <div className="flex flex-col gap-1.5">
               {[
                 { ok: true,  text: "Token validated via Dexscreener" },
-                { ok: true,  text: `Raydium V4 pool keys confirmed` },
+                { ok: true,  text: `${poolData?.poolType || "Supported Solana"} market located` },
                 { ok: true,  text: `Admin wallet ${adminKeyMode === "generate" ? "generated" : "imported"}` },
                 { ok: false, text: `Deposit SOL → admin wallet (confirm on dashboard)` },
                 { ok: false, text: `distributeSol() → ${walletCount} wallets × ${perWalletSol} SOL` },
@@ -929,6 +931,7 @@ export default function NewSessionPage() {
                 setSubmitError("")
                 setCreatePhase("Checking admin wallet balance")
                 setCreatedSessionId(null)
+                setCreatedDistributionIssue(null)
                 setCreatedAdminWallet(null)
                 setCreatedWallets(null)
                 setCreatedWalletBalances(null)
@@ -963,20 +966,28 @@ export default function NewSessionPage() {
                     },
                   })
                   if (res.data?.sessionId) {
-                    setCreatePhase("Distributing SOL to trading wallets")
-                    try {
-                      await api.distributeCollect(res.data.sessionId, 'distribute')
-                    } catch (distErr: any) {
-                      throw new Error(`Session created but SOL distribution failed: ${distErr.message || distErr}. Fund wallets manually from the Sessions page before starting.`)
-                    }
-                    setCreatePhase("Loading created wallets and balances")
-                    setCreatedSessionId(res.data.sessionId)
+                    const sessionId=res.data.sessionId
+                    // Session creation succeeded; never lose its wallet IDs
+                    // if subsequent SOL/token distribution is interrupted.
+                    setCreatedSessionId(sessionId)
                     setCreatedAdminKey(adminKey)
                     setCreatedAdminWallet(res.data.adminWallet || adminPubkey || null)
                     setCreatedWallets(res.data.wallets || [])
-                    setLaunching(false)
+                    setCreatePhase("Distributing SOL"+(distributeTokens?" and tokens":"")+" to trading wallets")
+                    try {
+                      const dist=await api.distributeCollect(sessionId,'distribute',{distributeTokens})
+                      if(!dist.data || dist.data.failedWallets>0)
+                        throw new Error('Distribution returned incomplete wallet receipts')
+                    }catch(distErr:any){
+                      const issue='Session '+sessionId+' was created but wallet distribution is not fully confirmed: '+
+                        (distErr?.message || String(distErr))+
+                        '. View the original session and custody receipts before starting trades or repeating funding.'
+                      setCreatedDistributionIssue(issue)
+                    }
                     setCreatePhase("")
-                    // navigation happens from inside the modal — user must confirm they saved the key
+                    setLaunching(false)
+                    // Always display the original-wallet modal, including
+                    // when distribution needs reconciliation.
                   }
                 } catch (err: any) {
                   toast(err.message || "Session creation failed", "error")
@@ -999,6 +1010,13 @@ export default function NewSessionPage() {
               <CheckCircle className="w-5 h-5 text-buy" />
               <h3 className="text-sm font-bold">Session Created</h3>
             </div>
+
+            {createdDistributionIssue && (
+              <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                <p className="font-semibold mb-1">Session created; distribution needs reconciliation</p>
+                <p>{createdDistributionIssue}</p>
+              </div>
+            )}
 
             <div className="grid sm:grid-cols-3 gap-3 text-xs">
               <div className="p-3 rounded-md bg-background border border-border">

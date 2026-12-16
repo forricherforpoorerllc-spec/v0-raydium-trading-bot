@@ -295,7 +295,9 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                   {balances.slice(0, 12).map((wallet) => (
                     <div key={`${wallet.role}-${wallet.number}-${wallet.address}`} className="grid grid-cols-[70px_1fr_90px_110px] gap-3 px-3 py-2 border-b border-border last:border-0 text-xs items-center">
                       <span className={`font-mono ${wallet.role === "admin" ? "text-primary" : "text-muted-foreground"}`}>
-                        {wallet.role === "admin" ? "ADMIN" : `W${wallet.number}`}
+                        {wallet.role === "admin" ? "ADMIN" :
+                          wallet.role === "holder" ? "HOLDER" :
+                          wallet.role === "archived" ? "ARCH" : `W${wallet.number}`}
                       </span>
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-mono text-foreground truncate">{wallet.address}</span>
@@ -310,7 +312,7 @@ function SessionCard({ session, onRefresh }: { session: SessionSummary; onRefres
                 </div>
 
                 {balances.length > 12 && (
-                  <p className="text-xs text-muted-foreground">Showing first 12 wallets. Refresh keeps balances current.</p>
+                  <p className="text-xs text-muted-foreground">Showing first 12 of {balances.length} wallets across active, archived and holder generations. Refresh keeps balances current.</p>
                 )}
               </>
             )}

@@ -1,31 +1,24 @@
 /**
  * raydiumLaunch.ts — Create an SPL token, launch a Raydium CPMM pool,
- * and snipe-buy in the same Jito bundle.
+ * and optionally submit later snipe buys via a separate Jito bundle.
  *
  * Flow:
  *   Phase 1 (pre-bundle, confirmed separately):
  *     1a. Create SPL token mint
  *     1b. Mint full supply to admin wallet
- *     1c. (Optional) Create on-chain metadata via Metaplex — skipped if dep not installed
+ *     1c. Create on-chain Metaplex metadata atomically with the mint and supply
  *
- *   Phase 2 (atomic Jito bundle):
- *     2a. Create Raydium CPMM pool (token + SOL liquidity)
- *     2b. Up to 3 snipe-buy transactions from separate wallets
- *     2c. Jito tip transaction
+ *   Phase 2 (signed, journaled RPC): create and confirm CPMM pool
+ *   Phase 3 (optional Jito bundle): submitted buy transactions plus tip
  *
- * Jito 5-slot constraint:
- *   Slot 1: create CPMM pool tx
- *   Slot 2-4: up to 3 snipe-buy txs
- *   Slot 5: tip tx
+ * Pool creation is not claimed atomic with the later bundle.
  */
 
 import {
   Connection,
   Keypair,
   PublicKey,
-  SystemProgram,
-  Transaction,
-  sendAndConfirmTransaction,
+  VersionedTransaction,
   LAMPORTS_PER_SOL,
 } from '@solana/web3.js';
 import {
@@ -41,13 +34,21 @@ import {
 import {
   Raydium,
   TxVersion,
+  CREATE_CPMM_POOL_PROGRAM,
+  CREATE_CPMM_POOL_FEE_ACC,
 } from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
 import bs58 from 'bs58';
 import chalk from 'chalk';
 import { swapConfig } from '../swapConfig';
 import { launchConfig } from './launchConfig';
+import {uploadMetadataToIPFS} from './pumpfunLaunch';
+import {buildAtomicSplMintWithMetadata} from './splMintWithMetadata';
+import {verifyFungibleMetadataAccount} from './metaplexMetadata';
+import {submitCustodyTransfer} from '../custodySettlement';
 import { sendJitoBundle, BundleResult } from '../jito';
+import { settleConfirmedCliLaunchFee, type ConfirmedCliLaunchFeeResult } from './confirmedCliLaunchFee';
+import { prepareTradeJournal, markTradeJournal } from '../tradeJournal';
 import WalletWithNumber from '../wallet';
 import RaydiumSwap from '../RaydiumSwap';
 
@@ -57,87 +58,43 @@ export interface RaydiumLaunchResult {
   mintKeypair: Keypair;
   poolId: string;
   lpMint: string;
+  poolSignature: string;
   bundleResult: BundleResult;
   snipeWallets: WalletWithNumber[];
+  launchFee?: ConfirmedCliLaunchFeeResult;
 }
 
 // CPMM program deployed on mainnet
-const RAYDIUM_CPMM_PROGRAM = new PublicKey(swapConfig.RAYDIUM_CPMM);
-// Fee destination — Raydium's official fee collection account for CPMM pool creation
-const CPMM_FEE_RECEIVER = new PublicKey('DNXgeM9EiQDMFv7TWGP3mo2NaBrq3fRRAJhRXW5qWbQ9');
+// Use published program and fee account constants from the PINNED SDK.
+// Previously the hardcoded fee receiver was WRONG for mainnet and would
+// make pool initialization fail when the fee transfer checks its accounts.
+const RAYDIUM_CPMM_PROGRAM = CREATE_CPMM_POOL_PROGRAM;
+const CPMM_FEE_RECEIVER = CREATE_CPMM_POOL_FEE_ACC;
 
 // ── Phase 1: Create the SPL token ─────────────────────────────────────────────
 async function createSPLToken(
   adminKeypair: Keypair,
   connection: Connection,
+  metadataUri: string,
 ): Promise<{ mintKeypair: Keypair; mintAddress: string; adminAta: PublicKey }> {
-  const mintKeypair = Keypair.generate();
-  const mintAddress = mintKeypair.publicKey.toBase58();
-  const decimals = launchConfig.TOKEN_DECIMALS;
-  const totalSupplyRaw = new BN(
-    Math.floor(launchConfig.TOKEN_TOTAL_SUPPLY * Math.pow(10, decimals)).toString()
+  const mintKeypair=Keypair.generate();
+  const mintAddress=mintKeypair.publicKey.toBase58();
+  const fields={name:launchConfig.TOKEN_NAME,symbol:launchConfig.TOKEN_SYMBOL,uri:metadataUri};
+  const adminAta=getAssociatedTokenAddressSync(mintKeypair.publicKey,adminKeypair.publicKey);
+  const tx=await buildAtomicSplMintWithMetadata(
+    adminKeypair,mintKeypair,connection,
+    launchConfig.TOKEN_TOTAL_SUPPLY,launchConfig.TOKEN_DECIMALS,fields,
   );
-
-  console.log(chalk.cyan(`  Creating SPL token mint: ${mintAddress}`));
-  console.log(chalk.gray(`    Decimals: ${decimals} | Supply: ${launchConfig.TOKEN_TOTAL_SUPPLY.toLocaleString()}`));
-
-  // Admin ATA for the new token
-  const adminAta = getAssociatedTokenAddressSync(
-    mintKeypair.publicKey,
-    adminKeypair.publicKey,
-    false,
-    TOKEN_PROGRAM_ID,
-    ASSOCIATED_TOKEN_PROGRAM_ID,
+  // Stable journal reference contains the mint address for reconciliation.
+  const sessionId='cli_raydium_mint_'+mintAddress;
+  const signature=await submitCustodyTransfer(connection,tx,adminKeypair,[mintKeypair],{sessionId});
+  const metadataPda=await verifyFungibleMetadataAccount(
+    connection,mintKeypair.publicKey,adminKeypair.publicKey,fields
   );
-
-  const lamportsForMint = await getMinimumBalanceForRentExemptMint(connection);
-
-  // Build single tx: create mint account → initialize mint → create ATA → mint supply
-  const tx = new Transaction().add(
-    // Allocate account for mint
-    SystemProgram.createAccount({
-      fromPubkey: adminKeypair.publicKey,
-      newAccountPubkey: mintKeypair.publicKey,
-      space: MINT_SIZE,
-      lamports: lamportsForMint,
-      programId: TOKEN_PROGRAM_ID,
-    }),
-    // Initialize mint
-    createInitializeMintInstruction(
-      mintKeypair.publicKey,
-      decimals,
-      adminKeypair.publicKey,   // mint authority
-      adminKeypair.publicKey,   // freeze authority
-      TOKEN_PROGRAM_ID,
-    ),
-    // Create admin's ATA
-    createAssociatedTokenAccountInstruction(
-      adminKeypair.publicKey,   // payer
-      adminAta,                 // ATA address
-      adminKeypair.publicKey,   // owner
-      mintKeypair.publicKey,    // mint
-    ),
-    // Mint total supply to admin
-    createMintToInstruction(
-      mintKeypair.publicKey,    // mint
-      adminAta,                 // destination
-      adminKeypair.publicKey,   // authority
-      BigInt(totalSupplyRaw.toString()),
-      [],
-      TOKEN_PROGRAM_ID,
-    ),
-  );
-
-  const { blockhash } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.feePayer = adminKeypair.publicKey;
-
-  const sig = await sendAndConfirmTransaction(connection, tx, [adminKeypair, mintKeypair]);
-  console.log(chalk.green(`  ✓ Token created — mint: ${mintAddress}`));
-  console.log(chalk.green(`  ✓ Supply minted to admin ATA: ${adminAta.toBase58()}`));
-  console.log(chalk.gray(`    tx: ${sig}`));
-
-  return { mintKeypair, mintAddress, adminAta };
+  console.log(chalk.green('  Token minted with verifiable Metaplex metadata: '+mintAddress));
+  console.log(chalk.gray('  Metadata PDA: '+metadataPda.toBase58()));
+  console.log(chalk.gray('  Mint transaction: '+signature));
+  return {mintKeypair,mintAddress,adminAta};
 }
 
 // ── Phase 2: Build CPMM pool creation tx (unsigned, for Jito bundle) ──────────
@@ -158,11 +115,13 @@ async function buildCreateCpmmPoolTx(
   // Fetch CPMM fee configs from Raydium API
   const cpmmConfigs = await raydium.api.getCpmmConfigs();
 
-  // Pick the config with the lowest trade fee rate (usually index 0)
+  // Raydium's standard tier is AmmConfig index 0 (0.25%). It is NOT
+  // the lowest-fee tier in mainnet's 26 active configs.
   if (!cpmmConfigs || cpmmConfigs.length === 0) {
     throw new Error('No CPMM configs returned from Raydium API');
   }
-  const feeConfig = cpmmConfigs.reduce((best, c) => c.tradeFeeRate < best.tradeFeeRate ? c : best);
+  const feeConfig = cpmmConfigs.find(c => Number(c.index) === 0);
+  if (!feeConfig) throw new Error('Standard CPMM fee tier index 0 is unavailable');
   console.log(chalk.gray(`    CPMM fee config: id=${feeConfig.id}, tradeFee=${feeConfig.tradeFeeRate}, createFee=${feeConfig.createPoolFee}`));
 
   const decimals = launchConfig.TOKEN_DECIMALS;
@@ -286,31 +245,42 @@ export async function launchRaydium(
       mintKeypair: fakeMintKeypair,
       poolId: fakePoolId,
       lpMint: fakeLpMint,
+      // Never present an invented on-chain signature for a simulated pool.
+      poolSignature: 'DRY_RUN_NO_BROADCAST',
       bundleResult: { bundleId: `DRY_RAYDIUM_${Date.now().toString(36)}`, status: 'landed' },
       snipeWallets,
     };
   }
 
+  // Fail BEFORE minting any token or charging the launch-platform fee
+  // if this mainnet wallet cannot cover the real Raydium CPMM creation
+  // fee (0.15 SOL), account rents and the requested seed liquidity.
+  const quoteSol=launchConfig.INITIAL_LIQUIDITY_SOL;
+  const tokenShare=launchConfig.INITIAL_LIQUIDITY_TOKEN_PERCENT;
+  if(!Number.isFinite(quoteSol)||quoteSol<=0||
+     !Number.isFinite(tokenShare)||tokenShare<=0||tokenShare>100)
+    throw Error('CPMM_LAUNCH_INVALID_LIQUIDITY_PARAMETERS');
+  const mintRent=await getMinimumBalanceForRentExemptMint(connection);
+  const metadataRentReserve=await connection.getMinimumBalanceForRentExemption(1000);
+  const platformFee=Math.ceil(Math.max(0,swapConfig.LAUNCH_PLATFORM_FEE_SOL)*LAMPORTS_PER_SOL);
+  const requiredLamports=Math.floor(quoteSol*LAMPORTS_PER_SOL)+
+    150_000_000+50_000_000+ // Raydium creation fee plus pool/vault rent reserve
+    mintRent+metadataRentReserve+platformFee+
+    (snipeWallets.length>0?launchConfig.LAUNCH_TIP_LAMPORTS:0)+
+    30_000_000; // priority fees, token ATA, fee and gas headroom
+  if(!Number.isSafeInteger(requiredLamports))
+    throw Error('CPMM_LAUNCH_INVALID_BUDGET');
+  const adminBalance=await connection.getBalance(adminKeypair.publicKey,'confirmed');
+  if(adminBalance<requiredLamports)
+    throw Error('CPMM_LAUNCH_INSUFFICIENT_SOL_NO_BROADCAST: required='+
+      (requiredLamports/LAMPORTS_PER_SOL).toFixed(6)+' available='+
+      (adminBalance/LAMPORTS_PER_SOL).toFixed(6)+
+      '; includes 0.15 SOL nonrefundable Raydium creation fee and account rent');
+
   // ── Phase 1: Create SPL token (confirmed separately) ────────────────────
   console.log(chalk.cyan('\n  Phase 1/3: Creating SPL token...'));
-  const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection);
-
-  // ── Launch fee (required) ───────────────────────────────────────────────
-  if (swapConfig.LAUNCH_PLATFORM_FEE_SOL > 0 && swapConfig.PLATFORM_FEE_WALLET) {
-    const feeLamports = Math.floor(swapConfig.LAUNCH_PLATFORM_FEE_SOL * LAMPORTS_PER_SOL);
-    const feeTx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: adminKeypair.publicKey,
-        toPubkey: new PublicKey(swapConfig.PLATFORM_FEE_WALLET),
-        lamports: feeLamports,
-      }),
-    );
-    try {
-      await sendAndConfirmTransaction(connection, feeTx, [adminKeypair]);
-    } catch (error) {
-      throw new Error(`Launch fee transfer failed: ${(error as Error).message}`);
-    }
-  }
+  const metadataUri=await uploadMetadataToIPFS();
+  const { mintKeypair, mintAddress, adminAta } = await createSPLToken(adminKeypair, connection, metadataUri);
 
   // ── Phase 2: Submit pool creation tx and wait for confirmation ──────────
   // The pool must exist on-chain before we can build snipe transactions.
@@ -321,21 +291,66 @@ export async function launchRaydium(
     adminKeypair, mintKeypair, connection,
   );
 
-  // Extract the signed pool creation tx and submit it directly
+  // Raydium builds the V0 transaction but does not guarantee all required
+  // signatures have been attached. Sign the fee payer and SDK signers.
+  // Do not associate a signed tx with a newly fetched confirmation blockhash:
+  // that blockhash may belong to an entirely different transaction.
   const poolTx = (poolCreateResult as any).transaction as import('@solana/web3.js').VersionedTransaction;
-  if (!poolTx) {
-    throw new Error(
-      'Raydium SDK did not return a transaction from createPool. ' +
-      'Ensure raydium-sdk-v2 >= 0.2.39-alpha.'
-    );
+  if (!(poolTx instanceof VersionedTransaction)) {
+    throw new Error('Raydium SDK did not return V0 CPMM creation transaction');
   }
-
-  const poolTxSig = await connection.sendTransaction(poolTx, { maxRetries: 3 });
-  console.log(chalk.gray(`  Waiting for pool creation confirmation: ${poolTxSig}`));
-  await connection.confirmTransaction(
-    { signature: poolTxSig, ...(await connection.getLatestBlockhash()) },
-    'confirmed',
-  );
+  if (!poolTx.message.staticAccountKeys[0]?.equals(adminKeypair.publicKey)) {
+    throw new Error('CPMM_CREATE_UNEXPECTED_FEE_PAYER');
+  }
+  const extra: Keypair[] = Array.isArray((poolCreateResult as any).signers)
+    ? (poolCreateResult as any).signers
+    : [];
+  poolTx.sign([adminKeypair, ...extra.filter(kp => !kp.publicKey.equals(adminKeypair.publicKey))]);
+  if (poolTx.signatures.length !== poolTx.message.header.numRequiredSignatures ||
+      poolTx.signatures.some(sig=>sig.every(byte=>byte===0))) {
+    throw new Error('CPMM_CREATE_MISSING_REQUIRED_SIGNATURE');
+  }
+  const poolTxSig = bs58.encode(Buffer.from(poolTx.signatures[0]));
+  // Persist signed transaction identity BEFORE its only RPC broadcast.
+  prepareTradeJournal(poolTx,poolTxSig,'pool-create');
+  let ack: string|undefined;
+  try {
+    ack = await connection.sendTransaction(poolTx,{
+      skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,
+    });
+    if(ack!==poolTxSig)throw Error('CPMM_CREATE_RPC_SIGNATURE_MISMATCH');
+    markTradeJournal(poolTxSig,'submitted',undefined,'Pool creation submitted');
+  }catch(error:any){
+    markTradeJournal(poolTxSig,'unknown',undefined,
+      'RPC submission unknown; reconcile signed pool receipt');
+    throw Error('CPMM_CREATE_SUBMISSION_OUTCOME_UNKNOWN '+poolTxSig+
+      '; reconcile original signature and pool ID, do not retry');
+  }
+  console.log(chalk.gray(`  Waiting for signed pool creation receipt: ${poolTxSig}`));
+  let landed=false;
+  for(let attempt=0;attempt<40;attempt++){
+    const status=await connection.getSignatureStatus(poolTxSig,{
+      searchTransactionHistory:true,
+    });
+    if(status.value?.err){
+      markTradeJournal(poolTxSig,'failed',undefined,JSON.stringify(status.value.err));
+      throw Error('CPMM_CREATE_ONCHAIN_FAILED '+poolTxSig);
+    }
+    if(status.value?.confirmationStatus==='confirmed' ||
+       status.value?.confirmationStatus==='finalized'){
+      markTradeJournal(poolTxSig,'confirmed',undefined,
+        'Signed pool creation receipt verified',status.value.slot);
+      landed=true;break;
+    }
+    if(attempt<39)await new Promise(r=>setTimeout(r,1300));
+  }
+  if(!landed){
+    markTradeJournal(poolTxSig,'unknown',undefined,'Receipt unavailable, no resend');
+    throw Error('CPMM_CREATE_OUTCOME_UNKNOWN '+poolTxSig+'; reconcile before any new launch');
+  }
+  const createdPool=await connection.getAccountInfo(new PublicKey(poolId),'confirmed');
+  if(!createdPool?.owner.equals(RAYDIUM_CPMM_PROGRAM))
+    throw Error('CPMM_CREATE_POOL_ACCOUNT_UNVERIFIED '+poolId);
   console.log(chalk.green(`  ✓ Pool confirmed: ${poolId}`));
 
   // ── Phase 3: Build snipe buys and send as a separate Jito bundle ────────
@@ -343,31 +358,50 @@ export async function launchRaydium(
   console.log(chalk.cyan('\n  Phase 3/3: Building snipe txs + sending Jito bundle...'));
 
   let snipeTxs: import('@solana/web3.js').VersionedTransaction[] = [];
+  let optionalBuildUnresolved=false;
   if (snipeWallets.length > 0 && poolId !== 'unknown') {
-    // Brief pause to ensure pool account propagates to Raydium API nodes
-    await new Promise(r => setTimeout(r, 3000));
-    snipeTxs = await buildSnipeBuyTxs(snipeWallets, mintAddress, poolId, connection);
+    try {
+      // Optional transaction preparation is not part of the already-confirmed
+      // pool settlement. A builder/RPC failure must preserve the pool result.
+      await new Promise(r => setTimeout(r, 3000));
+      snipeTxs = await buildSnipeBuyTxs(snipeWallets, mintAddress, poolId, connection);
+    }catch {
+      optionalBuildUnresolved=true;
+      console.log(chalk.yellow('  Optional bundle could not be prepared; confirmed pool identity retained.'));
+    }
   }
 
   let bundleResult: BundleResult;
-  if (snipeTxs.length > 0) {
-    if (snipeTxs.length > 4) {
-      throw new Error(
-        `Snipe bundle has ${snipeTxs.length} txs but max is 4 (tip = slot 5). ` +
-        `Reduce LAUNCH_SNIPE_WALLET_COUNT to ≤4.`
-      );
-    }
-    console.log(chalk.cyan(`  Sending Jito snipe bundle [${snipeTxs.length} txs + tip]...`));
-    const originalTip = swapConfig.JITO_TIP_LAMPORTS;
-    (swapConfig as any).JITO_TIP_LAMPORTS = launchConfig.LAUNCH_TIP_LAMPORTS;
+  if(optionalBuildUnresolved) {
+    bundleResult={bundleId:'OPTIONAL_BUILD_UNAVAILABLE',status:'invalid'};
+  } else if (snipeTxs.length > 0) {
     try {
-      bundleResult = await sendJitoBundle(snipeTxs, connection, adminKeypair);
-    } finally {
-      (swapConfig as any).JITO_TIP_LAMPORTS = originalTip;
+      if (snipeTxs.length > 4) {
+        throw new Error('Optional bundle exceeds the 4-transaction limit');
+      }
+      console.log(chalk.cyan('  Submitting optional signed Jito bundle...'));
+      bundleResult = await sendJitoBundle(
+        snipeTxs, connection, adminKeypair, launchConfig.LAUNCH_TIP_LAMPORTS
+      );
+    } catch(error:any) {
+      // Pool creation was ALREADY verified on chain. Keep its mint, pool,
+      // LP mint and original pool signature available for recovery; do not
+      // mark the optional Jito bundle landed or retry its signed components.
+      bundleResult = {bundleId:'RECONCILE_ORIGINAL_SIGNED_BUNDLE',status:'timeout'};
+      console.log(chalk.yellow('  Optional bundle outcome unresolved; retain and reconcile the original Jito trade journal.'));
     }
   } else {
     bundleResult = { bundleId: `NO_SNIPE_${Date.now().toString(36)}`, status: 'landed' };
   }
+
+  // Pool creation is independently confirmed on chain above. A launch fee
+  // must never precede that receipt. Journal it with the same CLI session;
+  // uncertain payments are never retried from this invocation.
+  const launchFee=await settleConfirmedCliLaunchFee(
+    connection,adminKeypair,process.env.BOT_SESSION_ID||'cli_raydium_'+mintAddress,
+  );
+  if(launchFee.status==='requires-reconciliation')
+    console.log(chalk.yellow('  Platform fee unresolved: '+launchFee.note));
 
   // ── Report result ───────────────────────────────────────────────────────
   const poolLanded = true; // pool was confirmed above
@@ -388,7 +422,9 @@ export async function launchRaydium(
     mintKeypair,
     poolId,
     lpMint,
+    poolSignature:poolTxSig,
     bundleResult,
     snipeWallets,
+    launchFee,
   };
 }

@@ -16,6 +16,8 @@ services:
         sync: false
       - key: SESSION_ENCRYPTION_KEY
         sync: false
+      - key: PINATA_JWT
+        sync: false # required for supported Pump.fun token-launch IPFS uploads; never commit JWT
       - key: OWNER_TOKEN
         generateValue: true
       - key: OWNER_CONSOLE_PATH

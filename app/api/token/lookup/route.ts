@@ -1,149 +1,115 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { PublicKey } from '@solana/web3.js'
+import { getMint } from '@solana/spl-token'
+import { getConnectionWithFallback } from '@/lib/rpc'
+import { resolveTokenProgram } from '@/src/walletTokenCustody'
+import { getPoolInfoForToken } from '@/src/pool-keys'
 import { requireAuth } from '@/lib/auth'
 
-async function getPumpfunProgress(address: string): Promise<number | undefined> {
+export const runtime='nodejs'
+export const dynamic='force-dynamic'
+
+const WSOL='So11111111111111111111111111111111111111112'
+
+async function pumpProgress(mint:string):Promise<number|undefined>{
   try {
-    const res = await fetch(`https://frontend-api.pump.fun/coins/${encodeURIComponent(address)}`, {
-      cache: 'no-store',
-    })
-    if (!res.ok) return undefined
-
-    const data = await res.json() as Record<string, unknown>
-    const raw = (data.bonding_curve_progress ?? data.progress ?? data.complete) as number | boolean | undefined
-
-    if (typeof raw === 'boolean') {
-      return raw ? 100 : 0
-    }
-    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-      return undefined
-    }
-
-    const pct = raw <= 1 ? raw * 100 : raw
-    return Math.max(0, Math.min(100, Number(pct.toFixed(2))))
-  } catch {
-    return undefined
-  }
+    const response=await fetch('https://frontend-api.pump.fun/coins/'+encodeURIComponent(mint),
+      {cache:'no-store'})
+    if(!response.ok)return undefined
+    const data=await response.json() as Record<string,unknown>
+    const raw=data.bonding_curve_progress ?? data.progress ?? data.complete
+    if(typeof raw==='boolean')return raw?100:0
+    if(typeof raw!=='number'||!Number.isFinite(raw))return undefined
+    return Math.min(100,Math.max(0,Number((raw<=1?raw*100:raw).toFixed(2))))
+  }catch{return undefined}
 }
 
-export async function GET(req: NextRequest) {
-  const authErr = requireAuth(req)
-  if (authErr) return authErr
-
-  const address = req.nextUrl.searchParams.get('address')
-  if (!address) {
-    return NextResponse.json({ ok: false, error: 'Missing address' }, { status: 400 })
+/**
+ * One source of truth for the executable DEX venue: src/pool-keys.ts.
+ * DexScreener is ONLY a display/market-metadata feed, never a source for
+ * choosing AMM vs CPMM vs CLMM or claiming a pump curve is still active.
+ * Fresh on-chain mints without a pool can still be looked up to create one.
+ */
+export async function GET(req:NextRequest) {
+  const auth=requireAuth(req)
+  if(auth)return auth
+  const address=req.nextUrl.searchParams.get('address')||''
+  let mint:PublicKey
+  try{
+    mint=new PublicKey(address)
+    if(mint.toBase58()!==address)throw Error('Noncanonical token address')
+  }catch{
+    return NextResponse.json({ok:false,error:'Invalid Solana mint address'},{status:400})
   }
 
-  // Validate Solana address format (base58, 32-44 chars)
-  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
-    return NextResponse.json({ ok: false, error: 'Invalid Solana address format' }, { status: 400 })
+  // Independent read-only sources, so a lagging price index doesn't hide
+  // a freshly minted SPL token or an on-chain pump bonding curve.
+  const [marketResult,poolResult,mintResult]=await Promise.allSettled([
+    fetch('https://api.dexscreener.com/latest/dex/tokens/'+encodeURIComponent(address),
+      {cache:'no-store'}).then(async response=>{
+        if(!response.ok)throw Error('Price feed HTTP '+response.status)
+        const body=await response.json()
+        return Array.isArray(body?.pairs)?body.pairs as any[]:[]
+      }),
+    getPoolInfoForToken(address),
+    (async()=>{
+      const conn=await getConnectionWithFallback()
+      const program=await resolveTokenProgram(conn,mint)
+      return getMint(conn,mint,'confirmed',program)
+    })(),
+  ])
+
+  const pairs=marketResult.status==='fulfilled'?marketResult.value:[]
+  const pool=poolResult.status==='fulfilled'?poolResult.value:null
+  const mintInfo=mintResult.status==='fulfilled'?mintResult.value:null
+  const available=pairs.filter((pair:any)=>pair?.chainId==='solana' &&
+    (pair?.baseToken?.address===address||pair?.quoteToken?.address===address))
+  const matched=pool?available.find((pair:any)=>pair.pairAddress===pool.poolId):undefined
+  const displayPair=matched||available.find((pair:any)=>
+    pair?.baseToken?.address===address && pair?.quoteToken?.address===WSOL)||
+    available[0]
+  const displayToken=displayPair?.baseToken?.address===address
+    ?displayPair.baseToken:displayPair?.quoteToken?.address===address
+    ?displayPair.quoteToken:null
+  if(!mintInfo && !pool && !displayToken){
+    return NextResponse.json({ok:false,
+      error:'Solana mint not found or read-only token discovery unavailable. Verify the mint address and retry.',
+    },{status:404})
   }
 
-  try {
-    // Fetch from DexScreener with a short retry on transient errors
-    let res: Response | null = null
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        res = await fetch(
-          `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(address)}`,
-          { next: { revalidate: 30 } },
-        )
-        if (res.ok || res.status < 500) break // success or non-retryable error
-      } catch {
-        if (attempt === 3) throw new Error('DexScreener unreachable')
-      }
-      await new Promise(r => setTimeout(r, 600 * attempt))
-    }
-
-    if (!res || !res.ok) {
-      return NextResponse.json({ ok: false, error: 'Price feed temporarily unavailable. Try again in a moment.' }, { status: 502 })
-    }
-
-    let data: any
-    try {
-      data = await res.json()
-    } catch {
-      return NextResponse.json({ ok: false, error: 'DexScreener returned invalid data' }, { status: 502 })
-    }
-    const pairs = data.pairs || []
-
-    // Find a Raydium pair on Solana
-    const raydiumPair = pairs.find(
-      (p: any) => p.dexId === 'raydium' && p.chainId === 'solana',
-    ) || pairs.find(
-      (p: any) => p.chainId === 'solana',
-    )
-
-    if (!raydiumPair) {
-      // Distinguish between "unknown token" and "token exists but not on Solana"
-      const hasPairs = pairs.length > 0
-      const onOtherChain = hasPairs && !pairs.some((p: any) => p.chainId === 'solana')
-      if (onOtherChain) {
-        return NextResponse.json(
-          { ok: false, error: 'Token found but not on Solana. Check the address.' },
-          { status: 404 },
-        )
-      }
-      // No pairs at all — new launch or wrong address
-      return NextResponse.json(
-        { ok: false, error: 'Token not indexed yet. If just launched, wait 2–5 minutes and try again.' },
-        { status: 404 },
-      )
-    }
-
-    const isPumpLike = String(raydiumPair.dexId || '').toLowerCase().includes('pump')
-    const bondingCurvePct = isPumpLike ? await getPumpfunProgress(address) : undefined
-
-    return NextResponse.json({
-      ok: true,
-      data: {
-        token: {
-          name: raydiumPair.baseToken?.name || '',
-          symbol: raydiumPair.baseToken?.symbol || '',
-          address: raydiumPair.baseToken?.address || address,
-          decimals: 9,
-          logoUrl: raydiumPair.info?.imageUrl || null,
-        },
-        priceUsd: raydiumPair.priceUsd || '0',
-        poolInfo: {
-          poolId: raydiumPair.pairAddress || '',
-          poolType: isPumpLike ? 'bonding-curve' : (raydiumPair.dexId === 'raydium' ? 'AMM' : 'OTHER'),
-          baseMint: raydiumPair.baseToken?.address || '',
-          quoteMint: raydiumPair.quoteToken?.address || '',
-          dex: raydiumPair.dexId,
-          bondingCurvePct,
-          priceUsd: raydiumPair.priceUsd || '0',
-          priceNative: raydiumPair.priceNative || '0',
-          volume24h: raydiumPair.volume?.h24 || 0,
-          liquidity: raydiumPair.liquidity?.usd || 0,
-          fdv: raydiumPair.fdv || 0,
-          txns: {
-            buys: raydiumPair.txns?.h24?.buys || 0,
-            sells: raydiumPair.txns?.h24?.sells || 0,
-          },
-          pairUrl: raydiumPair.url || '',
-        },
-        pool: {
-          poolId: raydiumPair.pairAddress || '',
-          poolType: isPumpLike ? 'bonding-curve' : (raydiumPair.dexId === 'raydium' ? 'AMM' : 'OTHER'),
-          baseMint: raydiumPair.baseToken?.address || '',
-          quoteMint: raydiumPair.quoteToken?.address || '',
-          dex: raydiumPair.dexId,
-          bondingCurvePct,
-          priceUsd: raydiumPair.priceUsd || '0',
-          priceNative: raydiumPair.priceNative || '0',
-          volume24h: raydiumPair.volume?.h24 || 0,
-          liquidity: raydiumPair.liquidity?.usd || 0,
-          fdv: raydiumPair.fdv || 0,
-          txns: {
-            buys: raydiumPair.txns?.h24?.buys || 0,
-            sells: raydiumPair.txns?.h24?.sells || 0,
-          },
-          pairUrl: raydiumPair.url || '',
-        },
-      },
-    })
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+  const pumpStage=pool?.poolType==='PumpSwap'?(pool.pumpStage||null):null
+  const pct=pumpStage==='bonding-curve'?await pumpProgress(address):undefined
+  const poolType=pool?.poolType||'UNAVAILABLE'
+  const poolId=pool?.poolId||''
+  const hasPool=!!poolId
+  // The pair data supports prices only when the source mint matches the
+  // request. Never pass a USDC or cross-chain pair as a SOL trading venue.
+  const market={
+    poolId,poolType,pumpStage,poolEligible:hasPool,
+    baseMint:address,quoteMint:hasPool?WSOL:'',
+    dex:pool?.poolType==='PumpSwap'?'pumpfun':
+      hasPool?'raydium':(displayPair?.dexId||''),
+    bondingCurvePct:pct,
+    priceUsd:displayPair?.priceUsd||'0',
+    priceNative:displayPair?.priceNative||'0',
+    volume24h:displayPair?.volume?.h24||0,
+    liquidity:displayPair?.liquidity?.usd||0,
+    fdv:displayPair?.fdv||0,
+    txns:{buys:displayPair?.txns?.h24?.buys||0,
+      sells:displayPair?.txns?.h24?.sells||0},
+    pairUrl:matched?.url||(displayPair?.pairAddress===poolId?displayPair?.url:'')||'',
   }
+
+  return NextResponse.json({ok:true,data:{
+    token:{
+      name:displayToken?.name||address.slice(0,8)+'…',
+      symbol:displayToken?.symbol||'',
+      address,
+      decimals:mintInfo?.decimals??null,
+      logoUrl:displayPair?.info?.imageUrl||null,
+    },
+    priceUsd:market.priceUsd,
+    poolInfo:market,
+    pool:market,
+  }},{headers:{'Cache-Control':'private, no-store, max-age=0'}})
 }

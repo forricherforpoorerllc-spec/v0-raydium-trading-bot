@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  Keypair, PublicKey, Transaction, sendAndConfirmTransaction, LAMPORTS_PER_SOL,
+  Keypair, PublicKey,
 } from '@solana/web3.js'
 import {
-  getAssociatedTokenAddress, getAccount, createBurnCheckedInstruction,
-  getMint, TOKEN_PROGRAM_ID,
+  getAssociatedTokenAddress, getAccount, getMint,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { requireAuth } from '@/lib/auth'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import {makeVerifiedTokenBurnTransaction,programForTokenBurn} from '@/src/tokenBurnCompatibility'
+import {submitCustodyTransfer} from '@/src/custodySettlement'
 
 /**
  * POST /api/burn
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest) {
   let body: {
     mint?: string
     adminPrivateKey?: string
-    amount?: number
+    amount?: number | string
     burnAll?: boolean
   }
   try {
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest) {
   if (!adminPrivateKey || typeof adminPrivateKey !== 'string') {
     return NextResponse.json({ ok: false, error: 'adminPrivateKey is required' }, { status: 400 })
   }
-  if (!burnAll && (amount === undefined || amount === null || amount <= 0)) {
+  if (!burnAll && (amount === undefined || amount === null || (typeof amount !== 'number' && typeof amount !== 'string'))) {
     return NextResponse.json({ ok: false, error: 'amount must be > 0 (or set burnAll: true)' }, { status: 400 })
   }
 
@@ -80,64 +81,56 @@ export async function POST(req: NextRequest) {
   try {
     const connection = await getConnectionWithFallback()
 
-    // Fetch mint info for decimals
-    const mintInfo = await getMint(connection, mintPubkey)
-    const decimals = mintInfo.decimals
+    const mintAccount=await connection.getAccountInfo(mintPubkey,'confirmed')
+    if(!mintAccount)
+      return NextResponse.json({ok:false,error:'Token mint not found'},{status:404})
+    // The on-chain mint owner determines ATA derivation and the token program.
+    const tokenProgram=programForTokenBurn(mintAccount.owner)
+    const mintInfo=await getMint(connection,mintPubkey,'confirmed',tokenProgram)
+    const decimals=mintInfo.decimals
+    const ata=await getAssociatedTokenAddress(mintPubkey,keypair.publicKey,false,tokenProgram)
+    const tokenAccount=await getAccount(connection,ata,'confirmed',tokenProgram).catch(()=>null)
+    if(!tokenAccount)
+      return NextResponse.json({ok:false,error:'No token account found for this wallet'},{status:404})
+    if(!tokenAccount.owner.equals(keypair.publicKey) ||
+       !tokenAccount.mint.equals(mintPubkey))
+      return NextResponse.json({ok:false,error:'Verified token account owner or mint mismatch'},{status:403})
 
-    // Get the admin's ATA
-    const ata = await getAssociatedTokenAddress(mintPubkey, keypair.publicKey)
-    const tokenAccount = await getAccount(connection, ata).catch(() => null)
-
-    if (!tokenAccount) {
-      return NextResponse.json({ ok: false, error: 'No token account found for this wallet' }, { status: 404 })
-    }
-
-    if (tokenAccount.amount === BigInt(0)) {
-      return NextResponse.json({ ok: false, error: 'Token balance is 0' }, { status: 400 })
-    }
-
-    // Determine burn amount in raw units
-    let burnAmount: bigint
-    if (burnAll) {
-      burnAmount = tokenAccount.amount
-    } else {
-      burnAmount = BigInt(Math.floor((amount ?? 0) * Math.pow(10, decimals)))
-      if (burnAmount > tokenAccount.amount) {
-        return NextResponse.json({
-          ok: false,
-          error: `Burn amount exceeds balance. Have: ${Number(tokenAccount.amount) / Math.pow(10, decimals)}, requested: ${amount}`,
-        }, { status: 400 })
-      }
-    }
-
-    // Build and send burn transaction
-    const tx = new Transaction().add(
-      createBurnCheckedInstruction(
-        ata,          // token account
-        mintPubkey,   // mint
-        keypair.publicKey, // owner
-        burnAmount,   // amount
-        decimals,     // decimals
-      ),
+    const {transaction,burnAmount}=makeVerifiedTokenBurnTransaction({
+      mint:mintPubkey,mintProgramOwner:mintAccount.owner,
+      tokenAccount:ata,tokenAccountOwner:tokenAccount.owner,signer:keypair.publicKey,
+      decimals,verifiedBalance:tokenAccount.amount,amount,burnAll:!!burnAll,
+    })
+    const sessionId='token_burn_'+mintPubkey.toBase58().slice(0,16)+
+      '_'+keypair.publicKey.toBase58().slice(0,16)
+    // The signed signature is journaled before any RPC submission.
+    // Unknown outcomes cannot automatically generate a replacement burn.
+    const sig=await submitCustodyTransfer(
+      connection,transaction,keypair,[],{sessionId},
     )
-
-    const sig = await sendAndConfirmTransaction(connection, tx, [keypair])
-
-    const humanBurned = Number(burnAmount) / Math.pow(10, decimals)
-
+    const precision=10n**BigInt(decimals)
+    const rawToDecimalString=(value:bigint):string=>{
+      const whole=value/precision
+      const fractional=(value%precision).toString().padStart(decimals,'0').replace(/0+$/,'')
+      return fractional?whole.toString()+'.'+fractional:whole.toString()
+    }
     return NextResponse.json({
-      ok: true,
-      data: {
-        burned: parseFloat(humanBurned.toFixed(decimals)),
-        mint,
-        wallet: keypair.publicKey.toBase58(),
-        tx: sig,
-        remainingBalance: parseFloat(
-          (Number(tokenAccount.amount - burnAmount) / Math.pow(10, decimals)).toFixed(decimals),
-        ),
+      ok:true,data:{
+        burned:rawToDecimalString(burnAmount),
+        mint:mintPubkey.toBase58(),
+        wallet:keypair.publicKey.toBase58(),
+        tx:sig,
+        remainingBalance:rawToDecimalString(tokenAccount.amount-burnAmount),
+        programId:tokenProgram.toBase58(),
+        isToken2022:tokenProgram.toBase58()!==
+          'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
       },
     })
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message || 'Burn failed' }, { status: 500 })
+    const message=err?.message||'Burn failed'
+    const inputErr=/^BURN_(?:INVALID|UNSUPPORTED|AMOUNT|SIGNER)/.test(message)
+    return NextResponse.json({ok:false,error:message,
+      requiresReceiptReview:!inputErr&&process.env.DRY_RUN!=='true',
+    },{status:inputErr?400:500})
   }
 }

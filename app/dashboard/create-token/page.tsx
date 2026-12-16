@@ -97,6 +97,7 @@ export default function CreateTokenPage() {
   const [symbol, setSymbol] = useState("")
   const [supply, setSupply] = useState("1000000000")
   const [decimals, setDecimals] = useState("9")
+  const [tokenStandard,setTokenStandard]=useState<'spl'|'token2022'>('spl')
   const [imageUri, setImageUri] = useState("")
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState("")
@@ -104,6 +105,10 @@ export default function CreateTokenPage() {
 
   const [revokeMint, setRevokeMint] = useState(false)
   const [revokeFreeze, setRevokeFreeze] = useState(false)
+  const [revokeMetadataUpdate,setRevokeMetadataUpdate]=useState(false)
+  const [enableTransferFee,setEnableTransferFee]=useState(false)
+  const [transferFeeBps,setTransferFeeBps]=useState('150')
+  const [maximumTransferFee,setMaximumTransferFee]=useState('10000')
   const [adminKeyMode, setAdminKeyMode] = useState<"generate" | "import">("generate")
   const [adminPrivateKey, setAdminPrivateKey] = useState("")
   const [showPrivKey, setShowPrivKey] = useState(false)
@@ -121,7 +126,23 @@ export default function CreateTokenPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [minting, setMinting] = useState(false)
   const [mintError, setMintError] = useState("")
-  const [result, setResult] = useState<{ mintAddress: string; adminWallet?: string; generatedPrivateKey?: string } | null>(null)
+  const [mintRecoveryId,setMintRecoveryId]=useState("")
+  const [mintRecoveryState,setMintRecoveryState]=useState("")
+  const [mintRecoveryChecking,setMintRecoveryChecking]=useState(false)
+  useEffect(()=>{
+    try{
+      setMintRecoveryId(sessionStorage.getItem('token-mint-current-request')||'')
+      const previousStandard=sessionStorage.getItem('token-mint-current-standard')
+      if(previousStandard==='spl'||previousStandard==='token2022')
+        setTokenStandard(previousStandard)
+    }catch{}
+  },[])
+  const [result, setResult] = useState<{
+    mintAddress:string;adminWallet?:string;generatedPrivateKey?:string
+    note?:string;authorityErrors?:string[];tokenStandard?:'spl'|'token2022'
+    mintSignature?:string;metadataUri?:string
+    platformFeeStatus?:string;platformFeeSignature?:string
+  }|null>(null)
   const [countdown, setCountdown] = useState(5)
   const [autoRedirectPaused, setAutoRedirectPaused] = useState(false)
 
@@ -154,6 +175,13 @@ export default function CreateTokenPage() {
     if (!Number.isFinite(parsedSupply) || parsedSupply <= 0) errs.push("Supply must be greater than zero")
     if (!Number.isInteger(parsedDecimals) || parsedDecimals < 0 || parsedDecimals > 9) errs.push("Decimals must be 0-9")
     if (!imageUri.trim() && !imageFile) errs.push("Token image is required")
+    if(tokenStandard==='token2022'&&enableTransferFee){
+      if(!/^\d+$/.test(transferFeeBps)||Number(transferFeeBps)>10000)
+        errs.push('Transfer fee must be 0–10000 basis points (100 bps = 1%)')
+      if(!/^\d+$/.test(maximumTransferFee)||
+         BigInt(maximumTransferFee)>18446744073709551615n)
+        errs.push('Maximum transfer fee must be a valid raw token integer under u64 limit')
+    }
     setErrors(errs)
     return errs.length === 0
   }
@@ -164,7 +192,8 @@ export default function CreateTokenPage() {
     if (adminKeyMode === "generate") {
       if (!genPubkey) errs.push("Click 'Generate wallet' before continuing")
       else if (!genKeySaved) errs.push("Confirm you have saved your private key before continuing")
-      else if (genBalance !== null && genBalance < 0.002) errs.push("Wallet needs at least ~0.002 SOL for transaction fees — send SOL to the address shown above first")
+      else if (genBalance === null || genBalanceLoading) errs.push("Confirm the admin wallet balance before minting")
+      else if (genBalance < 0.05) errs.push("Admin wallet needs at least 0.05 SOL to cover the current minting fee, rent and reserve")
     }
     setErrors(errs)
     return errs.length === 0
@@ -178,9 +207,67 @@ export default function CreateTokenPage() {
     setImageUri("")
   }
 
+  const checkExistingMint = async()=>{
+    if(!mintRecoveryId)return
+    setMintRecoveryChecking(true)
+    try{
+      const response=await api.getLaunchStatus(mintRecoveryId)
+      const attempt=response.data
+      setMintRecoveryState(attempt.state||'unknown')
+      if(attempt.state==='confirmed'&&attempt.mintAddress){
+        const recoveredStandard=attempt.tokenStandard==='token2022'?'token2022':
+          attempt.tokenStandard==='spl'?'spl':tokenStandard
+        setTokenStandard(recoveredStandard)
+        setResult({
+          mintAddress:attempt.mintAddress,adminWallet:attempt.adminWallet,
+          tokenStandard:recoveredStandard,
+          mintSignature:attempt.mintSignature,
+          metadataUri:attempt.metadataUri,
+          authorityErrors:attempt.authorityErrors,
+          platformFeeStatus:attempt.platformFeeStatus,
+          platformFeeSignature:attempt.platformFeeSignature,
+          note:attempt.note||'Recovered the originally confirmed mint without submitting a new transaction.',
+        })
+        setAutoRedirectPaused(true)
+        setStep(4)
+        if(attempt.platformFeeStatus!=='needs_review'){
+          try{
+            sessionStorage.removeItem('token-mint-current-request')
+            sessionStorage.removeItem('token-mint-current-standard')
+          }catch{}
+          setMintRecoveryId('')
+        }
+        setMintError('')
+      }else{
+        setMintError('Existing mint status: '+attempt.state+
+          (attempt.mintAddress?'. Mint: '+attempt.mintAddress:'')+
+          (attempt.chainCheck?.reason?'. '+attempt.chainCheck.reason:'')+
+          '. The original receipt remains available; do not submit a duplicate.')
+      }
+    }catch(error:any){
+      if(String(error?.message||'').includes('not found')){
+        setMintRecoveryState('not-recorded')
+        setMintError('The server has no record of this mint ID yet. If you retry, the SAME request ID will be reused; never create a new ID during an uncertain attempt.')
+      }else{
+        setMintError(error?.message||'Unable to read original mint status')
+      }
+    }finally{setMintRecoveryChecking(false)}
+  }
+
   const handleMint = async () => {
     setMinting(true)
     setMintError("")
+    let stableMintId=''
+    try{
+      stableMintId=sessionStorage.getItem('token-mint-current-request')||crypto.randomUUID()
+      sessionStorage.setItem('token-mint-current-request',stableMintId)
+      sessionStorage.setItem('token-mint-current-standard',tokenStandard)
+      setMintRecoveryId(stableMintId)
+    }catch{
+      setMintError('Cannot preserve your mint recovery ID. Enable session storage before spending SOL.')
+      setMinting(false)
+      return
+    }
     try {
       let finalImageUri = imageUri
       if (imageFile) {
@@ -191,6 +278,11 @@ export default function CreateTokenPage() {
 
       const json = await api.launchToken({
         mode: "raydium",
+        requestId: stableMintId,
+        tokenStandard,
+        token2022TransferFee:tokenStandard==='token2022'&&enableTransferFee
+          ?{basisPoints:Number(transferFeeBps),maximumFeeBaseUnits:maximumTransferFee}
+          :undefined,
         createPool: false,
         name: name.trim(),
         symbol: symbol.trim().toUpperCase(),
@@ -200,6 +292,7 @@ export default function CreateTokenPage() {
         decimals: Number(decimals),
         revokeMint,
         revokeFreeze,
+        revokeMetadataUpdate:tokenStandard==='token2022' && revokeMetadataUpdate,
         // Always pass the private key — in generate mode use the client-generated key so the
         // server signs with the already-funded wallet. In import mode use what the user pasted.
         adminPrivateKey: adminKeyMode === "import" ? adminPrivateKey.trim() : genPrivkey,
@@ -222,12 +315,19 @@ export default function CreateTokenPage() {
         adminWallet: wallet,
         // Never show the generated key on the success screen — user already saved it in step 2.
         generatedPrivateKey: undefined,
+        tokenStandard,
+        note:json.data?.note,
+        authorityErrors:json.data?.authorityErrors,
+        mintSignature:json.data?.mintSignature,
+        metadataUri:json.data?.metadataUri,
+        platformFeeStatus:json.data?.platformFeeStatus,
+        platformFeeSignature:json.data?.platformFeeSignature,
       })
 
       // Store pipeline context so create-pool can auto-fill admin key.
       // Written here AND re-written on every step-4 render (see useEffect below)
       // so that a page refresh never loses the handoff.
-      if (effectiveKey && mintAddr) {
+      if (tokenStandard==='spl' && effectiveKey && mintAddr) {
         try {
           sessionStorage.setItem("pipeline", JSON.stringify({
             adminPrivateKey: effectiveKey,
@@ -238,8 +338,22 @@ export default function CreateTokenPage() {
       }
 
       setStep(4)
+      // Only a successful, unambiguous response releases this browser
+      // reference. Server-side durable identity remains in the journal.
+      if(!json.data?.authorityErrors?.length && json.data?.platformFeeStatus!=='needs_review'){
+        try{
+          sessionStorage.removeItem('token-mint-current-request')
+          sessionStorage.removeItem('token-mint-current-standard')
+        }catch{}
+        setMintRecoveryId('')
+      }else {
+        setMintRecoveryState('needs_review')
+        setAutoRedirectPaused(true)
+      }
     } catch (e: any) {
-      setMintError(e.message || "Mint failed")
+      setMintError((e.message || "Mint outcome unknown")+
+        ' Original mint recovery ID: '+stableMintId+
+        '. Check the original attempt before creating another token.')
     } finally {
       setMinting(false)
     }
@@ -267,29 +381,46 @@ export default function CreateTokenPage() {
   // Auto-redirect to create-pool after mint success.
   // In generate mode the user saved their key in step 2 already — no extra gate needed here.
   useEffect(() => {
-    if (step !== 4 || !result?.mintAddress || autoRedirectPaused) return
+    if (step !== 4 || !result?.mintAddress || result.authorityErrors?.length || result.platformFeeStatus==='needs_review' || autoRedirectPaused || tokenStandard==='token2022') return
     if (countdown <= 0) {
       router.push(`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`)
       return
     }
     const timer = setTimeout(() => setCountdown((c) => c - 1), 1000)
     return () => clearTimeout(timer)
-  }, [step, result, countdown, autoRedirectPaused, router])
+  }, [step, result, countdown, autoRedirectPaused, router, tokenStandard])
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">
           <Coins className="w-4 h-4 text-primary" />
-          <h1 className="text-sm font-semibold">Create Solana SPL Token for Raydium</h1>
+          <h1 className="text-sm font-semibold">Create Solana Token</h1>
         </div>
-        <p className="text-xs text-muted-foreground">Mint a new SPL token, set authorities, then move into Raydium pool deployment.</p>
+        <p className="text-xs text-muted-foreground">Create a classic SPL token or a Token-2022 mint with on-chain metadata and verified authorities.</p>
       </div>
 
       <StepIndicator step={step} />
 
       {step === 1 && (
         <div className="flex flex-col gap-5">
+          <Field label="Token Program" required tip="Classic SPL supports the current Raydium CPMM creator. Token-2022 uses on-mint metadata; Raydium pool deployment for Token-2022 has not been verified.">
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={()=>setTokenStandard('spl')}
+                className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='spl'?'border-primary bg-primary/10':'border-border'}`}>
+                Classic SPL
+              </button>
+              <button type="button" onClick={()=>setTokenStandard('token2022')}
+                className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='token2022'?'border-primary bg-primary/10':'border-border'}`}>
+                Token-2022
+              </button>
+            </div>
+            {tokenStandard==='token2022' && (
+              <p className="text-xs text-amber-500 mt-2">
+                Token-2022 stores its metadata directly on the mint. Pool deployment is disabled for this format until verified.
+              </p>
+            )}
+          </Field>
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Token Name" required tip="Full token name, max 32 chars.">
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} className={INPUT_CLS} placeholder="My Token" />
@@ -352,6 +483,44 @@ export default function CreateTokenPage() {
             </label>
           </Field>
 
+          {tokenStandard==='token2022'&&(
+            <Field label="Metadata Update Authority" tip="Permanently removes permission to edit Token-2022 on-mint name, symbol and URI.">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={revokeMetadataUpdate}
+                  onChange={e=>setRevokeMetadataUpdate(e.target.checked)} className="accent-primary"/>
+                Permanently revoke metadata update authority
+              </label>
+            </Field>
+          )}
+          {tokenStandard==='token2022'&&(
+            <Field label="Transfer Fee Extension" tip="Optional Token-2022 transfer fees. Only enable when you intend to collect an explicit fee on token transfers.">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={enableTransferFee}
+                  onChange={e=>setEnableTransferFee(e.target.checked)} className="accent-primary"/>
+                Enable Token-2022 transfer fees (advanced)
+              </label>
+              {enableTransferFee&&(
+                <div className="mt-2 space-y-2 border border-amber-500/30 p-3 rounded-md">
+                  <p className="text-xs text-amber-500">
+                    Transfer fees change how this token behaves. Some exchanges and wallets
+                    may not support fee-bearing tokens. Fees are never enabled by default.
+                  </p>
+                  <label className="block text-xs">
+                    Fee (basis points; 100 = 1%)
+                    <input type="number" min={0} max={10000} step={1} value={transferFeeBps}
+                      onChange={e=>setTransferFeeBps(e.target.value)}
+                      className={INPUT_CLS}/>
+                  </label>
+                  <label className="block text-xs">
+                    Maximum fee per transfer (raw token base units)
+                    <input type="text" inputMode="numeric" value={maximumTransferFee}
+                      onChange={e=>setMaximumTransferFee(e.target.value)}
+                      className={INPUT_CLS}/>
+                  </label>
+                </div>
+              )}
+            </Field>
+          )}
           <Field label="Freeze Authority" tip="If revoked, no one can freeze token accounts.">
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={revokeFreeze} onChange={(e) => setRevokeFreeze(e.target.checked)} className="accent-primary" />
@@ -406,11 +575,11 @@ export default function CreateTokenPage() {
                           <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
                         ) : genBalance !== null ? (
                           <>
-                            <span className={`text-xs font-mono font-bold ${genBalance > 0.002 ? "text-buy" : "text-foreground"}`}>
+                            <span className={`text-xs font-mono font-bold ${genBalance >= 0.05 ? "text-buy" : "text-foreground"}`}>
                               {genBalance.toFixed(4)} SOL
                             </span>
                             <span className="text-xs text-muted-foreground">on mainnet</span>
-                            {genBalance < 0.002 && (
+                            {genBalance < 0.05 && (
                               <span className="text-xs text-yellow-400/80 ml-1">— unfunded · send SOL before minting</span>
                             )}
                             <button type="button" onClick={() => {
@@ -492,15 +661,46 @@ export default function CreateTokenPage() {
               {(previewUrl || imageUri) && <img src={previewUrl || imageUri} alt={symbol} className="w-14 h-14 rounded-xl object-cover border border-border" />}
               <div>
                 <p className="font-semibold">{name} <span className="text-primary font-mono text-sm">${symbol}</span></p>
+                <p className="text-xs text-muted-foreground">{tokenStandard==='token2022'?'Token-2022 · on-mint metadata':'Classic SPL · Metaplex metadata'}</p>
                 <p className="text-xs text-muted-foreground">Supply: {Number(supply).toLocaleString()} · Decimals: {decimals}</p>
               </div>
             </div>
             <div className="text-xs text-muted-foreground flex flex-col gap-1">
               <p>{revokeMint ? "Mint authority will be revoked." : "Mint authority will remain active."}</p>
               <p>{revokeFreeze ? "Freeze authority will be revoked." : "Freeze authority will remain active."}</p>
+              {tokenStandard==='token2022'&&<p>{revokeMetadataUpdate?'Metadata updates will be permanently disabled.':'Metadata updates remain enabled.'}</p>}
+              {tokenStandard==='token2022'&&enableTransferFee&&(
+                <p>Token transfer fee enabled: {transferFeeBps} basis points,
+                   capped at {maximumTransferFee} raw units per transfer.</p>
+              )}
             </div>
           </div>
 
+          {mintRecoveryId && (
+            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-xs">
+              <p className="font-semibold">Existing token mint recovery reference</p>
+              <p className="font-mono break-all">{mintRecoveryId}</p>
+              {mintRecoveryState&&<p>Status: {mintRecoveryState}</p>}
+              <button type="button" onClick={checkExistingMint} disabled={mintRecoveryChecking}
+                className="border border-border rounded px-3 py-2 disabled:opacity-50">
+                {mintRecoveryChecking?'Checking original mint…':'Check original mint status'}
+              </button>
+              <p className="text-muted-foreground">
+                Network errors do not prove a mint failed. An existing request must be reconciled before any new mint.
+              </p>
+              {mintRecoveryState==='rejected_before_submission'&&(
+                <button type="button" className="underline" onClick={()=>{
+                  try{
+                    sessionStorage.removeItem('token-mint-current-request')
+                    sessionStorage.removeItem('token-mint-current-standard')
+                  }catch{}
+                  setMintRecoveryId('')
+                  setMintRecoveryState('')
+                  setMintError('')
+                }}>Start a new request after confirmed pre-submission rejection</button>
+              )}
+            </div>
+          )}
           {mintError && (
             <div className="flex items-center gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/20 text-xs text-destructive">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />{mintError}
@@ -511,7 +711,7 @@ export default function CreateTokenPage() {
             <button onClick={() => setStep(2)} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
             <button
               onClick={handleMint}
-              disabled={minting}
+              disabled={minting || ['reserved','prepared','possible_submission','needs_review','confirmed'].includes(mintRecoveryState)}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {minting ? <><Loader2 className="w-4 h-4 animate-spin" /> Minting...</> : <><Coins className="w-4 h-4" /> Mint Token</>}
@@ -524,8 +724,10 @@ export default function CreateTokenPage() {
         <div className="flex flex-col gap-5">
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
-            <p className="text-lg font-bold">Token minted successfully</p>
-            <p className="text-xs text-muted-foreground mt-1">Your SPL token is live on Solana.</p>
+            <p className="text-lg font-bold">{result.authorityErrors?.length?
+              'Token minted — authority follow-up needed':result.platformFeeStatus==='needs_review'?
+              'Token minted — platform fee needs reconciliation':'Token minted successfully'}</p>
+            <p className="text-xs text-muted-foreground mt-1">Your {tokenStandard==='token2022'?'Token-2022':'classic SPL'} mint is live on Solana.</p>
           </div>
 
           <div className="rounded-lg border border-border bg-card p-4">
@@ -539,10 +741,36 @@ export default function CreateTokenPage() {
             {result.adminWallet && (
               <p className="text-xs text-muted-foreground mt-2">Admin wallet: <span className="font-mono">{result.adminWallet}</span></p>
             )}
+            {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
+              <div className="mt-3 text-xs text-muted-foreground">
+                <span>Platform fee: <strong>{result.platformFeeStatus}</strong></span>
+                {result.platformFeeSignature && (
+                  <a className="ml-2 underline text-primary"
+                    target="_blank" rel="noopener noreferrer"
+                    href={`https://solscan.io/tx/${result.platformFeeSignature}`}>View fee receipt</a>
+                )}
+              </div>
+            )}
+            {result.mintSignature && (
+              <a className="mt-2 block text-xs text-primary underline break-all" target="_blank"
+                 rel="noopener noreferrer"
+                 href={`https://solscan.io/tx/${result.mintSignature}`}>View confirmed mint transaction</a>
+            )}
+            {result.metadataUri && (
+              <p className="text-xs text-muted-foreground mt-2 break-all">
+                Metadata URI: {result.metadataUri}
+              </p>
+            )}
           </div>
 
-          {/* Auto-progress to Pool + Volume */}
-          {!autoRedirectPaused && (
+          {result.note&&(
+            <div className="p-3 rounded-md border border-amber-500/30 bg-amber-500/10 text-xs">
+              {result.note}
+              {result.authorityErrors?.map((err,i)=><p key={i} className="mt-1">{err}</p>)}
+            </div>
+          )}
+          {/* Auto-progress is supported only for classic SPL tokens. */}
+          {tokenStandard==='spl'&&!autoRedirectPaused && (
             <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-center">
               <div className="flex items-center justify-center gap-2 mb-2">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
@@ -560,8 +788,26 @@ export default function CreateTokenPage() {
             </div>
           )}
 
-          {/* Manual CTAs when auto-redirect is paused */}
-          {autoRedirectPaused && (
+          {/* Never offer unverified Token-2022 Raydium pool deployment. */}
+          {tokenStandard==='token2022' ? (
+            <div className="flex gap-3">
+              <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`}
+                className="flex-1 text-center rounded-lg bg-primary text-primary-foreground py-3 text-sm">
+                Manage Freeze Authority
+              </Link>
+              <Link href={`/dashboard/token2022/metadata?mint=${encodeURIComponent(result.mintAddress)}`}
+                className="flex-1 text-center rounded-lg border border-border py-3 text-sm">
+                Update Metadata
+              </Link>
+              {enableTransferFee && (
+                <Link href={`/dashboard/token2022/fees?mint=${encodeURIComponent(result.mintAddress)}`}
+                  className="flex-1 text-center rounded-lg border border-border py-3 text-sm">
+                  Manage Transfer Fees
+                </Link>
+              )}
+              <Link href="/dashboard" className="px-4 py-3 border border-border rounded-lg text-sm">Dashboard</Link>
+            </div>
+          ) : autoRedirectPaused && !result.authorityErrors?.length && (
             <div className="grid sm:grid-cols-3 gap-3">
               <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool%2Bvolume`} className="flex items-center justify-center gap-2 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors">
                 Pool + Volume <ChevronRight className="w-4 h-4" />

@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import {
   Zap, LayoutDashboard, Rocket, Coins, Droplets, TrendingUp, Snowflake,
   Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink,
-  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame
+  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame, ArrowLeftRight
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -12,6 +12,12 @@ import RecoveryBanner from "./RecoveryBanner"
 
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
+  {
+    label: "Trade",
+    items: [
+      { href: "/dashboard/spot", icon: ArrowLeftRight, label: "Swap Preview", sub: "Automatic Solana routing" },
+    ],
+  },
   {
     label: "pump.fun",
     items: [
@@ -29,6 +35,13 @@ const NAV_SECTIONS = [
     label: "Grow",
     items: [
       { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Any token, any pool type" },
+    ],
+  },
+  {
+    label: "Token-2022",
+    items: [
+      { href: "/dashboard/token2022/metadata", icon: Coins, label: "Metadata Authority", sub: "Update or revoke on-mint metadata" },
+      { href: "/dashboard/token2022/fees", icon: Wallet, label: "Token-2022 Fees", sub: "Transfer and withdraw fees" },
     ],
   },
   {
@@ -57,12 +70,15 @@ const ALL_NAV = [...NAV_SECTIONS.flatMap(s => s.items), ...BOTTOM_NAV]
 
 const SUBTITLES: Record<string, string> = {
   "/dashboard":              "Active operations & bot status",
+  "/dashboard/spot":         "Automatic Solana spot quotes · no DEX selection",
   "/dashboard/pumpfun":      "Launch a bonding curve token on pump.fun",
   "/dashboard/create-token": "Mint a new SPL token on Solana",
   "/dashboard/create-pool":  "Create a Raydium CPMM liquidity pool",
   "/dashboard/volume":       "Generate volume on any Solana token",
   "/dashboard/freeze":       "Freeze, thaw & monitor token holders",
   "/dashboard/burn":         "Permanently burn SPL tokens from supply",
+  "/dashboard/token2022/metadata": "Manage Token-2022 on-mint metadata and authority",
+  "/dashboard/token2022/fees": "Manage Token-2022 fee-aware transfers and withheld fees",
   "/dashboard/settings":     "RPC, Jito, alerts & advanced config",
   "/dashboard/sessions":     "Browse, control & restart sessions",
   "/dashboard/wallets":      "Wallet balances & fund management",
@@ -113,9 +129,9 @@ function useTps() {
 /* ── Mobile bottom tab config ──────────────────────────────────────────────── */
 const MOBILE_TABS = [
   { href: "/dashboard",              icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/dashboard/spot",         icon: ArrowLeftRight,  label: "Swap" },
   { href: "/dashboard/pumpfun",      icon: Rocket,          label: "Launch" },
   { href: "/dashboard/volume",       icon: TrendingUp,      label: "Volume" },
-  { href: "/dashboard/freeze",       icon: Snowflake,       label: "Freeze" },
   { href: "/dashboard/settings",     icon: Settings,        label: "More" },
 ]
 

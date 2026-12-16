@@ -82,6 +82,8 @@ const ANALYTICS_DIR  = '/tmp/raydiumPump-test-sessions'
 const ANALYTICS_FILE = path.join(ANALYTICS_DIR, '_analytics.json')
 const RESULTS_FILE   = '/tmp/raydiumPump-full-capability-results.json'
 const USDC           = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+// This is the fixed dev-server-only owner token set in playwright.config.ts.
+const QA_OWNER_HEADER = { 'X-Owner-Token': 'raydiumPump-test-admin-token-12345' }
 
 // ── Results collector ─────────────────────────────────────────────────────────
 const R: Record<string, any> = { runAt: new Date().toISOString(), tests: {} }
@@ -189,21 +191,27 @@ test.describe('PUMP.FUN — Launch Token', () => {
     flush()
   })
 
-  test('FC-3: pumpfun launch + auto-trade → tradingSession created', async ({ request }) => {
+  test('FC-3: pumpfun dry run with auto-trade enabled is side-effect free', async ({ request }) => {
     const cookie = uniqueCookie()
     const adminKey = bs58.encode(Keypair.generate().secretKey)
-
+    const sessions = async () => {
+      const response = await request.get(`${BASE_URL}/api/sessions`, {headers: withCookie(cookie)})
+      expect(response.status()).toBe(200)
+      const body = await response.json()
+      const list = Array.isArray(body.data) ? body.data : body.data?.sessions ?? []
+      return list.map((s: any) => s.id).sort()
+    }
+    const before = await sessions()
     const res = await request.post(`${BASE_URL}/api/launch`, {
       headers: withCookie(cookie),
       data: {
         mode: 'pumpfun',
-        name: 'FC3AutoTrade',
+        name: 'FC3AutoTradePreview',
         symbol: 'FC3',
-        description: 'Pumpfun with auto-trade',
+        description: 'A harmless preview must not start any trading sessions.',
         adminPrivateKey: adminKey,
         devBuySol: 0.5,
         snipeCount: 1,
-        jitoTipLamports: 100_000,
         dryRun: true,
         startTrading: true,
         tradingStrategy: 'INCREASE_MAKERS_VOLUME',
@@ -214,32 +222,13 @@ test.describe('PUMP.FUN — Launch Token', () => {
     expect(res.status()).toBe(200)
     const body = await res.json()
     expect(body.ok).toBe(true)
-
-    const d = body.data
-    // Trading session must exist
-    expect(d.tradingSession).toBeTruthy()
-    expect(d.tradingSession.sessionId).toBeTruthy()
-    expect(typeof d.tradingSession.sessionId).toBe('string')
-
-    // Verify session exists via sessions API
-    const sessionsRes = await request.get(`${BASE_URL}/api/sessions`, {
-      headers: withCookie(cookie),
-    })
-    expect(sessionsRes.status()).toBe(200)
-    const sessions = await sessionsRes.json()
-    const list = Array.isArray(sessions.data) ? sessions.data : sessions.data?.sessions ?? []
-    const found = list.find((s: any) => s.id === d.tradingSession.sessionId)
-    expect(found).toBeTruthy()
-    expect(found.tokenAddress).toBeTruthy()
-
-    console.log(`  ✓ FC-3: pumpfun + auto-trade → session ${d.tradingSession.sessionId} created and found`)
-    R.tests.FC3 = { status: 'PASS', sessionId: d.tradingSession.sessionId }
+    expect(body.data.dryRun).toBe(true)
+    expect(body.data.tradingSession).toBeUndefined()
+    expect(body.data.note).toMatch(/no trading session/i)
+    const after = await sessions()
+    expect(after).toEqual(before)
+    R.tests.FC3 = { status: 'PASS', sideEffects: 0 }
     flush()
-
-    // Stop the subprocess so it doesn't write to the analytics file during later tests
-    await request.post(`${BASE_URL}/api/sessions/${encodeURIComponent(d.tradingSession.sessionId)}/stop`, {
-      headers: withCookie(cookie), failOnStatusCode: false,
-    })
   })
 })
 
@@ -974,8 +963,9 @@ test.describe('WALLET MANAGEMENT', () => {
       data: { action: 'distribute' },
       failOnStatusCode: false,
     })
-    // Admin wallet has no SOL in test → may get 400 (insufficient balance), RPC error, etc.
-    expect([200, 400, 500, 503]).toContain(res.status())
+    // A dry-run API must never broadcast real custody transfers.
+    expect(res.status()).toBe(409)
+    expect((await res.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
 
     if (res.status() === 200) {
       const body = await res.json()
@@ -1002,8 +992,10 @@ test.describe('WALLET MANAGEMENT', () => {
       data: { action: 'collect' },
       failOnStatusCode: false,
     })
-    // Wallets have no SOL → will complete with 0 collected or RPC error
-    expect([200, 500, 503]).toContain(res.status())
+    // The engine has a local synthetic custody ledger; the API does not.
+    // Refuse live-RPC collection in dry-run, then test the engine separately.
+    expect(res.status()).toBe(409)
+    expect((await res.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
 
     console.log(`  ✓ FC-22: collect → status=${res.status()}`)
     R.tests.FC22 = { status: 'PASS', httpStatus: res.status() }
@@ -1043,7 +1035,8 @@ test.describe('RECOVER — Sweep, close & resume', () => {
       data: { target: Keypair.generate().publicKey.toBase58() },
       failOnStatusCode: false,
     })
-    expect([200, 500, 503]).toContain(valid.status())
+    expect(valid.status()).toBe(409)
+    expect((await valid.json()).error).toBe('DRY_RUN_CUSTODY_BROADCAST_DISABLED')
 
     console.log(`  ✓ FC-23: sweep → auth enforced, bad target rejected, valid target accepted`)
     R.tests.FC23 = { status: 'PASS' }
@@ -1156,7 +1149,7 @@ test.describe('SETTINGS', () => {
 
     // Fee must remain 150 BPS
     const analytics = await (await request.get(`${BASE_URL}/api/analytics`, {
-      headers: withCookie(cookie),
+      headers: { ...withCookie(cookie), ...QA_OWNER_HEADER },
     })).json()
     expect(analytics.data.feeRateBps).toBe(150)
     expect(analytics.data.feeRatePct).toBe(1.5)
@@ -1183,7 +1176,7 @@ test.describe('ANALYTICS', () => {
     const cookie = uniqueCookie()
 
     const res = await request.get(`${BASE_URL}/api/analytics`, {
-      headers: withCookie(cookie),
+      headers: { ...withCookie(cookie), ...QA_OWNER_HEADER },
     })
     expect(res.status()).toBe(200)
     const body = await res.json()
@@ -1338,7 +1331,7 @@ test.describe('SECURITY', () => {
       { method: 'POST', path: '/api/launch',              expect: [400] },       // missing mode
       { method: 'POST', path: '/api/freeze/action',       expect: [400] },       // missing action
       { method: 'POST', path: '/api/burn',                expect: [400] },       // missing mint
-      { method: 'GET',  path: '/api/analytics',           expect: [200] },
+      { method: 'GET',  path: '/api/analytics',           expect: [401] }, // owner-only route
       { method: 'GET',  path: '/api/settings',            expect: [200] },
       { method: 'PUT',  path: '/api/settings',            expect: [200] },
     ]

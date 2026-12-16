@@ -11,6 +11,7 @@ import {
 } from '@solana/spl-token'
 import { requireAuth } from '@/lib/auth'
 import { getConnectionWithFallback } from '@/lib/rpc'
+import { readFreezeMintState, readFreezeHolderAccounts } from '@/src/launch/freezeProgramSafety'
 
 // GET /api/freeze/holders?mint=<address>
 export async function GET(req: NextRequest) {
@@ -32,22 +33,10 @@ export async function GET(req: NextRequest) {
   try {
     const connection = await getConnectionWithFallback()
 
-    const filters = [
-      { dataSize: AccountLayout.span },
-      { memcmp: { offset: 0, bytes: mintPubkey.toBase58() } },
-    ]
-
-    // Query both Token Program and Token-2022
-    let accounts: Awaited<ReturnType<Connection['getProgramAccounts']>>
-    try {
-      const [legacy, token2022] = await Promise.all([
-        connection.getProgramAccounts(TOKEN_PROGRAM_ID, { filters }),
-        connection.getProgramAccounts(TOKEN_2022_PROGRAM_ID, { filters }).catch(() => []),
-      ])
-      accounts = [...legacy, ...token2022]
-    } catch {
-      accounts = await connection.getProgramAccounts(TOKEN_PROGRAM_ID, { filters })
-    }
+    // Select EXACT mint-owner token program; Token-2022 extended ATAs
+    // cannot be scanned with a hard-coded dataSize=165 filter.
+    const mintState=await readFreezeMintState(connection,mintPubkey)
+    const accounts=await readFreezeHolderAccounts(connection,mintPubkey,mintState)
 
     const holders: {
       tokenAccount: string
@@ -56,16 +45,15 @@ export async function GET(req: NextRequest) {
       isFrozen: boolean
     }[] = []
 
-    for (const { pubkey, account } of accounts) {
-      const decoded = AccountLayout.decode(new Uint8Array(account.data))
-      const balance = decoded.amount
-      if (balance === BigInt(0)) continue // skip dust/empty accounts
-
+    for (const record of accounts) {
+      // Keep frozen zero-balance holders visible so they can be thawed
+      // before mint freeze authority is permanently revoked.
+      if (record.amount === 0n && !record.isFrozen) continue
       holders.push({
-        tokenAccount: pubkey.toBase58(),
-        owner: new PublicKey(decoded.owner).toBase58(),
-        balance: balance.toString(),
-        isFrozen: decoded.state === 2,
+        tokenAccount:record.address.toBase58(),
+        owner:record.owner.toBase58(),
+        balance:record.amount.toString(),
+        isFrozen:record.isFrozen,
       })
     }
 
@@ -79,22 +67,9 @@ export async function GET(req: NextRequest) {
       return 0
     })
 
-    // Detect Token-2022 and read freeze authority from mint account
-    let isToken2022 = false
-    let freezeAuthority: string | null = null
-    try {
-      const mintInfo = await connection.getAccountInfo(mintPubkey)
-      if (mintInfo) {
-        isToken2022 = mintInfo.owner.toBase58() === TOKEN_2022_PROGRAM_ID.toBase58()
-        const mintData = MintLayout.decode(new Uint8Array(mintInfo.data))
-        // freezeAuthorityOption: 1 = Some, 0 = None (revoked)
-        if (mintData.freezeAuthorityOption === 1) {
-          freezeAuthority = new PublicKey(mintData.freezeAuthority).toBase58()
-        }
-      }
-    } catch { /* non-fatal */ }
-
-    return NextResponse.json({ ok: true, data: holders, isToken2022, freezeAuthority })
+    const isToken2022=mintState.programId.equals(TOKEN_2022_PROGRAM_ID)
+    const freezeAuthority=mintState.freezeAuthority?.toBase58()||null
+    return NextResponse.json({ok:true,data:holders,isToken2022,freezeAuthority})
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
   }

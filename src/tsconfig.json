@@ -1,11 +1,16 @@
 {
   "compilerOptions": {
     "target": "es2020",
-    "lib": ["es2020", "dom"],
-    "types": ["node"],
+    "lib": [
+      "es2020",
+      "dom"
+    ],
+    "types": [
+      "node"
+    ],
     "module": "commonjs",
     "moduleResolution": "node",
-    "ignoreDeprecations": "6.0",
+    "ignoreDeprecations": "5.0",
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
@@ -14,6 +19,13 @@
     "skipLibCheck": true,
     "outDir": "../build-bot"
   },
-  "include": ["./**/*.ts"],
-  "exclude": ["node_modules", "raydium-pool-keys"]
+  "include": [
+    "./**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "raydium-pool-keys",
+    "simulate.ts",
+    "sim-10min.ts"
+  ]
 }

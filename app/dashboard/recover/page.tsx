@@ -6,19 +6,11 @@ import {
   Flame, Trash2, ChevronRight, FileText, Download, XCircle, RefreshCw
 } from "lucide-react"
 import type { SessionSummary } from "@/lib/types"
+import Link from "next/link"
 import * as api from "@/lib/api-client"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type RecoverAction = "close" | "resume" | "sweep"
-
-const CHECKPOINTS = [
-  { id: 1, label: "Token Discovery",    desc: "Resume from pool detection — re-scans Raydium/PumpSwap for pool keys" },
-  { id: 2, label: "Admin Wallet Setup", desc: "Resume from admin wallet — skips token discovery, re-uses saved pool data" },
-  { id: 3, label: "Wallet Generation",  desc: "Resume from wallet creation — admin and pool data already loaded" },
-  { id: 4, label: "Wallet Funding",     desc: "Resume from SOL distribution — wallets exist but may not be funded" },
-  { id: 5, label: "Token Distribution", desc: "Resume from token transfer — wallets are funded with SOL, need tokens" },
-  { id: 6, label: "Close & Recover",    desc: "Burn tokens, close SPL accounts, sweep all SOL back to admin" },
-]
 
 function Section({ title, icon: Icon, sub, children }: {
   title: string; icon: React.ElementType; sub?: string; children: React.ReactNode
@@ -52,8 +44,7 @@ export default function RecoverPage() {
   } | null>(null)
   const [closeError, setCloseError] = useState("")
 
-  // Resume from checkpoint
-  const [selectedCheckpoint, setSelectedCheckpoint] = useState(6)
+  // Actual session resume (there are no arbitrary funding-phase checkpoints).
   const [resumeLoading, setResumeLoading] = useState(false)
   const [resumeResult, setResumeResult] = useState<string | null>(null)
 
@@ -85,8 +76,8 @@ export default function RecoverPage() {
 
   const handleClose = async () => {
     if (!selectedId) return
-    if (sessionData?.status === "running") {
-      setCloseError("Stop the session before closing and recovering funds.")
+    if (["running","paused","stopping"].includes(sessionData?.status || "")) {
+      setCloseError("Wait for session settlement before closing empty accounts.")
       return
     }
     setClosing(true)
@@ -102,21 +93,33 @@ export default function RecoverPage() {
   }
 
   const handleResume = async () => {
-    if (!selectedId) return
+    if (!selectedId || !sessionData) return
     setResumeLoading(true)
+    setResumeResult(null)
     try {
-      await api.startSession(selectedId, selectedCheckpoint)
-      setResumeResult(`Checkpoint ${selectedCheckpoint} started: ${CHECKPOINTS[selectedCheckpoint - 1].label}.`)
-    } catch (e: any) {
-      setResumeResult(`Resume failed: ${e.message || "unknown error"}`)
+      if(sessionData.status==="paused"){
+        await api.resumeSession(selectedId)
+        setResumeResult("Resume requested. Verify the actual status in Sessions.")
+      }else if(sessionData.status==="idle"||sessionData.status==="completed"){
+        // Do not reinterpret a UI checkpoint as a lap number.
+        await api.startSession(selectedId)
+        setResumeResult("Saved session start requested with its original strategy and wallet inventory.")
+      }else{
+        throw Error("This session cannot be resumed until its original balances and receipts are reconciled.")
+      }
+      const refreshed=await api.getSession(selectedId)
+      if(refreshed.data)setSessionData(refreshed.data)
+    }catch(e:any){
+      setResumeResult("Resume failed: "+(e?.message||"unknown error"))
+    }finally{
+      setResumeLoading(false)
     }
-    setResumeLoading(false)
   }
 
   const handleSweep = async () => {
     if (!selectedId) return
-    if (sessionData?.status === "running") {
-      setSweepError("Stop the session before sweeping funds.")
+    if (["running","paused","stopping"].includes(sessionData?.status || "")) {
+      setSweepError("Wait for session settlement before sweeping SOL.")
       return
     }
     setSweeping(true)
@@ -137,7 +140,7 @@ export default function RecoverPage() {
       <div>
         <h2 className="text-sm font-semibold">Recovery & Cleanup</h2>
         <p className="text-xs text-muted-foreground">
-          Close sessions, burn leftover tokens, recover rent from SPL accounts, sweep SOL back to admin, or resume from a checkpoint.
+          Resume saved sessions, close empty token accounts, recover rent and sweep SOL. Token burns are a separate explicit operation.
         </p>
       </div>
 
@@ -206,21 +209,21 @@ export default function RecoverPage() {
           </div>
 
           {/* Close & Recover */}
-          <Section title="Close & Recover Funds" icon={Trash2}
-            sub="burnTokens() → closeAccounts() → sweepSolToAdmin() — automated cleanup pipeline">
+          <Section title="Close Empty Accounts & Recover SOL" icon={Trash2}
+            sub="Recover rent from zero-balance token accounts and return remaining trading-wallet SOL">
             <p className="text-xs text-muted-foreground">
-              Burns all remaining tokens in trading wallets, closes the SPL token accounts (recovers ~0.002 SOL rent each), then sweeps all SOL back to the admin wallet.
+              The close operation requires all token balances to be empty. It closes empty
+              token accounts and sweeps SOL; it does not burn tokens. Use Burn Tokens separately.
             </p>
+            <Link href="/dashboard/burn" className="text-xs text-primary underline w-fit">
+              Open Burn Tokens
+            </Link>
             {closeResult ? (
               <div className="rounded-md border border-buy/30 bg-buy/5 p-3 flex flex-col gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-buy">
                   <CheckCircle className="w-3.5 h-3.5" /> Recovery Complete
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div className="p-2 rounded bg-background border border-border text-center">
-                    <p className="font-mono font-semibold">{closeResult.tokensBurned.toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
-                    <p className="text-muted-foreground">Tokens Burned</p>
-                  </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="p-2 rounded bg-background border border-border text-center">
                     <p className="font-mono font-semibold">{closeResult.accountsClosed}</p>
                     <p className="text-muted-foreground">Accounts Closed</p>
@@ -240,64 +243,46 @@ export default function RecoverPage() {
                 )}
                 <button
                   onClick={handleClose}
-                  disabled={closing || sessionData.status === "running"}
+                  disabled={closing || ["running","paused","stopping"].includes(sessionData.status)}
                   className="flex items-center gap-2 bg-destructive/10 text-destructive border border-destructive/30 px-4 py-2.5 rounded-md text-sm font-semibold hover:bg-destructive/20 transition-colors disabled:opacity-50 w-fit"
                 >
-                  {closing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Flame className="w-4 h-4" />}
-                  {closing ? "Closing accounts..." : "Burn Tokens & Close Accounts"}
+                  {closing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                  {closing ? "Closing empty accounts..." : "Close Empty Accounts & Recover SOL"}
                 </button>
               </>
             )}
           </Section>
 
-          {/* Resume from Checkpoint */}
-          <Section title="Resume from Checkpoint" icon={RotateCcw}
-            sub="restartRunner() — pick a checkpoint to resume the session from">
-            <div className="flex flex-col gap-1.5">
-              {CHECKPOINTS.map((cp) => (
-                <button
-                  key={cp.id}
-                  onClick={() => setSelectedCheckpoint(cp.id)}
-                  className={`flex items-start gap-3 p-3 rounded-md border text-left transition-colors ${
-                    selectedCheckpoint === cp.id
-                      ? "border-primary bg-primary/5"
-                      : "border-border bg-background hover:border-primary/20"
-                  }`}
-                >
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-xs font-mono font-bold ${
-                    selectedCheckpoint === cp.id ? "bg-primary/20 text-primary" : "bg-secondary text-muted-foreground"
-                  }`}>
-                    {cp.id}
-                  </div>
-                  <div>
-                    <p className="text-xs font-semibold">{cp.label}</p>
-                    <p className="text-xs text-muted-foreground">{cp.desc}</p>
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            {resumeResult ? (
-              <div className="flex items-start gap-2 p-3 rounded-md border border-primary/20 bg-primary/5 text-xs text-muted-foreground font-mono">
-                <CheckCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-buy" /> {resumeResult}
+          {/* Only the genuine saved-session controls are exposed. */}
+          <Section title="Continue Saved Session" icon={RotateCcw}
+            sub="Resume a paused child or restart a saved idle/completed session">
+            <p className="text-xs text-muted-foreground">
+              Reuse the session's original strategy and wallet keys. A crashed or interrupted
+              session requires receipt and wallet reconciliation before restart.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Saved lap: <span className="font-mono">{sessionData.lap || 0}</span>
+              {" · "}Status: <span className="font-mono">{sessionData.status}</span>
+            </p>
+            {resumeResult && (
+              <div role="status" className={`rounded-md border p-3 text-xs ${resumeResult.startsWith("Resume failed")?
+                "border-destructive/20 text-destructive":"border-primary/20 text-muted-foreground"}`}>
+                {resumeResult}
               </div>
-            ) : (
-              <button
-                onClick={handleResume}
-                disabled={resumeLoading}
-                className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors w-fit disabled:opacity-50"
-              >
-                {resumeLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
-                {resumeLoading ? "Resuming..." : "Resume from Checkpoint"}
-              </button>
             )}
+            <button onClick={handleResume}
+              disabled={resumeLoading || !["idle","completed","paused"].includes(sessionData.status)}
+              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors w-fit disabled:opacity-50">
+              {resumeLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+              {resumeLoading?"Sending command...":sessionData.status==="paused"?"Resume Paused Session":"Start Saved Session"}
+            </button>
           </Section>
 
           {/* Manual SOL Sweep */}
           <Section title="Sweep SOL to Address" icon={Wallet}
-            sub="collectSolAndTokensFromTradingWallets() → transfer to custom address">
+            sub="Recover SOL from trading wallets to admin or your selected destination">
             <p className="text-xs text-muted-foreground">
-              Collect all SOL from trading wallets back to admin, then optionally send to a different address.
+              Return wallet SOL to admin after token balances are settled; optionally forward it to another address.
             </p>
             <div className="flex gap-2">
               <input
@@ -308,7 +293,7 @@ export default function RecoverPage() {
               />
               <button
                 onClick={handleSweep}
-                disabled={sweeping || sessionData.status === "running"}
+                disabled={sweeping || ["running","paused","stopping"].includes(sessionData.status)}
                 className="flex items-center gap-1.5 bg-primary text-primary-foreground px-4 py-2 rounded-md text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50 shrink-0"
               >
                 {sweeping ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -332,7 +317,7 @@ export default function RecoverPage() {
           {/* Warning */}
           <div className="flex items-start gap-2 p-3 rounded-lg border border-amber/20 bg-amber/5 text-xs text-amber">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            Recovery operations send real transactions. Burning tokens is irreversible. Always verify the session file matches the correct token before proceeding.
+            Closing empty accounts and sweeping SOL submit real transactions. Token burning remains a separate user-authorized operation.
           </div>
 
           {sessionData.status === "running" && (

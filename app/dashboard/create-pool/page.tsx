@@ -122,10 +122,23 @@ function CreatePoolInner() {
   // Deploy
   const [deploying, setDeploying] = useState(false)
   const [deployError, setDeployError] = useState("")
+  const [deployRecoveryId, setDeployRecoveryId] = useState("")
+  const [checkingDeployRecovery, setCheckingDeployRecovery] = useState(false)
+  useEffect(() => {
+    try { setDeployRecoveryId(sessionStorage.getItem("raydium-pool-current-id") || "") }
+    catch { /* optional browser storage */ }
+  }, [])
   const [result, setResult] = useState<{
     mintAddress: string
     poolId: string
     snipeCount?: number
+    bundleStatus?: string
+    recoveryId?: string
+    lpBurnStatus?: string
+    lpBurnSignature?: string
+    platformFeeStatus?: string
+    platformFeeSignature?: string
+    postLaunchErrors?: string[]
     snipeBundleStatus?: string
     tradingSession?: { sessionId: string }
     note?: string
@@ -211,13 +224,43 @@ function CreatePoolInner() {
   const estimatedRequiredSol =
     Number(initialLiquiditySol) +
     Math.max(0.01, Number(initialLiquiditySol) * 0.01) +
+    0.15 + 0.05 + // Raydium mainnet CPMM create fee and pool/vault rent
     0.03 +
     totalSnipeSol +
     snipeFeeBufferSol +
     (startTrading ? totalVolumeSol + (totalVolumeSol * 0.015) + 0.02 : 0)
 
+  const checkExistingPool = async () => {
+    if (!deployRecoveryId) return
+    setCheckingDeployRecovery(true)
+    try {
+      const response=await api.getLaunchStatus(deployRecoveryId)
+      const attempt=response.data
+      if (attempt.state==='confirmed' && attempt.poolId && attempt.mintAddress) {
+        setMode("pool")
+        setResult({
+          mintAddress:attempt.mintAddress,poolId:attempt.poolId,
+          bundleStatus:"landed",recoveryId:deployRecoveryId,note:attempt.note,
+          lpBurnStatus:attempt.lpBurnStatus,lpBurnSignature:attempt.lpBurnSignature,
+          platformFeeStatus:attempt.platformFeeStatus,platformFeeSignature:attempt.platformFeeSignature,
+          postLaunchErrors:attempt.postLaunchErrors,
+          snipeBundleStatus:attempt.snipeBundleStatus,
+        })
+        setStep(4)
+        setDeployError("")
+        try { sessionStorage.removeItem("raydium-pool-current-id") } catch {}
+      } else {
+        setDeployError("Original pool attempt: "+attempt.state+
+          (attempt.chainCheck?.reason?". "+attempt.chainCheck.reason:"")+
+          ". Preserve this recovery reference before any further deployment.")
+      }
+    } catch (error:any) { setDeployError(error?.message || "Could not inspect original pool creation") }
+    finally { setCheckingDeployRecovery(false) }
+  }
+
   const handleDeploy = async () => {
     setDeploying(true); setDeployError("")
+    let stablePoolRequestId=""
     try {
       const liq = Number(initialLiquiditySol)
       const pct = Number(liquidityTokenPct)
@@ -235,8 +278,15 @@ function CreatePoolInner() {
         return
       }
 
+      try {
+        stablePoolRequestId=sessionStorage.getItem("raydium-pool-current-id") || crypto.randomUUID()
+        sessionStorage.setItem("raydium-pool-current-id",stablePoolRequestId)
+        setDeployRecoveryId(stablePoolRequestId)
+      } catch { throw Error("Cannot retain the pool recovery reference. Enable session storage before deployment.") }
+
       const json = await api.launchToken({
         mode: "raydium",
+        requestId:stablePoolRequestId,
         createPool: true,
         existingMintAddress: tokenAddress.trim(),
         adminPrivateKey: adminPrivateKey.trim(),
@@ -255,14 +305,26 @@ function CreatePoolInner() {
       setResult({
         mintAddress: json.data?.mintAddress || tokenAddress.trim(),
         poolId: json.data?.poolId || "",
+        recoveryId:json.data?.recoveryId || stablePoolRequestId,
+        bundleStatus:json.data?.bundleStatus,
+        lpBurnStatus:json.data?.lpBurnStatus,
+        lpBurnSignature:json.data?.lpBurnSignature,
+        platformFeeStatus:json.data?.platformFeeStatus,
+        platformFeeSignature:json.data?.platformFeeSignature,
+        postLaunchErrors:json.data?.postLaunchErrors,
         snipeCount: json.data?.snipeCount,
         snipeBundleStatus: json.data?.snipeBundleStatus,
         tradingSession: json.data?.tradingSession,
         note: json.data?.note,
       })
+      if(json.data?.bundleStatus==='landed') {
+        try { sessionStorage.removeItem("raydium-pool-current-id") } catch {}
+      }
       setStep(successStep)
     } catch (e: any) {
-      setDeployError(e.message || "Pool deployment failed")
+      setDeployError((e.message || "Pool deployment response unavailable") +
+        (stablePoolRequestId ? " Original recovery reference: "+stablePoolRequestId+
+          ". Check its status before another pool creation." : ""))
     } finally { setDeploying(false) }
   }
   const tokenPreview = tokenCard?.token || null
@@ -270,6 +332,15 @@ function CreatePoolInner() {
 
   return (
     <div className="p-4 sm:p-6 max-w-2xl">
+      {deployRecoveryId && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+          <span>Pool recovery reference: <code className="break-all">{deployRecoveryId}</code></span>
+          <button type="button" disabled={checkingDeployRecovery} onClick={checkExistingPool}
+            className="rounded border border-border px-3 py-1 hover:bg-secondary">
+            {checkingDeployRecovery ? "Checking..." : "Check pool status"}
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-2 mb-1">
@@ -593,6 +664,14 @@ function CreatePoolInner() {
                 <span className="font-mono">{initialLiquiditySol} SOL</span>
               </div>
               <div className="flex justify-between">
+                <span className="text-muted-foreground">Raydium CPMM creation fee</span>
+                <span className="font-mono">0.15 SOL</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Pool/vault rent reserve</span>
+                <span className="font-mono">~0.05 SOL</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-muted-foreground">Launch fee + buffer</span>
                 <span className="font-mono">~{(Math.max(0.01, Number(initialLiquiditySol) * 0.01) + 0.03).toFixed(2)} SOL</span>
               </div>
@@ -656,12 +735,15 @@ function CreatePoolInner() {
           <div className="text-center p-6 rounded-lg border border-buy/20 bg-buy/5">
             <CheckCircle className="w-10 h-10 text-buy mx-auto mb-3" />
             <p className="text-lg font-bold">
-              {result.tradingSession ? "Pool Live + Volume Running" : "Pool Deployed"}
+              {result.bundleStatus !== "landed" ? "Pool Deployment Needs Review" :
+                result.tradingSession ? "Pool Live + Session Started" : "Pool Deployed"}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              {result.tradingSession
-                ? `${tradingWalletCount} wallets are now pushing volume on your token.`
-                : "Your Raydium CPMM pool is live on Solana."}
+              {result.bundleStatus !== "landed"
+                ? "Pool creation has not been verified. Check the original recovery reference."
+                : result.tradingSession
+                  ? "The Raydium pool was confirmed and its trading session started."
+                  : "Your Raydium CPMM pool is live on Solana."}
             </p>
             {typeof result.snipeCount === "number" && result.snipeCount > 0 && (
               <p className="text-xs text-muted-foreground mt-1">
@@ -671,17 +753,37 @@ function CreatePoolInner() {
             )}
           </div>
 
+          {result.recoveryId && (
+            <p className="text-xs text-muted-foreground">Recovery reference: <code className="break-all">{result.recoveryId}</code></p>
+          )}
+          {result.platformFeeStatus && result.platformFeeStatus !== 'not-charged' && (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              Platform fee: <strong>{result.platformFeeStatus}</strong>
+              {result.platformFeeSignature && <a className="ml-2 text-primary underline"
+                target="_blank" rel="noopener noreferrer"
+                href={`https://solscan.io/tx/${result.platformFeeSignature}`}>View fee receipt</a>}
+            </div>
+          )}
+          {result.lpBurnStatus && result.lpBurnStatus !== 'not-requested' && (
+            <div className="rounded-lg border border-border p-3 text-sm">
+              LP burn result: <strong>{result.lpBurnStatus}</strong>
+              {result.lpBurnSignature && <a className="ml-2 text-primary underline"
+                target="_blank" rel="noopener noreferrer"
+                href={`https://solscan.io/tx/${result.lpBurnSignature}`}>View burn transaction</a>}
+            </div>
+          )}
           {result.note && (
             <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-4">
               <div className="flex items-center gap-2 mb-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                <p className="text-sm font-semibold text-amber-400">Pool deployed with follow-up issue</p>
+                <p className="text-sm font-semibold text-amber-400">Launch operation needs attention</p>
               </div>
               <p className="text-xs text-muted-foreground">{result.note}</p>
             </div>
           )}
 
-          {/* DexScreener embed */}
+          {/* DexScreener preview only after confirmed pool creation. */}
+          {result.bundleStatus === "landed" && (
           <div className="rounded-lg border border-border overflow-hidden">
             <div className="px-3 py-2 border-b border-border bg-secondary/20 flex items-center gap-2">
               <span className="text-xs font-semibold">DexScreener</span>
@@ -694,6 +796,7 @@ function CreatePoolInner() {
               src={`https://dexscreener.com/solana/${result.poolId || result.mintAddress}?embed=1&theme=dark&trades=1&info=0`}
               className="w-full border-0" style={{ height: 340 }} title="DexScreener" />
           </div>
+          )}
 
           {/* Live session card (pool+volume) */}
           {result.tradingSession && (

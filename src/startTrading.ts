@@ -8,8 +8,11 @@ import keypress from 'keypress';
 import { Keypair, VersionedTransaction, Connection } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { getPoolInfoForToken, PoolState } from './pool-keys';
+import { resolveInitialTradingPool } from './tradingPoolStartup';
+import { isUnsafeToRetrySwapError } from './tradeRetrySafety';
 import WalletWithNumber from './wallet';
 import { sendJitoBundle, chunkArray } from './jito';
+import { requestShutdown } from './shutdown';
 
 // ── Swap retry / backoff ───────────────────────────────────────────────────
 const SWAP_BACKOFF_BASE_MS = 1_000;   // initial delay before first retry
@@ -81,6 +84,34 @@ let poolInfoReady = false;
 let tokenName: string = '';
 let tokenSymbol: string = '';
 let tradingPaused = false;
+
+// Track every asynchronous wallet task. The collector MUST wait for these
+// promises to settle before touching a trading wallet's tokens or SOL.
+let activeTradingTasks: Promise<void>[] = [];
+let failedTradingTasks: unknown[] = [];
+function trackTradingTasks(tasks: Promise<void>[], tradingFlag: { value: boolean }): void {
+  failedTradingTasks = [];
+  // A rejection handler must be attached in the SAME event-loop turn the
+  // wallet task starts. Waiting until collection makes an earlier rejected
+  // task an unhandled rejection that could crash with funds in its wallet.
+  activeTradingTasks = tasks.map(task => task.catch(error => {
+    failedTradingTasks.push(error);
+    tradingFlag.value = false; // stop all other wallets as soon as one fails
+  }));
+}
+export async function waitForTradingSettlement(): Promise<void> {
+  const tasks = activeTradingTasks;
+  if (tasks.length === 0) return;
+  await Promise.all(tasks); // all tasks settle after immediate rejection handlers
+  activeTradingTasks = [];
+  const failures = failedTradingTasks;
+  failedTradingTasks = [];
+  if (failures.length > 0) {
+    const first = failures[0];
+    const detail = first instanceof Error ? first.message : String(first);
+    throw new Error(`Trading handoff failed: ${failures.length} tasks rejected; original error: ${detail}`);
+  }
+}
 
 /**
  * Invalidate the cached pool state.
@@ -172,6 +203,13 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
       );
       return txid;
     } catch (err: any) {
+      const reason = err instanceof Error ? err.message : String(err);
+      // Do not auto-retry after a possibly broadcast transaction. A timeout,
+      // lost status lookup, or on-chain failure needs reconciliation before
+      // the bot is allowed to perform a distinct second swap.
+      if (isUnsafeToRetrySwapError(err)) {
+        throw new Error('Swap stopped pending manual receipt/balance reconciliation: ' + reason);
+      }
       const isLast = attempt === MAX_SWAP_ATTEMPTS;
       const backoffMs = Math.min(SWAP_BACKOFF_BASE_MS * Math.pow(2, attempt - 1), SWAP_BACKOFF_MAX_MS);
       if (isLast) {
@@ -186,11 +224,9 @@ const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | 'sell', 
 };
 
 export const getTokenBalance = async (raydiumSwap: RaydiumSwap, mintAddress: string): Promise<number> => {
-  try {
-    return await raydiumSwap.getTokenBalance(mintAddress);
-  } catch {
-    return 0;
-  }
+  // An RPC outage is not a zero balance. Returning zero here previously made
+  // sell-all and trading logic silently skip still-funded wallets.
+  return raydiumSwap.getTokenBalance(mintAddress);
 };
 
 const getRandomAmount = (minPercentage: number, maxPercentage: number, baseAmount: number) => {
@@ -318,8 +354,11 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
         }
       }
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error(chalk.redBright(`Error in swap loop for wallet ${walletNumber}: ${error.message}`));
+    // A wallet task that fails due to an unknown transaction outcome must not
+    // resolve successfully; the custody handoff must fail closed.
+    throw error;
   }
 };
 
@@ -373,38 +412,19 @@ const sellPhase = async (
   }
 };
 
-// Fallback: broadcast individual txs directly when a bundle fails or times out.
-// Uses maxRetries:3 so a dropped tx retries at the RPC level before giving up.
-const fallbackBroadcast = async (
-  items: Array<{ tx: VersionedTransaction; number: number }>,
-  connection: Connection
-) => {
-  for (const { tx, number } of items) {
-    try {
-      const sig = await connection.sendTransaction(tx, { maxRetries: 3 });
-      console.log(chalk.green(`[FALLBACK] Wallet ${number} buy broadcast: ${sig}`));
-    } catch (err: any) {
-      console.error(chalk.red(`[FALLBACK] Wallet ${number} buy failed: ${err.message}`));
-    }
-  }
-};
-
+// Bundle failures are never converted to unprotected single-transaction sends.
 // Bundled buy phase — runs for buyDuration ms, coordinating all wallet txs
 // into Jito bundles of 4 per interval instead of broadcasting independently.
-// NOTE: PumpSwap bypasses Jito entirely — pumpportal bakes a blockhash per tx at
-// request time, so parallel builds produce different blockhashes. Jito requires
-// all txs in a bundle to share one blockhash → bundles would be rejected 100% of
-// the time. Direct broadcast is both correct and simpler for PumpSwap.
+// The same verified buildTx() adapter supports Raydium AMM/CLMM/CPMM,
+// direct official Pump.fun curves, and guarded PumpPortal PumpSwap AMM.
+// Different valid recent blockhashes are allowed within a Jito bundle.
 const bundledBuyPhase = async (
   walletInstances: Array<{ swap: RaydiumSwap; number: number }>,
   adminKeypair: Keypair,
   globalTradingFlag: { value: boolean }
 ) => {
   if (!poolInfoCache) {
-    // Pool discovery should have run during the admin seed buy in startTrading().
-    // If cache is somehow missing, log and return — jitoTradingLoop will retry next iteration.
-    console.error(chalk.red('[JITO] Pool info not ready — skipping bundled buy phase'));
-    return;
+    throw new Error('JITO_POOL_UNAVAILABLE: pool discovery not complete');
   }
 
   // Jitter buy duration ±LAP_DURATION_JITTER_PERCENT% so each lap's cluster of
@@ -418,40 +438,6 @@ const bundledBuyPhase = async (
     ])
   );
 
-  // ── PumpSwap bypass ───────────────────────────────────────────────────────
-  // pumpportal builds each tx independently with its own blockhash. Bundling
-  // multiple pumpportal txs into Jito would require all txs to share one
-  // blockhash — impossible without a custom co-signing flow. Fall back to direct
-  // broadcast per wallet, same as the non-Jito path.
-  if (poolInfoCache.poolType === 'PumpSwap') {
-    const deadline = phaseStartTime + lapBuyMs;
-    while (globalTradingFlag.value && Date.now() < deadline) {
-      if (tradingPaused) { await sleepMs(1000); continue; }
-      await Promise.all(
-        walletInstances.map(async ({ swap, number }) => {
-          const startOffset = walletStartOffsets.get(number) ?? 0;
-          if (Date.now() - phaseStartTime < startOffset) return;
-          const solBalance = await swap.getBalance();
-          if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
-            console.log(chalk.yellow(`[PumpSwap] Wallet ${number} — SOL at floor (${solBalance.toFixed(6)}), skipping`));
-            return;
-          }
-          const amount = getRandomAmount(
-            swapConfig.minPercentage, swapConfig.maxPercentage,
-            solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE
-          );
-          const txid = await performSwap(swap, 'buy', amount, number);
-          if (txid) {
-            _swapEventCallback?.('buy', { wallet: number, amount: amount.toFixed(6), tx: txid, token: tokenAddress });
-            console.log(chalk.green(`[PumpSwap] Wallet ${number} Buy ${amount.toFixed(6)} SOL → https://solscan.io/tx/${txid}`));
-          }
-        })
-      );
-      await sleepMs(swapConfig.loopInterval / 2);
-    }
-    return;
-  }
-
   const connection = walletInstances[0]?.swap.connection;
   if (!connection) return;
 
@@ -463,16 +449,21 @@ const bundledBuyPhase = async (
       continue;
     }
 
-    // Build signed buy txs for ALL wallets concurrently (parallel balance checks + SDK calls)
-    const buildResults = await Promise.allSettled(
-      walletInstances.map(async ({ swap, number }) => {
-        const startOffset = walletStartOffsets.get(number) ?? 0;
-        if (Date.now() - phaseStartTime < startOffset) return null;
+    // Only build the next 1-4 wallet transactions immediately before Jito
+    // submission. Building all wallets before waiting for earlier bundles
+    // can expire later groups' blockhashes before submission.
+    const eligible = walletInstances.filter(({ number }) =>
+      Date.now() - phaseStartTime >= (walletStartOffsets.get(number) ?? 0)
+    );
+    if (eligible.length === 0) {
+      await sleepMs(swapConfig.loopInterval / 2);
+      continue;
+    }
+    for (const nextWalletGroup of chunkArray(eligible, 4)) {
+      if (!globalTradingFlag.value || Date.now() >= deadline) break;
+      const buildResults = await Promise.allSettled(nextWalletGroup.map(async ({ swap, number }) => {
         const solBalance = await swap.getBalance();
-        if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) {
-          console.log(chalk.yellow(`[JITO] Wallet ${number} — SOL at floor (${solBalance.toFixed(6)}), skipping`));
-          return null;
-        }
+        if (solBalance <= swapConfig.RENT_EXEMPT_SWAP_FEE) return null;
         const amount = getRandomAmount(
           swapConfig.minPercentage, swapConfig.maxPercentage,
           solBalance - swapConfig.RENT_EXEMPT_SWAP_FEE
@@ -483,47 +474,49 @@ const bundledBuyPhase = async (
           swapConfig.SLIPPAGE_PERCENT / 100
         );
         return { tx, amount, number };
-      })
-    );
-
-    // Filter: keep only successful builds with a non-null result
-    type BuildItem = { tx: VersionedTransaction; amount: number; number: number };
-    const validBuilds = buildResults
-      .filter((r): r is PromiseFulfilledResult<BuildItem> =>
-        r.status === 'fulfilled' && r.value !== null
-      )
-      .map(r => r.value);
-
-    if (validBuilds.length === 0) {
-      await sleepMs(swapConfig.loopInterval / 2);
-      continue;
-    }
-
-    // Group into bundles of 4 (5th slot = tip tx, appended inside sendJitoBundle)
-    const bundleGroups = chunkArray(validBuilds, 4);
-    for (const group of bundleGroups) {
+      }));
+      const buildError = buildResults.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+      if (buildError) {
+        const reason = buildError.reason instanceof Error ? buildError.reason.message : String(buildError.reason);
+        throw new Error('JITO_TRADE_CONSTRUCTION_FAILED: ' + reason);
+      }
+      type BuildItem = { tx: VersionedTransaction; amount: number; number: number };
+      const group = buildResults
+        .filter((r): r is PromiseFulfilledResult<BuildItem | null> => r.status === 'fulfilled')
+        .map(r => r.value).filter((item): item is BuildItem => item !== null);
+      if (group.length === 0) continue;
       const labels = group.map(b => `W${b.number}`).join('+');
-      try {
-        const { bundleId, status } = await sendJitoBundle(
-          group.map(g => g.tx),
-          connection,
-          adminKeypair
+      // sendJitoBundle verifies all signature receipts. A bundle identifier
+      // is not itself a transaction signature or evidence of a landed trade.
+      const result = await sendJitoBundle(
+        group.map(g => g.tx), connection, adminKeypair
+      );
+      if (result.status !== 'landed') {
+        // Never send Jito component transactions individually after failure,
+        // timeout or ambiguity; doing so defeats atomicity and can produce
+        // unmatched funds or transactions in flight during custody collection.
+        throw new Error(
+          'JITO_BUNDLE_NOT_CONFIRMED: ' + result.status +
+          ' | bundle=' + result.bundleId +
+          ' | signatures=' + (result.signatures || []).join(',')
         );
-        if (status === 'landed') {
-          console.log(chalk.green(`[JITO] Bundle ${bundleId.slice(0, 8)}… landed | ${labels} | tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports`));
-          for (const b of group) {
-            _swapEventCallback?.('buy', { wallet: b.number, amount: b.amount.toFixed(6), tx: bundleId, token: tokenAddress });
-            console.log(chalk.green(`  Wallet ${chalk.cyan(b.number)} Buy ${chalk.yellow(b.amount.toFixed(6))} SOL`));
-          }
-        } else {
-          // 'failed', 'invalid', or 'timeout' — fall back to direct broadcast
-          console.log(chalk.yellow(`[JITO] Bundle ${bundleId.slice(0, 8)}… ${status} | ${labels} — falling back to direct broadcast`));
-          await fallbackBroadcast(group.map(g => ({ tx: g.tx, number: g.number })), connection);
-        }
-      } catch (err: any) {
-        // Network/API error — fall back immediately, don’t let one bundle failure stop others
-        console.error(chalk.red(`[JITO] Bundle send error (${labels}): ${err.message} — falling back`));
-        await fallbackBroadcast(group.map(g => ({ tx: g.tx, number: g.number })), connection);
+      }
+      if (!result.signatures || result.signatures.length !== group.length) {
+        throw new Error('JITO_CONFIRMED_SIGNATURE_COUNT_MISMATCH');
+      }
+      console.log(chalk.green(
+        `[JITO] Bundle ${result.bundleId.slice(0, 8)}… confirmed | ${labels} | tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports`
+      ));
+      for (let i=0;i<group.length;i++) {
+        const item = group[i];
+        const signature = result.signatures[i];
+        _swapEventCallback?.('buy', {
+          wallet:item.number, amount:item.amount.toFixed(6),
+          tx:signature, token:tokenAddress
+        });
+        console.log(chalk.green(
+          `  Wallet ${chalk.cyan(item.number)} confirmed buy ${chalk.yellow(item.amount.toFixed(6))} SOL: ${signature}`
+        ));
       }
     }
 
@@ -541,10 +534,10 @@ const jitoTradingLoop = async (
 ) => {
   try {
     while (globalTradingFlag.value) {
-      // 1. Bundled buy phase — all wallets coordinated, MEV-protected
+      // 1. Bundled buy phase — receipt-verified Jito transport
       await bundledBuyPhase(walletInstances, adminKeypair, globalTradingFlag);
 
-      // 2. Sell phase — each wallet independently (no MEV risk on sells)
+      // 2. Sell phase — direct routing still carries price/MEV risks
       if (globalTradingFlag.value) {
         await Promise.all(
           walletInstances.map(({ swap, number }) => sellPhase(swap, number, globalTradingFlag))
@@ -553,101 +546,130 @@ const jitoTradingLoop = async (
     }
   } catch (err: any) {
     console.error(chalk.redBright(`[JITO] Trading loop error: ${err.message}`));
+    throw err;
   }
 };
 // ──────────────────────────────────────────────────────────────────────────────────
 
 export const sellAllTokens = async () => {
   loadTradingConfig();
-  // Ensure sell-all uses fresh pool discovery (handles bonding-curve -> PumpSwap graduation)
   clearPoolCache();
-  console.log('Selling all tokens...');
+  const pool = await getPoolInfoForToken(tokenAddress);
+  if (!pool) throw new Error('Sell All: no validated market for the token; funds remain in wallets');
 
-  for (let index = 0; index < walletKeys.length; index++) {
-    const key = walletKeys[index];
-    const walletNumber = index + 1;
-    const raydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, key!);
-
-    console.log(`Wallet ${walletNumber} - Checking token balance...`);
-    let tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
-
-    while (tokenBalance >= 5) {
-      console.log(chalk.yellow(`Wallet ${walletNumber} - Found token balance: ${tokenBalance.toFixed(2)} ${tokenSymbol}`));
-      console.log(`Wallet ${walletNumber} - Selling ${tokenBalance.toFixed(2)} ${tokenSymbol}...`);
-
-      let sellTxHash;
-      for (let attempt = 1; attempt <= swapConfig.maxRetries; attempt++) {
-        try {
-          sellTxHash = await performSwap(raydiumSwap, 'sell', tokenBalance, walletNumber);
-          if (sellTxHash) {
-            break;
-          }
-        } catch (error) {
-          if (error.response?.status === 429) {
-            console.error(`Wallet ${walletNumber} - Server responded with 429 Too Many Requests. Retrying after ${swapConfig.retryInterval / 1000} seconds...`);
-            await new Promise(resolve => setTimeout(resolve, swapConfig.retryInterval));
-          } else {
-            console.error(`Wallet ${walletNumber} - Sell attempt ${attempt} failed: ${error.message}.`);
-            if (attempt < swapConfig.maxRetries) {
-              console.error(`Retrying in ${swapConfig.retryInterval / 1000} seconds...`);
-              await new Promise(resolve => setTimeout(resolve, swapConfig.retryInterval));
-            } else {
-              console.error(`Wallet ${walletNumber} - Max retries reached.`);
-            }
-          }
-        }
+  // The collection phase consolidates token accounts into the admin wallet.
+  // Excluding admin would silently leave the recovered tokens unsold.
+  const participants = [
+    { key: adminWalletKey, number: 0 },
+    ...walletKeys.map((key, index) => ({ key, number: index + 1 })),
+  ];
+  const seen = new Set<string>();
+  for (const participant of participants) {
+    const swap = new RaydiumSwap(swapConfig.RPC_URL, participant.key);
+    const owner = swap.keypair.publicKey.toBase58();
+    if (seen.has(owner)) continue;
+    seen.add(owner);
+    let balance = await swap.getTokenBalance(tokenAddress); // RPC errors must propagate
+    for (let attempts = 0; balance > 0.001 && attempts < 8; attempts++) {
+      // A single attempt per observed balance. Do not use performSwap's
+      // automatic retries: an unknown receipt may represent a landed sale.
+      const signature = await swap.swap(
+        'sell', balance, tokenAddress, pool.poolInfo, pool.poolType,
+        swapConfig.SLIPPAGE_PERCENT / 100,
+      );
+      if (!signature) throw new Error('Sell All: missing confirmed transaction signature');
+      let next = balance;
+      for (let check = 0; check < 5; check++) {
+        await sleepMs(1000);
+        next = await swap.getTokenBalance(tokenAddress);
+        if (next < balance) break;
       }
-
-      await new Promise(resolve => setTimeout(resolve, 2000 + Math.random() * 1000)); // 2-3 second delay
-
-      // Check balance after the sell
-      tokenBalance = await getTokenBalance(raydiumSwap, tokenAddress);
+      if (next >= balance) {
+        throw new Error('Sell All: confirmed sale did not reduce the token balance for ' + owner);
+      }
+      balance = next;
+    }
+    if (balance > 0.001) {
+      throw new Error('Sell All: unsold tokens remain in wallet ' + owner + ': ' + balance);
     }
   }
-
-  console.log('All tokens sold.');
+  console.log(chalk.green('Sell All: verified remaining balances in admin and every persisted session wallet'));
 };
 
-const handleUserOptions = async () => {
+const handleUserOptions = async (tradingFlag?: { value: boolean }) => {
   const option = await prompt('Choose an option:\n1. Restart Trading\n2. Restart Bot\n3. Sell All Tokens\n');
   switch (option) {
     case '1':
       tradingPaused = false;
       break;
     case '2':
-      process.exit(0);
+      requestShutdown();
+      if (tradingFlag) tradingFlag.value = false;
+      tradingPaused = false;
+      console.log(chalk.yellow('Stopping safely: awaiting wallet tasks and recovery.'));
       break;
     case '3':
       await sellAllTokens();
       break;
     default:
       console.log(chalk.red('Invalid option. Please try again.'));
-      await handleUserOptions();
+      await handleUserOptions(tradingFlag);
   }
 };
 
-export const listenForPauseCommand = () => {
+let pauseKeyHandlerInstalled = false;
+let pauseKeyHandler: ((ch: string, key: any) => void) | null = null;
+let currentTradingFlag: { value: boolean } | undefined;
+export const listenForPauseCommand = (tradingFlag?: { value: boolean }) => {
+  currentTradingFlag = tradingFlag;
+  if (pauseKeyHandlerInstalled) return;
   // Guard: subprocess stdin is not a TTY (spawned with stdio: ['ignore', ...])
   if (!process.stdin.isTTY) return;
+  pauseKeyHandlerInstalled = true;
 
   keypress(process.stdin);
 
-  process.stdin.on('keypress', async (ch, key) => {
+  pauseKeyHandler = async (ch, key) => {
     if (key && key.ctrl && key.name === 's') {
       console.log(chalk.yellow('Pausing trading...'));
       tradingPaused = true;
-      await handleUserOptions();
+      await handleUserOptions(currentTradingFlag);
     }
     if (key && key.ctrl && key.name === 'c') {
-      process.exit();
+      requestShutdown();
+      if (currentTradingFlag) currentTradingFlag.value = false;
+      tradingPaused = false;
+      console.log(chalk.yellow('Shutdown requested: draining in-flight work before recovery.'));
     }
-  });
+  };
+  process.stdin.on('keypress', pauseKeyHandler);
 
   process.stdin.setRawMode(true);
   process.stdin.resume();
 };
 
+/** Restore terminal state only after the entire CLI lifecycle has settled. */
+export function stopListeningForPauseCommand(): void {
+  if (pauseKeyHandler) process.stdin.removeListener('keypress', pauseKeyHandler);
+  pauseKeyHandler = null;
+  pauseKeyHandlerInstalled = false;
+  currentTradingFlag = undefined;
+  if (process.stdin.isTTY && process.stdin.isRaw) {
+    process.stdin.setRawMode(false);
+  }
+  rl.close();
+  process.stdin.pause();
+}
+
 export const startTrading = async (globalTradingFlag: { value: boolean }, wallets?: WalletWithNumber[]) => {
+  if (activeTradingTasks.length > 0) {
+    throw new Error('Previous trading wallet tasks have not been settled; refusing overlapping session');
+  }
+  // Jito's builder/bundle submission is a separate transport from the
+  // per-wallet DRY_RUN swap adapter. Never treat it as a nonbroadcast test.
+  if (swapConfig.DRY_RUN && swapConfig.JITO_ENABLED) {
+    throw new Error('Jito bundle simulation is not offline-safe; disable JITO_ENABLED for DRY_RUN');
+  }
   loadTradingConfig();
 
   // If wallets are passed directly (lap 2+), override the env-sourced keys.
@@ -670,11 +692,21 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
 
   console.log(chalk.cyan(`Token: ${tokenName} (${tokenSymbol})`));
 
-  const adminRaydiumSwap = new RaydiumSwap(swapConfig.RPC_URL, adminWalletKey);
-  await performSwap(adminRaydiumSwap, 'buy', swapConfig.initialAmount, 0); // Seed swap triggers pool discovery
+  // Read-only venue readiness: never spend admin SOL merely to discover a pool.
+  // Both Jito and direct trading use the same verified pool state; real trades
+  // only begin in their explicitly selected execution path after this check.
+  poolInfoCache = await resolveInitialTradingPool({
+    tokenMint: tokenAddress,
+    dryRun: swapConfig.DRY_RUN,
+    maxRetries: swapConfig.poolSearchMaxRetries,
+    retryIntervalMs: swapConfig.poolSearchRetryInterval,
+    lookup: getPoolInfoForToken,
+  });
+  poolInfoReady = true;
+  console.log(chalk.green(`Read-only venue ready: ${poolInfoCache.poolType} (${poolInfoCache.poolId})`));
 
   if (swapConfig.JITO_ENABLED) {
-    // Jito mode: buy phase bundles all wallets into groups of 4, sells stay direct.
+    // Jito mode: verified buys are bundled in groups of up to four; sells stay direct.
     // jitoTradingLoop is launched without await — same non-blocking pattern as swapLoop.
     const adminKeypair = Keypair.fromSecretKey(bs58.decode(adminWalletKey));
     const walletInstances = walletKeys.map((key, i) => ({
@@ -685,11 +717,12 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
       `[JITO] Mode active — ${walletInstances.length} wallets, bundles of 4, ` +
       `tip: ${swapConfig.JITO_TIP_LAMPORTS} lamports, engine: ${swapConfig.JITO_BLOCK_ENGINE_URL}`
     ));
-    jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag);
+    trackTradingTasks([jitoTradingLoop(walletInstances, adminKeypair, globalTradingFlag)], globalTradingFlag);
   } else {
-    for (let i = 1; i <= walletKeys.length; i++) {
-      swapLoop(i, globalTradingFlag);
-    }
+    trackTradingTasks(Array.from(
+      { length: walletKeys.length },
+      (_, i) => swapLoop(i + 1, globalTradingFlag),
+    ), globalTradingFlag);
   }
   // listenForPauseCommand() is intentionally NOT called here.
   // It is called once at the start of dynamicTrade() to avoid duplicate

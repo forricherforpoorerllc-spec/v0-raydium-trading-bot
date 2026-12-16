@@ -1,17 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as fs from 'fs'
 import * as path from 'path'
-import {
-  Keypair, PublicKey, Transaction, SystemProgram,
-  sendAndConfirmTransaction, LAMPORTS_PER_SOL,
-} from '@solana/web3.js'
-import {
-  getAssociatedTokenAddress, getAccount, burnChecked, closeAccount,
-  TOKEN_PROGRAM_ID,
-} from '@solana/spl-token'
-
-// Vercel: allow up to 5 minutes for 100-wallet batch close operations
-export const maxDuration = 300
+import { Keypair, Transaction, SystemProgram, LAMPORTS_PER_SOL } from '@solana/web3.js'
+import { createCloseAccountInstruction } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { decryptKey } from '@/lib/crypto'
 import { requireAuth } from '@/lib/auth'
@@ -19,261 +10,173 @@ import { getUserId } from '@/lib/user'
 import { getSessionManager } from '@/lib/session-manager'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { recordFeeCollection } from '@/lib/analytics'
+import { requireEmptyCustodyTokenInventory } from '@/src/custodyInventory'
+import { submitCustodyTransfer } from '@/src/custodySettlement'
+import { reconcileCustodyJournal } from '@/src/custodyJournal'
+import { reconcileTradeJournal } from '@/src/tradeJournal'
 
-const TX_FEE_BUFFER = 10_000 // lamports — keep reserve for fees
-const RECOVERY_BATCH = 10   // wallets processed concurrently
+// Maximum runtime depends on hosting plan; operations are sequential by design.
+export const maxDuration = 300
 
 function getSessionDir(): string {
   return process.env.SESSION_DIR || path.join(process.cwd(), 'sessions')
 }
-
-function loadSessionFile(id: string): any {
-  const dir = getSessionDir()
-  const fileName = id.endsWith('_session.json') ? id : `${id}_session.json`
-  const filePath = path.join(dir, fileName)
-  if (!fs.existsSync(filePath)) throw new Error('Session not found')
-  return JSON.parse(fs.readFileSync(filePath, 'utf-8'))
+function sessionPathFor(id: string): string {
+  if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(id)) throw new Error('Invalid session ID')
+  return path.join(getSessionDir(), id.endsWith('_session.json') ? id : id + '_session.json')
 }
-
-async function batchProcess<T>(
-  items: T[],
-  concurrency: number,
-  fn: (item: T) => Promise<void>,
-): Promise<void> {
-  for (let i = 0; i < items.length; i += concurrency) {
-    await Promise.allSettled(items.slice(i, i + concurrency).map(fn))
+function distinctWalletRecords(session: any): any[] {
+  const all = [...(session.wallets || []), ...(session.archivedWallets || []), ...(session.holderWallets || [])]
+  const unique = new Map<string, any>()
+  for (const record of all) {
+    if (!record?.address || !record?.privateKey) throw new Error('Missing wallet recovery identity; refusing close')
+    if (!unique.has(record.address)) unique.set(record.address, record)
   }
+  return [...unique.values()]
 }
 
-async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  let lastErr: unknown
-  for (let a = 1; a <= attempts; a++) {
-    try { return await fn() } catch (e) {
-      lastErr = e
-      if (a < attempts) await new Promise(r => setTimeout(r, 1000 * a))
-    }
-  }
-  throw lastErr
-}
-
-// POST /api/sessions/:id/close
-// Burns all token balances, closes SPL accounts, sweeps SOL back to admin
+// CLOSE is non-destructive: never burn a customer's tokens.
+// Require explicit collection of ALL token mints before rent recovery or
+// closing a session. Preserve its encrypted keys in a durable archive.
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const authErr = requireAuth(req)
   if (authErr) return authErr
-
   const { id } = await params
   const userId = getUserId(req)
-  if (!userId) return NextResponse.json({ ok: false, error: 'User identity required' }, { status: 401 })
+  if (!userId) return NextResponse.json({ok:false,error:'User identity required'},{status:401})
   const mgr = getSessionManager()
-  if (!mgr.checkOwnership(id, userId)) {
-    return NextResponse.json({ ok: false, error: 'Session not found' }, { status: 404 })
-  }
-
-  if (mgr.getStatus(id) === 'running') {
-    return NextResponse.json(
-      { ok: false, error: 'Stop the session before closing and recovering funds' },
-      { status: 409 },
-    )
-  }
-
-  // DRY_RUN mode: skip all on-chain ops, just delete the session file
-  if (process.env.DRY_RUN === 'true') {
-    const dir = getSessionDir()
-    const fileName = id.endsWith('_session.json') ? id : `${id}_session.json`
-    const filePath = path.join(dir, fileName)
-    if (fs.existsSync(filePath)) {
-      try { fs.unlinkSync(filePath) } catch { /* non-fatal */ }
-    }
-    const flagPath = path.join(dir, `${id}_sellall.flag`)
-    if (fs.existsSync(flagPath)) {
-      try { fs.unlinkSync(flagPath) } catch { /* ignore */ }
-    }
-    return NextResponse.json({
-      ok: true,
-      data: { tokensBurned: 0, accountsClosed: 0, solRecovered: 0, txCount: 0, txs: [] },
-    })
+  if (!mgr.checkOwnership(id,userId)) {
+    return NextResponse.json({ok:false,error:'Session not found'},{status:404})
   }
 
   try {
-    const session = loadSessionFile(id)
-    const connection = await getConnectionWithFallback()
-
-    const adminKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
-    const mintPubkey = session.tokenAddress ? new PublicKey(session.tokenAddress) : null
-
-    const wallets: any[] = session.wallets || []
-    let tokensBurned = 0
-    let accountsClosed = 0
-    let solRecoveredLamports = 0
-    const txs: string[] = []
-
-    // Fetch token decimals once if we have a mint
-    let tokenDecimals = 9
-    if (mintPubkey) {
-      try {
-        const mintInfo = await connection.getParsedAccountInfo(mintPubkey)
-        const data = (mintInfo.value?.data as any)?.parsed?.info
-        if (data?.decimals !== undefined) tokenDecimals = data.decimals
-      } catch { /* default to 9 */ }
-    }
-
-    // Recover all wallets in parallel batches — RECOVERY_BATCH concurrent at a time.
-    // Each wallet burns its tokens, closes its ATA, then sweeps SOL (sequential within wallet).
-    // Between batches is fully sequential so totals accumulate safely.
-    const closeResults: { burned: number; closed: number; lamports: number; sigs: string[]; failed: boolean }[] = []
-
-    await batchProcess(wallets, RECOVERY_BATCH, async (w) => {
-      const result = { burned: 0, closed: 0, lamports: 0, sigs: [] as string[], failed: false }
-      if (!w.privateKey) {
-        result.failed = true
-        closeResults.push(result)
-        return
+    return await mgr.withCustodyLock(id, async () => {
+      const filePath = sessionPathFor(id)
+      const session = JSON.parse(fs.readFileSync(filePath,'utf8'))
+      if (session.userId && session.userId !== userId) {
+        return NextResponse.json({ok:false,error:'Session ownership changed'},{status:403})
       }
-      let walletKeypair: Keypair
-      try {
-        walletKeypair = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
-      } catch {
-        result.failed = true
-        closeResults.push(result)
-        return
+      if (process.env.DRY_RUN === 'true') {
+        // A dry run must never destroy encrypted custody records. Do not
+        // archive, unlink or retire a session without verified on-chain
+        // balances and an explicit confirmed close.
+        return NextResponse.json({ok:true,data:{
+          dryRun:true,noTransactionSubmitted:true,sessionPreserved:true,
+          tokensBurned:0,accountsClosed:0,solRecovered:0,txCount:0,txs:[],
+        }})
       }
 
-      // Burn tokens and close ATA if mint is known
-      if (mintPubkey) {
-        try {
-          const ata = await getAssociatedTokenAddress(mintPubkey, walletKeypair.publicKey)
-          const tokenAccount = await getAccount(connection, ata).catch(() => null)
-          if (tokenAccount && tokenAccount.amount > BigInt(0)) {
-            const burnTx = await withRetry(() =>
-              burnChecked(
-                connection,
-                adminKeypair,
-                ata,
-                mintPubkey!,
-                walletKeypair,
-                tokenAccount.amount,
-                tokenDecimals,
-              )
-            )
-            result.burned += Number(tokenAccount.amount) / Math.pow(10, tokenDecimals)
-            result.sigs.push(burnTx)
-          }
-          if (tokenAccount) {
-            try {
-              const closeTx = await withRetry(() =>
-                closeAccount(connection, adminKeypair, ata, adminKeypair.publicKey, walletKeypair)
-              )
-              result.closed++
-              result.sigs.push(closeTx)
-            } catch { /* may already be closed */ }
-          }
-        } catch {
-          result.failed = true
+      const conn = await getConnectionWithFallback()
+      const trades = await reconcileTradeJournal(conn,id)
+      if (trades.unresolved > 0 || trades.failed > 0) {
+        return NextResponse.json({ok:false,error:'Unresolved trade or Jito receipts; reconcile before closing',unresolved:trades.unresolved},{status:409})
+      }
+      const journal = await reconcileCustodyJournal(conn,id)
+      if (journal.unresolved > 0 || journal.failed > 0) {
+        return NextResponse.json({ok:false,error:'Unresolved custody signatures; reconcile before closing',count:journal.unresolved},{status:409})
+      }
+      const admin = Keypair.fromSecretKey(bs58.decode(decryptKey(session.admin.privateKey)))
+      if (admin.publicKey.toBase58() !== session.admin.address) throw new Error('Admin wallet key/address mismatch')
+      const wallets = distinctWalletRecords(session)
+      const keys: Keypair[] = []
+      // Phase 1: preflight EVERY wallet and EVERY classic/2022 token account.
+      // No transaction is sent if even one wallet still holds tokens.
+      for (const w of wallets) {
+        const kp = Keypair.fromSecretKey(bs58.decode(decryptKey(w.privateKey)))
+        if (kp.publicKey.toBase58() !== w.address) throw new Error('Wallet key/address mismatch: ' + w.address)
+        if (kp.publicKey.equals(admin.publicKey)) throw new Error('Admin wallet must not be included as a trading wallet')
+        await requireEmptyCustodyTokenInventory(conn,kp.publicKey)
+        keys.push(kp)
+      }
+
+      const txs: string[] = []
+      let closed = 0
+      let solRecoveredLamports = 0
+      // Phase 2: close only verified EMPTY token accounts. Each signature is
+      // persisted and confirmed before proceeding. No automatic replacement
+      // transaction on timeout or lost acknowledgement.
+      for (const kp of keys) {
+        const emptyAccounts = await requireEmptyCustodyTokenInventory(conn,kp.publicKey)
+        for (const acc of emptyAccounts) {
+          const tx = new Transaction().add(createCloseAccountInstruction(
+            acc.address,admin.publicKey,kp.publicKey,[],acc.programId,
+          ))
+          const signature = await submitCustodyTransfer(conn,tx,admin,[kp],{sessionId:id})
+          txs.push(signature)
+          closed++
+        }
+        const afterClose = await requireEmptyCustodyTokenInventory(conn,kp.publicKey)
+        if (afterClose.length) throw new Error('Token accounts still open after confirmed closure')
+
+        const balance = await conn.getBalance(kp.publicKey,'confirmed')
+        if (balance > 0) {
+          // A regular SOL transfer pays one ordinary signature fee. Ask RPC
+          // rather than using a constant that leaves persistent wallet dust.
+          const feeProbe = new Transaction().add(SystemProgram.transfer({
+            fromPubkey:kp.publicKey,toPubkey:admin.publicKey,lamports:balance,
+          }))
+          feeProbe.feePayer = kp.publicKey
+          feeProbe.recentBlockhash = (await conn.getLatestBlockhash('confirmed')).blockhash
+          const fee = (await conn.getFeeForMessage(feeProbe.compileMessage(),'confirmed')).value
+          if (fee === null || !Number.isSafeInteger(fee) || fee < 0) throw new Error('Cannot price final SOL recovery transaction')
+          const sendLamports = balance - fee
+          if (sendLamports <= 0) throw new Error('Trading wallet holds unrecoverable fee dust; retain keys for manual recovery')
+          const tx = new Transaction().add(SystemProgram.transfer({
+            fromPubkey:kp.publicKey,toPubkey:admin.publicKey,lamports:sendLamports,
+          }))
+          const sig = await submitCustodyTransfer(conn,tx,kp,[],{sessionId:id})
+          txs.push(sig)
+          solRecoveredLamports += sendLamports
+          const afterSol = await conn.getBalance(kp.publicKey,'confirmed')
+          if (afterSol !== 0) throw new Error('Wallet has nonzero SOL after confirmed final drain; retain session')
         }
       }
 
-      // Sweep SOL back to admin
-      try {
-        const lamports = await connection.getBalance(walletKeypair.publicKey)
-        const sendLamports = lamports - TX_FEE_BUFFER
-        if (sendLamports > 0) {
-          const sig = await withRetry(() => {
-            const sweepTx = new Transaction().add(
-              SystemProgram.transfer({
-                fromPubkey: walletKeypair.publicKey,
-                toPubkey: adminKeypair.publicKey,
-                lamports: sendLamports,
-              }),
-            )
-            return sendAndConfirmTransaction(connection, sweepTx, [walletKeypair])
-          })
-          result.lamports += sendLamports
-          result.sigs.push(sig)
+      // Phase 3: verify every owned account is now closed/empty once more.
+      for (const kp of keys) {
+        if ((await requireEmptyCustodyTokenInventory(conn,kp.publicKey)).length !== 0 ||
+            (await conn.getBalance(kp.publicKey,'confirmed')) !== 0) {
+          throw new Error('Wallet residual assets remain; refusing session retirement')
         }
-      } catch {
-        result.failed = true
       }
-
-      closeResults.push(result)
-    })
-
-    for (const r of closeResults) {
-      tokensBurned += r.burned
-      accountsClosed += r.closed
-      solRecoveredLamports += r.lamports
-      txs.push(...r.sigs)
-    }
-
-    const failedWallets = closeResults.filter((r) => r.failed).length
-    if (failedWallets > 0) {
-      return NextResponse.json({
-        ok: false,
-        error: `Close only partially recovered funds. ${failedWallets} wallet(s) failed; session remains so you can retry.`,
-        data: {
-          tokensBurned: parseFloat(tokensBurned.toFixed(4)),
-          accountsClosed,
-          solRecovered: parseFloat((solRecoveredLamports / LAMPORTS_PER_SOL).toFixed(6)),
-          failedWallets,
-          txCount: txs.length,
-          txs: txs.slice(0, 20),
-        },
-      }, { status: 409 })
-    }
-
-    let closedFeeLamports = 0
-    if (solRecoveredLamports > 0) {
-      const PLATFORM_FEE_WALLET = process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
-      const CLOSE_FEE_BPS = parseInt(process.env.PLATFORM_FEE_BPS || '150', 10)
-      closedFeeLamports = Math.floor(solRecoveredLamports * CLOSE_FEE_BPS / 10_000)
-      const feeLamports = closedFeeLamports
-      if (feeLamports > 0) {
-        const feeTx = new Transaction().add(
-          SystemProgram.transfer({
-            fromPubkey: adminKeypair.publicKey,
-            toPubkey: new PublicKey(PLATFORM_FEE_WALLET),
-            lamports: feeLamports,
-          }),
+      const feeBps = Number(process.env.PLATFORM_FEE_BPS || 150)
+      if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 10_000) throw new Error('Invalid close platform fee')
+      const platformFee = Math.floor(solRecoveredLamports * feeBps / 10000)
+      if (platformFee > 0) {
+        const feeDestination = new (await import('@solana/web3.js')).PublicKey(
+          process.env.PLATFORM_FEE_WALLET || '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
         )
-        const feeSig = await sendAndConfirmTransaction(connection, feeTx, [adminKeypair])
-        txs.push(feeSig)
-        recordFeeCollection({
-          sessionId: id,
-          adminBalanceLamports: solRecoveredLamports,
-          feeLamports,
-          walletCount: wallets.length,
-          txHash: feeSig,
-        })
+        const tx = new Transaction().add(SystemProgram.transfer({
+          fromPubkey:admin.publicKey,toPubkey:feeDestination,lamports:platformFee,
+        }))
+        const sig = await submitCustodyTransfer(conn,tx,admin,[],{sessionId:id})
+        txs.push(sig)
+        recordFeeCollection({sessionId:id,adminBalanceLamports:solRecoveredLamports,
+          feeLamports:platformFee,walletCount:keys.length,txHash:sig})
       }
-    }
 
-    // Delete session file so the session is no longer accessible
-    const dir = getSessionDir()
-    const fileName = id.endsWith('_session.json') ? id : `${id}_session.json`
-    const filePath = path.join(dir, fileName)
-    if (fs.existsSync(filePath)) {
-      try { fs.unlinkSync(filePath) } catch { /* non-fatal */ }
-    }
-    // Clean up any flag files
-    const flagPath = path.join(dir, `${id}_sellall.flag`)
-    if (fs.existsSync(flagPath)) {
-      try { fs.unlinkSync(flagPath) } catch { /* ignore */ }
-    }
-
-    return NextResponse.json({
-      ok: true,
-      data: {
-        tokensBurned: parseFloat(tokensBurned.toFixed(4)),
-        accountsClosed,
-        solRecovered: parseFloat(((solRecoveredLamports - closedFeeLamports) / LAMPORTS_PER_SOL).toFixed(6)),
-        txCount: txs.length,
-        txs: txs.slice(0, 20), // cap response size
-      },
+      // Do NOT destroy encrypted wallet keys. An archive allows forensic
+      // review even after balances verify zero; remove only the active entry.
+      const archiveDir = path.join(getSessionDir(),'.closed')
+      fs.mkdirSync(archiveDir,{recursive:true,mode:0o700})
+      const archive = path.join(archiveDir,path.basename(filePath))
+      if (fs.existsSync(archive)) throw new Error('Closed-session archive already exists; manual reconciliation required')
+      fs.renameSync(filePath,archive)
+      mgr.retireClosedSession(id)
+      const flagFile = path.join(getSessionDir(),id+'_sellall.flag')
+      if (fs.existsSync(flagFile)) fs.unlinkSync(flagFile)
+      return NextResponse.json({ok:true,data:{
+        tokensBurned:0,accountsClosed:closed,
+        solRecovered:(solRecoveredLamports-platformFee)/LAMPORTS_PER_SOL,
+        txCount:txs.length,txs:txs.slice(0,50),
+        encryptedRecoveryArchive:true,
+      }})
     })
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err.message }, { status: 500 })
+  } catch (error: any) {
+    const message = error instanceof Error ? error.message : String(error)
+    return NextResponse.json({ok:false,error:message},{status:message.startsWith('CUSTODY_')?409:500})
   }
 }

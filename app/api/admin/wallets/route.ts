@@ -36,15 +36,35 @@ export async function GET(req: NextRequest) {
 
     const connection = await getConnectionWithFallback()
 
-    // Fetch all balances in parallel — private keys are NOT returned to the client here
+    // Fetch verified balances. UNKNOWN is never represented as zero:
+    // the admin must see RPC failures rather than falsely empty wallets.
     const withBalances = await Promise.all(
       records.map(async r => {
-        let solBalance = 0
-        try {
-          const lamports = await connection.getBalance(new PublicKey(r.publicKey))
-          solBalance = lamports / LAMPORTS_PER_SOL
-        } catch { /* leave as 0 */ }
-
+        const owner = new PublicKey(r.publicKey)
+        const lamports = await connection.getBalance(owner, 'confirmed')
+        if (!Number.isSafeInteger(lamports) || lamports < 0) {
+          throw new Error('Unverified admin wallet SOL balance for ' + r.publicKey)
+        }
+        let tokenUnits = BigInt(0)
+        let decimals: number | null = null
+        if (r.tokenAddress) {
+          const mint = new PublicKey(r.tokenAddress)
+          const accounts = await connection.getTokenAccountsByOwner(owner, { mint }, 'confirmed')
+          for (const account of accounts.value) {
+            const result = await connection.getTokenAccountBalance(account.pubkey, 'confirmed')
+            const value = result.value
+            if (!Number.isInteger(value.decimals) || value.decimals < 0 || value.decimals > 18) {
+              throw new Error('Invalid token decimals for account ' + account.pubkey.toBase58())
+            }
+            if (decimals !== null && value.decimals !== decimals) {
+              throw new Error('Token decimals disagree across wallet accounts')
+            }
+            decimals = value.decimals
+            tokenUnits += BigInt(value.amount)
+          }
+        }
+        const tokenBalance = decimals === null ? 0 : Number(tokenUnits) / 10 ** decimals
+        if (!Number.isFinite(tokenBalance)) throw new Error('Token display balance is not finite')
         return {
           sessionId: r.sessionId,
           userId: r.userId,
@@ -53,10 +73,13 @@ export async function GET(req: NextRequest) {
           publicKey: r.publicKey,
           tokenAddress: r.tokenAddress,
           createdAt: r.createdAt,
-          solBalance,
-          // privateKey intentionally withheld — the sweep route handles on-chain ops server-side
+          solBalance: lamports / LAMPORTS_PER_SOL,
+          tokenBalance,
+          tokenBaseUnits: tokenUnits.toString(),
+          balanceVerified: true,
+          // No private keys or recovery secrets are returned in this API.
         }
-      })
+      }),
     )
 
     return NextResponse.json({ ok: true, data: withBalances })

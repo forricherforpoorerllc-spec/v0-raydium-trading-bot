@@ -1,0 +1,154 @@
+/**
+ * Reconcile a saved launch against the ORIGINAL signed receipt journals.
+ * No transaction construction, wallet keys, Jupiter orders, or rebroadcasts.
+ *
+ * A confirmed receipt must refer to a complete, same-slot bundle (when Jito
+ * was used), AND to the requested mint/pool account existing on chain.
+ * Only modern requests with an explicit operation type can be auto-promoted.
+ * Older ambiguous registry entries remain visible for manual inspection.
+ */
+import {Connection,PublicKey} from '@solana/web3.js'
+import {TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token'
+import {reconcileTradeJournal,listTradeJournal,TradeJournalEntry} from '@/src/tradeJournal'
+import {reconcileCustodyJournal,listCustodyJournal} from '@/src/custodyJournal'
+import {swapConfig} from '@/src/swapConfig'
+import {LaunchAttempt,updateLaunchAttempt,recordConfirmedLaunchOutcome} from '@/lib/launch-attempts'
+
+type ChainCheck={
+  refreshed:boolean
+  tradeConfirmed:number
+  tradeUnknown:number
+  custodyConfirmed:number
+  custodyUnknown:number
+  creationProven:boolean
+  reason:string
+}
+
+function earliestVerifiedBundle(entries:TradeJournalEntry[]):boolean {
+  const groups=new Map<string,TradeJournalEntry[]>()
+  for(const entry of entries){
+    if(entry.kind!=='jito-bundle'||!entry.bundleKey)continue
+    const group=groups.get(entry.bundleKey)||[]
+    group.push(entry)
+    groups.set(entry.bundleKey,group)
+  }
+  if(groups.size===0)return false
+  const first=[...groups.values()].sort((a,b)=>
+    a.map(e=>e.createdAt).sort()[0].localeCompare(b.map(e=>e.createdAt).sort()[0]))[0]
+  const n=first[0]?.bundleSize
+  if(!Number.isSafeInteger(n)||!n||first.length!==n)return false
+  if(new Set(first.map(e=>e.signature)).size!==n)return false
+  if(first.some(e=>e.state!=='confirmed'||!Number.isSafeInteger(e.slot)))return false
+  return new Set(first.map(e=>e.slot)).size===1
+}
+
+export async function reconcileSavedLaunchAttempt(
+  connection:Connection,userId:string,attempt:LaunchAttempt,
+):Promise<ChainCheck> {
+  const id=attempt.requestId
+  const fallback=(reason:string):ChainCheck=>({
+    refreshed:false,tradeConfirmed:0,tradeUnknown:0,
+    custodyConfirmed:0,custodyUnknown:0,creationProven:false,reason,
+  })
+  // Confirmed launch is terminal for the mint/pool. Its separately paid
+  // platform fee may nevertheless be unresolved after a response timeout.
+  // Look up the ONE original signature whose intent was journaled before send.
+  // Never create a new fee transaction or infer fee settlement from other
+  // custody transfers in the same launch session.
+  if(attempt.state==='confirmed'){
+    if(attempt.platformFeeStatus!=='needs_review')
+      return fallback('Confirmed launch and recorded fee status already final')
+    try{
+      await reconcileCustodyJournal(connection,id)
+      const records=listCustodyJournal(id)
+      const fees=records.filter(e=>e.purpose==='launch-fee')
+      if(fees.length!==1)
+        return fallback(fees.length?
+          'Multiple launch-fee receipts require individual review without replay':
+          'No identified launch-fee receipt; inspect original operation before payment')
+      const fee=fees[0]
+      const confirmed=fee.state==='confirmed'
+      recordConfirmedLaunchOutcome(userId,id,{
+        platformFeeStatus:confirmed?'confirmed':'needs_review',
+        platformFeeSignature:fee.signature,
+        note:confirmed?
+          'Original platform-fee transaction confirmed on chain':
+          'Original platform-fee receipt '+fee.state+'; do not resend before review',
+      })
+      return {
+        refreshed:true,tradeConfirmed:0,tradeUnknown:0,
+        custodyConfirmed:records.filter(e=>e.state==='confirmed').length,
+        custodyUnknown:records.filter(e=>e.state!=='confirmed'&&e.state!=='failed').length,
+        creationProven:true,
+        reason:confirmed?'Original platform fee reconciled':
+          'Original fee signature saved; receipt still requires review',
+      }
+    }catch{
+      return fallback('Fee reconciliation unavailable; original signed receipt retained')
+    }
+  }
+  if(attempt.state==='rejected_before_submission')return fallback('Rejected before submission')
+  try{
+    await reconcileTradeJournal(connection,id)
+    await reconcileCustodyJournal(connection,id)
+    const trades=listTradeJournal(id)
+    const custody=listCustodyJournal(id)
+    const checked:ChainCheck={
+      refreshed:true,
+      tradeConfirmed:trades.filter(e=>e.state==='confirmed').length,
+      tradeUnknown:trades.filter(e=>e.state!=='confirmed'&&e.state!=='failed').length,
+      custodyConfirmed:custody.filter(e=>e.state==='confirmed').length,
+      custodyUnknown:custody.filter(e=>e.state!=='confirmed'&&e.state!=='failed').length,
+      creationProven:false,
+      reason:'Original receipts refreshed; launch not yet fully verified',
+    }
+    if(!attempt.operation || !attempt.mintAddress){
+      checked.reason='Original record lacks a verified operation or mint identity'
+      return checked
+    }
+    const mint=new PublicKey(attempt.mintAddress)
+    const mintAccount=await connection.getAccountInfo(mint,'confirmed')
+    const mintValid=!!mintAccount &&
+      (mintAccount.owner.equals(TOKEN_PROGRAM_ID) ||
+       mintAccount.owner.equals(TOKEN_2022_PROGRAM_ID))
+    if(!mintValid) {
+      checked.reason='Original mint not verified on chain'
+      return checked
+    }
+    if(attempt.operation==='mint-only'){
+      // The prepared mint is freshly generated and recorded before signing.
+      // A fee receipt alone is insufficient: the MINT MUST exist on chain.
+      checked.creationProven=custody.some(e=>e.state==='confirmed')
+    }else if(attempt.operation==='pumpfun'){
+      checked.creationProven=earliestVerifiedBundle(trades)
+    }else if(attempt.operation==='raydium-pool'){
+      if(attempt.poolId){
+        const poolAccount=await connection.getAccountInfo(
+          new PublicKey(attempt.poolId),'confirmed')
+        checked.creationProven=!!poolAccount &&
+          poolAccount.owner.equals(new PublicKey(swapConfig.RAYDIUM_CPMM)) &&
+          earliestVerifiedBundle(trades)
+      }
+    }
+    if(!checked.creationProven){
+      checked.reason='Creation receipts or requested pool not yet fully verified'
+      return checked
+    }
+    // The mint/pool is proven. Ancillary fees, LP operations or optional
+    // second bundles are reflected in journals rather than replayed.
+    updateLaunchAttempt(userId,id,{
+      state:'confirmed',
+      mintAddress:attempt.mintAddress,
+      poolId:attempt.poolId,
+      bundleId:attempt.bundleId,
+      note:'Original mint/pool confirmed by refreshed on-chain receipts; review ancillary steps separately',
+    })
+    checked.reason='Original mint/pool confirmed from on-chain receipts'
+    return checked
+  }catch(error:any){
+    // Preserve known receipt state and the active recovery reference on RPC
+    // failures, lock conflicts, or incomplete/partial Jito bundle landings.
+    return fallback('Reconciliation requires further review: '+
+      String(error?.message||error).replace(/https?:\/\/[^\s"'<>]+/gi,'[RPC URL hidden]').slice(0,180))
+  }
+}
