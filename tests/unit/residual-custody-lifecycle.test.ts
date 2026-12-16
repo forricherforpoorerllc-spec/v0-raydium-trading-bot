@@ -11,8 +11,8 @@ describe('12h consented archived-wallet custody and durable idempotency',()=>{
   let dir:string
   const source=Keypair.generate().publicKey.toBase58()
   const admin=Keypair.generate().publicKey.toBase58()
-  const payee=Keypair.generate().publicKey.toBase58()
   const fees=Keypair.generate().publicKey.toBase58()
+  const payee=fees
   const id='retired-qa',user='trader-qa'
   const record={sessionId:id,userId:user,role:'trading',publicKey:source,createdAt:'2024-01-01T00:00:00Z'}
   function session(hours=13,hasConsent=true){
