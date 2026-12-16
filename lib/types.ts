@@ -61,6 +61,11 @@ export interface SessionSummary {
 export interface SessionDetail extends SessionSummary {
   poolInfo: PoolInfo | null
   wallets: WalletInfo[]
+  elapsedTradingMs?: number
+  clockAsOfMs?: number
+  clockRunning?: boolean
+  currentProgress?: { stage: 'trading' | 'collecting'; lap: number } | null
+  lastCompletedLap?: { lap: number; totalSolCollected: number; totalTokensCollected: number; ts: number } | null
 }
 
 export interface SwapEvent {
@@ -75,15 +80,19 @@ export interface SwapEvent {
 
 export interface LapEvent {
   lap: number
-  lapPnlSol: number
-  sessionPnlSol: number
+  lapPnlSol: number | null
+  sessionPnlSol: number | null
+  totalSolCollected: number
+  totalTokensCollected: number
   sessionId: string
   ts: number
 }
 
 export interface SessionEvent {
-  kind: 'swap' | 'lap' | 'status' | 'error' | 'pnl'
-  data: SwapEvent | LapEvent | { status: SessionStatus; sessionId: string } | { message: string; sessionId: string }
+  kind: 'swap' | 'lap' | 'status' | 'error' | 'pnl' | 'progress'
+  data: SwapEvent | LapEvent | { status: SessionStatus; sessionId: string } |
+    { message: string; sessionId: string } |
+    { stage: 'trading' | 'collecting'; lap: number; sessionId: string }
   ts: number
 }
 
