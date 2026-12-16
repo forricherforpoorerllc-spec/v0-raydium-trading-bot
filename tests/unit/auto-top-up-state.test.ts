@@ -3,6 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import {
   getAutoTopUpSettings, setAutoTopUpSettings, getAutoTopUpTargetSol,
+  getAutoTopUpPlan,
   getAutoTopUpView, planAutoTopUp, reserveAutoTopUp, settleAutoTopUp,
   noticeAutoTopUpIssue, grossTopUpLamports,
 } from '../../lib/auto-top-up-state'
@@ -27,9 +28,48 @@ describe('Auto Top-Up funding budget and durable duplicate protection', () => {
   test('OFF by default, target based on existing per-wallet funding, and no dust refills', () => {
     expect(getAutoTopUpSettings(session)).toEqual({ enabled: false, maxSessionSol: 0.5 })
     expect(getAutoTopUpTargetSol(session)).toBeCloseTo(0.04925, 5)
+    expect(getAutoTopUpPlan(session)).toEqual({
+      refillBelowSol: 0.009975, refillToSol: 0.04925,
+    })
     expect(planAutoTopUp(0.05, 0.03, 0.04925)).toBe(0)
     expect(planAutoTopUp(0.03, 0.009, 0.04925)).toBe(19_250_000)
     expect(planAutoTopUp(0.04925, 0, 0.04925)).toBe(0)
+  })
+  test('user-selected trigger and refill-to values drive the real funding plan', () => {
+    const settings = setAutoTopUpSettings(session, {
+      enabled: true, maxSessionSol: 0.6,
+      refillBelowSol: 0.007, refillToSol: 0.05,
+    })
+    expect(getAutoTopUpSettings(session)).toEqual(settings)
+    expect(getAutoTopUpPlan(session)).toEqual({
+      refillBelowSol: 0.007, refillToSol: 0.05,
+    })
+    expect(getAutoTopUpView(session).refillToSol).toBe(0.05)
+    expect(getAutoTopUpView(session).refillBelowSol).toBe(0.007)
+    expect(planAutoTopUp(0.02, 0.007, 0.05, 0.007)).toBe(0)
+    expect(planAutoTopUp(0.02, 0.0069, 0.05, 0.007)).toBe(30_000_000)
+    // The trigger is buy budget; the target is spendable SOL, not SOL plus
+    // reserved transaction fees. Already sufficient SOL must not be refilled.
+    expect(planAutoTopUp(0.05, 0.001, 0.05, 0.007)).toBe(0)
+    const gross = grossTopUpLamports(30_000_000, 150)
+    expect(gross - Math.floor(gross * 150 / 10000)).toBeGreaterThanOrEqual(30_000_000)
+  })
+  test('invalid target, threshold and half-configurations reject before any funding', () => {
+    const base = { enabled: true, maxSessionSol: 0.5 }
+    expect(() => setAutoTopUpSettings(session, { ...base,
+      refillBelowSol: 0.007 })).toThrow('threshold and target')
+    expect(() => setAutoTopUpSettings(session, { ...base,
+      refillToSol: 0.05 })).toThrow('threshold and target')
+    expect(() => setAutoTopUpSettings(session, { ...base,
+      refillBelowSol: 0.04, refillToSol: 0.05 })).toThrow('threshold and target')
+    expect(() => setAutoTopUpSettings(session, { ...base,
+      refillBelowSol: 0.001, refillToSol: 0.02 })).toThrow('threshold and target')
+    expect(() => setAutoTopUpSettings(session, { ...base,
+      refillBelowSol: Infinity, refillToSol: 0.05 })).toThrow('threshold and target')
+    expect(() => planAutoTopUp(0.03, 0.002, 0.05, 0.04))
+      .toThrow('Invalid wallet balance')
+    // A rejected edit must not overwrite the previous session configuration.
+    expect(getAutoTopUpSettings(session)).toEqual({enabled: false, maxSessionSol: 0.5})
   })
   test('positive session limit prevents accidental unbounded payments', () => {
     setAutoTopUpSettings(session, { enabled: true, maxSessionSol: 0.05 })
