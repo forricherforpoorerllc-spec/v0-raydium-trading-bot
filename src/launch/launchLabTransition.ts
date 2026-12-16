@@ -51,10 +51,9 @@ export async function launchLabMarketPhase(
   conn:Connection,mint:PublicKey,deps:LaunchLabTransitionDeps={},
 ):Promise<LaunchLabMarketPhase>{
   const curve=getPdaLaunchpadPoolId(LAUNCHPAD_PROGRAM,mint,NATIVE_MINT).publicKey;
-  let status:Awaited<ReturnType<typeof readLaunchLabGraduation>>;
+  let status:{phase:GraduationPhase};
   try{
-    status=await (deps.read??readLaunchLabGraduation)(conn,mint,curve) as
-      Awaited<ReturnType<typeof readLaunchLabGraduation>>;
+    status=await (deps.read??readLaunchLabGraduation)(conn,mint,curve);
   }catch(error){
     if(isTransientLaunchLabReadFailure(error))return 'pending';
     throw error;
