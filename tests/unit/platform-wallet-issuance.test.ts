@@ -13,7 +13,7 @@ describe('wallet generation is provably platform-issued and never includes exter
  const originalEncryption=process.env.SESSION_ENCRYPTION_KEY
  const userId='1234567890abcdef1234567890abcdef'
  const otherId='abcdef1234567890abcdef1234567890'
- const time=Date.UTC(2026,11,15,10,0,0)
+ const time=Date.now() // Proofs expire after 24h; avoid a fixed historical test timestamp
  let dir:string
  beforeEach(()=>{
   process.env.SESSION_AUTH_SECRET='temporary-session-wallet-issuance-test-secret-long-enough-2026'
