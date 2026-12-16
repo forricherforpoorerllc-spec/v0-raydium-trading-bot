@@ -38,7 +38,7 @@ export async function getSolBalance(wallet: WalletWithNumber, connection: Connec
   return balance / 1e9; // Convert lamports to SOL
 }
 
-export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicKey, amountSol: number, connection: Connection, exactLamports?: number) {
+export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicKey, amountSol: number, connection: Connection, exactLamports?: number, purpose?: string) {
   if (!Number.isFinite(amountSol) || amountSol <= 0) {
     throw new Error('SOL transfer amount must be positive and finite');
   }
@@ -71,7 +71,7 @@ export async function sendSol(fromWallet: WalletWithNumber, toPublicKey: PublicK
     }),
   );
   // Use signature-based confirmation; an uncertain result is NOT a retryable failure.
-  const signature = await submitCustodyTransfer(connection, transaction, fromKeypair);
+  const signature = await submitCustodyTransfer(connection, transaction, fromKeypair, [], purpose ? {purpose} : {});
   console.log(chalk.yellow(`Sent ${chalk.white(amountSol)} SOL from ${chalk.gray(fromKeypair.publicKey.toBase58())} to ${chalk.gray(toPublicKey.toBase58())}, tx hash: ${chalk.gray(signature)}`));
   return signature;
 }
@@ -486,6 +486,8 @@ export interface SolDistributionOptions {
   readMaxAttempts?: number;
   readBackoffMs?: number;
   verifyBalanceAttempts?: number;
+  /** Optional journal identity for an in-lap funding reservation. */
+  purpose?: string;
 }
 
 export async function distributeSol(
@@ -564,6 +566,7 @@ export async function distributeSol(
     const lamports = plan.amountLamports[index];
     const signature = await sendSol(
       adminWallet, keys[index], lamports / LAMPORTS_PER_SOL, connection, lamports,
+      options.purpose,
     );
     console.log(chalk.green(`Wallet ${wallet.publicKey} funded with ${lamports} lamports: ${signature}`));
     return signature;
@@ -605,13 +608,16 @@ export async function distributeSol(
   if (plan.feeLamports > 0 && feeWallet) {
     try {
       await sendSol(adminWallet, new PublicKey(feeWallet),
-        plan.feeLamports / LAMPORTS_PER_SOL, connection, plan.feeLamports);
+        plan.feeLamports / LAMPORTS_PER_SOL, connection, plan.feeLamports,
+        options.purpose ? options.purpose + '_fee' : undefined);
     } catch (error: any) {
       throw Error('SOL_DISTRIBUTION_FEE_UNRESOLVED: recipients funded but fee outcome unconfirmed; reconcile before continuing: ' +
         (error?.message ?? String(error)));
     }
   }
-  return { successWallets: newWallets };
+  return { successWallets: newWallets,
+    recipientSignatures: transfers.map(result => result.status === 'fulfilled' ? result.value : null),
+  };
 }
 
 export async function getOrCreateAssociatedTokenAccount(
