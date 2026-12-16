@@ -16,6 +16,7 @@ import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
 import {lapWalletDisplaySol} from '../src/lapFeeBalance'
 import { getSessionUiView, setSessionUiClockRunning, updateSessionUiProgress, completeSessionUiLap } from './session-ui-state'
+import { getAutoTopUpView } from './auto-top-up-state'
 import {sumOutstandingLapFees} from '../src/lapTradeFeeLedger'
 import {listTradeJournal} from '../src/tradeJournal'
 import {confirmedSessionTransactionCounts} from './wallet-transaction-count'
@@ -410,6 +411,7 @@ class SessionManager {
         } : null,
         wallets,
         ...getSessionUiView(fileName.replace('_session.json', ''), dir),
+        autoTopUp: getAutoTopUpView(fileName.replace('_session.json', '')),
       }
     } catch {
       return null
@@ -1270,6 +1272,16 @@ class SessionManager {
           }) } catch(error) { console.warn('SESSION_UI_PROGRESS '+String(error)) }
           this.events.emit(live.id,{kind:'progress',
             data:{lap:ev.data.lap,stage:ev.data.stage,sessionId:live.id},ts:ev.ts??Date.now()})
+        }
+        break
+      }
+      case 'funding': {
+        const data = ev.data
+        if (data && ['refilled','admin_low','limit','verifying'].includes(data.kind) &&
+            Number.isSafeInteger(data.wallet) && typeof data.message === 'string') {
+          this.events.emit(live.id, {
+            kind: 'funding', data: { ...data, sessionId: live.id }, ts: ev.ts ?? Date.now(),
+          })
         }
         break
       }
