@@ -10,7 +10,7 @@
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
-  executeUnderForwardWalletGroupLocks,
+  executeUnderForwardWalletGroupLocks,noBroadcastProven,
   ForwardSpotPlan,ForwardSpotResult,
 } from './authorizedSpotForward';
 import {
@@ -327,8 +327,11 @@ export async function executeUnifiedSpotPlan(
        plan.direct.tokenMint!==plan.request.tokenMint)
       throw Error('LAUNCHLAB_JITO_DISPATCH_IDENTITY_CHANGED');
     const receipt=await executeUnderForwardWalletLock(plan.request.owner,async()=>{
-      const signed=await (deps.signJitoDirect??signLaunchLabJitoTrade)(
-        plan.direct,signer,conn);
+      let signed:SignedLaunchLabJitoTrade;
+      try{
+        signed=await (deps.signJitoDirect??signLaunchLabJitoTrade)(
+          plan.direct,signer,conn);
+      }catch(error){throw noBroadcastProven(error);}
       const landed=await (deps.submitJitoDirectBundle??sendJitoBundle)(
         [signed.transaction],conn,signer,undefined,sessionJournalId);
       if(landed.status!=='landed'||landed.signatures?.length!==1||
@@ -644,6 +647,8 @@ export interface ApprovedJitoBuyGroupDeps extends UnifiedSpotRouterDeps {
   markGroupUnknown?: typeof markForwardJitoBuildUnknown
   finalizeGroupBuild?: typeof finalizeForwardJitoBuild
   submitGroupBundle?: typeof sendJitoBundle
+  signGroupDirect?:typeof signLaunchLabJitoTrade
+  finalizeGroupDirect?:typeof finalizeLaunchLabJitoTrade
   withGroupWalletLocks?: typeof executeUnderForwardWalletGroupLocks
 }
 
@@ -690,7 +695,8 @@ async function executeApprovedUnifiedJitoTradeBundle(
       prepareUnifiedSpotPlan(request,conn,deps,'jito',adminTipPayer.publicKey)));
     for(let i=0;i<plans.length;i++){
       const plan=plans[i],leg=legs[i];
-      if(plan.kind!=='jito-build'||plan.request.owner!==leg.request.owner||
+      if(!['jito-build','jito-direct'].includes(plan.kind)||
+         plan.request.owner!==leg.request.owner||
          plan.request.direction!==direction)
         throw Error(code+'PLAN_IDENTITY_MISMATCH');
       await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
@@ -716,16 +722,27 @@ async function executeApprovedUnifiedJitoTradeBundle(
       owners,async()=>{
     // Prepare the exact signed transaction bytes and simulate each leg,
     // without contacting the Jito block engine or any alternative sender.
-    const signed=await Promise.all(legs.map(async (leg,i)=>{
-      const plan=plans[i];
-      if(plan.kind!=='jito-build')throw Error(code+'PLAN_KIND');
-      return (deps.signGroupBuild??signForwardJitoBuild)(
-        plan.candidate,leg.signer,conn);
-    }));
+    let signed:Array<PreparedForwardJitoBuild|SignedLaunchLabJitoTrade>;
+    try{
+      signed=await Promise.all(legs.map(async (leg,i)=>{
+        const plan=plans[i];
+        if(plan.kind==='jito-build')return (
+          deps.signGroupBuild??signForwardJitoBuild)(plan.candidate,leg.signer,conn);
+        if(plan.kind==='jito-direct')return (
+          deps.signGroupDirect??signLaunchLabJitoTrade)(plan.direct,leg.signer,conn);
+        throw Error(code+'PLAN_KIND');
+      }));
+    }catch(error){
+      // All signer preflight happens BEFORE journaling or contacting Jito.
+      // No signatures were submitted. Release transient wallet locks and
+      // allow a fresh migration-state probe, never after an attempted send.
+      throw noBroadcastProven(error);
+    }
 
     // Each wallet acquires a persistent signature replay lock before ANY
     // bundle submission. If any reservation/fsync fails, no submission occurs.
     for(const item of signed){
+      if('directPlan' in item)continue; // group lock + Jito transport fsync
       (deps.reserveGroupBuild??reserveForwardJitoBuild)(item);
       reserved.push(item);
     }
@@ -757,8 +774,9 @@ async function executeApprovedUnifiedJitoTradeBundle(
     // fails; never quietly abandon fees on successfully finalized swaps.
     const settled=await Promise.allSettled(signed.map(async (item,i)=>{
       const plan=plans[i],leg=legs[i];
-      const receipt=await (deps.finalizeGroupBuild??finalizeForwardJitoBuild)(
-        item,conn);
+      const receipt='directPlan' in item
+        ?await (deps.finalizeGroupDirect??finalizeLaunchLabJitoTrade)(item,conn)
+        :await (deps.finalizeGroupBuild??finalizeForwardJitoBuild)(item,conn);
       if(receipt.signature!==item.signature)
         throw Error(code+'RECEIPT_SIGNATURE_MISMATCH');
       validateFinalizedUnifiedReceipt(receipt,plan);
