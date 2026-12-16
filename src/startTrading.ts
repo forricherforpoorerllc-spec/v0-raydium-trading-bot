@@ -79,7 +79,7 @@ async function awaitSessionLaunchLabMarket(
   if(swapConfig.DRY_RUN||!isLaunchLabTradingSession(tokenAddress))
     return {state:'curve',pausedMs:0};
   return waitForLaunchLabMarket(conn,new PublicKey(tokenAddress),
-    ()=>flag.value&&!tradingPaused,{
+    ()=>flag.value,{
     onChange:state=>{
       if(state==='pending')console.log(chalk.yellow(
         '[LaunchLab] Raydium graduation pending; new swaps paused, wallets retained'));
@@ -90,6 +90,27 @@ async function awaitSessionLaunchLabMarket(
 }
 
 // ─────────────────────────────────────────────────────────────────────
+
+/** A failed pre-sign curve quote is a genuine migration pause, not a
+ * failed Jito bundle. Re-quote the SAME intended group after verified CPMM
+ * readiness. Any signed, possibly sent group always stays unresolved.
+ */
+async function withLaunchLabMigrationRecovery<T>(
+  action:()=>Promise<T>,conn:RaydiumSwap['connection'],flag:{value:boolean},
+):Promise<T|null>{
+  while(flag.value){
+    try{return await action();}
+    catch(error){
+      if(!isLaunchLabTradingSession(tokenAddress)||
+         !isLaunchLabMigrationPending(error)||
+         Array.isArray((error as {jitoGroupSwapSignatures?:unknown})
+           ?.jitoGroupSwapSignatures))throw error;
+      const gate=await awaitSessionLaunchLabMarket(conn,flag);
+      if(gate.state==='stopped')return null;
+    }
+  }
+  return null;
+}
 
 // Function to get all wallet keys from the .env file
 const getAllWalletKeys = (): string[] => {
@@ -610,11 +631,14 @@ export const routedJitoSellPhase = async (
         };
         let settled:Awaited<ReturnType<typeof executeApprovedUnifiedJitoSellBundle>>;
         try{
-          settled=await executeApprovedUnifiedJitoSellBundle(
+          const result=await withLaunchLabMigrationRecovery(()=>
+          executeApprovedUnifiedJitoSellBundle(
             ready.map(({request,signer})=>({request,signer})),
             connection,adminKeypair,
             {approvedFeeBps:50,sessionId,settlementMode:'lap'},
-          );
+          ),connection,globalTradingFlag);
+        if(!result)return;
+        settled=result;
         }catch(error){
           const code=error instanceof Error?error.message:'';
           const signed=(error as {jitoGroupSwapSignatures?:unknown})
@@ -736,11 +760,14 @@ export const routedJitoBuyPhase = async (
       };
       let settled:Awaited<ReturnType<typeof executeApprovedUnifiedJitoBuyBundle>>;
       try{
-        settled=await executeApprovedUnifiedJitoBuyBundle(
-          ready.map(({request,signer})=>({request,signer})),
-          connection,adminKeypair,
-          {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone',settlementMode:'lap'},
-        );
+        const result=await withLaunchLabMigrationRecovery(()=>
+          executeApprovedUnifiedJitoBuyBundle(
+            ready.map(({request,signer})=>({request,signer})),
+            connection,adminKeypair,
+            {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone',settlementMode:'lap'},
+          ),connection,globalTradingFlag);
+        if(!result)return;
+        settled=result;
       }catch(error){
         const code=error instanceof Error?error.message:'';
         const signed=(error as {jitoGroupSwapSignatures?:unknown})
