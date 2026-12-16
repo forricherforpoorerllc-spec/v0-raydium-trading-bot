@@ -12,7 +12,7 @@ import { getSimSolBalance } from './RaydiumSwap'
 import { listCustodyJournal, markCustodyJournal, CustodyJournalEntry } from './custodyJournal'
 import { swapConfig } from './swapConfig'
 import {
-  AutoTopUpNotice, getAutoTopUpSettings, getAutoTopUpTargetSol,
+  AutoTopUpNotice, getAutoTopUpSettings, getAutoTopUpPlan,
   getPendingAutoTopUp, noticeAutoTopUpIssue, planAutoTopUp,
   reserveAutoTopUp, settleAutoTopUp, grossTopUpLamports,
 } from '../lib/auto-top-up-state'
@@ -91,9 +91,8 @@ export async function maybeTopUpForBuy(params: {
   const { sessionId, connection, adminPrivateKey, walletKeypair, walletNumber,
     buyBudgetSol, canFund } = params
   if (!canFund() || !getAutoTopUpSettings(sessionId).enabled) return buyBudgetSol
-  const targetSol = getAutoTopUpTargetSol(sessionId)
-  const floor = Math.max(0.00002, Math.max(0, targetSol - 0.016) * 0.3)
-  if (buyBudgetSol >= floor) return buyBudgetSol
+  const firstPlan = getAutoTopUpPlan(sessionId)
+  if (buyBudgetSol >= firstPlan.refillBelowSol) return buyBudgetSol
 
   return serialized(async () => {
     if (!canFund() || !getAutoTopUpSettings(sessionId).enabled) return buyBudgetSol
@@ -111,7 +110,11 @@ export async function maybeTopUpForBuy(params: {
     const currentBudget = swapConfig.DRY_RUN
       ? Math.max(0, currentSpendable - swapConfig.RENT_EXEMPT_SWAP_FEE)
       : await getLapBuyBudgetSol(connection, wallet, sessionId)
-    const netLamports = planAutoTopUp(currentSpendable, currentBudget, targetSol)
+    // The user can adjust the trigger and target while a lap is running.
+    // Re-read both within the serialized worker before reserving any funds.
+    const plan = getAutoTopUpPlan(sessionId)
+    const netLamports = planAutoTopUp(
+      currentSpendable, currentBudget, plan.refillToSol, plan.refillBelowSol)
     if (netLamports === 0) return currentBudget
     // The 1.5% (or currently configured) distribution charge applies once
     // to a refill, exactly as it does to the initial and rotated wallets.
@@ -143,7 +146,7 @@ export async function maybeTopUpForBuy(params: {
     if ('reason' in reservation) {
       if (reservation.reason === 'limit') {
         notify(noticeAutoTopUpIssue(sessionId, 'limit', walletNumber,
-          'Auto Top-Up session limit reached. Increase the limit or fund wallets manually after trading stops.'))
+          'Total Auto Top-Up refill budget reached. Increase the budget or fund wallets manually after trading stops.'))
       }
       return 0
     }
