@@ -9,13 +9,17 @@ export type CustodyConsent = {
   payeeAddress: string
 }
 export function configuredCustodyPayee(env: NodeJS.ProcessEnv = process.env): PublicKey {
-  const raw = env.PLATFORM_RECOVERY_PAYEE_WALLET?.trim()
-  if (!raw) throw Error('RECOVERY_PAYEE_WALLET_NOT_CONFIGURED')
+  // Expired generated-wallet recovery uses the SAME configured platform
+  // payee as finalized trading fees. The old separately configured custody
+  // address must not silently override it in an existing deployment.
+  const raw = env.PLATFORM_FEE_WALLET?.trim() ||
+    '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s'
+  const legacy = env.PLATFORM_RECOVERY_PAYEE_WALLET?.trim()
+  if (legacy && legacy !== raw)
+    throw Error('RECOVERY_PAYEE_MUST_MATCH_PLATFORM_FEE_WALLET')
   let payee: PublicKey
   try { payee = new PublicKey(raw) } catch { throw Error('RECOVERY_PAYEE_WALLET_INVALID') }
   if (!PublicKey.isOnCurve(payee.toBuffer())) throw Error('RECOVERY_PAYEE_MUST_BE_SIGNER_WALLET')
-  if (env.PLATFORM_FEE_WALLET && payee.toBase58() === env.PLATFORM_FEE_WALLET.trim())
-    throw Error('CUSTOMER_CUSTODY_MUST_NOT_MIX_WITH_PLATFORM_FEES')
   return payee
 }
 export function issueCustodyConsent(
