@@ -34,7 +34,7 @@ export function isLaunchLabMigrationPending(error:unknown):boolean{
  */
 export function isTransientLaunchLabReadFailure(error:unknown):boolean{
   if(!(error instanceof Error))return false;
-  return /(?:\\b429\\b|\\b408\\b|\\b500\\b|\\b502\\b|\\b503\\b|\\b504\\b|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|fetch failed|failed to fetch|socket hang up|network (?:timeout|error)|request timed out|aborterror|service unavailable)/i.test(error.message);
+  return /(?:429|408|500|502|503|504|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|fetch failed|failed to fetch|socket hang up|network (?:timeout|error)|request timed out|aborterror|service unavailable)/i.test(error.message);
 }
 export type LaunchLabMarketPhase='curve'|'cpmm'|'pending';
 export interface LaunchLabTransitionDeps{
