@@ -1597,7 +1597,7 @@ function VolumeBotPageInner() {
 
           {/* One compact, session-scoped Auto Top-Up control. Worker owns transfers. */}
           <div className="rounded-lg border border-border bg-card/80 p-3 space-y-2 min-w-0">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-semibold">Auto Top-Up</p>
                 <p className="text-[11px] text-muted-foreground">
@@ -1609,7 +1609,7 @@ function VolumeBotPageInner() {
                 onClick={() => saveAutoTopUp(!autoTopUp?.enabled)}
                 disabled={!autoTopUp || autoTopUpSaving ||
                   !['idle','starting','running','paused'].includes(activeSession?.status ?? '')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md border transition-colors disabled:opacity-50 ${
+                className={`shrink-0 px-3 py-1.5 text-xs font-bold rounded-md border transition-colors disabled:opacity-50 ${
                   autoTopUp?.enabled
                     ? 'bg-buy/10 text-buy border-buy/30'
                     : 'bg-secondary/30 text-muted-foreground border-border'
@@ -1622,7 +1622,7 @@ function VolumeBotPageInner() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1">
                     <label htmlFor="auto-top-up-trigger" className="text-xs text-muted-foreground">
-                      Refill when available for buys falls below (SOL)
+                      Refill below (SOL)
                     </label>
                     <input id="auto-top-up-trigger" type="number" min="0.00002" max="1000" step="0.001"
                       value={autoTopUpTrigger} onChange={e=>setAutoTopUpTrigger(e.target.value)}
@@ -1631,7 +1631,7 @@ function VolumeBotPageInner() {
                   </div>
                   <div className="flex flex-col gap-1">
                     <label htmlFor="auto-top-up-target" className="text-xs text-muted-foreground">
-                      Refill wallet to (SOL)
+                      Refill to (SOL)
                     </label>
                     <input id="auto-top-up-target" type="number" min="0.03" max="1000" step="0.005"
                       value={autoTopUpTarget} onChange={e=>setAutoTopUpTarget(e.target.value)}
