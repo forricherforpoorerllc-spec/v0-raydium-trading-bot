@@ -4,7 +4,7 @@ import * as path from 'path'
 import {
   getAutoTopUpSettings, setAutoTopUpSettings, getAutoTopUpTargetSol,
   getAutoTopUpView, planAutoTopUp, reserveAutoTopUp, settleAutoTopUp,
-  noticeAutoTopUpIssue,
+  noticeAutoTopUpIssue, grossTopUpLamports,
 } from '../../lib/auto-top-up-state'
 
 describe('Auto Top-Up funding budget and durable duplicate protection', () => {
@@ -71,6 +71,31 @@ describe('Auto Top-Up funding budget and durable duplicate protection', () => {
     expect(noticeAutoTopUpIssue(session, 'admin_low', 5, 'Admin funding low'))
       .toBeNull()
     expect(getAutoTopUpView(session).lastIssue?.kind).toBe('admin_low')
+  })
+  test('gross session cap includes existing funding fee without changing 0.5% trading fee', () => {
+    for (const net of [2_000_000, 20_000_000, 250_000_000]) {
+      const gross = grossTopUpLamports(net, 150)
+      const existingDistributionFee = Math.floor(gross * 150 / 10000)
+      expect(gross - existingDistributionFee).toBeGreaterThanOrEqual(net)
+      expect(gross).toBeGreaterThan(net)
+    }
+    expect(grossTopUpLamports(20_000_000, 0)).toBe(20_000_000)
+    expect(() => grossTopUpLamports(20_000_000, 10000)).toThrow()
+    expect(() => grossTopUpLamports(-1, 150)).toThrow()
+  })
+  test('definitively unsent reservation releases the funding cap, but unknown stays blocked', () => {
+    setAutoTopUpSettings(session, { enabled: true, maxSessionSol: 0.03 })
+    const first = reserveAutoTopUp(session, 4, 'wallet-4', 20_000_000, 19_700_000)
+    if (!('id' in first)) throw Error('Expected reservation')
+    settleAutoTopUp(session, first.id, 'failed')
+    expect(getAutoTopUpView(session).reservedSol).toBe(0)
+    expect(getAutoTopUpView(session).unresolvedCount).toBe(0)
+    const retry = reserveAutoTopUp(session, 4, 'wallet-4', 20_000_000, 19_700_000)
+    expect('id' in retry).toBe(true)
+    if (!('id' in retry)) throw Error('Expected second reservation')
+    settleAutoTopUp(session, retry.id, 'unknown')
+    expect(getAutoTopUpView(session).reservedSol).toBe(0.02)
+    expect(getAutoTopUpView(session).unresolvedCount).toBe(1)
   })
   test('malformed settings fail closed', () => {
     expect(() => setAutoTopUpSettings(session,
