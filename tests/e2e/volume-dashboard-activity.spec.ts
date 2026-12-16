@@ -15,6 +15,7 @@ async function mockSession(page: Page) {
   const clockStart = Date.now()
   const topUp = {
     enabled: true, maxSessionSol: 0.5, targetWalletSol: 0.04925,
+    refillBelowSol: 0.009975, refillToSol: 0.04925,
     fundedSol: 0.025, reservedSol: 0.025, unresolvedCount: 0,
     lastSuccess: { kind: 'refilled', wallet: 5, amountSol: 0.025,
       message: 'Wallet 5 refilled with 0.0250 SOL', ts: Date.now() },
@@ -39,6 +40,11 @@ async function mockSession(page: Page) {
       const body=route.request().postDataJSON()
       topUp.enabled=body.enabled
       topUp.maxSessionSol=body.maxSessionSol
+      if (body.refillBelowSol !== undefined) topUp.refillBelowSol=body.refillBelowSol
+      if (body.refillToSol !== undefined) {
+        topUp.refillToSol=body.refillToSol
+        topUp.targetWalletSol=body.refillToSol
+      }
     }
     return route.fulfill({status:200,contentType:'application/json',
       body:JSON.stringify({ok:true,data:topUp})})
@@ -73,8 +79,10 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
   await expect(page.getByText('Admin SOL', {exact:true})).toBeVisible()
   await expect(page.getByText('Auto Top-Up', {exact:true})).toBeVisible()
-  await expect(page.getByText('Auto-refill budget (SOL)')).toBeVisible()
-  await expect(page.getByText('Combined limit for all automatic refills this session, including the 1.5% funding fee.')).toBeVisible()
+  await expect(page.getByText('Refill when available for buys falls below (SOL)')).toBeVisible()
+  await expect(page.getByText('Refill wallet to (SOL)')).toBeVisible()
+  await expect(page.getByText('Total refill budget (SOL)')).toBeVisible()
+  await expect(page.getByText(/The total budget covers all wallets and includes the 1.5% funding fee/)).toBeVisible()
   await expect(page.getByText(/Wallet 5 refilled with 0.0250 SOL/)).toBeVisible()
   const cards=page.getByTestId('session-stat-card')
   await expect(cards).toHaveCount(4)
@@ -98,9 +106,14 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await toggle.click()
   await expect(page.getByRole('switch',{name:'OFF'})).toHaveAttribute('aria-checked','false')
   await page.getByRole('switch',{name:'OFF'}).click()
+  await page.getByLabel('Refill trigger available buy SOL').fill('0.007')
+  await page.getByLabel('Target spendable wallet SOL after refill').fill('0.05')
   await page.getByLabel('Combined Auto-refill budget for all wallets in this session').fill('0.65')
-  await page.getByRole('button',{name:'Save',exact:true}).click()
+  await page.getByRole('button',{name:'Save settings',exact:true}).click()
   await expect(page.getByText(/0.0250 \/ 0.65 SOL allocated/)).toBeVisible()
+  expect(topUp.refillBelowSol).toBe(0.007)
+  expect(topUp.refillToSol).toBe(0.05)
+  expect(topUp.maxSessionSol).toBe(0.65)
   await expect(page.getByText('Volume trend')).toHaveCount(0)
   await page.screenshot({path:'artifacts/volume-dashboard-desktop.png',fullPage:true})
   const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
@@ -126,7 +139,7 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   // On phones the Auto Top-Up card sits below the chart and stat cards.
   // Capture it directly so the label and actual controls are reviewable.
   await page.getByText('Auto Top-Up',{exact:true}).scrollIntoViewIfNeeded()
-  await expect(page.getByText('Auto-refill budget (SOL)')).toBeInViewport()
+  await expect(page.getByText('Refill wallet to (SOL)')).toBeInViewport()
   await page.screenshot({path:'artifacts/volume-dashboard-mobile-auto-top-up.png'})
 
   await page.setViewportSize({width:320,height:720})
