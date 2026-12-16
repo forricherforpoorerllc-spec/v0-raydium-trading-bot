@@ -22,8 +22,8 @@ describe('12h archived-wallet reconciliation after interrupted worker',()=>{
   const admin=Keypair.generate().publicKey.toBase58()
   const retired=Keypair.generate().publicKey.toBase58()
   const newWallet=Keypair.generate().publicKey.toBase58()
-  const payee=Keypair.generate().publicKey.toBase58()
   const fees=Keypair.generate().publicKey.toBase58()
+  const payee=fees
   const record={sessionId:id,userId:user,role:'trading',publicKey:retired,createdAt:'2024-01-01T00:00:00Z'}
   function save(hours:number,stage='complete'){
     fs.writeFileSync(path.join(dir,id+'_session.json'),JSON.stringify({
