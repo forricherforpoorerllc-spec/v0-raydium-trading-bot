@@ -239,7 +239,7 @@ export async function sweepExpiredTemporaryWallets(
           // while keeping the public scheduler response free of private keys,
           // RPC credentials and raw transaction data.
           const raw=error instanceof Error?error.message:'unknown'
-          const reason=raw.replace(/https?:\\/\\/[^\\s"'<>]+/gi,'[RPC URL redacted]').slice(0,250)
+          const reason=raw.replace(/https?:[^ ]+/gi,'[RPC URL redacted]').slice(0,250)
           console.error('[temporary-recovery] session=%s wallet=%s failed: %s',
             sessionId,record.publicKey,reason)
           result.walletsFailed++;result.errors.push('generated-session-wallet-recovery-failed')
