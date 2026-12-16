@@ -23,6 +23,7 @@ import { requestShutdown } from './shutdown';
 import * as path from 'path';
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
 import {getLapBuyBudgetSol,getLapWalletSpendableSol} from './lapFeeBalance';
+import {maybeTopUpForBuy} from './autoTopUp';
 import {
   isLaunchLabTradingSession,isLaunchLabMigrationPending,
   waitForLaunchLabMarket,
@@ -394,13 +395,24 @@ const displayedSolForWallet=async(swap:RaydiumSwap):Promise<number>=>{
   );
 };
 
-const buyBudgetForWallet=async(swap:RaydiumSwap):Promise<number>=>{
-  if(swapConfig.DRY_RUN)
-    return Math.max(0,(await swap.getBalance())-swapConfig.RENT_EXEMPT_SWAP_FEE);
-  return getLapBuyBudgetSol(
-    swap.connection,swap.keypair.publicKey,
-    process.env.BOT_SESSION_ID||'standalone',
-  );
+const buyBudgetForWallet=async(swap:RaydiumSwap,walletNumber:number):Promise<number>=>{
+  const original=swapConfig.DRY_RUN
+    ?Math.max(0,(await swap.getBalance())-swapConfig.RENT_EXEMPT_SWAP_FEE)
+    :await getLapBuyBudgetSol(
+      swap.connection,swap.keypair.publicKey,
+      process.env.BOT_SESSION_ID||'standalone',
+    );
+  // Both ordinary and grouped-Jito buys use the same worker-owned refill
+  // check. It never retries an uncertain funding transaction.
+  return maybeTopUpForBuy({
+    sessionId:process.env.BOT_SESSION_ID||'standalone',
+    connection:swap.connection,
+    adminPrivateKey:adminWalletKey,
+    wallet:swap.keypair.publicKey,
+    walletNumber,
+    buyBudgetSol:original,
+    canFund:()=>currentTradingFlag?.value===true&&!tradingPaused,
+  });
 };
 
 const getRandomAmount = (minPercentage: number, maxPercentage: number, baseAmount: number) => {
@@ -461,7 +473,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
           continue;
         }
 
-        const buyBudget = await buyBudgetForWallet(raydiumSwap);
+        const buyBudget = await buyBudgetForWallet(raydiumSwap,walletNumber);
         if (buyBudget < minimumBuySol) {
           const remaining = lapBuyMs - (Date.now() - startTime);
           if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
@@ -481,7 +493,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
         await new Promise(resolve => setTimeout(resolve, swapConfig.loopInterval / 2));
 
-        const secondBudget = await buyBudgetForWallet(raydiumSwap);
+        const secondBudget = await buyBudgetForWallet(raydiumSwap,walletNumber);
         if (secondBudget < minimumBuySol) {
           console.log(chalk.yellow(`Wallet ${walletNumber} — SOL at floor (${secondBudget.toFixed(6)}), skipping second buy`));
           break;
@@ -712,7 +724,7 @@ export const routedJitoBuyPhase = async (
     for (const group of chunkArray(eligible, 4)) {
       if (!globalTradingFlag.value || Date.now() >= deadline) break;
       const attempts = await Promise.allSettled(group.map(async ({ swap, number }) => {
-        const buyBudget=await buyBudgetForWallet(swap);
+        const buyBudget=await buyBudgetForWallet(swap,number);
         if(buyBudget<minimumBuySol)return null;
         const amount=Math.min(buyBudget,getRandomAmount(
           swapConfig.minPercentage,swapConfig.maxPercentage,buyBudget));
