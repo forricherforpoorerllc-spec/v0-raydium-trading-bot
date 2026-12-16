@@ -557,6 +557,7 @@ export async function executeForwardJupiter(
   if(sessionJournalId&&transport!=='jito')
     prepareTradeJournal(tx,signature,'swap',sessionJournalId);
   let reason='SUBMISSION_UNKNOWN';
+  let rpcErrorDetail:string|undefined;
   if(transport==='jito'){
     try{
       // One independently authorized signed Jupiter Build transaction plus
@@ -601,17 +602,16 @@ export async function executeForwardJupiter(
       reason=returned===signature?'RPC_ACKNOWLEDGED':
         'RPC_DIFFERENT_SIGNATURE_UNKNOWN';
     }catch(error){
-      // Keep the submission-unknown replay lock, but preserve a sanitized
-      // reason in the journal so a transport failure is diagnosable.
-      markStandaloneSpotJournal(signature,'unknown',
-        'RPC_SUBMISSION_ERROR_'+sanitize(error));
+      // Do not re-sign. Preserve the failure reason alongside the original
+      // signature; it may have reached the network despite this exception.
+      rpcErrorDetail='RPC_SUBMISSION_ERROR_'+sanitize(error);
       reason='RPC_SUBMISSION_OUTCOME_UNKNOWN';
     }
   }
   const submissionUnknown=reason.endsWith('UNKNOWN');
-  markStandaloneSpotJournal(signature,submissionUnknown?'unknown':'submitted',reason);
+  markStandaloneSpotJournal(signature,submissionUnknown?'unknown':'submitted',rpcErrorDetail??reason);
   if(sessionJournalId&&transport!=='jito')
-    markTradeJournal(signature,submissionUnknown?'unknown':'submitted',sessionJournalId,reason);
+    markTradeJournal(signature,submissionUnknown?'unknown':'submitted',sessionJournalId,rpcErrorDetail??reason);
   let receipt:ForwardJupiterReceipt;
   try{
     receipt=await settleForwardJupiter(conn,candidate,signature,signedMessage);
