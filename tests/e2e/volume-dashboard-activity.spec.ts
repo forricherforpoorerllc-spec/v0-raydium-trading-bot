@@ -123,6 +123,11 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   expect(new Set(mobileLayout.map(x=>x.size)).size).toBe(1)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
   await page.screenshot({path:'artifacts/volume-dashboard-mobile.png',fullPage:true})
+  // On phones the Auto Top-Up card sits below the chart and stat cards.
+  // Capture it directly so the label and actual controls are reviewable.
+  await page.getByText('Auto Top-Up',{exact:true}).scrollIntoViewIfNeeded()
+  await expect(page.getByText('Auto-refill budget (SOL)')).toBeInViewport()
+  await page.screenshot({path:'artifacts/volume-dashboard-mobile-auto-top-up.png'})
 
   await page.setViewportSize({width:320,height:720})
   await page.waitForTimeout(400)
