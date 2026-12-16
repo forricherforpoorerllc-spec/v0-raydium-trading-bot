@@ -209,7 +209,7 @@ export function getPendingAutoTopUp(id: string, address: string):
   const item = ledger.reservations.find(r => r.address === address &&
     (r.state === 'pending' || r.state === 'unknown'))
   return item ? {
-    id: item.id, state: item.state, lamports: item.lamports,
+    id: item.id, state: item.state as 'pending' | 'unknown', lamports: item.lamports,
     creditedLamports: item.creditedLamports ?? item.lamports,
     journalPurpose: item.journalPurpose,
   } : null
