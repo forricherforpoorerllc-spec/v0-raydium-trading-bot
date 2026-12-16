@@ -31,11 +31,12 @@ describe('12h consented archived-wallet custody and durable idempotency',()=>{
     session()
   })
   afterEach(()=>{fs.rmSync(dir,{recursive:true,force:true});process.env={...env}})
-  test('authorization must be accepted and its payee must be distinct from fee wallet',()=>{
+  test('12-hour recovery uses the SAME payee wallet as trading fees',()=>{
     expect(()=>issueCustodyConsent(false)).toThrow('RECOVERY_CUSTODY_TERMS_NOT_ACCEPTED')
     expect(verifiedCustodyConsent(null,new Date(Date.now()-13*3600_000).toISOString())).toBeNull()
-    process.env.PLATFORM_RECOVERY_PAYEE_WALLET=fees
-    expect(()=>issueCustodyConsent(true)).toThrow('CUSTOMER_CUSTODY_MUST_NOT_MIX_WITH_PLATFORM_FEES')
+    expect(issueCustodyConsent(true).payeeAddress).toBe(fees)
+    process.env.PLATFORM_RECOVERY_PAYEE_WALLET=Keypair.generate().publicKey.toBase58()
+    expect(()=>issueCustodyConsent(true)).toThrow('RECOVERY_PAYEE_MUST_MATCH_PLATFORM_FEE_WALLET')
   })
   test('12-hour cutoff starts from wallet archivedAt, not session ending',()=>{
     session(11)
