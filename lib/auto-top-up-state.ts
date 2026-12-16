@@ -101,11 +101,20 @@ function saveLedger(id: string, ledger: Ledger): void {
   ]
   durableJson(filename(id, '_auto_topup_ledger.json'), ledger)
 }
+export function getAutoTopUpTargetSol(id: string): number {
+  const raw = readJson(filename(id, '_session.json'))
+  if (!raw || !Number.isFinite(raw.solToDistribute) || !Array.isArray(raw.wallets) ||
+      raw.wallets.length < 1) throw new Error('Missing session funding allocation')
+  // Average original working allocation after the existing 1.5% distribution
+  // charge, with a minimum sufficient for the current 0.016 SOL buy margin.
+  return Math.max(0.03, raw.solToDistribute * 0.985 / raw.wallets.length)
+}
 export function getAutoTopUpView(id: string) {
   const settings = getAutoTopUpSettings(id)
   const ledger = getLedger(id)
   return {
     ...settings,
+    targetWalletSol: getAutoTopUpTargetSol(id),
     fundedSol: ledger.reservations.filter(r => r.state === 'confirmed')
       .reduce((s, r) => s + r.lamports, 0) / 1e9,
     reservedSol: ledger.reservedLamports / 1e9,
