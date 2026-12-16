@@ -8,6 +8,7 @@ import {
   Users, ShieldCheck, Filter, AlertTriangle, Eye, ChevronDown, EyeOff,
   Copy, ExternalLink, Clock, X,
 } from "lucide-react"
+import { HelpTooltip } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -335,7 +336,7 @@ function FreezePageInner() {
       <div>
         <div className="flex items-center gap-2 mb-1">
           <ShieldCheck className="w-5 h-5 text-primary" />
-          <h1 className="text-lg font-semibold">Freeze Authority Manager</h1>
+          <h1 className="text-lg font-semibold flex items-center gap-1">Freeze Authority Manager <HelpTooltip label="Freeze Authority" text="This screen manages supported token-account freezes and thaws. The token must have a valid freeze authority." /></h1>
           {isToken2022 && (
             <span className="text-sm px-2 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary font-semibold">Token-2022</span>
           )}
@@ -349,7 +350,7 @@ function FreezePageInner() {
       <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">1</div>
-          <label className="text-sm font-semibold">Token Mint Address</label>
+          <div className="flex items-center gap-1"><label className="text-sm font-semibold">Token Mint Address</label><HelpTooltip compact label="Token Mint Address" text="The token mint used to load holder accounts and check freeze authority." /></div>
         </div>
         <p className="text-sm text-muted-foreground -mt-1">Paste the Solana token address you want to manage.</p>
         <div className="flex gap-2">
@@ -378,7 +379,7 @@ function FreezePageInner() {
       <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xs font-bold">2</div>
-          <label className="text-sm font-semibold">Freeze Authority Private Key</label>
+          <div className="flex items-center gap-1"><label className="text-sm font-semibold">Freeze Authority Private Key</label><HelpTooltip compact label="Freeze Authority Private Key" text="The key for the account authorized to freeze or thaw token accounts. A revoked freeze authority cannot be restored." /></div>
         </div>
         <p className="text-sm text-muted-foreground -mt-1">
           The wallet that was set as freeze authority when this token was created. Required to freeze or thaw any holder.
@@ -557,7 +558,7 @@ function FreezePageInner() {
                 </button>
                 {showThresholdPanel && (
                   <div className="absolute right-0 top-full mt-1 w-80 p-4 rounded-lg border border-border bg-card shadow-xl z-20 flex flex-col gap-3">
-                    <p className="text-sm font-semibold">Freeze above threshold</p>
+                    <p className="text-sm font-semibold flex items-center gap-1">Freeze above threshold <HelpTooltip compact label="Freeze above threshold" text="Select token accounts exceeding the configured ownership threshold. Review the affected accounts before acting." /></p>
                     {/* Mode toggle */}
                     <div className="flex gap-1">
                       {(["tokens", "pct"] as const).map((m) => (
@@ -596,7 +597,7 @@ function FreezePageInner() {
               <div className="flex items-center gap-3">
                 <div className={`w-2 h-2 rounded-full shrink-0 ${monitorMode ? "bg-buy animate-pulse" : "bg-muted-foreground"}`} />
                 <div>
-                  <p className="text-sm font-semibold">Auto-Monitor Mode</p>
+                  <p className="text-sm font-semibold flex items-center gap-1">Auto-Monitor Mode <HelpTooltip compact label="Auto-Monitor Mode" text="Periodically refreshes account states to help you inspect changes; it does not grant new freeze authority." /></p>
                   <p className="text-sm text-muted-foreground">
                     Automatically freezes new holder accounts as they appear
                   </p>
