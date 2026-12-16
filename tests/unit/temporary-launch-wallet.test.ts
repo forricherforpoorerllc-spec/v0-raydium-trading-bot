@@ -30,9 +30,11 @@ describe('standalone token creation platform wallet after 12-hour temporary use'
  })
  it('records separately authorized server-generated launch buyers while leaving imported admin untouched',()=>{
   const prior=process.env.PLATFORM_RECOVERY_PAYEE_WALLET
+  const priorFee=process.env.PLATFORM_FEE_WALLET
   const buyer=Keypair.generate().publicKey.toBase58()
   const custody=Keypair.generate().publicKey.toBase58()
   process.env.PLATFORM_RECOVERY_PAYEE_WALLET=custody
+  process.env.PLATFORM_FEE_WALLET=custody
   try{
     recordTemporaryLaunchWallet(id,uid,admin,'external_imported',dir,now,true)
     registerTemporaryLaunchGeneratedWallets(id,uid,[buyer],dir)
@@ -53,6 +55,8 @@ describe('standalone token creation platform wallet after 12-hour temporary use'
   }finally{
     if(prior===undefined)delete process.env.PLATFORM_RECOVERY_PAYEE_WALLET
     else process.env.PLATFORM_RECOVERY_PAYEE_WALLET=prior
+    if(priorFee===undefined)delete process.env.PLATFORM_FEE_WALLET
+    else process.env.PLATFORM_FEE_WALLET=priorFee
   }
  })
  it('does not classify an imported token mint funding wallet as a generated recovery candidate',()=>{
