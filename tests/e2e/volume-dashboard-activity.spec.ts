@@ -116,6 +116,11 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   expect(topUp.maxSessionSol).toBe(0.65)
   await expect(page.getByText('Volume trend')).toHaveCount(0)
   await page.screenshot({path:'artifacts/volume-dashboard-desktop.png',fullPage:true})
+  const walletsToggle=page.getByRole('button',{name:/Wallet Balances & Actions/})
+  await walletsToggle.click()
+  await expect(page.getByText('Below refill trigger').first()).toBeVisible()
+  await page.screenshot({path:'artifacts/volume-dashboard-trigger-wallets.png',fullPage:true})
+  await walletsToggle.click()
   const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
   expect(before).toMatch(/^\d+:\d\d(?::\d\d)?$/)
   await expect.poll(async()=>page.locator('[aria-label="Session elapsed time"]').textContent(),
