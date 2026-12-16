@@ -4,6 +4,9 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import {Keypair} from '@solana/web3.js'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import {verifyUserCookie,UID_COOKIE} from '../../lib/user'
 test.setTimeout(90_000)
 test.beforeEach(async({page})=>{
   await page.addInitScript(()=>localStorage.setItem('rv:recovery-seen','1'))
@@ -67,8 +70,23 @@ test('Recovery UI cannot report completed custody when the actual server sent ze
   // Confirm the exact server-side session is in the owner's real listing
   // BEFORE testing the browser. This distinguishes a custody UI defect from
   // session ownership, expiry and Next middleware cookie propagation.
+  const sessionFile=path.join('/tmp/raydiumPump-test-sessions',id+'_session.json')
+  const saved=fs.existsSync(sessionFile)
+    ?JSON.parse(fs.readFileSync(sessionFile,'utf8')):null
+  const cookies=await page.context().cookies()
+  const sessionCookie=cookies.find(c=>c.name===UID_COOKIE)
+  const cookieOwner=verifyUserCookie(sessionCookie?.value)
   const serverList=await page.request.get('/api/sessions')
   const inventory=await serverList.json()
+  console.log('QA_RECOVERY_OWNER_LIST_DIAGNOSTIC='+JSON.stringify({
+    createdSessionFileExists:!!saved,
+    fileOwnerMatchesBrowserCookie:!!saved&&!!cookieOwner&&saved.userId===cookieOwner,
+    cookieValid:!!cookieOwner,
+    fileWalletCount:saved?.wallets?.length??null,
+    sessionFilename:id+'_session.json',
+    responseStatus:serverList.status(),
+    serverListedIds:(inventory.data||[]).map((x:{id:string})=>x.id)
+  }))
   expect(serverList.status(),'owner sessions HTTP '+JSON.stringify(inventory)).toBe(200)
   expect(inventory.ok).toBe(true)
   expect((inventory.data as Array<{id:string}>).map(row=>row.id),
