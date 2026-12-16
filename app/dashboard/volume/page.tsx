@@ -1589,7 +1589,7 @@ function VolumeBotPageInner() {
                   Trading wallets: {tradingWalletSol.toFixed(4)} SOL
                 </span>
               </span>
-              <span className={`font-mono font-bold text-xl sm:text-2xl tabular-nums ${lowBalance ? "text-yellow-400" : "text-foreground"}`}>
+              <span className={`font-mono font-bold text-lg sm:text-2xl tabular-nums whitespace-nowrap shrink-0 ml-2 ${lowBalance ? "text-yellow-400" : "text-foreground"}`}>
                 {adminSol.toFixed(4)} SOL
               </span>
             </div>
