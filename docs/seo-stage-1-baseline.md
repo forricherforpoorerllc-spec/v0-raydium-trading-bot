@@ -1,6 +1,6 @@
 # Stage 1 baseline — 2026-12-16
 
-**Status: in progress; no production changes.**
+**Status: closed for website development by owner direction; no production changes.**
 
 - Existing production/main reference: `5d341654fce9189809ddaa0c786d93f8bb3ca77c` (confirmed live via Render deploy `dep-dch0be97lnhs73csq7hg`).
 - Starting dashboard development revision: `da31d875024b5025cc13e6e45fa2f1a2e92ad1ee`.
@@ -12,3 +12,5 @@
 - Gate: validate new branch, resolve help regression, document remaining data limitations, complete research and public-page foundation before Stage 2. Do not deploy until Stage 4 and explicit review.
 
 - Public performance/crawl benchmark completed: `docs/seo-stage-1-performance.md`; live homepage mobile 87, desktop 89. Actual terms canonical incorrectly points to homepage. Render confirms the live deployment matches unchanged main.
+
+- 2026-12-16 owner authorized proceeding to Stage 2; new-domain registration, first-party Search Console baseline and verified exact demand/rank/backlink data remain deferred. They are not represented as completed. Domain ownership remains a Stage 4 deployment gate.

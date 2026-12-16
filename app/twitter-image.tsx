@@ -1,7 +1,7 @@
 import { ImageResponse } from 'next/og'
 
 export const runtime = 'edge'
-export const alt = 'RaydiumPump — Free Solana Volume Bot & Token Launcher'
+export const alt = 'Solana Launch Tools — Solana Token Creation & Management'
 export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
 
@@ -52,7 +52,7 @@ export default function TwitterImage() {
         {/* Title */}
         <div
           style={{
-            fontSize: 72,
+            fontSize: 66,
             fontWeight: 800,
             color: '#ffffff',
             letterSpacing: '-2px',
@@ -60,7 +60,7 @@ export default function TwitterImage() {
             marginBottom: 16,
           }}
         >
-          RaydiumPump
+          Solana Launch Tools
         </div>
 
         {/* Subtitle */}
@@ -73,7 +73,7 @@ export default function TwitterImage() {
             marginBottom: 32,
           }}
         >
-          Free Solana Volume Bot & Token Launcher
+          Solana Token Creation & Management
         </div>
 
         {/* Feature pills */}
@@ -83,7 +83,7 @@ export default function TwitterImage() {
             gap: 16,
           }}
         >
-          {['Raydium AMM · CLMM · CPMM', 'pump.fun · PumpSwap', 'Freeze Authority'].map(
+          {['Classic SPL', 'Token-2022', 'Token management'].map(
             (label) => (
               <div
                 key={label}
@@ -114,7 +114,7 @@ export default function TwitterImage() {
             letterSpacing: '2px',
           }}
         >
-          raydiumPump.com
+          solanalaunchtools.com
         </div>
       </div>
     ),

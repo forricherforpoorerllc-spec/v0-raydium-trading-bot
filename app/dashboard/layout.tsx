@@ -171,7 +171,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
         {!collapsed && (
           <div>
-            <span className="font-semibold text-sm tracking-tight">RaydiumPump</span>
+            <span className="font-semibold text-sm tracking-tight">Solana Launch Tools</span>
             <div className="flex items-center gap-1 mt-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-buy" />
               <span className="text-xs text-muted-foreground">Mainnet</span>
@@ -249,7 +249,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         })}
         {!collapsed && (
           <div className="px-2.5 py-2.5 mt-1 rounded-lg bg-primary/5 border border-primary/10">
-            <p className="text-xs text-primary font-semibold uppercase tracking-wider">Free Forever</p>
+            <p className="text-xs text-primary font-semibold uppercase tracking-wider">Platform tools</p>
             <p className="text-xs text-muted-foreground mt-0.5">Only pay Solana gas + Jito tips</p>
           </div>
         )}

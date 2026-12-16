@@ -1,12 +1,9 @@
 import type { Metadata } from "next"
+import { createMarketingMetadata } from "@/lib/marketing/metadata"
 import Link from "next/link"
 import { Zap } from "lucide-react"
 
-export const metadata: Metadata = {
-  title: "Terms of Service — RaydiumPump",
-  description: "Terms of Service for RaydiumPump. Read before using the platform.",
-  robots: { index: true, follow: true },
-}
+export const metadata: Metadata = createMarketingMetadata({path:"/terms",title:"Terms of Service",description:"Existing service terms; review before using the application."})
 
 const EFFECTIVE_DATE = "May 4, 2026"
 const CONTACT_EMAIL  = "support@raydiumPump.com"

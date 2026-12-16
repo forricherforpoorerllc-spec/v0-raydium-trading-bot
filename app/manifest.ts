@@ -2,9 +2,9 @@ import { MetadataRoute } from 'next'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'RaydiumPump — Solana Volume Bot',
-    short_name: 'RaydiumPump',
-    description: 'Free Solana volume bot and token launcher for Raydium and pump.fun',
+    name: 'Solana Launch Tools',
+    short_name: 'Solana Tools',
+    description: 'Solana token creation and management tools',
     start_url: '/',
     display: 'standalone',
     orientation: 'portrait',
