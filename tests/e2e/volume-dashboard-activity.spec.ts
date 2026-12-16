@@ -154,6 +154,8 @@ test('real volume dashboard renders verified activity, timer and wallet controls
 
   await page.setViewportSize({width:320,height:720})
   await page.waitForTimeout(400)
+  // Balance stays readable on narrow phones; never break the SOL amount into two rows.
+  await expect(page.getByText('0.5932 SOL', {exact:true})).toHaveCSS('white-space','nowrap')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
   await page.screenshot({path:'artifacts/volume-dashboard-small-phone.png',fullPage:true})
 })
