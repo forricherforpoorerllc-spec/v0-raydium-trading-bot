@@ -151,7 +151,7 @@ export function planAutoTopUp(spendableSol: number, buyBudgetSol: number, target
   // Derived from the original wallet allocation, not a fixed balance trigger.
   const floor = Math.max(0.00002, Math.max(0, targetSol - 0.016) * 0.3)
   if (buyBudgetSol >= floor) return 0
-  const refill = Math.ceil(Math.max(0, targetSol - spendableSol) * 1e9)
+  const refill = Math.max(0, Math.round(targetSol * 1e9) - Math.round(spendableSol * 1e9))
   return refill >= 2_000_000 ? refill : 0 // preserve original 0.002 SOL distribution minimum
 }
 export function reserveAutoTopUp(id: string, wallet: number, address: string, lamports: number, creditedLamports = lamports):
