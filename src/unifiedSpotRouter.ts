@@ -10,7 +10,7 @@
 import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {
   prepareForwardSpotPlan,executeForwardSpotPlan,executeUnderForwardWalletLock,
-  executeUnderForwardWalletGroupLocks,
+  executeUnderForwardWalletGroupLocks,noBroadcastProven,
   ForwardSpotPlan,ForwardSpotResult,
 } from './authorizedSpotForward';
 import {
@@ -26,6 +26,10 @@ import {
 } from './spotForwardAdapters';
 import {swapConfig} from './swapConfig';
 import {sendJitoBundle} from './jito';
+import {
+  signLaunchLabJitoTrade,finalizeLaunchLabJitoTrade,
+  SignedLaunchLabJitoTrade,
+} from './launch/launchLabJitoTrade';
 import {quoteSpotTradeFee,grossSpotSellProceedsFromReceipt} from './spotTradeFeePolicy';
 import {collectSpotTradeFee,assertNoPendingSpotFees,reconcilePendingSpotFeesForOwner,SpotFeeRecord} from './spotTradeFeeCollector';
 import {accrueFinalizedLapTradeFee,sumOutstandingLapFees} from './lapTradeFeeLedger';
@@ -38,6 +42,12 @@ export type UnifiedSpotPlan=
      candidate:ForwardJupiterCandidate;selectedVenue:'jupiter-build';
      comparedVenues:1;estimatedOutputBaseUnits:string;
      estimatedNetworkFeeLamports:string;estimatedPlatformFeeLamports:string;
+     checkedAt:number;tipLamports:number}
+  |{kind:'jito-direct';request:UnifiedSpotRequest;
+     direct:DirectFallbackPlan;selectedVenue:DirectFallbackPlan['venue'];
+     comparedVenues:0;estimatedOutputBaseUnits:null;
+     estimatedNetworkFeeLamports:string;
+     estimatedPlatformFeeLamports:string|null;
      checkedAt:number;tipLamports:number}
   |{kind:'executable-quote';request:UnifiedSpotRequest;
      forward:ForwardSpotPlan;selectedVenue:ForwardSpotPlan['selection']['venue'];
@@ -58,6 +68,9 @@ export interface UnifiedSpotRouterDeps{
   executeDirect?:typeof executeAuthorizedDirectFallback;
   prepareJitoBuild?:typeof prepareForwardBuild;
   executeJitoBuild?:typeof executeForwardJupiter;
+  signJitoDirect?:typeof signLaunchLabJitoTrade;
+  finalizeJitoDirect?:typeof finalizeLaunchLabJitoTrade;
+  submitJitoDirectBundle?:typeof sendJitoBundle;
   collectFee?:typeof collectSpotTradeFee;
   assertNoPendingFee?:typeof assertNoPendingSpotFees;
   reconcilePendingFee?:typeof reconcilePendingSpotFeesForOwner;
@@ -125,6 +138,37 @@ export async function prepareUnifiedSpotPlan(
   const request={...raw};
   if(delivery!=='standard'&&delivery!=='jito')
     throw Error('UNIFIED_SPOT_INVALID_DELIVERY');
+  // Fresh LaunchLab curves often have no Jupiter market yet. Keep Jito ON:
+  // route the existing verified direct curve/CPMM signer through Jito's same
+  // signed-bundle transport. Only an explicitly bound LaunchLab session may
+  // take this path; all other tokens keep the existing Jupiter Build rule.
+  if(delivery==='jito'&&
+     process.env.BOT_SESSION_POOL_TYPE==='LaunchLab'&&
+     process.env.TOKEN_ADDRESS===request.tokenMint){
+    const direct=await (deps.prepareDirect??prepareAuthorizedDirectFallback)(
+      request,conn);
+    if(direct.owner!==request.owner||direct.tokenMint!==request.tokenMint||
+       direct.direction!==request.direction||
+       direct.inputAmountBaseUnits!==request.inputAmountBaseUnits||
+       direct.tokenDecimals!==request.tokenDecimals||
+       !['launchlab-curve','raydium-cpmm'].includes(direct.venue))
+      throw Error('LAUNCHLAB_JITO_APPROVED_DIRECT_ROUTE_MISMATCH');
+    const tip=swapConfig.JITO_TIP_LAMPORTS;
+    if(!Number.isSafeInteger(tip)||tip<1000||tip>5000000)
+      throw Error('UNIFIED_SPOT_JITO_TIP_OUT_OF_RANGE');
+    const paysTip=!separateJitoTipPayer||
+      separateJitoTipPayer.toBase58()===request.owner;
+    const platformFee=request.direction==='buy'
+      ?quoteSpotTradeFee('buy',request.inputAmountBaseUnits).feeLamports:null;
+    // The signed direct path has no synthetic output price/fee quote. The
+    // existing group/single owner checks independently reserve network SOL.
+    return {kind:'jito-direct',request,direct,
+      selectedVenue:direct.venue,comparedVenues:0,
+      estimatedOutputBaseUnits:null,
+      estimatedNetworkFeeLamports:(paysTip?BigInt(tip)+5000n:0n).toString(),
+      estimatedPlatformFeeLamports:platformFee,
+      checkedAt:direct.checkedAt,tipLamports:tip};
+  }
   if(delivery==='jito'){
     // An explicit Jito request uses the funded-tested Jupiter Build signer.
     // No exchange-specific order can silently substitute another market.
@@ -271,6 +315,33 @@ export async function executeUnifiedSpotPlan(
     validateFinalizedUnifiedReceipt(receipt,plan);
     return receipt;
   }
+  if(plan.kind==='jito-direct'){
+    if(process.env.DRY_RUN==='true'||swapConfig.DRY_RUN)
+      throw Error('LAUNCHLAB_JITO_LIVE_EXECUTION_DISABLED');
+    if(swapConfig.JITO_TIP_LAMPORTS!==plan.tipLamports||
+       Date.now()-plan.checkedAt>12000||
+       plan.selectedVenue!==plan.direct.venue||
+       plan.direct.owner!==plan.request.owner||
+       plan.direct.direction!==plan.request.direction||
+       plan.direct.inputAmountBaseUnits!==plan.request.inputAmountBaseUnits||
+       plan.direct.tokenMint!==plan.request.tokenMint)
+      throw Error('LAUNCHLAB_JITO_DISPATCH_IDENTITY_CHANGED');
+    const receipt=await executeUnderForwardWalletLock(plan.request.owner,async()=>{
+      let signed:SignedLaunchLabJitoTrade;
+      try{
+        signed=await (deps.signJitoDirect??signLaunchLabJitoTrade)(
+          plan.direct,signer,conn);
+      }catch(error){throw noBroadcastProven(error);}
+      const landed=await (deps.submitJitoDirectBundle??sendJitoBundle)(
+        [signed.transaction],conn,signer,undefined,sessionJournalId);
+      if(landed.status!=='landed'||landed.signatures?.length!==1||
+         landed.signatures[0]!==signed.signature)
+        throw Error('LAUNCHLAB_JITO_SINGLE_BUNDLE_UNRESOLVED');
+      return (deps.finalizeJitoDirect??finalizeLaunchLabJitoTrade)(signed,conn);
+    });
+    validateFinalizedUnifiedReceipt(receipt,plan);
+    return receipt;
+  }
   if(plan.kind==='executable-quote'){
     checkedForwardQuote(plan.forward,plan.request);
     if(plan.estimatedPlatformFeeLamports!==quoteSpotTradeFee(
@@ -361,7 +432,8 @@ async function assertApprovedBuyHasFeeReserve(
     quoteSpotTradeFee('buy',plan.request.inputAmountBaseUnits).feeLamports))
     throw Error('UNIFIED_SPOT_APPROVED_BUY_FEE_INVALID');
   const separateFeeTransferAndSwapReserve=16000000n;
-  const jitoTipAndNetwork=plan.kind==='jito-build'&&!separateJitoTipPayer?
+  const jitoTipAndNetwork=(plan.kind==='jito-build'||plan.kind==='jito-direct')&&
+    !separateJitoTipPayer?
     BigInt(plan.tipLamports)+5000n:0n;
   // Lap fees from preceding finalized buys/sells remain in the wallet until
   // its atomic collection. Reserve the FULL outstanding amount, not just the
@@ -575,6 +647,8 @@ export interface ApprovedJitoBuyGroupDeps extends UnifiedSpotRouterDeps {
   markGroupUnknown?: typeof markForwardJitoBuildUnknown
   finalizeGroupBuild?: typeof finalizeForwardJitoBuild
   submitGroupBundle?: typeof sendJitoBundle
+  signGroupDirect?:typeof signLaunchLabJitoTrade
+  finalizeGroupDirect?:typeof finalizeLaunchLabJitoTrade
   withGroupWalletLocks?: typeof executeUnderForwardWalletGroupLocks
 }
 
@@ -621,7 +695,8 @@ async function executeApprovedUnifiedJitoTradeBundle(
       prepareUnifiedSpotPlan(request,conn,deps,'jito',adminTipPayer.publicKey)));
     for(let i=0;i<plans.length;i++){
       const plan=plans[i],leg=legs[i];
-      if(plan.kind!=='jito-build'||plan.request.owner!==leg.request.owner||
+      if(!['jito-build','jito-direct'].includes(plan.kind)||
+         plan.request.owner!==leg.request.owner||
          plan.request.direction!==direction)
         throw Error(code+'PLAN_IDENTITY_MISMATCH');
       await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
@@ -647,16 +722,27 @@ async function executeApprovedUnifiedJitoTradeBundle(
       owners,async()=>{
     // Prepare the exact signed transaction bytes and simulate each leg,
     // without contacting the Jito block engine or any alternative sender.
-    const signed=await Promise.all(legs.map(async (leg,i)=>{
-      const plan=plans[i];
-      if(plan.kind!=='jito-build')throw Error(code+'PLAN_KIND');
-      return (deps.signGroupBuild??signForwardJitoBuild)(
-        plan.candidate,leg.signer,conn);
-    }));
+    let signed:Array<PreparedForwardJitoBuild|SignedLaunchLabJitoTrade>;
+    try{
+      signed=await Promise.all(legs.map(async (leg,i)=>{
+        const plan=plans[i];
+        if(plan.kind==='jito-build')return (
+          deps.signGroupBuild??signForwardJitoBuild)(plan.candidate,leg.signer,conn);
+        if(plan.kind==='jito-direct')return (
+          deps.signGroupDirect??signLaunchLabJitoTrade)(plan.direct,leg.signer,conn);
+        throw Error(code+'PLAN_KIND');
+      }));
+    }catch(error){
+      // All signer preflight happens BEFORE journaling or contacting Jito.
+      // No signatures were submitted. Release transient wallet locks and
+      // allow a fresh migration-state probe, never after an attempted send.
+      throw noBroadcastProven(error);
+    }
 
     // Each wallet acquires a persistent signature replay lock before ANY
     // bundle submission. If any reservation/fsync fails, no submission occurs.
     for(const item of signed){
+      if('directPlan' in item)continue; // group lock + Jito transport fsync
       (deps.reserveGroupBuild??reserveForwardJitoBuild)(item);
       reserved.push(item);
     }
@@ -688,8 +774,9 @@ async function executeApprovedUnifiedJitoTradeBundle(
     // fails; never quietly abandon fees on successfully finalized swaps.
     const settled=await Promise.allSettled(signed.map(async (item,i)=>{
       const plan=plans[i],leg=legs[i];
-      const receipt=await (deps.finalizeGroupBuild??finalizeForwardJitoBuild)(
-        item,conn);
+      const receipt='directPlan' in item
+        ?await (deps.finalizeGroupDirect??finalizeLaunchLabJitoTrade)(item,conn)
+        :await (deps.finalizeGroupBuild??finalizeForwardJitoBuild)(item,conn);
       if(receipt.signature!==item.signature)
         throw Error(code+'RECEIPT_SIGNATURE_MISMATCH');
       validateFinalizedUnifiedReceipt(receipt,plan);

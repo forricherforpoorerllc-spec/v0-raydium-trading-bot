@@ -179,6 +179,62 @@ async function main(){
   assert(afterDirectSell===0n,'UNIFIED_LAUNCHLAB_REAL_SELL_LEFT_TOKEN_BALANCE')
   const totalFeePaid=await conn.getBalance(payee.publicKey,'finalized')
   assert(totalFeePaid>90_000_000,'UNIFIED_LAUNCHLAB_50BPS_FEES_NOT_RECEIVED')
+  // Additional REAL BPF acceptance of the EXACT signed LaunchLab packets
+  // now supplied to Jito. The sender below is intentionally the local
+  // validator: this proves the signed DEX instructions and finalized balances,
+  // NOT a real Block Engine landing or cross-transaction atomicity.
+  process.env.BOT_SESSION_POOL_TYPE='LaunchLab'
+  process.env.TOKEN_ADDRESS=mint.publicKey.toBase58()
+  const {prepareUnifiedSpotPlan}=require(path.join(root,'src/unifiedSpotRouter.ts'))
+  const {signLaunchLabJitoTrade,finalizeLaunchLabJitoTrade}=
+    require(path.join(root,'src/launch/launchLabJitoTrade.ts'))
+  const originalBuy={
+    owner:child.publicKey.toBase58(),tokenMint:mint.publicKey.toBase58(),
+    direction:'buy',inputAmountBaseUnits:'10000000',tokenDecimals:9,
+  }
+  const jitoPlan=await prepareUnifiedSpotPlan(originalBuy,conn,{},'jito',owner.publicKey)
+  assert(jitoPlan.kind==='jito-direct'&&
+    jitoPlan.selectedVenue==='launchlab-curve',
+    'LAUNCHLAB_REAL_JITO_LAUNCHPAD_QUOTE_REQUIRES_JUPITER')
+  const readyBuy=await signLaunchLabJitoTrade(jitoPlan.direct,child,conn)
+  assert(readyBuy.transaction.signatures[0].some(b=>b!==0),
+    'LAUNCHLAB_REAL_JITO_CURVE_BUY_UNSIGNED')
+  const jitoBuyAck=await conn.sendRawTransaction(readyBuy.transaction.serialize(),{
+    skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,
+  })
+  assert(jitoBuyAck===readyBuy.signature,'LAUNCHLAB_REAL_JITO_CURVE_BUY_SIGNATURE_MISMATCH')
+  await finalized(readyBuy.signature)
+  const jitoBuyReceipt=await finalizeLaunchLabJitoTrade(readyBuy,conn)
+  assert(jitoBuyReceipt.tokenDeltaBaseUnits!=='0',
+    'LAUNCHLAB_REAL_JITO_CURVE_BUY_NOT_DELIVERED')
+  const jitoTokens=(await getAccount(conn,childAta,'finalized')).amount
+  assert(jitoTokens>0n,'LAUNCHLAB_REAL_JITO_CURVE_BUY_TOKENS_MISSING')
+  const originalSell={
+    owner:child.publicKey.toBase58(),tokenMint:mint.publicKey.toBase58(),
+    direction:'sell',inputAmountBaseUnits:jitoTokens.toString(),tokenDecimals:6,
+  }
+  const jitoSellPlan=await prepareUnifiedSpotPlan(originalSell,conn,{},'jito',owner.publicKey)
+  assert(jitoSellPlan.kind==='jito-direct'&&
+    jitoSellPlan.selectedVenue==='launchlab-curve',
+    'LAUNCHLAB_REAL_JITO_CURVE_SELL_ROUTE_MISSING')
+  const readySell=await signLaunchLabJitoTrade(jitoSellPlan.direct,child,conn)
+  const jitoSellAck=await conn.sendRawTransaction(readySell.transaction.serialize(),{
+    skipPreflight:false,preflightCommitment:'confirmed',maxRetries:12,
+  })
+  assert(jitoSellAck===readySell.signature,'LAUNCHLAB_REAL_JITO_CURVE_SELL_SIGNATURE_MISMATCH')
+  await finalized(readySell.signature)
+  const jitoSellReceipt=await finalizeLaunchLabJitoTrade(readySell,conn)
+  assert(BigInt(jitoSellReceipt.tokenDeltaBaseUnits)<0n&&
+    (await getAccount(conn,childAta,'finalized')).amount===0n,
+    'LAUNCHLAB_REAL_JITO_CURVE_SELL_NOT_RECOVERED')
+  console.log('REAL_LAUNCHLAB_JITO_READY_SIGNED_BUY_SELL_LOCAL_BPF_PASS='+JSON.stringify({
+    venue:jitoPlan.selectedVenue,originalSignedBuy:readyBuy.signature,
+    originalSignedSell:readySell.signature,buySlot:jitoBuyReceipt.slot,
+    sellSlot:jitoSellReceipt.slot,afterSellRawTokens:'0',
+    directLocalDeliveryForBpf:true,realJitoBlockEngineLandingNotClaimed:true,
+    mainnetSolSpent:0,
+  }))
+
   console.log('REAL_LAUNCHLAB_UNIFIED_SPOT_BUY_SELL_AND_FEES_LOCAL_BPF_PASS='+JSON.stringify({
     venue:directBuy.plan.selectedVenue,
     buySignature:directBuy.receipt.signature,buyFeeSignature:directBuy.platformFee.signature,

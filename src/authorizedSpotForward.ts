@@ -206,6 +206,20 @@ function acquireWalletLock(owner:string):()=>void{
     const d=fs.openSync(root,'r');try{fs.fsyncSync(d);}finally{fs.closeSync(d);}
   };
 }
+/** An internal guarantee set ONLY when a signer threw before ANY network
+ * submission. Unlike an unknown signature, it is safe to release wallet
+ * locks so a verified migration can be re-quoted after graduation.
+ */
+export function noBroadcastProven(error:unknown):Error{
+  const out=error instanceof Error?error:new Error(String(error));
+  Object.defineProperty(out,'noBroadcastProven',{value:true,enumerable:false});
+  return out;
+}
+function isNoBroadcastProven(error:unknown):boolean{
+  return Boolean(error&&typeof error==='object'&&
+    (error as {noBroadcastProven?:unknown}).noBroadcastProven===true);
+}
+
 /**
  * One owner-approved direct-venue order through the SAME shared wallet
  * lock as Jupiter/Raydium CPMM auto-routing. A failed or uncertain signed
@@ -227,7 +241,7 @@ export async function executeUnderForwardWalletLock<T>(
     // wallet's pending-unknown lock: no trade ever filled. The caller can
     // skip this order while other wallets continue. Never unlock on timeouts,
     // missing receipts or any other failed/unrecognized status.
-    if(isFinalizedAmmV4SlippageError(error)||
+    if(isNoBroadcastProven(error)||isFinalizedAmmV4SlippageError(error)||
        isFinalizedCpmmSlippageError(error)||
        isFinalizedPumpSwapSlippageError(error))finalized=true;
     throw error;
@@ -263,6 +277,11 @@ export async function executeUnderForwardWalletGroupLocks<T>(
     const result=await perform();
     settled=true;
     return result;
+  }catch(error){
+    // Only a controlled signer path can attest that it failed before any
+    // transport attempt. Never release group locks after an ambiguous send.
+    if(isNoBroadcastProven(error))settled=true;
+    throw error;
   }finally{
     if(settled)for(const unlock of unlocks.reverse())unlock();
   }

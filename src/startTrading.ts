@@ -23,6 +23,10 @@ import { requestShutdown } from './shutdown';
 import * as path from 'path';
 import { configureLiveSpotJournals, verifyWritableLiveSpotJournals } from './liveSpotJournalGuard';
 import {getLapBuyBudgetSol,getLapWalletSpendableSol} from './lapFeeBalance';
+import {
+  isLaunchLabTradingSession,isLaunchLabMigrationPending,
+  waitForLaunchLabMarket,
+} from './launch/launchLabTransition';
 
 const describeLapFee=(fee:AuthorizedUnifiedFeeReceipt):string=>
   fee.state==='accrued'
@@ -66,7 +70,50 @@ export function setTradeStrategy(strategy: string): void {
 }
 
 const sleepMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+let lastLaunchLabPhaseLogged:'curve'|'cpmm'|'pending'|null=null;
+/** The same read-only graduation gate applies to standard and Jito loops.
+ * A protocol-controlled migration pauses new signing, not the trading worker.
+ */
+async function awaitSessionLaunchLabMarket(
+  conn:RaydiumSwap['connection'],flag:{value:boolean},
+):Promise<{state:'curve'|'cpmm'|'stopped';pausedMs:number}>{
+  if(swapConfig.DRY_RUN||!isLaunchLabTradingSession(tokenAddress))
+    return {state:'curve',pausedMs:0};
+  return waitForLaunchLabMarket(conn,new PublicKey(tokenAddress),
+    ()=>flag.value,{
+    onChange:state=>{
+      if(lastLaunchLabPhaseLogged===state)return;
+      lastLaunchLabPhaseLogged=state;
+      if(state==='pending')console.log(chalk.yellow(
+        '[LaunchLab] Raydium graduation pending; new swaps paused, wallets retained'));
+      if(state==='cpmm')console.log(chalk.green(
+        '[LaunchLab] Migrated CPMM verified and liquid; resuming same session'));
+    },
+  });
+}
+
 // ─────────────────────────────────────────────────────────────────────
+
+/** A failed pre-sign curve quote is a genuine migration pause, not a
+ * failed Jito bundle. Re-quote the SAME intended group after verified CPMM
+ * readiness. Any signed, possibly sent group always stays unresolved.
+ */
+async function withLaunchLabMigrationRecovery<T>(
+  action:()=>Promise<T>,conn:RaydiumSwap['connection'],flag:{value:boolean},
+):Promise<T|null>{
+  while(flag.value){
+    try{return await action();}
+    catch(error){
+      if(!isLaunchLabTradingSession(tokenAddress)||
+         !isLaunchLabMigrationPending(error)||
+         Array.isArray((error as {jitoGroupSwapSignatures?:unknown})
+           ?.jitoGroupSwapSignatures))throw error;
+      const gate=await awaitSessionLaunchLabMarket(conn,flag);
+      if(gate.state==='stopped')return null;
+    }
+  }
+  return null;
+}
 
 // Function to get all wallet keys from the .env file
 const getAllWalletKeys = (): string[] => {
@@ -206,6 +253,7 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
     // Jito transport when requested, and durable 50-bps per-swap accrual.
     // This includes ordinary wallet loops, Jito buys/sells and Sell All.
     // Never report a swap as settled until its accrual is durably recorded.
+    while(true){
     try{
       const settled=await executeApprovedUnifiedSpotOrder(
         request,raydiumSwap.keypair,raydiumSwap.connection,
@@ -220,6 +268,16 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
         direction==='buy'?amount:Math.max(0,Number(settled.receipt.netSolDeltaLamports)/1_000_000_000));
       return settled.receipt.signature;
     }catch(error){
+      // A migration warning is PRE-SIGN route discovery, never an unknown
+      // signature. Re-read original curve and verified CPMM until ready, but
+      // only for the live LaunchLab trading session and while it is running.
+      if(isLaunchLabMigrationPending(error)&&
+         isLaunchLabTradingSession(tokenAddress)&&currentTradingFlag?.value){
+        const gate=await awaitSessionLaunchLabMarket(
+          raydiumSwap.connection,currentTradingFlag);
+        if(gate.state==='stopped')return null;
+        continue; // fresh executable quote; same original intended amount
+      }
       // The AMM v4 program finalized this specific signature as rejected for
       // slippage. It cannot have exchanged tokens and must not accrue 50bps.
       // Do not abort the other funded wallets; do not replay the failed bytes.
@@ -246,6 +304,7 @@ export const performSwap = async (raydiumSwap: RaydiumSwap, direction: 'buy' | '
         return null;
       }
       throw error;
+    }
     }
   }
   // ── Pool discovery (cached after first successful lookup) ───────────────────
@@ -378,7 +437,7 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
     await sleepMs(startJitterMs);
 
     while (globalTradingFlag.value) {
-      const startTime = Date.now();
+      let startTime = Date.now();
 
       // Jitter phase durations ±LAP_DURATION_JITTER_PERCENT% each lap so
       // on-chain buy/sell clusters never repeat an identical fixed-length pattern.
@@ -392,6 +451,11 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
 
       // Buy Phase
       while (globalTradingFlag.value && Date.now() - startTime < lapBuyMs) {
+        if(!swapConfig.DRY_RUN&&isLaunchLabTradingSession(tokenAddress)){
+          const gate=await awaitSessionLaunchLabMarket(raydiumSwap.connection,globalTradingFlag);
+          if(gate.state==='stopped')return;
+          startTime+=gate.pausedMs;
+        }
         if (tradingPaused) {
           await new Promise(resolve => setTimeout(resolve, 1000));
           continue;
@@ -435,8 +499,13 @@ export const swapLoop = async (walletNumber: number, globalTradingFlag: { value:
       }
 
       // Sell Phase
-      const sellStartTime = Date.now();
+      let sellStartTime = Date.now();
       while (globalTradingFlag.value && Date.now() - sellStartTime < lapSellMs) {
+        if(!swapConfig.DRY_RUN&&isLaunchLabTradingSession(tokenAddress)){
+          const gate=await awaitSessionLaunchLabMarket(raydiumSwap.connection,globalTradingFlag);
+          if(gate.state==='stopped')return;
+          sellStartTime+=gate.pausedMs;
+        }
         if (tradingPaused) {
           await new Promise(resolve => setTimeout(resolve, 1000));
           continue;
@@ -503,6 +572,12 @@ export const routedJitoSellPhase = async (
   const sessionId=process.env.BOT_SESSION_ID||'standalone';
   while(globalTradingFlag.value&&walletInstances.some(({number})=>
     Date.now()<(endByWallet.get(number)??0))){
+    if(!swapConfig.DRY_RUN&&isLaunchLabTradingSession(tokenAddress)){
+      const gate=await awaitSessionLaunchLabMarket(connection,globalTradingFlag);
+      if(gate.state==='stopped')return;
+      if(gate.pausedMs)for(const [n,deadline] of endByWallet)
+        endByWallet.set(n,deadline+gate.pausedMs);
+    }
     if(tradingPaused){await sleepMs(1000);continue;}
     // The normal sell phase attempts up to two sells for each active wallet.
     // Splitting those attempts into ordered batches preserves that behavior.
@@ -559,11 +634,14 @@ export const routedJitoSellPhase = async (
         };
         let settled:Awaited<ReturnType<typeof executeApprovedUnifiedJitoSellBundle>>;
         try{
-          settled=await executeApprovedUnifiedJitoSellBundle(
+          const result=await withLaunchLabMigrationRecovery(()=>
+          executeApprovedUnifiedJitoSellBundle(
             ready.map(({request,signer})=>({request,signer})),
             connection,adminKeypair,
             {approvedFeeBps:50,sessionId,settlementMode:'lap'},
-          );
+          ),connection,globalTradingFlag);
+        if(!result)return;
+        settled=result;
         }catch(error){
           const code=error instanceof Error?error.message:'';
           const signed=(error as {jitoGroupSwapSignatures?:unknown})
@@ -611,8 +689,13 @@ export const routedJitoBuyPhase = async (
   );
   const connection = walletInstances[0]?.swap.connection;
   if (!connection) return;
-  const deadline = phaseStartTime + lapBuyMs;
+  let deadline = phaseStartTime + lapBuyMs;
   while (globalTradingFlag.value && Date.now() < deadline) {
+    if(!swapConfig.DRY_RUN&&isLaunchLabTradingSession(tokenAddress)){
+      const gate=await awaitSessionLaunchLabMarket(connection,globalTradingFlag);
+      if(gate.state==='stopped')return;
+      deadline+=gate.pausedMs;
+    }
     if (tradingPaused) {
       await sleepMs(1000);
       continue;
@@ -680,11 +763,14 @@ export const routedJitoBuyPhase = async (
       };
       let settled:Awaited<ReturnType<typeof executeApprovedUnifiedJitoBuyBundle>>;
       try{
-        settled=await executeApprovedUnifiedJitoBuyBundle(
-          ready.map(({request,signer})=>({request,signer})),
-          connection,adminKeypair,
-          {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone',settlementMode:'lap'},
-        );
+        const result=await withLaunchLabMigrationRecovery(()=>
+          executeApprovedUnifiedJitoBuyBundle(
+            ready.map(({request,signer})=>({request,signer})),
+            connection,adminKeypair,
+            {approvedFeeBps:50,sessionId:process.env.BOT_SESSION_ID||'standalone',settlementMode:'lap'},
+          ),connection,globalTradingFlag);
+        if(!result)return;
+        settled=result;
       }catch(error){
         const code=error instanceof Error?error.message:'';
         const signed=(error as {jitoGroupSwapSignatures?:unknown})
@@ -930,6 +1016,10 @@ export const startTrading = async (globalTradingFlag: { value: boolean }, wallet
     verifyWritableLiveSpotJournals(swapConfig.SESSION_DIR);
   }
   loadTradingConfig();
+  // Headless workers never install a stdin listener, but the same live flag
+  // must still stop any LaunchLab migration wait before recovery starts.
+  currentTradingFlag=globalTradingFlag;
+  lastLaunchLabPhaseLogged=null;
 
   // If wallets are passed directly (lap 2+), override the env-sourced keys.
   // Fixes the critical bug where lap 2+ swapLoops read stale lap-1 private keys

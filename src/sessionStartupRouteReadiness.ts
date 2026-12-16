@@ -33,7 +33,7 @@ export interface StartupRouteDeps {
 export interface StartupRouteResult {
   venue: string;
   inspectedAt: number;
-  kind: 'jito-build' | 'executable-quote' | 'direct-fallback';
+  kind: 'jito-build' | 'jito-direct' | 'executable-quote' | 'direct-fallback';
   noTransactionSubmitted: true;
 }
 
@@ -102,7 +102,7 @@ export async function verifyStartupPreparedRoute(
      plan.request?.tokenMint!==req.tokenMint ||
      plan.request?.direction!=='buy' ||
      plan.request?.inputAmountBaseUnits!==String(plannedLamports) ||
-     !['jito-build','executable-quote','direct-fallback'].includes(plan.kind) ||
+     !['jito-build','jito-direct','executable-quote','direct-fallback'].includes(plan.kind) ||
      typeof plan.selectedVenue!=='string' || !plan.selectedVenue ||
      !Number.isSafeInteger(plan.checkedAt) ||
      plan.checkedAt>inspectedAt+500 ||

@@ -13,7 +13,7 @@ import {getPoolInfoForToken,PoolState} from './pool-keys';
 import {verifySolQuotedPumpMarket} from './pumpMarketValidation';
 import {verifiedLaunchLabPool} from './launch/verifiedLaunchLabDirectSwap';
 import {verifiedGraduatedLaunchLabCpmm} from './launch/verifiedGraduatedCpmm';
-import {executeUnderForwardWalletLock} from './authorizedSpotForward';
+import {executeUnderForwardWalletLock,noBroadcastProven} from './authorizedSpotForward';
 import {swapConfig} from './swapConfig';
 import {directSlippageBps,recordFinalizedSlippageSuccess} from './smartSlippage';
 
@@ -139,8 +139,9 @@ export async function prepareAuthorizedDirectFallback(
     tokenDecimals:request.tokenDecimals,checkedAt:Date.now(),pool,venue,
     slippageFraction:approvedDirectSlippageFraction(venue,request.tokenMint)};
 }
-async function checkFinalizedDirectReceipt(
+export async function checkFinalizedDirectReceipt(
   conn:Connection,plan:DirectFallbackPlan,signature:string,
+  expectedSignedMessage?:Buffer,
 ):Promise<DirectFallbackReceipt>{
   // A signature may already be finalized before an RPC backend has indexed
   // its full parsed transaction. Retry READS of that SAME signature only.
@@ -156,6 +157,11 @@ async function checkFinalizedDirectReceipt(
   if(!tx||!tx.meta||tx.meta.err||tx.transaction.signatures[0]!==signature||
      tx.transaction.message.staticAccountKeys[0]?.toBase58()!==plan.owner)
     throw Error('DIRECT_SPOT_FINALIZED_RECEIPT_UNRESOLVED_'+signature);
+  // An externally delivered Jito transaction must match the exact signed
+  // v0 message, not just the original wallet and its signature string.
+  if(expectedSignedMessage && !Buffer.from(tx.transaction.message.serialize())
+      .equals(expectedSignedMessage))
+    throw Error('DIRECT_JITO_FINALIZED_SIGNED_MESSAGE_MISMATCH_'+signature);
   const ownerIndex=0;
   if(tx.meta.preBalances.length<=ownerIndex||
      tx.meta.postBalances.length<=ownerIndex)
@@ -224,8 +230,19 @@ export async function executeAuthorizedDirectFallback(
     // CPMM use SDK-built V0 transactions; Pump stages are revalidated
     // against the official on-chain program before any external builder.
     const swap=new RaydiumSwap(conn.rpcEndpoint,bs58.encode(signer.secretKey));
-    const signature=await swap.swap(plan.direction,amount,plan.tokenMint,
-      plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
+    let signature:string;
+    try{
+      signature=await swap.swap(plan.direction,amount,plan.tokenMint,
+        plan.pool.poolInfo,plan.pool.poolType,plan.slippageFraction);
+    }catch(error){
+      // This exact LaunchLab status error is raised by the read-only curve
+      // validation BEFORE the signer or submitter can send a transaction.
+      // Preserve the durable lock on every unknown submission or other error.
+      if(plan.venue==='launchlab-curve'&&error instanceof Error&&
+         error.message==='LAUNCHLAB_CURVE_NOT_ACTIVE_NEEDS_MIGRATION_VERIFICATION')
+        throw noBroadcastProven(error);
+      throw error;
+    }
     const receipt=await checkFinalizedDirectReceipt(conn,plan,signature);
     recordFinalizedSlippageSuccess(plan.venue,plan.tokenMint);
     return receipt;
