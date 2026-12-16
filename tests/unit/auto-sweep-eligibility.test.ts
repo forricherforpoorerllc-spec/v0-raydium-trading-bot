@@ -12,7 +12,7 @@ describe('12-hour per-archive custody eligibility',()=>{
   const original={...process.env}
   let dir:string
   const id='archived-session',user='anonymous-trader'
-  const admin=fake(),retired=fake(),active=fake(),holder=fake(),payee=fake(),fees=fake()
+  const admin=fake(),retired=fake(),active=fake(),holder=fake(),fees=fake(),payee=fees
   const rec=(role:string,publicKey:string)=>({sessionId:id,userId:user,role,publicKey,createdAt:'2024-01-01T00:00:00Z'})
   function save(hours=13,consent=true,rotation='complete') {
     const agreed=consent?issueCustodyConsent(true,new Date(Date.now()-100*3600_000)):null
