@@ -12,7 +12,7 @@ import {
 import * as api from "@/lib/api-client"
 import { selectActiveTradingSession } from "@/lib/trading-session-selection"
 import { toast } from "@/lib/components"
-import type { SessionSummary, SessionEvent, SwapEvent, LapEvent } from "@/lib/types"
+import type { SessionSummary, SessionDetail, SessionEvent, SwapEvent, LapEvent, FundingEvent } from "@/lib/types"
 
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -156,6 +156,10 @@ function VolumeBotPageInner() {
   const [currentProgress,setCurrentProgress] = useState<{stage:'trading'|'collecting';lap:number}|null>(null)
   const [lastCompletedLap,setLastCompletedLap] = useState<{lap:number;totalSolCollected:number;totalTokensCollected:number;ts:number}|null>(null)
   const [sellAllRequested,setSellAllRequested] = useState(false)
+  const [autoTopUp,setAutoTopUp] = useState<SessionDetail['autoTopUp']>(undefined)
+  const [autoTopUpLimit,setAutoTopUpLimit] = useState('0.5')
+  const [autoTopUpSaving,setAutoTopUpSaving] = useState(false)
+  const topUpInitializedFor = useRef<string | null>(null)
   // All hooks must precede the setup/starting conditional returns. Creating
   // this state only when entering the cockpit crashes the dashboard with
   // "Rendered more hooks than during the previous render."
@@ -392,6 +396,14 @@ function VolumeBotPageInner() {
             setLastCompletedLap({lap:lap.lap,totalSolCollected:lap.totalSolCollected,
               totalTokensCollected:lap.totalTokensCollected,ts:event.ts})
           }
+        } else if (event.kind === "funding") {
+          const notice = event.data as FundingEvent
+          setAutoTopUp(prev => prev ? {
+            ...prev,
+            ...(notice.kind === 'refilled'
+              ? { lastSuccess: notice, lastIssue: null }
+              : { lastIssue: notice }),
+          } : prev)
         } else if (event.kind === "progress") {
           const progress = event.data as {stage:'trading'|'collecting';lap:number}
           setCurrentProgress({stage:progress.stage,lap:progress.lap})
@@ -433,6 +445,13 @@ function VolumeBotPageInner() {
           const d = res.data as any
           if (d?.currentProgress !== undefined) setCurrentProgress(d.currentProgress)
           if (d?.lastCompletedLap !== undefined) setLastCompletedLap(d.lastCompletedLap)
+          if (d?.autoTopUp !== undefined) {
+            setAutoTopUp(d.autoTopUp)
+            if (topUpInitializedFor.current !== activeSession.id) {
+              topUpInitializedFor.current = activeSession.id
+              setAutoTopUpLimit(String(d.autoTopUp.maxSessionSol ?? 0.5))
+            }
+          }
           if (d?.status === 'completed') setSellAllRequested(false)
           setActiveSession((s) => s ? { ...s, ...d } : d)
           // Status polling is the fallback when the live SSE event is missed.
@@ -642,6 +661,23 @@ function VolumeBotPageInner() {
       toast("Funds collected to admin", "success")
     } catch (e: any) { toast(e.message || "Collect failed", "error") }
     setCollectLoading(false)
+  }
+  const saveAutoTopUp = async (enabled: boolean) => {
+    if (!activeSession || autoTopUpSaving) return
+    const limit = Number(autoTopUpLimit)
+    if (!Number.isFinite(limit) || limit <= 0 || limit > 1000) {
+      toast('Enter a valid Auto Top-Up session limit', 'error')
+      return
+    }
+    setAutoTopUpSaving(true)
+    try {
+      const res = await api.updateAutoTopUp(activeSession.id, enabled, limit)
+      setAutoTopUp(res.data)
+    } catch (e: any) {
+      toast(e?.message || 'Could not change Auto Top-Up settings', 'error')
+    } finally {
+      setAutoTopUpSaving(false)
+    }
   }
   const handleSweep = async () => {
     if (!activeSession) return
@@ -1245,7 +1281,14 @@ function VolumeBotPageInner() {
     :isPaused?'Trading paused':isStarting?'Starting trading worker…'
     :isRunning?`Lap ${displayedLap}: Trading in progress`
     :activeSession?.status==='completed'?'Session completed':'Session activity'
-  const lowBalance = adminSol !== null && adminSol < parseFloat(solAmount) * 0.5
+  const tradingWalletSol = walletBalances
+    .filter((w: any) => w.role === 'trading')
+    .reduce((sum: number, w: any) => sum + (Number.isFinite(w.sol) ? w.sol : 0), 0)
+  const nextFundingNeed = (autoTopUp?.targetWalletSol ?? 0) + 0.02
+  const lowBalance = adminSol !== null && nextFundingNeed > 0.02 && adminSol < nextFundingNeed
+  const activeTopUpIssue = autoTopUp?.enabled && autoTopUp.lastIssue &&
+    (autoTopUp.lastIssue.kind === 'verifying' || Date.now() - autoTopUp.lastIssue.ts < 90_000)
+    ? autoTopUp.lastIssue : null
 
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
@@ -1312,7 +1355,9 @@ function VolumeBotPageInner() {
       {lowBalance && (
         <div className="flex items-center gap-2 p-3 rounded-lg bg-yellow-400/10 border border-yellow-400/20 text-sm text-yellow-400 font-medium">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          Admin wallet balance is low — bot will stop after this lap if not refunded.
+          {autoTopUp?.enabled
+            ? 'Admin SOL is low — automatic wallet refills may be unavailable.'
+            : 'Admin SOL is low — next lap funding may require more SOL.'}
           {adminAddr && (
             <button onClick={() => copy(adminAddr)} className="ml-auto flex items-center gap-1 hover:text-yellow-300 transition-colors">
               <Copy className="w-3 h-3" /> {truncate(adminAddr)}
@@ -1495,18 +1540,77 @@ function VolumeBotPageInner() {
                 )}
               </p>
             )}
+            {autoTopUp?.lastSuccess && (
+              <p className="mt-1.5 text-xs leading-relaxed text-buy">
+                ✓ {autoTopUp.lastSuccess.message}
+              </p>
+            )}
+            {activeTopUpIssue && (
+              <p role="status" className="mt-2 text-xs leading-relaxed text-amber-400">
+                {activeTopUpIssue.message}
+              </p>
+            )}
           </div>
           {/* Admin SOL */}
           {adminSol !== null && (
             <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${lowBalance ? "border-yellow-400/30 bg-yellow-400/5" : "border-border bg-card/80"}`}>
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <Zap className="w-3 h-3" /> Admin SOL
+              <span className="flex flex-col gap-1 min-w-0">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Zap className="w-3 h-3" /> Admin SOL
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  Trading wallets: {tradingWalletSol.toFixed(4)} SOL
+                </span>
               </span>
               <span className={`font-mono font-bold text-xl sm:text-2xl tabular-nums ${lowBalance ? "text-yellow-400" : "text-foreground"}`}>
                 {adminSol.toFixed(4)} SOL
               </span>
             </div>
           )}
+
+          {/* One compact, session-scoped Auto Top-Up control. Worker owns transfers. */}
+          <div className="rounded-lg border border-border bg-card/80 p-3 space-y-2 min-w-0">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">Auto Top-Up</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Refill low trading wallets from Admin SOL during a lap
+                </p>
+              </div>
+              <button type="button" role="switch"
+                aria-checked={Boolean(autoTopUp?.enabled)}
+                onClick={() => saveAutoTopUp(!autoTopUp?.enabled)}
+                disabled={!autoTopUp || autoTopUpSaving ||
+                  !['idle','starting','running','paused'].includes(activeSession?.status ?? '')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-md border transition-colors disabled:opacity-50 ${
+                  autoTopUp?.enabled
+                    ? 'bg-buy/10 text-buy border-buy/30'
+                    : 'bg-secondary/30 text-muted-foreground border-border'
+                }`}>
+                {autoTopUpSaving ? 'Saving…' : autoTopUp?.enabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            {autoTopUp?.enabled && (
+              <div className="flex items-center gap-2 flex-wrap border-t border-border/50 pt-2">
+                <label htmlFor="auto-top-up-cap" className="text-xs text-muted-foreground">
+                  Session limit (SOL)
+                </label>
+                <input id="auto-top-up-cap" type="number" min="0.001" max="1000" step="0.05"
+                  value={autoTopUpLimit}
+                  onChange={e => setAutoTopUpLimit(e.target.value)}
+                  className="w-24 min-w-0 rounded-md border border-border bg-input px-2 py-1 text-sm font-mono"
+                  aria-label="Maximum SOL that Auto Top-Up can use this session" />
+                <button type="button" onClick={() => saveAutoTopUp(true)}
+                  disabled={autoTopUpSaving}
+                  className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:text-primary disabled:opacity-50">
+                  Save
+                </button>
+                <span className="text-[11px] text-muted-foreground sm:ml-auto">
+                  {autoTopUp.reservedSol.toFixed(4)} / {autoTopUp.maxSessionSol} SOL allocated
+                </span>
+              </div>
+            )}
+          </div>
 
           {/* Controls */}
           <div className="flex flex-col gap-2 p-3 rounded-lg border border-border bg-card">
@@ -1635,7 +1739,13 @@ function VolumeBotPageInner() {
                             {truncate(w.address, 6)} <Copy className="w-2.5 h-2.5" />
                           </button>
                         </td>
-                        <td className="px-3 py-1.5 text-right font-mono">{w.sol?.toFixed(4) ?? "—"}</td>
+                        <td className="px-3 py-1.5 text-right font-mono">
+                          {w.sol?.toFixed(4) ?? "—"}
+                          {w.role === 'trading' && autoTopUp?.targetWalletSol &&
+                            typeof w.sol === 'number' && w.sol < autoTopUp.targetWalletSol * 0.35 && (
+                            <span className="block text-[10px] text-amber-400">Low</span>
+                          )}
+                        </td>
                         <td className="px-3 py-1.5 text-right font-mono text-muted-foreground">{w.tokens?.toFixed(0) ?? "—"}</td>
                       </tr>
                     ))}
