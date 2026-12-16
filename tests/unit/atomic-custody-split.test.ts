@@ -66,6 +66,19 @@ describe('atomic two-recipient custody payout',()=>{
       recoverableLamports:'100',accruedFeeLamports:'1',
     })).toThrow('ATOMIC_SPLIT_DESTINATIONS_MUST_DIFFER');
   });
+  test('custody remainder and 0.5 percent fee can target the SAME payee without merging ledger amounts',()=>{
+    const plan=planAtomicCustodySplit({
+      source:owner.publicKey,administrator:platform.publicKey,
+      platform:platform.publicKey,
+      recoverableLamports:'500000000',accruedFeeLamports:'2000000',
+    });
+    expect(plan.transaction.instructions).toHaveLength(2);
+    const transfers=plan.transaction.instructions.map(i=>SystemInstruction.decodeTransfer(i));
+    expect(transfers.map(x=>x.toPubkey.toBase58()))
+      .toEqual([platform.publicKey.toBase58(),platform.publicKey.toBase58()]);
+    expect(transfers.map(x=>String(x.lamports)))
+      .toEqual(['498000000','2000000']);
+  });
   test('verified signature must contain both exact transfers at finality',async()=>{
     const p=make();
     const rpc={getParsedTransaction:jest.fn(async()=>result(p))} as unknown as Connection;
