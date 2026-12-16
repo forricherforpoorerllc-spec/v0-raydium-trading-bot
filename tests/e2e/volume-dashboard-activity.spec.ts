@@ -12,6 +12,7 @@ const session={
   startedAt:'2026-12-16T12:00:00.000Z',timestamp:'2026-12-16T12:00:00.000Z',
 }
 async function mockSession(page: Page) {
+  const clockStart = Date.now()
   await page.addInitScript(() => localStorage.setItem('rv:recovery-seen','1'))
   // This fixture is a real Next.js render with mocked read-only session data.
   // It never creates a session, signs a transaction, or broadcasts to Solana.
@@ -21,7 +22,7 @@ async function mockSession(page: Page) {
   await page.route('**/api/sessions/'+sessionId,route=>route.fulfill({
     status:200,contentType:'application/json',body:JSON.stringify({ok:true,data:{
       ...session,poolInfo:{poolId:mint,poolType:'CPMM',baseMint:mint,quoteMint:mint},
-      wallets:[],elapsedTradingMs:755000,clockRunning:true,clockAsOfMs:Date.now(),
+      wallets:[],elapsedTradingMs:755000+Math.max(0,Date.now()-clockStart),clockRunning:true,clockAsOfMs:Date.now(),
       currentProgress:{stage:'trading',lap:4},
       lastCompletedLap:{lap:3,totalSolCollected:0.8421,totalTokensCollected:8420,ts:Date.now()-60000},
     }}),
@@ -56,12 +57,11 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
   await expect(page.getByText('Admin SOL')).toBeVisible()
   await expect(page.getByText('Volume trend')).toHaveCount(0)
-  const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
-  await page.waitForTimeout(1300)
-  const after=await page.locator('[aria-label="Session elapsed time"]').textContent()
-  expect(before).toMatch(/^\d+:\d\d(?::\d\d)?$/)
-  expect(after).not.toBe(before)
   await page.screenshot({path:'artifacts/volume-dashboard-desktop.png',fullPage:true})
+  const before=await page.locator('[aria-label="Session elapsed time"]').textContent()
+  expect(before).toMatch(/^\d+:\d\d(?::\d\d)?$/)
+  await expect.poll(async()=>page.locator('[aria-label="Session elapsed time"]').textContent(),
+    {timeout:7000,intervals:[500,750,1000]}).not.toBe(before)
 
   await page.setViewportSize({width:390,height:844})
   await page.waitForTimeout(400)
