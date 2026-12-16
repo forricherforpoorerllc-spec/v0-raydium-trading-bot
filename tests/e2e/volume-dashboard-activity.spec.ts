@@ -75,13 +75,15 @@ test('real volume dashboard renders verified activity, timer and wallet controls
 
   await page.setViewportSize({width:1440,height:900})
   await page.goto('/dashboard/volume',{waitUntil:'domcontentloaded'})
+  // Preview screenshots should not include Next.js dev-only indicator overlays.
+  await page.addStyleTag({content:'nextjs-portal { display: none !important }'})
   await expect(page.getByText('Session Time')).toBeVisible({timeout:30000})
   await expect(page.getByText(/Lap 3 completed/)).toBeVisible()
   await expect(page.getByText(/Collected 0.8421 SOL/)).toBeVisible()
   await expect(page.getByText('Admin SOL', {exact:true})).toBeVisible()
   await expect(page.getByText('Auto Top-Up', {exact:true})).toBeVisible()
-  await expect(page.getByText('Refill when available for buys falls below (SOL)')).toBeVisible()
-  await expect(page.getByText('Refill wallet to (SOL)')).toBeVisible()
+  await expect(page.getByText('Refill below (SOL)')).toBeVisible()
+  await expect(page.getByText('Refill to (SOL)')).toBeVisible()
   await expect(page.getByText('Total refill budget (SOL)')).toBeVisible()
   await expect(page.getByText(/The total budget covers all wallets and includes the 1.5% funding fee/)).toBeVisible()
   await expect(page.getByText(/Wallet 5 refilled with 0.0250 SOL/)).toBeVisible()
@@ -115,6 +117,13 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   expect(topUp.refillBelowSol).toBe(0.007)
   expect(topUp.refillToSol).toBe(0.05)
   expect(topUp.maxSessionSol).toBe(0.65)
+  // Both refill controls start at the same vertical baseline on desktop.
+  const inputsAligned = await page.evaluate(() => {
+    const below = document.querySelector('#auto-top-up-trigger')!
+    const target = document.querySelector('#auto-top-up-target')!
+    return Math.abs(below.getBoundingClientRect().top - target.getBoundingClientRect().top) < 2
+  })
+  expect(inputsAligned).toBe(true)
   await expect(page.getByText('Volume trend')).toHaveCount(0)
   await page.screenshot({path:'artifacts/volume-dashboard-desktop.png',fullPage:true})
   const walletsToggle=page.getByRole('button',{name:/Wallet Balances & Actions/})
@@ -147,7 +156,7 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   // On phones the Auto Top-Up card sits below the chart and stat cards.
   // Capture it directly so the label and actual controls are reviewable.
   await page.getByText('Auto Top-Up',{exact:true}).scrollIntoViewIfNeeded()
-  await expect(page.getByText('Refill wallet to (SOL)')).toBeInViewport()
+  await expect(page.getByText('Refill to (SOL)')).toBeInViewport()
   await page.getByText('Auto Top-Up',{exact:true}).locator('xpath=../../..').screenshot({
     path:'artifacts/volume-dashboard-mobile-auto-top-up.png',
   })
@@ -157,5 +166,9 @@ test('real volume dashboard renders verified activity, timer and wallet controls
   // Balance stays readable on narrow phones; never break the SOL amount into two rows.
   await expect(page.getByText('0.5932 SOL', {exact:true})).toHaveCSS('white-space','nowrap')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true)
+  await page.getByText('Admin SOL', {exact:true}).locator('xpath=../..').screenshot({
+    path:'artifacts/volume-dashboard-small-phone-balance.png',
+  })
+  await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({path:'artifacts/volume-dashboard-small-phone.png',fullPage:true})
 })
