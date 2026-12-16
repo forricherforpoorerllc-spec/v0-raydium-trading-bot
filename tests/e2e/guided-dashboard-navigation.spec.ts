@@ -26,3 +26,17 @@ test("new user navigation and venue-specific forms without wallet operations", a
   await expect(page.getByRole("textbox",{name:"Recovery code"})).toBeVisible()
   await page.screenshot({path:"artifacts/guided-restore.png",fullPage:true})
 })
+
+test("first visit still shows save prompt and mobile restore is in More", async ({ page }) => {
+  await page.setViewportSize({width:390,height:844})
+  await page.route("**/api/recover", route => route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,uid:"0123456789abcdef0123456789abcdef"})}))
+  await page.route("**/api/sessions", route => route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,data:[]})}))
+  await page.goto("/dashboard")
+  await expect(page.getByRole("heading",{name:"Save your recovery code"})).toBeVisible()
+  await page.getByRole("button",{name:/I've saved it/}).click()
+  await page.getByRole("link",{name:"More",exact:true}).click()
+  await page.getByRole("button",{name:"Restore Access",exact:true}).click()
+  await expect(page.getByRole("heading",{name:"Restore Your Access"})).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true)
+  await page.screenshot({path:"artifacts/guided-restore-mobile.png",fullPage:true})
+})

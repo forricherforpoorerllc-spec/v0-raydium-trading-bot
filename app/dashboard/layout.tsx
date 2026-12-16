@@ -62,7 +62,7 @@ const BOTTOM_NAV = [
   { href: "/dashboard/settings",     icon: Settings,        label: "Settings" },
 ]
 
-const ALL_NAV = [{ href: "/dashboard", icon: LayoutDashboard, label: "Home" }, ...NAV_SECTIONS.flatMap(s => s.items), { href: "/dashboard/launch", icon: Rocket, label: "Launch Token" }, ...BOTTOM_NAV]
+const ALL_NAV = [{ href: "/dashboard", icon: LayoutDashboard, label: "Home" }, ...NAV_SECTIONS.flatMap(s => s.items), { href: "/dashboard/launch", icon: Rocket, label: "Launch Tools" }, ...BOTTOM_NAV]
 
 const SUBTITLES: Record<string, string> = {
   "/dashboard":              "Get started or view your session activity",
