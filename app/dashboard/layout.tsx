@@ -9,6 +9,7 @@ import {
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import RecoveryBanner from "./RecoveryBanner"
+import { HelpTooltip, PAGE_HELP } from "@/lib/dashboard-help"
 
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
@@ -288,7 +289,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <Menu className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-lg font-semibold">{currentPage?.label ?? "Dashboard"}</h1>
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-lg font-semibold">{currentPage?.label ?? "Dashboard"}</h1>
+                <HelpTooltip label={currentPage?.label ?? "Dashboard"} text={PAGE_HELP[pathname] ?? "Open a dashboard section to see its controls and the available actions."} />
+              </div>
               <p className="text-sm text-muted-foreground hidden sm:block">{SUBTITLES[pathname] || ""}</p>
             </div>
           </div>
