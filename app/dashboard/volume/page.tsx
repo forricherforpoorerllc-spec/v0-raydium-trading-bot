@@ -158,6 +158,8 @@ function VolumeBotPageInner() {
   const [sellAllRequested,setSellAllRequested] = useState(false)
   const [autoTopUp,setAutoTopUp] = useState<SessionDetail['autoTopUp']>(undefined)
   const [autoTopUpLimit,setAutoTopUpLimit] = useState('0.5')
+  const [autoTopUpTrigger,setAutoTopUpTrigger] = useState('')
+  const [autoTopUpTarget,setAutoTopUpTarget] = useState('')
   const [autoTopUpSaving,setAutoTopUpSaving] = useState(false)
   const topUpInitializedFor = useRef<string | null>(null)
   // All hooks must precede the setup/starting conditional returns. Creating
@@ -450,6 +452,8 @@ function VolumeBotPageInner() {
             if (topUpInitializedFor.current !== activeSession.id) {
               topUpInitializedFor.current = activeSession.id
               setAutoTopUpLimit(String(d.autoTopUp.maxSessionSol ?? 0.5))
+              setAutoTopUpTrigger(String(d.autoTopUp.refillBelowSol ?? ''))
+              setAutoTopUpTarget(String(d.autoTopUp.refillToSol ?? d.autoTopUp.targetWalletSol ?? ''))
             }
           }
           if (d?.status === 'completed') setSellAllRequested(false)
@@ -665,14 +669,29 @@ function VolumeBotPageInner() {
   const saveAutoTopUp = async (enabled: boolean) => {
     if (!activeSession || autoTopUpSaving) return
     const limit = Number(autoTopUpLimit)
+    // OFF remains accessible even if the user left a partially edited field.
+    const below = enabled ? Number(autoTopUpTrigger) : (autoTopUp?.refillBelowSol ?? 0)
+    const target = enabled ? Number(autoTopUpTarget) : (autoTopUp?.refillToSol ?? 0)
     if (!Number.isFinite(limit) || limit <= 0 || limit > 1000) {
-      toast('Enter a valid Auto Top-Up session limit', 'error')
+      toast('Enter a valid total refill budget in SOL', 'error')
+      return
+    }
+    if (enabled && (
+      !Number.isFinite(below) || below < 0.00002 ||
+      !Number.isFinite(target) || target < 0.03 || target > 1000 ||
+      below >= target - 0.016
+    )) {
+      toast('Set the refill target to at least 0.03 SOL and the trigger below the target minus 0.016 SOL for trading reserves', 'error')
       return
     }
     setAutoTopUpSaving(true)
     try {
-      const res = await api.updateAutoTopUp(activeSession.id, enabled, limit)
+      const res = await api.updateAutoTopUp(activeSession.id, enabled, limit,
+        below > 0 ? below : undefined, target > 0 ? target : undefined)
       setAutoTopUp(res.data)
+      setAutoTopUpTrigger(String(res.data.refillBelowSol))
+      setAutoTopUpTarget(String(res.data.refillToSol))
+      setAutoTopUpLimit(String(res.data.maxSessionSol))
     } catch (e: any) {
       toast(e?.message || 'Could not change Auto Top-Up settings', 'error')
     } finally {
@@ -1591,26 +1610,50 @@ function VolumeBotPageInner() {
               </button>
             </div>
             {autoTopUp?.enabled && (
-              <div className="flex items-center gap-2 flex-wrap border-t border-border/50 pt-2">
-                <label htmlFor="auto-top-up-cap" className="text-xs text-muted-foreground">
-                  Auto-refill budget (SOL)
-                </label>
-                <input id="auto-top-up-cap" type="number" min="0.001" max="1000" step="0.05"
-                  value={autoTopUpLimit}
-                  onChange={e => setAutoTopUpLimit(e.target.value)}
-                  className="w-24 min-w-0 rounded-md border border-border bg-input px-2 py-1 text-sm font-mono"
-                  aria-label="Combined Auto-refill budget for all wallets in this session"
-                  aria-describedby="auto-top-up-budget-help" />
-                <button type="button" onClick={() => saveAutoTopUp(true)}
-                  disabled={autoTopUpSaving}
-                  className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:text-primary disabled:opacity-50">
-                  Save
-                </button>
-                <span className="text-[11px] text-muted-foreground sm:ml-auto">
-                  {autoTopUp.reservedSol.toFixed(4)} / {autoTopUp.maxSessionSol} SOL allocated
-                </span>
-                <p id="auto-top-up-budget-help" className="basis-full text-[11px] leading-4 text-muted-foreground">
-                  Combined limit for all automatic refills this session, including the 1.5% funding fee.
+              <div className="border-t border-border/50 pt-3 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="auto-top-up-trigger" className="text-xs text-muted-foreground">
+                      Refill when available for buys falls below (SOL)
+                    </label>
+                    <input id="auto-top-up-trigger" type="number" min="0.00002" max="1000" step="0.001"
+                      value={autoTopUpTrigger} onChange={e=>setAutoTopUpTrigger(e.target.value)}
+                      className="w-full rounded-md border border-border bg-input px-2 py-1.5 text-sm font-mono"
+                      aria-label="Refill trigger available buy SOL" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="auto-top-up-target" className="text-xs text-muted-foreground">
+                      Refill wallet to (SOL)
+                    </label>
+                    <input id="auto-top-up-target" type="number" min="0.03" max="1000" step="0.005"
+                      value={autoTopUpTarget} onChange={e=>setAutoTopUpTarget(e.target.value)}
+                      className="w-full rounded-md border border-border bg-input px-2 py-1.5 text-sm font-mono"
+                      aria-label="Target spendable wallet SOL after refill" />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="auto-top-up-cap" className="text-xs text-muted-foreground">
+                      Total refill budget (SOL)
+                    </label>
+                    <input id="auto-top-up-cap" type="number" min="0.001" max="1000" step="0.05"
+                      value={autoTopUpLimit} onChange={e => setAutoTopUpLimit(e.target.value)}
+                      className="w-full rounded-md border border-border bg-input px-2 py-1.5 text-sm font-mono"
+                      aria-label="Combined Auto-refill budget for all wallets in this session"
+                      aria-describedby="auto-top-up-budget-help" />
+                  </div>
+                  <div className="flex flex-col justify-end gap-1">
+                    <span className="text-[11px] text-muted-foreground">
+                      {autoTopUp.reservedSol.toFixed(4)} / {autoTopUp.maxSessionSol} SOL allocated
+                    </span>
+                    <button type="button" onClick={() => saveAutoTopUp(true)}
+                      disabled={autoTopUpSaving}
+                      className="w-full sm:w-auto self-start rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:text-primary disabled:opacity-50">
+                      Save settings
+                    </button>
+                  </div>
+                </div>
+                <p id="auto-top-up-budget-help" className="text-[11px] leading-4 text-muted-foreground">
+                  Trigger uses SOL available for buying after reserves. Refills restore spendable SOL.
+                  The total budget covers all wallets and includes the 1.5% funding fee.
                 </p>
               </div>
             )}
