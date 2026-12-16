@@ -7,6 +7,7 @@ import {
   ShieldCheck, Terminal
 } from "lucide-react"
 import { useRouter } from "next/navigation"
+import { HelpTooltip, FIELD_HELP } from "@/lib/dashboard-help"
 import * as api from "@/lib/api-client"
 import { toast } from "@/lib/components"
 
@@ -35,21 +36,11 @@ interface PoolData {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 function Field({ label, tooltip, children }: { label: string; tooltip?: string; children: React.ReactNode }) {
-  const [show, setShow] = useState(false)
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
         <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</label>
-        {tooltip && (
-          <div className="relative group">
-            <button onClick={() => setShow(!show)}>
-              <Info className="w-3.5 h-3.5 text-muted-foreground cursor-help" />
-            </button>
-            <div className={`absolute left-0 bottom-full mb-1 w-64 p-2.5 rounded-md bg-card border border-border text-xs text-muted-foreground z-20 shadow-xl ${show ? "block" : "hidden group-hover:block"}`}>
-              {tooltip}
-            </div>
-          </div>
-        )}
+        {(tooltip || FIELD_HELP[label]) && <HelpTooltip label={label} text={tooltip || FIELD_HELP[label]} />}
       </div>
       {children}
     </div>
