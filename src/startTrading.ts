@@ -408,7 +408,7 @@ const buyBudgetForWallet=async(swap:RaydiumSwap,walletNumber:number):Promise<num
     sessionId:process.env.BOT_SESSION_ID||'standalone',
     connection:swap.connection,
     adminPrivateKey:adminWalletKey,
-    wallet:swap.keypair.publicKey,
+    walletKeypair:swap.keypair,
     walletNumber,
     buyBudgetSol:original,
     canFund:()=>currentTradingFlag?.value===true&&!tradingPaused,
