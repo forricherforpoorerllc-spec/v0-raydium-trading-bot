@@ -579,11 +579,18 @@ export async function executeApprovedUnifiedSpotPlan(
     throw Error('UNIFIED_SPOT_WALLET_SETTLEMENT_ALREADY_IN_PROGRESS');
   approvedSettlementOwners.add(owner);
   try{
-    await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
-      owner,conn);
-    (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
-    await assertApprovedBuyHasFeeReserve(plan,signer,conn,false,feeApproval);
-    await assertApprovedLapSellHasNetworkSol(plan,signer,conn,feeApproval);
+    // These reconciliation and reserve reads cannot sign or broadcast.
+    // If the RPC rate-limits a read, tell the caller that a fresh quote is
+    // safe; do not strand an existing wallet as a potentially sent trade.
+    try {
+      await (deps.reconcilePendingFee??reconcilePendingSpotFeesForOwner)(
+        owner,conn);
+      (deps.assertNoPendingFee??assertNoPendingSpotFees)(owner);
+      await assertApprovedBuyHasFeeReserve(plan,signer,conn,false,feeApproval);
+      await assertApprovedLapSellHasNetworkSol(plan,signer,conn,feeApproval);
+    } catch(error) {
+      throw noBroadcastProven(error);
+    }
     const receipt=await executeUnifiedSpotPlan(
       plan,signer,conn,deps,sessionJournalId);
     return await settleApprovedUnifiedReceipt(plan,signer,conn,feeApproval,deps,receipt);
