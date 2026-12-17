@@ -17,11 +17,10 @@ export const helpSupportingPages = [
         "/wallet-recovery"
       ],
       [
-        "Wallet safety",
-        "/wallet-safety"
+        "Wallet and session tools",
+        "/solana-wallet-tools"
       ]
     ],
-    "approvedForPublication": false,
     "sections": [
       {
         "heading": "A token or pool transaction looks stuck",
@@ -116,126 +115,12 @@ export const helpSupportingPages = [
         ],
         "links": [
           [
-            "Wallet safety",
-            "/wallet-safety"
+            "Wallet and session tools",
+            "/solana-wallet-tools"
           ],
           [
             "Getting started",
             "/docs"
-          ]
-        ]
-      }
-    ]
-  },
-  {
-    "slug": "faq",
-    "title": "Frequently Asked Questions",
-    "seoTitle": "Solana Token Creator FAQ: Launches, Pools & Wallets",
-    "description": "Answers to common Solana token questions about SPL creation, Pump.fun and LaunchLab, liquidity pools, Token-2022, fees, burns and recovery.",
-    "eyebrow": "QUICK ANSWERS",
-    "intro": "These are the questions that often cause the most confusion before a token creation or pool transaction. Each answer links to a full guide when you need more detail.",
-    "links": [
-      [
-        "Browse all tools",
-        "/tools"
-      ],
-      [
-        "Read detailed guides",
-        "/guides"
-      ],
-      [
-        "Get troubleshooting help",
-        "/support"
-      ]
-    ],
-    "sections": [
-      {
-        "heading": "Can I create a Solana token without programming?",
-        "paragraphs": [
-          "Yes. The token creator lets you choose a classic SPL mint or supported Token-2022 options and review supply, decimals, metadata and authorities. You still need an authorized signer and enough SOL for the operation.",
-          "Creating a mint does not automatically create trading liquidity. A standalone mint and a launch on a bonding-curve venue are separate workflows."
-        ],
-        "links": [
-          [
-            "Token creator",
-            "/solana-token-creator"
-          ],
-          [
-            "Step-by-step guide",
-            "/guides/how-to-create-a-solana-token"
-          ]
-        ]
-      },
-      {
-        "heading": "Pump.fun or Raydium LaunchLab — which is better?",
-        "paragraphs": [
-          "Both are launch venues with initial bonding-curve trading, but their venue rules and graduation destinations differ. Pump.fun can transition to PumpSwap; the standard LaunchLab route can transition to Raydium CPMM.",
-          "Choose based on the venue and market you actually want, not a guaranteed return. Neither token creation nor a creator's first purchase proves that unrelated buyers are interested."
-        ],
-        "links": [
-          [
-            "Compare the launchpads",
-            "/guides/pump-fun-vs-raydium-launchlab"
-          ]
-        ]
-      },
-      {
-        "heading": "Is a service fee the complete cost of launching?",
-        "paragraphs": [
-          "No. Other costs may include Solana transaction fees, required account funding, venue charges and optional creator purchases. For pools, SOL and tokens are deposited as liquidity and remain exposed to trading risk.",
-          "The current website pricing table is derived from development code. The actual production charge, applicable fee terms and final signed amount require separate verification."
-        ],
-        "links": [
-          [
-            "Costs explained",
-            "/guides/solana-token-creation-cost"
-          ],
-          [
-            "Fee reference",
-            "/pricing"
-          ]
-        ]
-      },
-      {
-        "heading": "Will any Token-2022 token work in a liquidity pool?",
-        "paragraphs": [
-          "Not necessarily. Token-2022 has optional extensions affecting transfers and accounts. A venue's support depends on the exact mint configuration and on the application route used.",
-          "A third-party pool program supporting selected extensions does not mean a classic SPL-only creation form will accept every Token-2022 mint. Check program compatibility before depositing liquidity."
-        ],
-        "links": [
-          [
-            "Token program comparison",
-            "/guides/spl-vs-token-2022"
-          ]
-        ]
-      },
-      {
-        "heading": "Can a burned token or completed swap be reversed?",
-        "paragraphs": [
-          "No. A finalized burn removes token units permanently, and restoring a dashboard session does not roll back completed blockchain trades.",
-          "If a browser times out after signing, check the original transaction before retrying. A repeated mint or pool creation can leave you with a different token or market."
-        ],
-        "links": [
-          [
-            "Token burn guide",
-            "/guides/how-to-burn-solana-tokens"
-          ],
-          [
-            "Wallet recovery",
-            "/wallet-recovery"
-          ]
-        ]
-      },
-      {
-        "heading": "Does higher trading volume mean more real buyers?",
-        "paragraphs": [
-          "Not by itself. Volume measures amounts exchanged, and several wallets can be controlled by the same person or session. Trade count is not profit or independent demand.",
-          "Check the actual pool reserves, token permissions and transaction history. Do not present activity from coordinated accounts as evidence of unrelated market interest."
-        ],
-        "links": [
-          [
-            "Volume metrics guide",
-            "/guides/solana-trading-volume-explained"
           ]
         ]
       }
@@ -262,7 +147,6 @@ export const helpSupportingPages = [
         "/docs"
       ]
     ],
-    "approvedForPublication": false,
     "sections": [
       {
         "heading": "December 17, 2026 — twelve educational guides",
