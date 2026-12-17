@@ -9,7 +9,7 @@ export const launchGuides = [
     "description": "Compare Pump.fun and Raydium LaunchLab token launches, bonding curves, initial creator buys, venue fees and graduation to PumpSwap or Raydium CPMM.",
     "category": "Launch",
     "summary": "Two bonding-curve launchpads, different markets and graduation paths.",
-    "intro": "Pump.fun and Raydium LaunchLab both help a creator launch a new Solana token with an initial trading mechanism. That does not make them interchangeable. The venue determines the early market, transaction rules, fee schedule and what happens if the token reaches graduation. Use this comparison to choose the path before creating a mint.",
+    "intro": "Pump.fun and Raydium LaunchLab both start new Solana tokens on bonding curves, but they use different trading rules, fee schedules and graduation pools. Compare the routes before creating your mint.",
     "takeaways": [
       "Both offer bonding-curve starts, but they do not graduate to the same market.",
       "A third-party app's creation fee is different from either venue's own charges.",
@@ -128,7 +128,7 @@ export const launchGuides = [
     "description": "Learn how to create a Raydium CPMM liquidity pool for an existing Solana token, choose token and SOL amounts, understand LP ownership and verify the market.",
     "category": "Launch",
     "summary": "From existing token mint to a verified Raydium CPMM market.",
-    "intro": "A Raydium liquidity pool makes an existing token tradable against another asset. You provide the reserves, and the pool's rules quote swaps from those balances. The first decision is not which button to click: it is whether your mint is compatible and how much capital you are willing to commit.",
+    "intro": "A Raydium pool makes an existing token tradable against SOL or another supported asset. Here's how to check compatibility, choose the opening reserves and verify who controls the resulting liquidity position.",
     "takeaways": [
       "Create or identify the token mint before opening a standalone pool.",
       "Your initial asset ratio affects the starting quote, not a guaranteed market value.",
@@ -247,7 +247,7 @@ export const launchGuides = [
     "description": "Create a PumpSwap liquidity pool using an existing compatible Solana mint, choose token and SOL reserves, understand LP tokens and verify the pool address.",
     "category": "Launch",
     "summary": "Create a PumpSwap market and understand where the liquidity goes.",
-    "intro": "PumpSwap is an automated liquidity venue on Solana. The pool-creation workflow lets you deposit two assets into a new market for a token you already have. That is a different job from launching a fresh token on Pump.fun and waiting for its bonding curve to graduate.",
+    "intro": "PumpSwap can create a liquidity market for a token you already own. The important steps are checking the mint, deciding how much to deposit and understanding how the pool differs from Pump.fun graduation.",
     "takeaways": [
       "A standalone PumpSwap pool needs an existing compatible token and initial reserves.",
       "Pump.fun graduation pools and independently created pools are not the same record.",
@@ -366,7 +366,7 @@ export const launchGuides = [
     "description": "Compare Raydium CPMM and AMM V4 on Solana, including pool architecture, Token-2022 support, initial liquidity, LP ownership and choosing a creation route.",
     "category": "Launch",
     "summary": "Choose the Raydium pool path that matches your token and market.",
-    "intro": "Raydium's CPMM and AMM V4 pool programs both use constant-product mathematics, so they can sound like versions of the same feature. They are distinct integrations with different account requirements and histories. That difference matters when you're choosing a pool-creation route in an application.",
+    "intro": "CPMM and AMM V4 both use constant-product pricing, but they are different Raydium programs. Learn how token compatibility, pool creation and initial purchases differ so you choose the right route.",
     "takeaways": [
       "CPMM is Raydium's current recommended path for new standard pools.",
       "AMM V4 remains available but has different implementation and token-compatibility assumptions.",
