@@ -11,18 +11,50 @@ const sample={
   markets:[{dex:"raydium",pairAddress:mint,baseSymbol:"EXM",quoteSymbol:"SOL",liquidityUsd:1200,volume24hUsd:300,priceUsd:0.01,href:"https://dexscreener.com/solana/"+mint}],
   marketsStatus:"available",checkedAt:"2026-12-17T17:00:00.000Z"
 }
-test("all four tools are real indexable-after-launch pages, mobile-safe and currently noindex",async({page})=>{
+test("all four free tools are indexable, canonical and mobile-safe",async({page})=>{
   for(const width of [320,390,1280]){
     await page.setViewportSize({width,height:850})
     for(const route of ["/solana-token-checker","/pump-fun-graduation-checker","/solana-token-metadata-checker","/solana-token-cost-calculator"]){
       const response=await page.goto(route,{waitUntil:"domcontentloaded"})
       expect(response?.status(),route).toBe(200)
       await expect(page.getByRole("heading",{level:1})).toHaveCount(1)
-      expect(await page.locator('meta[name="robots"]').getAttribute("content"),route).toMatch(/noindex/)
+      const robots=await page.locator('meta[name="robots"]').all()
+      for(const tag of robots)expect((await tag.getAttribute("content"))||"",route).not.toMatch(/noindex|nofollow/i)
       expect(await page.locator('link[rel="canonical"]').getAttribute("href"),route).toContain("solanalaunchtools.com"+route)
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),route+" width "+width).toBe(true)
     }
   }
+})
+
+test("homepage visibly offers all four free tools and public crawling metadata works",async({page,request})=>{
+  for(const width of [320,390,768,1280]){
+    await page.setViewportSize({width,height:840})
+    const homepage=await page.goto("/",{waitUntil:"domcontentloaded"})
+    expect(homepage?.status()).toBe(200)
+    await expect(page.getByRole("heading",{name:/Create.*Launch.*Manage/i,level:1})).toHaveCount(1)
+    const spotlight=page.locator("#free-tools")
+    await expect(spotlight.getByRole("heading",{name:"Explore a token before your next move."})).toBeVisible()
+    for(const route of ["/solana-token-checker","/pump-fun-graduation-checker","/solana-token-metadata-checker","/solana-token-cost-calculator"]){
+      await expect(spotlight.locator('a[href="'+route+'"]')).toHaveCount(1)
+    }
+    await expect(spotlight.getByRole("link",{name:/All free tools/})).toHaveAttribute("href","/tools#free")
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"homepage width "+width).toBe(true)
+  }
+  await page.goto("/tools")
+  const directory=page.locator("#free")
+  await expect(directory.getByRole("heading",{name:"Free Solana checkers & calculators"})).toBeVisible()
+  expect(await directory.locator("a[href^='/']").count()).toBeGreaterThanOrEqual(4)
+  const sitemap=await request.get("/sitemap.xml")
+  expect(sitemap.ok()).toBe(true)
+  const xml=await sitemap.text()
+  for(const route of ["/solana-token-checker","/pump-fun-graduation-checker","/solana-token-metadata-checker","/solana-token-cost-calculator"]){
+    expect(xml).toContain("https://solanalaunchtools.com"+route)
+  }
+  const robots=await request.get("/robots.txt")
+  expect(robots.ok()).toBe(true)
+  const rules=await robots.text()
+  expect(rules).toContain("https://solanalaunchtools.com/sitemap.xml")
+  expect(rules).toContain("Disallow: /dashboard")
 })
 test("token and DEX scanner shows verified facts and indexed liquidity",async({page})=>{
   await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(sample)}))
