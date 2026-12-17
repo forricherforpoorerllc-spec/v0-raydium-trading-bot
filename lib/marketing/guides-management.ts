@@ -363,7 +363,7 @@ export const managementGuides = [
     "slug": "solana-trading-volume-explained",
     "title": "Solana Trading Volume and Automated Activity",
     "seoTitle": "Solana Trading Volume: Bots, Wallets & Metrics",
-    "description": "Understand Solana trading volume, transaction counts, automated trading sessions, wallet activity, liquidity and why on-chain trades are not proof of independent demand.",
+    "description": "Understand Solana trading volume, transaction counts, automated trading sessions, wallet activity, liquidity and why activity isn't proof of independent demand.",
     "category": "Manage",
     "summary": "Read on-chain activity carefully without confusing trade count and demand.",
     "intro": "A token chart can show many trades and still tell you very little about how many unrelated people want the asset. Trading volume measures amounts exchanged, while a session dashboard describes the activity of its own wallets and orders. Understanding those differences helps creators and readers avoid misleading conclusions.",
