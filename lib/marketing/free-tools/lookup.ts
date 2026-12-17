@@ -3,7 +3,7 @@ import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, unpackMint, getMetadataPointer
 import { canonicalPumpPoolPda } from "@pump-fun/pump-swap-sdk"
 import {
   METAPLEX_PROGRAM,PUMP_PROGRAM,PUMPSWAP_PROGRAM,
-  parseMetaplexMetadata,readPumpCurve,normalizeDexPairs,
+  parseMetaplexMetadata,readPumpCurve,readPumpQuoteMint,normalizeDexPairs,
   safeMediaUri, type TokenReport,type MetadataSnapshot,type GraduationSnapshot,
 } from "./core"
 
@@ -64,9 +64,10 @@ async function lookupOnchain(mintAddress:string):Promise<{
     [Buffer.from("metadata"),METAPLEX_PROGRAM.toBuffer(),mint.toBuffer()],METAPLEX_PROGRAM)
   const [curveAddress]=PublicKey.findProgramAddressSync(
     [Buffer.from("bonding-curve"),mint.toBuffer()],PUMP_PROGRAM)
-  const canonicalPool=canonicalPumpPoolPda(mint)
-  const [mintAccount,metaplexAccount,curveAccount,poolAccount]=await conn().getMultipleAccountsInfo(
-    [mint,metadataAddress,curveAddress,canonicalPool],"confirmed")
+  // First read the curve. Pump.fun V5 coins may be quoted in USDC or other mints;
+  // a hard-coded SOL destination pool is incorrect for those coins.
+  const [mintAccount,metaplexAccount,curveAccount]=await conn().getMultipleAccountsInfo(
+    [mint,metadataAddress,curveAddress],"confirmed")
   if(!mintAccount)throw Error("MINT_NOT_FOUND")
   const token22=mintAccount.owner.equals(TOKEN_2022_PROGRAM_ID)
   if(!token22&&!mintAccount.owner.equals(TOKEN_PROGRAM_ID))throw Error("NOT_TOKEN_MINT")
@@ -110,13 +111,16 @@ async function lookupOnchain(mintAddress:string):Promise<{
     }catch{meta.imageCheck="unverified"}
   }else if(meta.uri) meta.imageCheck="unverified"
   const curve=curveAccount?readPumpCurve(Buffer.from(curveAccount.data),curveAccount.owner,decoded.decimals):null
+  const quoteMint=curve&&curveAccount?readPumpQuoteMint(Buffer.from(curveAccount.data)):null
+  const canonicalPool=curve?.complete&&quoteMint?canonicalPumpPoolPda(mint,quoteMint):null
+  const poolAccount=canonicalPool?await conn().getAccountInfo(canonicalPool,"confirmed"):null
   const isCanonicalPumpSwap=Boolean(poolAccount?.owner.equals(PUMPSWAP_PROGRAM))
   const migrated=Boolean(curve?.complete&&isCanonicalPumpSwap&&curveAccount&&
     [8,16,24,32].every(offset=>Buffer.from(curveAccount.data).readBigUInt64LE(offset)===0n))
   const graduation:GraduationSnapshot=curve?{
     phase:migrated?"migrated":curve.complete?"complete-unverified":"active",
     curveAddress:curveAddress.toBase58(),
-    destinationPool:isCanonicalPumpSwap?canonicalPool.toBase58():null,
+    destinationPool:isCanonicalPumpSwap?canonicalPool!.toBase58():null,
     remainingCurveTokens:curve.remaining,
     note:migrated
       ?"Canonical PumpSwap pool owner and completed, cleared Pump.fun curve verified on-chain."
