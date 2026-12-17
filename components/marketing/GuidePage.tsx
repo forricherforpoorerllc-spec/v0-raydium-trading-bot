@@ -59,7 +59,7 @@ export function MarketingGuidePage({ guide }: { guide: PublicGuide }) {
         <p className="mt-4 max-w-3xl text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">{guide.intro}</p>
         <div className="mt-5 flex flex-wrap items-center gap-3">
           {guide.action && <Link prefetch={false} href={guide.action.href} className="sl-primary">{guide.action.label}<ArrowRight size={16}/></Link>}
-          <a href="#guide-start" className="sl-secondary">Read the guide <ChevronRight size={16}/></a>
+          <a href="#guide-start" className="sl-secondary hidden sm:inline-flex">Read the guide <ChevronRight size={16}/></a>
         </div>
       </div>
     </header>
