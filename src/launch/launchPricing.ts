@@ -17,3 +17,18 @@ export function launchPlatformFeeLamports(venue:LaunchFeeVenue,additionalWallets
 export function launchPlatformFeeSol(venue:LaunchFeeVenue,additionalWallets=0):number {
   return launchPlatformFeeLamports(venue,additionalWallets)/1_000_000_000;
 }
+
+/** Fixed platform charge for standalone token minting, separate from pool and launch fees. */
+export type MintOnlyStandard='spl'|'token2022';
+export const MINT_ONLY_PLATFORM_FEE_LAMPORTS:Readonly<Record<MintOnlyStandard,number>>=Object.freeze({
+  spl:100_000_000,
+  token2022:150_000_000,
+});
+export function mintOnlyPlatformFeeLamports(standard:MintOnlyStandard):number {
+  if(!Object.prototype.hasOwnProperty.call(MINT_ONLY_PLATFORM_FEE_LAMPORTS,standard))
+    throw Error('MINT_ONLY_UNKNOWN_STANDARD');
+  return MINT_ONLY_PLATFORM_FEE_LAMPORTS[standard];
+}
+export function mintOnlyPlatformFeeSol(standard:MintOnlyStandard):number {
+  return mintOnlyPlatformFeeLamports(standard)/1_000_000_000;
+}
