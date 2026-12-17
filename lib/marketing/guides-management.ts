@@ -412,7 +412,8 @@ export const managementGuides = [
         "heading": "Liquidity depth matters",
         "paragraphs": [
           "A token can have a conspicuous chart while trading against a shallow pool. Thin reserves can cause large price changes on modest trades. To understand market quality, inspect the real pool address, token pair, reserves and any liquidity withdrawal permissions.",
-          "Liquidity is not identical to turnover. A pool might see repeated buying and selling yet still offer poor depth to new participants. Conversely, a deep pool may record little activity over a short period. Evaluate each signal on its own terms."
+          "Liquidity is not identical to turnover. A pool might see repeated buying and selling yet still offer poor depth to new participants. Conversely, a deep pool may record little activity over a short period. Evaluate each signal on its own terms.,
+          "Volume can span distinct venues. Jupiter Swap V2 uses supported Metis and DFlow routing, which may draw liquidity from Raydium, Meteora DLMM or Orca Whirlpools markets. Pump.fun and PumpSwap have their own trading venues. Verify the underlying pool and transaction rather than assuming every swap used the same market."
         ]
       },
       {
