@@ -3,7 +3,7 @@ export type PublicToolContent = { slug: string; title: string; desc: string; tag
 export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-creator",
-    "title": "Solana Token Creator — SPL Token Maker",
+    "title": "Create a Solana Token",
     "desc": "Create a Solana SPL token without writing code. Set its name, logo, supply and decimals, choose mint and freeze authority settings, and mint it in a guided workflow.",
     "tag": "CREATE A SOLANA TOKEN",
     "href": "/dashboard/create-token",
