@@ -56,7 +56,7 @@ test("token scanner shows safe public API errors",async({page})=>{
   await page.goto("/solana-token-checker")
   await page.getByLabel("Solana token mint address").fill("bad")
   await page.getByRole("button",{name:"Check token"}).click()
-  await expect(page.getByRole("alert")).toContainText("valid Solana token mint")
+  await expect(page.getByRole("alert").filter({hasText:"Enter a valid Solana token mint"})).toBeVisible()
 })
 test("launch cost calculator matches live platform fee definitions and requires no RPC",async({page})=>{
   let apiCalls=0
