@@ -31,6 +31,7 @@ export type GraduationSnapshot = {
   phase: "active" | "complete-unverified" | "migrated" | "not-pumpfun"
   curveAddress: string | null
   destinationPool: string | null
+  quoteMint: string | null
   remainingCurveTokens: string | null
   note: string
 }
