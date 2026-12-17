@@ -14,7 +14,7 @@ export const metadata = createMarketingMetadata({path:"/",title:"Solana Launch T
 export default function LandingPage() {
   return <MarketingShell>
     <MarketingHero />
-    <section className="border-y border-border bg-card/40" aria-label="Additional application information"><div className="mx-auto flex max-w-7xl flex-col justify-between gap-2 px-5 py-3 sm:flex-row sm:items-center sm:px-8"><div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"><span className="text-sm font-semibold">Volume Bot</span><span className="text-xs leading-5 text-muted-foreground">The dashboard includes automated transaction sessions; reported activity is not evidence of independent market demand.</span></div><Link href="/solana-volume-bot" className="shrink-0 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground">Feature information</Link></div></section>
+
     <section id="tools" className="relative mx-auto max-w-7xl px-5 pb-12 pt-5 sm:px-8 sm:pb-16">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="sl-eyebrow">01 / TOKEN TOOLS</p><h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Find your next tool</h2><p className="mt-2 text-sm text-muted-foreground">Create a token or manage an existing mint from the corresponding application screen.</p></div><Link href="/tools" className="inline-flex items-center gap-2 text-sm font-semibold text-primary">View all <ArrowRight size={16}/></Link></div>
       <div className="mt-5 grid grid-cols-1 gap-3 min-[370px]:grid-cols-2 lg:grid-cols-3 lg:gap-4">{publicToolContent.filter(tool=>Boolean(tool.href)).map((tool,index)=><MarketingToolCard key={tool.slug} tool={tool} index={index}/>)}</div>
