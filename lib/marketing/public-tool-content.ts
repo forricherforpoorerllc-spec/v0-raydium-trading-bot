@@ -438,50 +438,58 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "tag": "PUMP.FUN TOKEN LAUNCH",
     "sections": [
       [
-        "A launch is not just a token mint",
-        "A bonding-curve launch combines token creation with a venue-specific trading mechanism. The curve and its account state govern how purchases and sales occur before graduation. Creating a mint through a standard SPL tool is a separate operation."
+        "Launch a token on Pump.fun",
+        "Have a token idea and artwork ready? Pump.fun lets you create a new Solana token and launch it into its own bonding-curve market. You don't have to create a separate Raydium pool first. Use the Pump.fun launch option to enter the token details, review costs and submit the creation transaction. If you only want to mint a standard SPL token without a launch market, choose the Solana Token Creator instead."
       ],
       [
-        "Metadata and identity",
-        "Token names, symbols, images and descriptions are public information. Check that they identify your own project and do not impersonate an existing asset. The mint address is the durable identifier even when other tokens have similar names."
+        "Make your token recognizable",
+        "Enter a name, ticker and description, then upload a logo or provide an image URL. You can add project links where the form supports them. Choose an image you have the right to use and check the spelling before signing. The token's mint address will identify it on-chain, even if someone creates another token with the same name or symbol."
       ],
       [
-        "Fees and launch costs",
-        "A launch can involve platform fees, protocol charges, account creation and network fees. A quoted service fee is not the total amount required. Review the actual venue and application terms before committing funds."
+        "How the Pump.fun bonding curve works",
+        "New Pump.fun tokens begin on a bonding curve. Instead of depositing both assets into a conventional liquidity pool, trading initially follows the venue's curve rules. The price available for a trade can change as the curve's state changes. This makes token creation and initial trading part of one launch process, but a successful launch does not guarantee that anyone will buy the token."
       ],
       [
-        "What graduation means",
-        "Graduation is a protocol-specific transition from the bonding curve to a destination market. Confirm the actual pool, mint pair and program through a trusted explorer. A successful token launch does not prove that a destination pool exists or that trading will be available."
+        "Choose whether to make a creator purchase",
+        "The launch form also offers an optional creator buy. That purchase spends SOL to acquire your own token as part of the supported launch workflow, and it carries the same possibility of loss as any other purchase. You can leave the creator buy at zero if you don't want one. A purchase by the creator is not independent demand, so don't present it as outside investor interest."
       ],
       [
-        "Market activity and risk",
-        "Transaction activity does not establish independent demand. Do not use coordinated transactions to misrepresent a token's popularity, price or liquidity. Token buyers can lose their entire investment."
+        "Check the amount you'll need",
+        "The reviewed development configuration sets the Pump.fun platform launch fee at 0.045 SOL. Network fees, account costs and any creator purchase are additional, and Pump.fun can charge venue fees under its own current rules. The amount you actually authorize matters more than a fee quoted on a marketing page. Check the launch screen's funding estimate and signed transaction before proceeding."
       ],
       [
-        "What you'll enter on the Pump.fun launch screen",
-        "The current launch form collects token details such as a name, symbol, description and artwork before moving to review and confirmation. You can prepare these details without sending a transaction. Use that review step to confirm the image, spelling and intended launch settings; changing a name later does not change which mint was created. The launch path is separate from the generic SPL creator, so use the Pump.fun workflow when you actually want to launch through that venue."
+        "What happens after launch?",
+        "When the Pump.fun bonding curve reaches its graduation conditions, the token can migrate to a PumpSwap liquidity pool. Graduation is a later event, not something token creation alone proves. Keep the mint address and creation signature, then check the actual curve state and destination pool address in an explorer before telling people where trading is available."
       ],
       [
-        "Pump.fun bonding curves versus a standard mint",
-        "A Pump.fun token launch follows the venue's bonding-curve process rather than only initializing a standalone SPL mint. The mint address, curve and any later destination pool are distinct on-chain states. Confirm each record rather than assuming a token has graduated just because its creation completed."
+        "Pump.fun or Raydium LaunchLab?",
+        "Both are ways to launch a new token with an initial bonding-curve market. The difference is the venue and its launch and graduation rules: Pump.fun uses its own curve and PumpSwap transition, while Raydium LaunchLab targets a Raydium CPMM pool upon graduation. Pick the ecosystem that matches your plan rather than creating duplicate launches for one idea."
       ],
       [
-        "Check the real cost and the resulting market",
-        "A launch can involve a platform charge, Solana transaction fees, account rent and venue-specific costs. Those are not interchangeable, and a quoted base fee does not necessarily describe the final amount. Before approving, verify the cost displayed by the application and the token details being submitted. After confirmation, check the minted token and venue state independently. Creating a token or executing an initial buy does not establish organic demand, a guaranteed listing or a predictable graduation date."
+        "Finish with an on-chain check",
+        "After submitting, save the token's mint address and transaction signature. Verify the transaction finalized and that the metadata displays the correct project. If the page loses connection during submission, check the original transaction first instead of immediately creating another token. A failed image preview and a failed mint transaction are two different problems."
       ]
     ],
     "faq": [
       [
-        "Does this tool include token image upload?",
-        "The existing Pump.fun token-details form includes an image field."
+        "Can I add a token logo?",
+        "Yes. The form supports uploading an image or supplying an image URL."
       ],
       [
-        "Does token creation guarantee a liquidity pool?",
-        "No. Bonding-curve state and any later graduation must be verified separately."
+        "Do I need to create a liquidity pool before launching?",
+        "No. Pump.fun launches the token onto its bonding curve; a later pool depends on graduation."
       ],
       [
-        "Is the base platform fee the total cost?",
-        "No. Network, protocol and other requirements may add to it."
+        "Can I launch without buying my own token?",
+        "Yes. The creator purchase is optional."
+      ],
+      [
+        "What happens after Pump.fun graduation?",
+        "A successful migration moves trading to a PumpSwap pool. Check its actual address and status on-chain."
+      ],
+      [
+        "Does the platform fee include all launch costs?",
+        "No. Network fees, venue costs, accounts and any creator purchase are separate."
       ]
     ],
     "refs": [
@@ -502,11 +510,15 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "href": "/dashboard/pumpfun",
     "action": "Launch on Pump.fun",
     "steps": [
-      "Open the Pump.fun form and choose Launch Token Only.",
-      "Enter the name, symbol, description and a token image.",
-      "Review venue, network and platform costs for the intended token launch.",
-      "Verify the confirmed mint and launch records after any authorized submission."
-    ]
+      "Open Pump.fun token creation and choose Launch Token Only.",
+      "Add the token name, ticker, description and logo.",
+      "Set an optional creator buy, then review the SOL needed and transaction details.",
+      "Launch and verify the mint address and bonding-curve status on-chain."
+    ],
+    "crumbLabel": "Pump.fun Launch",
+    "guideLead": "Create your token, choose whether to make a first purchase, and understand what happens on the Pump.fun curve.",
+    "ctaTitle": "Ready to launch on Pump.fun?",
+    "ctaText": "Bring your token name, ticker and logo. The launch screen lets you review the settings and total SOL needed before you sign."
   },
   {
     "slug": "raydium-launchlab",
@@ -675,54 +687,54 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "tag": "RAYDIUM POOL CREATOR",
     "sections": [
       [
-        "CPMM and AMM V4",
-        "Raydium offers different pool implementations. The application currently has a classic SPL CPMM pool-only path. AMM V4 is a separate integration with different account requirements; do not assume all features are interchangeable."
+        "Create a market for the token you already have",
+        "A Raydium CPMM pool lets people swap between your existing token and a quote asset such as SOL. Unlike LaunchLab or Pump.fun, this path starts with a token mint you've already created. You choose the assets and starting liquidity, then deploy the pool. Use the separate token creator first if you don't yet have a mint address."
       ],
       [
-        "Classic SPL compatibility",
-        "The existing creator explicitly states that Token-2022 pool deployment is unverified. A token's extensions and recorded program matter. Confirm compatibility before allocating liquidity."
+        "Prepare the mint and a funding wallet",
+        "Copy the token's exact mint address; a ticker isn't enough to identify it. The current pool-only route is built for compatible classic SPL tokens. Don't assume a Token-2022 mint with extensions will work here. Use a wallet you control with the tokens and SOL needed for liquidity, account creation and fees. Check the token program before you start."
       ],
       [
-        "Platform fee and total cost",
-        "The reviewed fee configuration lists 0.09 SOL for CPMM pool-only creation. Network costs, pool and vault rent, protocol charges and actual liquidity are separate. Production pricing must be confirmed before publication."
+        "Choose how much liquidity to add",
+        "You supply the token side and the SOL side of the pool. Those assets become trading reserves rather than a payment to the website. Think about how much you can afford to keep in the pool and the withdrawal rights you will retain. A small initial pool can experience substantial price impact when someone trades against it."
       ],
       [
-        "Liquidity ownership and withdrawal",
-        "Review LP token ownership and the rules of the actual pool. If withdrawal rights are permanently relinquished, that can prevent recovery of deposited assets. Do not describe liquidity as locked or burned unless the relevant transaction has been verified."
+        "How the starting pool price is established",
+        "A constant-product market maker uses a reserve relationship to quote swaps. Your initial token-to-SOL ratio influences the starting exchange rate. For example, supplying twice as many tokens for the same amount of SOL changes the initial ratio; it doesn't magically create more value. Future swaps change the balances and therefore the quoted price. There is no guarantee that traders will agree with the starting price."
       ],
       [
-        "Pool identification",
-        "Verify the actual mint pair, pool address and owner program after creation. Check the confirmed status before retrying an uncertain operation."
+        "Understand the platform fee and other costs",
+        "The reviewed development source lists a 0.09 SOL service charge for CPMM pool-only creation. Pool deposits, Solana network fees, account rent and possible Raydium protocol charges are separate. Read the actual estimate in the application before signing. The quoted pool deposit is capital at risk; it is not a nonrefundable site fee."
       ],
       [
-        "What the CPMM pool-only screen actually does",
-        "The dedicated pool-only path begins by identifying the token, checking the relevant pool inputs and reviewing the amounts to be supplied. It is not the same workflow as creating a token, and it is not an instruction to bundle first buys. Pay particular attention to the token program and mint addresses before continuing: a pool route that supports a classic SPL token should not be assumed to accept every Token-2022 extension. Once a transaction confirms, verify the pool address and the resulting liquidity position, not only the success message."
+        "Keep pool-only separate from initial-buy workflows",
+        "The pool-only route creates the CPMM market without arranging an opening series of buys. A separate Raydium AMM V4 pool-and-initial-buy workflow has different requirements and costs. Don't select a different pool type simply because it sounds newer or faster. Choose the route supported by your token and the way you want to provide liquidity."
       ],
       [
-        "Separate funds committed to the pool from charges",
-        "When you seed a pool, the token and SOL amounts you contribute are liquidity assets, not a flat payment to the website. They can fluctuate in value and may be exposed to trading and smart-contract risk. The platform's pool-creation fee, network transaction fee, account rent and any protocol-specific charge are separate categories. Review the entire transaction before signing and retain records of the pool address and liquidity ownership. This distinction matters much more than a single advertised fee number."
+        "Check ownership and withdrawal rights",
+        "After creation, save the pool address and confirm the token pair and Raydium program. Check where any liquidity-provider position is held and what is required to withdraw. Locking or burning LP tokens changes those rights; neither should be assumed from a pool creation success message. Liquidity is not a promise of a guaranteed exit price."
       ],
       [
-        "Pool price and LP ownership",
-        "A constant-product pool calculates swaps from its reserves. The initial reserve ratio affects the starting exchange rate but does not establish fair value. Review who receives liquidity-provider ownership, the destination vaults and withdrawal permissions. Verify the actual pool address rather than relying only on a launch receipt."
-      ],
-      [
-        "CPMM versus AMM V4 and PumpSwap",
-        "These are distinct programs with different requirements. A token supported in one pool does not automatically work in another. Review protocol compatibility and the intended mint pair before depositing liquidity."
+        "Verify the pool before sharing it",
+        "Confirm the transaction finalized and that both reserves were deposited as expected. Check the exact pool address in a trusted explorer, then use that address when sharing the market. If the interface timed out, look up the original transaction before resubmitting—creating a second pool is not the same as recovering the first."
       ]
     ],
     "faq": [
       [
-        "Is the Raydium CPMM form already in the app?",
-        "Yes. The linked dashboard route opens the existing pool-only wizard."
+        "Can I create a Raydium pool without creating the token first?",
+        "Not with this pool-only route. Start with an existing compatible mint."
       ],
       [
-        "Is 0.09 SOL the whole pool cost?",
-        "No. It is the reviewed base application fee, not liquidity, protocol costs or network charges."
+        "Does a Raydium CPMM pool include an automatic first buy?",
+        "No. Pool Only and the separate AMM V4 initial-buy flow are different options."
       ],
       [
-        "Are Token-2022 pools universally supported here?",
-        "No general Token-2022 compatibility is claimed for the classic SPL CPMM path."
+        "Is 0.09 SOL all I need?",
+        "No. That's the development platform fee; liquidity, rent and network or protocol costs are additional."
+      ],
+      [
+        "Will creating a pool set a guaranteed price?",
+        "No. Initial reserves affect the starting quote, and trading can move that price."
       ]
     ],
     "refs": [
@@ -741,11 +753,15 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-creator"
     ],
     "steps": [
-      "Open the CPMM Create Pool Only form.",
-      "Enter the mint address of an existing compatible token and check its program.",
-      "Review initial token and SOL liquidity, service charge and account costs.",
-      "Verify the confirmed pool address, token pair and LP ownership after creation."
-    ]
+      "Open the Raydium pool creator in Create Pool Only mode.",
+      "Enter the existing classic SPL mint and check the wallet that will fund the pool.",
+      "Set token and SOL liquidity amounts, then review the full estimate.",
+      "Create the pool and verify its address, token pair and LP ownership."
+    ],
+    "crumbLabel": "Raydium Pool",
+    "guideLead": "Already minted your token? Learn what goes into its first Raydium liquidity pool and how the starting price is set.",
+    "ctaTitle": "Have your token ready for a pool?",
+    "ctaText": "Enter the mint and compare the SOL and token deposits before you create a Raydium CPMM market."
   },
   {
     "slug": "pumpswap-pool-creator",
@@ -755,49 +771,57 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "href": "/dashboard/pumpswap",
     "action": "Create a PumpSwap pool",
     "steps": [
-      "Open the PumpSwap pool form and enter the existing compatible SPL mint.",
-      "Review the wallet, token program and token/SOL liquidity amounts.",
-      "Check the platform charge separately from liquidity, network fees and account costs.",
-      "Confirm the pool transaction, then verify its address and reserves on-chain."
+      "Open PumpSwap Pool Creator with your existing token mint.",
+      "Choose the wallet and enter the SOL and token liquidity you want to add.",
+      "Review the liquidity, platform fee and account or network costs separately.",
+      "Create the pool and verify the confirmed address and reserves."
     ],
     "sections": [
       [
-        "Use an existing mint",
-        "The PumpSwap path in this app is for adding a pool to a token that already exists. It does not create a new token as part of the pool-only flow. Begin with the exact mint address and confirm the token program. If you need a new mint first, use the token creator or a launch venue rather than filling the pool form with a ticker or an unverified address."
+        "Create a PumpSwap pool for an existing token",
+        "Already minted a token and want to add a PumpSwap market? The pool creator takes a compatible classic SPL mint, plus the SOL and tokens you plan to supply as liquidity. It is not a token-minting form. If your token has not been created yet, begin with a token creator or the appropriate launchpad."
       ],
       [
-        "How the PumpSwap screen is organized",
-        "The existing venue-specific screen starts with a compatible token and liquidity setup, rather than asking for a new token name and symbol. Review the amount of SOL and tokens committed to the pool, the wallet supplying those assets and the resulting cost estimate. This is an actual application form in the development branch, not a separate tool rebuilt solely for a search landing page."
+        "Use the mint address, not the symbol",
+        "Paste the exact mint address and verify the program before funding anything. A name or ticker can be copied by another token, while the mint address points to the on-chain asset. The current form targets compatible classic SPL mints; do not assume it accepts every Token-2022 extension. Confirm the source wallet has access to the assets it will contribute."
       ],
       [
-        "A standalone pool is not a graduation receipt",
-        "Pump.fun tokens that graduate through their launch mechanism can have a canonical PumpSwap pool. That is different from independently creating a pool for an existing mint. When checking a token's market, distinguish the pool returned by the venue from other pools that happen to contain the same token. Do not assume a newly created address is the canonical destination of a different launch."
+        "Decide how much SOL and token supply to provide",
+        "A new pool needs reserves that traders can swap against. You choose the amount of SOL and tokens placed into the market. That balance influences the initial quoted exchange rate and how sharply the price can move on larger swaps. These deposits remain exposed to the market and the pool's withdrawal rules; they aren't simply a creation fee."
       ],
       [
-        "Separate assets from charges",
-        "The source configuration lists a base PumpSwap platform charge of 0.045 SOL. That development value is not a guaranteed final quote. Pool reserves, transaction fees, account rent and protocol charges are separate. Pump.fun also maintains its own fee schedule, which can change independently of this application's service fees. Confirm what you are approving in the transaction review."
+        "Understand the difference from Pump.fun graduation",
+        "A standalone PumpSwap pool for an existing mint is not automatically the same market created when a Pump.fun bonding curve graduates. If you're checking a graduated token, use the canonical pool reported by the launch venue. Creating another pool with the same token doesn't turn it into the original graduation destination."
       ],
       [
-        "What happens to liquidity",
-        "A successful creation does not mean liquidity is risk-free or permanently locked. Review the position or withdrawal rights associated with the exact pool. Changes in token price, pool reserves and smart-contract behavior can affect the value of the supplied assets. Be particularly careful when a token has low liquidity or similarly named markets."
+        "Know the costs before you approve",
+        "The development fee configuration lists a 0.045 SOL base platform charge for this PumpSwap creation route. You also need liquidity deposits, network fees and any required accounts or protocol charges. The venue's own fees can change, so check its current documentation and the application's transaction review. Keep fee payments separate from SOL you are choosing to deposit as liquidity."
       ],
       [
-        "Verify the pool on-chain",
-        "Record the transaction signature, new pool address and both mint addresses. Confirm the program and vault balances using independent chain data. If the app returns an uncertain result, check the original transaction before starting again. On-chain activity controlled by the pool creator is not proof of independent demand."
+        "What happens to your liquidity position?",
+        "After creation, verify where the pool's ownership or liquidity-provider position is recorded. Do not assume the reserves are locked, permanently burned or available to withdraw without checking the actual account rules. Changes in market prices or thin liquidity can reduce what the position is worth. The amount you deposit is not a guaranteed amount you can later take out."
+      ],
+      [
+        "Make sure the pool actually exists",
+        "Save the creation signature, pool address and both mint addresses. Check the transaction's final status and actual reserves in an explorer before sharing a trading link. If the application reports an uncertain result, check the original signature before trying again."
       ]
     ],
     "faq": [
       [
-        "Does this form create my token?",
-        "No. This form is for a pool using an existing compatible mint."
+        "Can PumpSwap create a token for me?",
+        "This particular tool creates a pool for an existing compatible token, not the mint itself."
       ],
       [
-        "Is every PumpSwap pool a canonical graduation pool?",
-        "No. A standalone pool must be distinguished from the canonical pool associated with a launch venue's graduation."
+        "Is a new PumpSwap pool the same as a Pump.fun graduation pool?",
+        "Not necessarily. Check the canonical pool address associated with the original launch."
       ],
       [
-        "Does 0.045 SOL include the liquidity I provide?",
-        "No. The development source lists that as the base service charge, separate from deposited assets and other costs."
+        "Do I get my liquidity back automatically?",
+        "No. Withdrawal rights and the amount available depend on the actual pool position and market conditions."
+      ],
+      [
+        "Does the 0.045 SOL platform fee cover pool deposits?",
+        "No. That's a development-source service charge, separate from the liquidity you provide."
       ]
     ],
     "refs": [
@@ -814,7 +838,11 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-liquidity-pool",
       "raydium-pool-creator",
       "pump-fun-token-creator"
-    ]
+    ],
+    "crumbLabel": "PumpSwap Pool",
+    "guideLead": "Start with a compatible mint, set the assets you want to provide, and learn how to verify the resulting PumpSwap pool.",
+    "ctaTitle": "Ready to add PumpSwap liquidity?",
+    "ctaText": "Use your token's mint address to review the pool funding and costs before approving creation."
   },
   {
     "slug": "solana-wallet-tools",
