@@ -9,7 +9,7 @@ import { publicCategories } from "@/lib/marketing/public-categories"
 import { publicToolContent } from "@/lib/marketing/public-tool-content"
 import { createMarketingMetadata } from "@/lib/marketing/metadata"
 
-export const metadata = createMarketingMetadata({path:"/",title:"Solana Launch Tools | Token Creator, Launchpads & Liquidity",description:"Create SPL and Token-2022 tokens, explore Pump.fun, LaunchLab, Raydium and PumpSwap liquidity tools, and learn about automated Solana trading activity."})
+export const metadata = createMarketingMetadata({path:"/",title:"Solana Token Creator, Launchpads & Liquidity Tools",description:"Create SPL and Token-2022 tokens, explore Pump.fun and LaunchLab, compare Raydium pool tools, and review token management and Volume Bot information."})
 
 export default function LandingPage() {
   return <MarketingShell>

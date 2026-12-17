@@ -1,0 +1,108 @@
+/** Single source for distinct public-page search intent. Keyword Planner figures are broad rounded estimates; never treat unspecified exact-volume values as measured. */
+export const seoTargets = {
+  "solana-token-creator": {
+    "seoTitle": "Create Solana SPL Tokens | Token Creator",
+    "primary": "solana token creator",
+    "secondary": [
+      "create SPL token",
+      "token maker",
+      "create token"
+    ]
+  },
+  "token-2022-creator": {
+    "seoTitle": "Token-2022 Creator | Solana Extensions",
+    "primary": "Token-2022 creator",
+    "secondary": [
+      "token extensions",
+      "Token-2022 metadata"
+    ]
+  },
+  "pump-fun-token-creator": {
+    "seoTitle": "Pump.fun Token Creator | Solana Launch",
+    "primary": "Pump.fun token creator",
+    "secondary": [
+      "create token",
+      "Solana token launch"
+    ]
+  },
+  "raydium-pool-creator": {
+    "seoTitle": "Raydium CPMM Pool Creator | Liquidity",
+    "primary": "Raydium pool creator",
+    "secondary": [
+      "Raydium liquidity pool",
+      "create liquidity pool"
+    ]
+  },
+  "solana-token-burn": {
+    "seoTitle": "Burn Solana Tokens | SPL & Token-2022",
+    "primary": "Solana token burn",
+    "secondary": [
+      "burn tokens",
+      "SOL token burn"
+    ]
+  },
+  "solana-token-metadata": {
+    "seoTitle": "Token-2022 Metadata Editor | On-Mint",
+    "primary": "token metadata",
+    "secondary": [
+      "Token-2022 metadata editor"
+    ]
+  },
+  "token-2022-transfer-fees": {
+    "seoTitle": "Token-2022 Transfer Fees | Withdrawals",
+    "primary": "Token-2022 transfer fees",
+    "secondary": [
+      "withheld transfer fee"
+    ]
+  },
+  "solana-freeze-authority": {
+    "seoTitle": "Solana Freeze Authority | Token-2022",
+    "primary": "Solana freeze authority",
+    "secondary": [
+      "freeze thaw token accounts"
+    ]
+  },
+  "raydium-launchlab": {
+    "seoTitle": "Raydium LaunchLab | Solana Launch Guide",
+    "primary": "Raydium LaunchLab",
+    "secondary": [
+      "Solana launchpad"
+    ]
+  },
+  "pumpswap-pool-creator": {
+    "seoTitle": "PumpSwap Liquidity Pool Requirements",
+    "primary": "PumpSwap pool creator",
+    "secondary": [
+      "Solana liquidity pool"
+    ]
+  },
+  "solana-liquidity-pool": {
+    "seoTitle": "Solana Liquidity Pools | Types & Costs",
+    "primary": "Solana liquidity pool",
+    "secondary": [
+      "create liquidity pool",
+      "Raydium liquidity pool"
+    ]
+  },
+  "solana-wallet-tools": {
+    "seoTitle": "Solana Wallet Tools & Session Access",
+    "primary": "Solana wallet tools",
+    "secondary": [
+      "wallet management"
+    ]
+  },
+  "wallet-recovery": {
+    "seoTitle": "Solana Wallet Recovery & Access",
+    "primary": "Solana wallet recovery",
+    "secondary": [
+      "wallet access"
+    ]
+  },
+  "solana-volume-bot": {
+    "seoTitle": "Solana Volume Bot | Volume Metrics Guide",
+    "primary": "Solana volume bot",
+    "secondary": [
+      "automated volume interpretation"
+    ]
+  }
+} as const
