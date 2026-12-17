@@ -1,8 +1,38 @@
 import { publicToolContent } from "./public-tool-content"
+
+/** Categorize by stable slug, never a marketing label that editors may rewrite. */
 export const publicCategories = [
-  {id:"create",title:"Create tokens",description:"Token programs, supply and metadata.",tags:["TOKEN CREATION","TOKEN STANDARDS"]},
-  {id:"launch",title:"Launch and liquidity",description:"Understand venue differences, pool compatibility and costs.",tags:["LAUNCH INFORMATION","LIQUIDITY INFORMATION"]},
-  {id:"manage",title:"Manage tokens",description:"Authorized supply, metadata and authority operations.",tags:["TOKEN MANAGEMENT"]},
-  {id:"learn",title:"Wallets and market education",description:"Understand wallet access, recovery and market activity.",tags:["WALLET INFORMATION","MARKET EDUCATION"]},
+  {
+    id: "create",
+    title: "Create tokens",
+    description: "Create an SPL token or choose Token-2022 features such as on-mint metadata and transfer fees.",
+    slugs: ["solana-token-creator", "token-2022-creator"],
+  },
+  {
+    id: "launch",
+    title: "Launch tokens and create pools",
+    description: "Launch on Pump.fun or Raydium LaunchLab, or add liquidity to a token you already own.",
+    slugs: ["pump-fun-token-creator", "raydium-launchlab", "raydium-pool-creator", "pumpswap-pool-creator", "solana-liquidity-pool"],
+  },
+  {
+    id: "manage",
+    title: "Manage your token",
+    description: "Burn tokens, freeze or thaw accounts, edit Token-2022 metadata and collect eligible transfer fees.",
+    slugs: ["solana-token-burn", "solana-freeze-authority", "solana-token-metadata", "token-2022-transfer-fees"],
+  },
+  {
+    id: "learn",
+    title: "Wallets, recovery and volume",
+    description: "Manage session wallets, recover eligible funds and understand the metrics behind trading activity.",
+    slugs: ["solana-wallet-tools", "wallet-recovery", "solana-volume-bot"],
+  },
 ] as const
-export function categoryTools(category: typeof publicCategories[number]) { return publicToolContent.filter(tool => (category.tags as readonly string[]).includes(tool.tag)) }
+
+export function categoryTools(category: typeof publicCategories[number]) {
+  const bySlug = new Map(publicToolContent.map(tool => [tool.slug, tool]))
+  return category.slugs.map(slug => {
+    const tool = bySlug.get(slug)
+    if (!tool) throw new Error("Missing marketing page for category slug: " + slug)
+    return tool
+  })
+}
