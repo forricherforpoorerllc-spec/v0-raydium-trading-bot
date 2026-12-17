@@ -210,5 +210,6 @@ test("LIVE cost calculator all six choices match existing fee definitions and li
   await page.getByLabel("Additional buyer wallets").selectOption("3")
   expect(Number((await page.getByTestId("estimated-sol").innerText()).replace(/[^\d.]/g,""))).toBe(launchPlatformFeeSol("pumpfun",3))
   await page.screenshot({path:path.join(screenshot,"live-cost-six-options.png"),fullPage:true})
+  await captureResultSizes(page,"live-cost-six-options")
   save("live-cost-matrix",proof)
 })
