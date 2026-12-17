@@ -6,6 +6,14 @@ import type {TokenReport,MarketSnapshot} from "@/lib/marketing/free-tools/core"
 
 type View="token"|"graduation"|"metadata"
 const short=(s:string|null)=>s?s.length>22?s.slice(0,10)+"…"+s.slice(-8):s:"None"
+function safeExternalMetadataLink(raw:string|null):string|null{
+  if(!raw)return null
+  try{
+    const parsed=new URL(raw)
+    if(parsed.protocol!=="https:"||parsed.username||parsed.password||parsed.port)return null
+    return parsed.href
+  }catch{return null}
+}
 function supply(value:string,decimals:number):string{
   try{
     const n=BigInt(value),unit=10n**BigInt(decimals)
@@ -29,13 +37,14 @@ function PoolRow({market}:{market:MarketSnapshot}){
 }
 function MetaView({report}:{report:TokenReport}){
   const m=report.metadata
+  const uriHref=safeExternalMetadataLink(m.uri)
   return <section className="mt-6 space-y-4" aria-label="Token metadata result">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <h3 className="text-lg font-semibold">Token metadata</h3>
       <span className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">{m.source==="not-found"?"On-chain metadata not found":m.source==="metaplex"?"Metaplex metadata":"Token-2022 metadata"}</span>
     </div>
     <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
-      <dl className="min-w-0"><Field name="Name" value={m.name??"Not available"}/><Field name="Symbol" value={m.symbol??"Not available"}/><Field name="Metadata URI" value={m.uri?<a href={m.uri} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-4">Open metadata URI ↗</a>:"Not found"}/><Field name="Update authority" value={m.updateAuthority??"Not available"}/>{m.pointerAddress&&<Field name="Token-2022 metadata pointer" value={short(m.pointerAddress)}/>}</dl>
+      <dl className="min-w-0"><Field name="Name" value={m.name??"Not available"}/><Field name="Symbol" value={m.symbol??"Not available"}/><Field name="Metadata URI" value={uriHref?<a href={uriHref} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="text-primary underline underline-offset-4">Open metadata URI ↗</a>:m.uri?"URI shown on-chain (unsupported link protocol)":"Not found"}/><Field name="Update authority" value={m.updateAuthority??"Not available"}/>{m.pointerAddress&&<Field name="Token-2022 metadata pointer" value={short(m.pointerAddress)}/>}</dl>
       <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-background/30 p-4">
         {m.imageUrl&&m.imageCheck==="available"?<img alt="Token artwork from its metadata document" referrerPolicy="no-referrer" src={m.imageUrl} className="h-24 w-24 rounded-xl border border-border object-contain"/>:<div className="grid h-24 w-24 place-items-center rounded-xl border border-border text-4xl text-muted-foreground">◇</div>}
         <span className="text-center text-xs leading-5 text-muted-foreground">{m.imageCheck==="available"?"Logo image responds":m.imageCheck==="missing"?"No logo URL found":m.imageCheck==="unreachable"?"Logo URL did not load":"Logo could not be verified automatically"}</span>
