@@ -8,6 +8,4 @@ export type SupportingPage = {
   intro: string
   links: readonly [label: string, href: string][]
   sections: readonly { heading: string; paragraphs: readonly string[]; links: readonly [label: string, href: string][] }[]
-  /** Changelog and support must await verified public publication and a real contact route. */
-  approvedForPublication?: boolean
 }
