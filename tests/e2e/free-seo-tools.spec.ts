@@ -1,5 +1,5 @@
 import {test,expect} from "@playwright/test"
-const mint="EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv"
+const mint="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 const sample={
   mint,program:"SPL Token",decimals:6,supplyBaseUnits:"5000000000000",initialized:true,
   mintAuthority:null,freezeAuthority:null,
