@@ -120,8 +120,8 @@ export const coreSupportingPages = [
   {
     "slug": "supported-platforms",
     "title": "Solana Launch and Liquidity Platforms",
-    "seoTitle": "Solana Platforms: Raydium, Pump.fun & PumpSwap",
-    "description": "Compare Solana token launch and liquidity routes: Raydium LaunchLab, CPMM, AMM V4, Pump.fun and PumpSwap, plus token compatibility and session routing.",
+    "seoTitle": "Solana Platforms: Jupiter, PumpSwap & Raydium",
+    "description": "Explore Jupiter Metis and DFlow swaps across Raydium, Meteora and Orca liquidity, alongside Pump.fun, PumpSwap and Raydium launch routes.",
     "eyebrow": "VENUES & COMPATIBILITY",
     "intro": "Each launch and liquidity route serves a different purpose. The best place to begin depends on whether you already have a token, how the initial market should work and which token program it supports.",
     "links": [
@@ -204,6 +204,23 @@ export const coreSupportingPages = [
           [
             "PumpSwap guide",
             "/guides/how-to-create-a-pumpswap-pool"
+          ]
+        ]
+      },
+      {
+        "heading": "Jupiter Swap: Metis, DFlow, Meteora and Orca",
+        "paragraphs": [
+          "Jupiter Swap V2 connects eligible Solana token swaps through routing engines including Metis and DFlow. Solana Launch Tools uses supported Jupiter Order and Build paths within its existing trading workflow, selecting an available route for each transaction.",
+          "Through Jupiter routing, swaps can access liquidity on Solana markets such as Raydium CPMM and CLMM, Meteora DLMM and Orca Whirlpools when those routes are available. Pump.fun bonding-curve and PumpSwap markets are also handled by the application's existing direct trading adapters."
+        ],
+        "links": [
+          [
+            "Solana Volume Bot",
+            "/solana-volume-bot"
+          ],
+          [
+            "Solana trading volume guide",
+            "/guides/solana-trading-volume-explained"
           ]
         ]
       },
