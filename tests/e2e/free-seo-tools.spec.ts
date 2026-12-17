@@ -51,6 +51,15 @@ test("metadata checker reports metadata and logo status without silently inventi
   await expect(page.getByText("Example Token")).toBeVisible()
   await expect(page.getByText("No logo URL found")).toBeVisible()
 })
+test("token metadata never creates javascript links from token-owner supplied URIs",async({page})=>{
+  const injected={...sample,metadata:{...sample.metadata,uri:"javascript:alert(document.domain)"}}
+  await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(injected)}))
+  await page.goto("/solana-token-metadata-checker")
+  await page.getByLabel("Solana token mint address").fill(mint)
+  await page.getByRole("button",{name:"Check metadata"}).click()
+  await expect(page.getByText("URI shown on-chain (unsupported link protocol)")).toBeVisible()
+  expect(await page.locator('a[href^="javascript:"]').count()).toBe(0)
+})
 test("token scanner shows safe public API errors",async({page})=>{
   await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:400,contentType:"application/json",body:JSON.stringify({error:"Enter a valid Solana token mint or a Pump.fun coin link."})}))
   await page.goto("/solana-token-checker")
