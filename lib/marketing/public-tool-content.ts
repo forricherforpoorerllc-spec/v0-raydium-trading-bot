@@ -10,54 +10,58 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "action": "Create a Solana token",
     "sections": [
       [
-        "What you configure",
-        "A classic SPL mint records the token's decimals, supply and authorities. Name, symbol and artwork are metadata; the mint address is the on-chain identifier. The creator supports token details, authority choices and a review step. Check the spelling and units before signing, since some fields cannot be changed later."
+        "Create a Solana token without writing code",
+        "Start with the name, ticker and artwork for your project. The Solana Token Creator walks you through creating a classic SPL mint, setting its supply and choosing the authorities that control future changes. You don't need to write an on-chain program. You do need a wallet that can authorize the transaction and enough SOL for the required accounts and network fees."
       ],
       [
-        "Before creating a token",
-        "Choose a meaningful name and symbol, a total supply and the number of decimal places. Use artwork you have permission to publish. Prepare SOL for account creation and transaction fees, and verify any separate service charge. A new mint does not automatically have a market or liquidity pool."
+        "Choose a supply and decimals",
+        "Supply answers how many tokens you intend to issue. Decimals determine how finely each token can be divided, not how many displayed tokens exist. For example, one million tokens with six decimals is still one million tokens; the smallest transferable units are simply smaller. Check both settings carefully before submitting because decimals are not a display preference you can change later for the same mint."
       ],
       [
-        "Understand your authorities",
-        "Mint authority permits further issuance; freeze authority can restrict transfers from individual token accounts. Retaining either authority creates ongoing responsibilities. Revoking an authority is permanent. Do not promise a fixed supply or unrestricted transfers if the corresponding authority remains active."
+        "Add your name, ticker, logo and description",
+        "Enter the details you want holders to see. A unique logo and a clear description help people recognize your token, but neither replaces its mint address. Another token can reuse a name or ticker. Upload artwork you have permission to use, make sure any URL is stable and preview the result before creating the mint. Some wallets may take time to refresh token metadata after launch."
       ],
       [
-        "Verify the result",
-        "Check the actual mint address and transaction status in a Solana explorer. Confirm the program, supply, decimals and authority settings independently. A token name or logo is not proof of identity or value. If an operation is interrupted, verify its status before retrying."
+        "Decide whether to keep mint authority",
+        "Mint authority controls whether more tokens can be issued. Keep it if your project needs future issuance; revoke it if you're certain you want no further authorized minting. Revoking the authority is permanent, so check the supply and distribution plan first. A fixed supply is an on-chain permission setting, not a promise that the token will have a particular market value."
       ],
       [
-        "SPL or Token-2022?",
-        "Classic SPL is the established token program. Token-2022 supports additional extensions, but compatibility depends on the wallet, exchange and exact extension. Use the separate Token-2022 overview to review those differences. Do not assume every token is compatible with every liquidity venue."
+        "Understand freeze authority before selecting it",
+        "Freeze authority is separate from mint authority. Where supported, it can stop transfers from individual token accounts until an authorized thaw. That is a significant permission for anyone holding the token. If you retain it, explain why. If you revoke it, verify account state first because an already frozen account can be difficult or impossible to thaw after authority is gone."
       ],
       [
-        "From draft details to an on-chain mint",
-        "Start with the token program, then enter the name, ticker, description and image. The next screen is where supply, decimals and authorities deserve a second look. Don't rush through those settings: a typo in the display name is inconvenient, but an incorrect authority choice can affect what you are able to do later. Review the actual transaction cost before signing. Once the operation confirms, copy the mint address from the result rather than relying on the token name to find it."
+        "Review the cost and create your mint",
+        "Confirm the token program, supply, decimals, metadata and authority choices on the final screen. SOL is required for network execution and newly created accounts, and any service charge should be displayed separately. Your token will have an on-chain mint address after a successful creation. That is not the same as listing the token on a marketplace or opening a liquidity pool."
       ],
       [
-        "Why a token image may not show up immediately",
-        "The image and symbol help people recognize a token, but they are not part of its unique identity. Wallets and explorers read metadata from their own services and may cache what they have already seen. If the image looks wrong, first check the metadata URI and the mint address in the transaction record; repeatedly creating new tokens will not fix a broken image reference. Use a stable asset URL and artwork you have the right to publish."
+        "Verify and share the real token address",
+        "Save the mint address and creation signature from the result. Check the mint's program owner, supply, decimals and current authorities in a trusted explorer. If a wallet doesn't show the logo immediately, compare the metadata reference rather than creating another token. If the browser times out, check the first transaction before resubmitting."
       ],
       [
-        "Supply and decimals, with a practical example",
-        "If you create one million tokens with nine decimal places, the supply is still one million displayed tokens; nine decimals simply allows smaller fractional transfers. Decimals do not multiply the number of tokens shown to users. Think through both settings before the mint is initialized, and decide whether anyone should retain mint authority to issue more later. A token with a fixed supply still needs an actual use case and market participants; supply alone tells you nothing about demand."
-      ],
-      [
-        "Next step after creating a mint",
-        "Check the transaction and mint address independently. If you need extensions such as on-mint metadata or transfer fees, compare the separate Token-2022 creator. To provide liquidity later, first confirm the chosen token program is supported by the intended pool route."
+        "Want to launch trading afterward?",
+        "Mint creation gives you the asset, not an automatic exchange market. If you want people to swap it, look at a compatible Raydium or PumpSwap pool and decide what liquidity you're prepared to add. If you prefer an initial bonding-curve launch rather than a standard mint, compare Pump.fun and Raydium LaunchLab before starting."
       ]
     ],
     "faq": [
       [
         "Can I create an SPL token without coding?",
-        "The existing browser form provides a token creation workflow; a successful on-chain operation still requires proper authorization and transaction funding."
+        "Yes. The token creator guides you through the standard minting fields and signing process."
       ],
       [
-        "Can I upload a Solana token image?",
-        "Yes, the current form includes image upload or URI inputs. Verify that finalized metadata references the intended image."
+        "Can I add a logo and description?",
+        "Yes. You can supply token artwork and metadata; the mint address remains the unique on-chain identifier."
       ],
       [
-        "Does creating a token create liquidity?",
-        "No. Mint creation and liquidity pool creation are separate operations."
+        "Can I change the token's decimals later?",
+        "No. Choose the decimals carefully when the mint is created."
+      ],
+      [
+        "Does creating a token make it tradable?",
+        "No. A new mint is separate from a bonding-curve launch or liquidity pool."
+      ],
+      [
+        "Is revoking mint authority reversible?",
+        "No. Review your supply plan before permanently revoking it."
       ]
     ],
     "refs": [
@@ -76,11 +80,15 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-burn"
     ],
     "steps": [
-      "Open Create Token and select Classic SPL in the token-program step.",
-      "Enter the token name, ticker and description, and upload a token image or use a supported image URI.",
-      "Set supply and decimals. Review mint and freeze authority choices, then check the total cost.",
-      "After confirmation, verify the mint address, program, supply and authorities on-chain."
-    ]
+      "Open Create Token and select Classic SPL.",
+      "Enter the name, ticker and image, then choose supply and decimals.",
+      "Review mint and freeze authority settings and the amount of SOL required.",
+      "Create the mint, then save and verify its address and transaction."
+    ],
+    "crumbLabel": "SPL Token Creator",
+    "guideLead": "Choose a supply, add your artwork and decide who can issue or freeze tokens before you create the mint.",
+    "ctaTitle": "Have your token details ready?",
+    "ctaText": "Create a classic SPL token with a guided review of supply, decimals, artwork and authorities."
   },
   {
     "slug": "token-2022-creator",
@@ -91,54 +99,50 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "action": "Create a Token-2022 token",
     "sections": [
       [
-        "How Token-2022 differs",
-        "Token-2022 is a separate token program with extensions. The current creator includes on-mint metadata and configurable transfer fees. It does not mean every possible extension is supported. Choose the program based on the needs of the token and its intended integrations."
+        "Create a Token-2022 token with more control",
+        "Token-2022 is Solana's token program for mints that need additional features. The creator supports selected options such as on-mint metadata and transfer fees. You can still set a name, ticker, supply and decimals, but you'll also decide which extensions and authorities belong on the mint. Choose this path for a concrete feature you need—not simply because Token-2022 sounds newer."
       ],
       [
-        "Metadata and transfer fees",
-        "On-mint metadata can hold token information directly. Transfer fees may be charged when tokens move, subject to the configured basis points and maximum amount. Make these conditions clear to anyone interacting with the token. A transfer-fee extension is not a guarantee of revenue."
+        "On-mint metadata or classic metadata?",
+        "Classic SPL tokens commonly use a separate metadata account. Token-2022 can store supported metadata directly on the mint through its extension system. That can affect how other applications read the token's name, symbol and URI. Enter information you control and verify the correct update authority; a displayed image is not proof of who controls the mint."
       ],
       [
-        "Compatibility comes first",
-        "Check support for the exact extensions with wallets and protocols. The existing classic SPL pool creator must not be presented as a verified Token-2022 pool creator. Some protocol programs support particular extensions while others do not; application support can differ from protocol support."
+        "How optional transfer fees work",
+        "With the transfer-fee extension, eligible token transfers can withhold a percentage of the transferred token amount, up to a configured maximum. The fee is denominated in the token, not SOL. The withdrawal authority is a separate permission for handling eligible withheld amounts. Make the rate and maximum clear to holders before they transact; transfer fees aren't the same as a platform launch charge."
       ],
       [
-        "Authority review",
-        "Review mint, freeze, metadata and fee authorities before signing. Revocation can permanently disable a future action. Keep records of the mint address and the permissions you actually hold."
+        "Choose authorities before signing",
+        "Mint authority governs future issuance, freeze authority affects eligible token accounts, metadata authority handles supported field changes and fee authorities control relevant transfer-fee settings. These permissions do different jobs. Check which your project actually needs and who will hold them. Revoking an authority can permanently prevent future changes."
       ],
       [
-        "Verify on-chain state",
-        "After creation, check the mint's owner program, decimals, supply and initialized extensions. Confirm fee settings and metadata separately from the display shown in a wallet."
+        "Check wallet and exchange compatibility",
+        "Not every wallet, swap program or liquidity pool supports every Token-2022 extension. A standard SPL pool form accepting the same ticker does not prove your Token-2022 mint is supported. Before creating a token intended for trading, verify your chosen venue's exact program and extension compatibility. Some extensions also affect account size and the SOL needed to initialize the mint."
       ],
       [
-        "Pick the extensions before creating the mint",
-        "Token-2022 is useful when a project genuinely needs an extension, not simply because it is newer. For example, on-mint metadata and transfer-fee configuration solve different problems and require different authority decisions. Choose only the options this creator actually exposes, then check whether your intended wallet, exchange or pool supports that exact combination. After creation, verify the owner program and initialized extensions on-chain. You cannot turn an existing classic SPL mint into a Token-2022 mint by changing its metadata."
+        "Finish creation and verify the extensions",
+        "Review the token program, decimals, supply, extension settings and authorities before authorizing the transaction. After confirmation, inspect the mint on-chain to ensure the Token-2022 program owns it and the expected extensions are present. Record the fee rate, maximum and authority addresses where relevant. An existing classic SPL mint can't be converted in place simply by changing its metadata."
       ],
       [
-        "On-mint metadata versus classic SPL metadata",
-        "Classic SPL tokens typically use a separate Metaplex metadata account. Token-2022 can instead initialize metadata directly on the mint through extensions. The app has a separate Token-2022 metadata-authority tool for supported on-mint edits, not a generic editor for all classic SPL tokens."
-      ],
-      [
-        "What a Token-2022 transfer fee means for holders",
-        "A Token-2022 transfer fee is configured on the token itself, not added by this website each time someone visits a page. Eligible transfers can withhold part of the transferred tokens under the configured basis-point rate and maximum; that amount is denominated in the token, not SOL. Holders should be able to understand the rule before transacting. Withdrawing accumulated withheld amounts is a separate authorized operation, and a token fee should never be confused with the platform's own creation or launch charge."
-      ],
-      [
-        "Check wallet and pool compatibility",
-        "Not every exchange or AMM accepts each Token-2022 extension. In particular, a classic SPL Raydium CPMM form should not be assumed to support an extension-bearing Token-2022 mint. Verify the exact protocol and extension combination before funding a launch or pool."
+        "What can you change afterward?",
+        "The app includes separate management tools for supported Token-2022 metadata edits and for withdrawing eligible withheld transfer fees. Whether a future change is possible depends on the authority you kept and the extension's rules. Treat these as distinct operations rather than assuming a Token-2022 creator gives you permanent control over every setting."
       ]
     ],
     "faq": [
       [
-        "Can a classic SPL token be converted to Token-2022 in place?",
-        "No. Its token program is part of the mint's identity."
+        "Why choose Token-2022 over classic SPL?",
+        "Use it when you need a supported extension, such as on-mint metadata or token-denominated transfer fees."
       ],
       [
-        "Does this creator include every Token-2022 extension?",
-        "No. It supports selected metadata and transfer-fee features."
+        "Does the creator support every Token-2022 extension?",
+        "No. Only the options exposed in the actual creator are supported."
       ],
       [
-        "Do all Solana pools support Token-2022?",
-        "No. Compatibility depends on the protocol and specific extensions."
+        "Can I convert a classic SPL token into Token-2022?",
+        "No. You would need a new mint under the different token program."
+      ],
+      [
+        "Will every Raydium or PumpSwap pool support it?",
+        "No. Compatibility depends on the exact pool program and enabled extensions."
       ]
     ],
     "refs": [
@@ -157,11 +161,15 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "token-2022-transfer-fees"
     ],
     "steps": [
-      "Open Create Token and select Token-2022 instead of Classic SPL.",
-      "Enter token details, supply, decimals and supported on-mint metadata.",
-      "If needed, configure the transfer-fee rate, maximum fee and available authorities.",
-      "Review costs and verify the mint program and enabled extensions after confirmation."
-    ]
+      "Choose Token-2022 in the Create Token workflow.",
+      "Set your token details, supply, decimals and available metadata options.",
+      "If needed, configure transfer fees and review every authority.",
+      "Confirm the transaction, then verify the owner program and extensions on-chain."
+    ],
+    "crumbLabel": "Token-2022 Creator",
+    "guideLead": "Choose the token extensions you actually need, then check where that token will be supported.",
+    "ctaTitle": "Need Token-2022 features?",
+    "ctaText": "Choose your supported extensions and review the token's permissions before creating the mint."
   },
   {
     "slug": "solana-token-burn",
@@ -172,50 +180,46 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "action": "Open token burn tool",
     "sections": [
       [
-        "What a burn does",
-        "A token burn decreases a token account's balance and the mint's total supply. It is different from sending a token to an address that nobody controls. Burning tokens does not create price appreciation or independent demand."
+        "Burn tokens from a wallet you control",
+        "Burning permanently removes a selected number of tokens from a token account and reduces the mint's total supply. It doesn't send the tokens to another wallet and it cannot be undone by a recovery tool. You can burn some of the available balance or the entire balance, provided your wallet has the right authorization."
       ],
       [
-        "Required authorization",
-        "You need permission over the source account and a sufficient token balance. A mint authority alone does not necessarily authorize burning tokens held in someone else's account. Verify the mint and source account before approving a transaction."
+        "Find the right token first",
+        "Copy the mint address rather than choosing by logo or ticker alone. Different tokens can share a symbol, and a burn on the wrong mint can't simply be reversed. The burn screen reads the token and eligible source balances so you can review what will be affected before signing."
       ],
       [
-        "Review the amount",
-        "Amounts displayed in wallets depend on decimals. Confirm the displayed quantity, the source balance and the effect on supply. Burning an entire balance is permanent and can have unintended consequences if the wrong mint or account is selected."
+        "Choose a partial or full-balance burn",
+        "If you want to reduce supply by a particular amount, enter the displayed token quantity and confirm that the decimals match the mint. If you mean to remove everything from that account, use the full-balance option and check the value shown. A large on-chain raw number can represent a much smaller displayed token amount when decimals are involved."
       ],
       [
-        "Confirm the transaction",
-        "A submitted transaction is not the same as a successful burn. Check the finalized transaction and the updated balance and supply. Do not repeat a submitted burn without checking its status."
+        "Understand whose tokens you can burn",
+        "Holding the mint authority doesn't give you the right to burn tokens from unrelated wallets. A burn requires the appropriate source-account owner or delegate authorization. Check the source account and transaction signer before proceeding. If you manage multiple wallets, make sure you selected the one whose balance is meant to change."
       ],
       [
-        "Token burns versus LP burns",
-        "Burning a token reduces its supply. Burning liquidity provider tokens may have separate consequences for rights to withdraw liquidity. Review the pool's actual rules rather than treating the two operations as interchangeable."
+        "Burning supply doesn't burn liquidity",
+        "A token burn reduces circulating or held supply, depending on which account you use. Burning a liquidity-provider token is a different operation that can affect rights to withdraw from a pool. Neither action guarantees a higher token price, more buyers or a safer market. Be precise about which token was burned and what the chain shows."
       ],
       [
-        "Walk through a burn before signing",
-        "The burn screen starts with the mint address and a source wallet you control. Once the token and balance have loaded, choose a specific quantity or the entire available balance. The important final check is not the button label; it is whether the mint, source account, displayed units and intended amount all match your decision. A successful burn removes those units permanently. Save the transaction signature and confirm the new token balance and mint supply before attempting another operation."
-      ],
-      [
-        "Avoid the two most common burn mistakes",
-        "First, check decimals. A token balance displayed in whole units may have a much larger raw integer amount on-chain, so the interface and token program must agree about the quantity. Second, check which token account is selected: similar tickers and images can refer to completely different mints. A partial burn leaves remaining tokens in the account, while a full-balance burn consumes the selected available amount. Neither can be undone by the wallet-recovery screen."
-      ],
-      [
-        "Burning tokens is not burning LP tokens",
-        "Token supply and pool ownership are different. An ordinary token burn does not automatically lock pool liquidity or change LP withdrawal permissions. Burning supply also does not guarantee an increase in token price. After a burn, verify the on-chain supply and source balance."
+        "Confirm the result before moving on",
+        "Once the burn transaction is finalized, verify both the source balance and the updated mint supply. Save the transaction signature. If the browser shows an error after signing, look up that original signature before sending another burn—the operation may already have succeeded."
       ]
     ],
     "faq": [
       [
-        "Can I burn Token-2022 tokens?",
-        "The existing burn screen supports eligible SPL and Token-2022 burns with valid account authorization."
+        "Can I burn just part of my tokens?",
+        "Yes. Choose a specific amount or the entire available balance."
       ],
       [
         "Can burned tokens be recovered?",
-        "No. A confirmed token burn is irreversible."
+        "No. A finalized burn permanently reduces the token supply."
       ],
       [
-        "Does burning tokens guarantee price appreciation?",
-        "No. Supply and market demand are distinct."
+        "Can I burn someone else's tokens?",
+        "Not without the appropriate authorization over the source account."
+      ],
+      [
+        "Does burning tokens guarantee a price increase?",
+        "No. Market value depends on much more than supply."
       ]
     ],
     "refs": [
@@ -229,11 +233,13 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-freeze-authority"
     ],
     "steps": [
-      "Open Burn Tokens and enter the exact mint address.",
-      "Review the source account and balance you are authorized to control.",
-      "Select a partial amount or Burn Entire Balance and confirm decimals.",
-      "Confirm the transaction and check the resulting supply. Burns are irreversible."
-    ]
+      "Open Burn Tokens and enter the mint address.",
+      "Review the source wallet and the tokens available to burn.",
+      "Choose a partial quantity or the full balance and confirm the amount.",
+      "Approve the burn and verify the resulting supply on-chain."
+    ],
+    "crumbLabel": "Burn Tokens",
+    "guideLead": "Choose a token and quantity, check the wallet you control, and understand what a permanent burn changes."
   },
   {
     "slug": "solana-freeze-authority",
