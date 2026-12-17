@@ -8,6 +8,5 @@ export const metadata = createMarketingMetadata({
   path: "/about",
   title: page.seoTitle,
   description: page.description,
-  published: page.approvedForPublication !== false,
 })
 export default function Page(){return <MarketingSupportingPage page={page!}/>}
