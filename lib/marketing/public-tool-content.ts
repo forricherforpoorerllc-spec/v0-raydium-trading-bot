@@ -1,13 +1,13 @@
 /** Draft editorial content. Publication is disabled until review and domain verification. */
-export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
+export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; ctaTitle?: string; ctaText?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
 export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-creator",
     "title": "Solana Token Creator — SPL Token Maker",
-    "desc": "Create a Solana SPL token with name, symbol, image, supply and decimals. Review mint and freeze authorities before signing in the existing token creator.",
-    "tag": "TOKEN CREATION",
+    "desc": "Create a Solana SPL token without writing code. Set its name, logo, supply and decimals, choose mint and freeze authority settings, and mint it in a guided workflow.",
+    "tag": "CREATE A SOLANA TOKEN",
     "href": "/dashboard/create-token",
-    "action": "Open token creator",
+    "action": "Create a Solana token",
     "sections": [
       [
         "What you configure",
@@ -85,10 +85,10 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "token-2022-creator",
     "title": "Solana Token-2022 Creator",
-    "desc": "Create a Solana Token-2022 mint with supported on-mint metadata and optional transfer fees. Check extension compatibility and authority settings first.",
-    "tag": "TOKEN STANDARDS",
+    "desc": "Create a Token-2022 token with on-mint metadata and optional transfer fees. Choose supported extensions, set the authorities, and mint from a guided form.",
+    "tag": "TOKEN-2022 CREATOR",
     "href": "/dashboard/create-token",
-    "action": "Open token creator",
+    "action": "Create a Token-2022 token",
     "sections": [
       [
         "How Token-2022 differs",
@@ -166,8 +166,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-burn",
     "title": "Solana Token Burn Tool",
-    "desc": "Burn SPL or Token-2022 tokens in an authorized wallet. Review partial or full-balance burns and irreversible supply changes.",
-    "tag": "TOKEN MANAGEMENT",
+    "desc": "Burn Solana tokens from a wallet you control. Choose the mint and amount, confirm the permanent supply reduction, and verify the transaction on-chain.",
+    "tag": "BURN SOLANA TOKENS",
     "href": "/dashboard/burn",
     "action": "Open token burn tool",
     "sections": [
@@ -238,10 +238,10 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-freeze-authority",
     "title": "Solana Freeze Authority",
-    "desc": "Use the existing freeze and thaw interface with the correct mint and authority. Learn what a frozen token account means before changing its state.",
-    "tag": "TOKEN MANAGEMENT",
+    "desc": "Freeze or thaw eligible token accounts using the mint’s freeze authority. Find the token, check account status, and submit an authorized change.",
+    "tag": "FREEZE & THAW TOKENS",
     "href": "/dashboard/freeze",
-    "action": "Review freeze authority",
+    "action": "Open freeze & thaw tool",
     "steps": [
       "Open Freeze Authority and enter the exact mint address.",
       "Inspect the authority and eligible token accounts before making a selection.",
@@ -302,8 +302,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-metadata",
     "title": "Token-2022 Metadata Editor",
-    "desc": "Update supported on-mint Token-2022 name, symbol or URI fields with the current metadata authority; review irreversible revocation.",
-    "tag": "TOKEN MANAGEMENT",
+    "desc": "Update supported Token-2022 name, ticker, and metadata URI fields with the proper authority. See what can be changed and how to verify the update.",
+    "tag": "EDIT TOKEN METADATA",
     "href": "/dashboard/token2022/metadata",
     "action": "Open metadata authority tool",
     "sections": [
@@ -370,8 +370,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "token-2022-transfer-fees",
     "title": "Token-2022 Transfer Fee Withdrawal",
-    "desc": "Inspect withheld Token-2022 transfer fees and review authorized withdrawal to an eligible token account.",
-    "tag": "TOKEN MANAGEMENT",
+    "desc": "Check and withdraw withheld Token-2022 transfer fees when you control the required authority. Review the amounts, recipients, and on-chain result.",
+    "tag": "TOKEN TRANSFER FEES",
     "href": "/dashboard/token2022/fees",
     "action": "Review withheld fees",
     "sections": [
@@ -434,8 +434,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "pump-fun-token-creator",
     "title": "Pump.fun Token Creator",
-    "desc": "Open the actual Pump.fun token creation form. Review token name, symbol, image upload, bonding-curve launch costs and on-chain confirmation.",
-    "tag": "LAUNCH INFORMATION",
+    "desc": "Create and launch a Solana token on Pump.fun with its name, ticker, image, and description. Review an optional creator buy and launch onto the bonding curve.",
+    "tag": "PUMP.FUN TOKEN LAUNCH",
     "sections": [
       [
         "A launch is not just a token mint",
@@ -500,7 +500,7 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-liquidity-pool"
     ],
     "href": "/dashboard/pumpfun",
-    "action": "Open Pump.fun token form",
+    "action": "Launch on Pump.fun",
     "steps": [
       "Open the Pump.fun form and choose Launch Token Only.",
       "Enter the name, symbol, description and a token image.",
@@ -510,64 +510,88 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "raydium-launchlab",
-    "title": "Raydium LaunchLab Token Launch",
-    "desc": "Explore the existing LaunchLab token form, bonding-curve launch steps, optional creator purchase, fees and pool-graduation checks.",
-    "tag": "LAUNCH INFORMATION",
+    "title": "Create a Token on Raydium LaunchLab",
+    "desc": "Launch a Solana token with your name, ticker, and image. Add an optional first buy, review the costs, and launch directly onto Raydium’s bonding curve.",
+    "tag": "RAYDIUM TOKEN LAUNCHPAD",
     "href": "/dashboard/launchlab",
-    "action": "Open LaunchLab form",
+    "action": "Launch on Raydium",
     "steps": [
-      "Open the Raydium LaunchLab form and check the selected venue.",
-      "Enter the name, ticker, description and artwork for the new token.",
-      "Review the curve launch settings, optional creator purchase, authorities and total cost.",
-      "After submission, verify the mint and launch state; check the destination pool separately if graduation occurs."
+      "Enter your token’s name, ticker, description, and logo.",
+      "Choose an optional creator buy of 0–10 SOL, or start without one.",
+      "Review the standard SOL-based launch, funding needed, and transaction fees.",
+      "Submit your launch and save the mint address to follow its on-chain progress."
     ],
     "sections": [
       [
-        "The right workflow for a new token",
-        "Raydium LaunchLab is a token launch venue, not just a shortcut to a standard mint. The development application has a LaunchLab-specific screen with token metadata fields and launch settings. Use it when you intend to launch through LaunchLab's supported standard route. If you already have a classic SPL mint and want a conventional liquidity pool, the separate Raydium pool creator is the more relevant starting point."
+        "Create a Solana token and launch it in one flow",
+        "With Raydium LaunchLab, you can create a new Solana token and open its initial trading market without manually setting up a separate liquidity pool. Add your token details, choose whether to make a creator purchase, and review the transaction before launching. This tool uses LaunchLab’s standard SOL-based curve. It does not offer the advanced custom-curve, supply, or vesting controls available in Raydium’s broader launch platform."
       ],
       [
-        "Prepare the token details",
-        "Give the token a clear name, a recognizable symbol and an accurate description. The form includes artwork upload or an image URL, so verify what you have permission to publish. The on-chain mint address—not the logo—is what uniquely identifies the asset. Check these fields before you reach the launch review stage; wallet and explorer displays may cache metadata after a successful transaction."
+        "Give your token a name, ticker, and image",
+        "Start with the details people will recognize: a token name, short ticker, description, and logo. You can upload artwork or provide an image link using the launch form. Add your website and social profiles if you have them. Check the spelling and artwork carefully, because other tokens can use similar names. The mint address—not the ticker—is the unique identifier you should share after launch."
       ],
       [
-        "Understand the bonding curve",
-        "A bonding curve is a pricing and liquidity mechanism set by the launch venue. The token's early market behavior follows that venue's rules; it is not equivalent to choosing an arbitrary opening price in an ordinary pool. A creator purchase, if selected, is a separate funded trading action. It should never be described as independent investor interest or as proof that the token is popular."
+        "How LaunchLab’s bonding curve works",
+        "When your token launches, buyers and sellers trade against a bonding curve rather than a traditional liquidity pool you fund yourself. The curve sets prices using its trading rules and the SOL collected through purchases. As trading changes the curve’s balances, the price available for the next trade can change too. This gives a new token an initial market, but it does not guarantee buyers, a particular price, or a successful launch."
       ],
       [
-        "Review what you will pay",
-        "The reviewed development configuration contains a platform launch charge, but that is not the whole transaction cost. Solana network fees, accounts, any creator purchase and venue-specific costs can change the total. Check the amount shown in the current application before signing. A public fee reference cannot replace the actual transaction review."
+        "Want to make the first buy? It’s optional",
+        "You can enter a creator purchase between 0 and 10 SOL in this application, or leave it at zero. The standard LaunchLab flow prepares that purchase with token creation in the same signed transaction. The SOL used for a purchase is trading capital, separate from the platform’s service charge. Choose an amount you are comfortable putting at market risk; a purchase from your own wallet is not evidence of demand from other traders."
       ],
       [
-        "Graduation and destination pools",
-        "A curve meeting its graduation conditions does not mean that the new destination pool address is already verified by this application's receipt. Read the returned launch and graduation state independently. When a destination is known, confirm its program, mint pair and canonical address using trusted on-chain data rather than assuming any similarly named pool is the right one."
+        "Know your launch costs before signing",
+        "The current development fee configuration lists a 0.045 SOL platform charge for a standard LaunchLab launch. You also need enough SOL for account creation, network fees, and any optional creator buy. The launch screen calculates an estimated funding requirement and shows the platform fee separately. These are development-source figures, not a verified production quote, so check the actual transaction and current fee terms before you approve it."
       ],
       [
-        "What to verify after launch",
-        "Keep the transaction signature, mint address and any available launch status reference. Confirm that the token was created under the expected program and that the launch venue reports the correct state. If the browser disconnects, check the original transaction or recovery reference before attempting a duplicate launch."
+        "What happens when the bonding curve completes?",
+        "Raydium’s LaunchLab is designed to graduate a token from its bonding curve to a Raydium constant-product (CPMM) liquidity pool once the curve reaches its configured funding threshold. That means the market can move from the launch phase into ordinary pool-based trading. Graduation is conditional—it is not guaranteed to happen. After any migration, verify the destination pool address, token pair, and recorded program on-chain rather than assuming a pool exists just because the mint launched."
+      ],
+      [
+        "LaunchLab, Pump.fun, or a Raydium pool?",
+        "Choose LaunchLab when you want to create a new token and begin trading through Raydium’s bonding-curve launch system. Choose Pump.fun if you want to launch through Pump.fun’s own curve and ecosystem. Choose the Raydium CPMM pool creator when you already have a compatible token mint and want to supply both sides of a liquidity pool yourself. They are different launch paths; you do not need to use all three."
+      ],
+      [
+        "After launch, share the right token details",
+        "Once your launch is submitted, keep the original transaction signature and new mint address. Use a Solana explorer to verify that creation finalized and check the curve’s current status. If the curve later graduates, verify the actual CPMM pool before linking people to it. If the browser loses the result, check the original transaction or recovery reference before starting another launch. It is safer than creating duplicate tokens by accident."
       ]
     ],
     "faq": [
       [
-        "Is LaunchLab the same as the Raydium CPMM pool creator?",
-        "No. LaunchLab creates a token on a launch venue; a standalone CPMM pool is a separate workflow for an existing mint."
+        "Do I need to create a liquidity pool before using LaunchLab?",
+        "No. LaunchLab starts a token on its bonding curve; an eligible token can move to a Raydium CPMM pool if it reaches the graduation threshold."
       ],
       [
-        "Does this page show a confirmed production launch?",
-        "No. It describes the supported development form. A successful live launch requires a finalized on-chain transaction."
+        "Can I upload a logo for my LaunchLab token?",
+        "Yes. The launch form supports an image upload or image URL alongside the name, ticker, and description."
       ],
       [
-        "Does a creator purchase represent independent demand?",
-        "No. An operator-controlled purchase is not evidence of independent market interest."
+        "Can I buy my own token when I launch?",
+        "Yes. The standard form supports an optional 0–10 SOL creator purchase. It is funded separately from the platform fee and carries trading risk."
+      ],
+      [
+        "Can I set a custom bonding curve or vesting schedule here?",
+        "Not in this standard application flow. Raydium’s broader LaunchLab platform has additional launch modes, but this form uses the standard SOL-based configuration."
+      ],
+      [
+        "How much does a LaunchLab launch cost?",
+        "The development configuration lists a 0.045 SOL base service fee. Network fees, account rent, and any creator purchase are extra. Check the live quote before signing."
+      ],
+      [
+        "What happens when a LaunchLab token graduates?",
+        "If the curve reaches its threshold and migration finalizes, the token transitions to a Raydium CPMM pool. Confirm the actual destination pool address on-chain."
       ]
     ],
     "refs": [
       [
-        "Raydium documentation",
-        "https://docs.raydium.io/"
+        "Raydium: Creating a LaunchLab token",
+        "https://github.com/raydium-io/raydium-docs-v1/blob/main/user-flows/creating-a-launchlab-token.mdx"
       ],
       [
-        "Solana token documentation",
+        "Raydium: LaunchLab overview and graduation",
+        "https://github.com/raydium-io/raydium-docs-v1/blob/main/products/launchlab/overview.mdx"
+      ],
+      [
+        "Solana: Token fundamentals",
         "https://solana.com/developers/docs/tokens"
       ]
     ],
@@ -575,13 +599,15 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "pump-fun-token-creator",
       "raydium-pool-creator",
       "solana-token-creator"
-    ]
+    ],
+    "ctaTitle": "Ready to launch on Raydium?",
+    "ctaText": "Have your token name, ticker, and artwork ready? Open LaunchLab to review the launch settings and SOL required before signing."
   },
   {
     "slug": "solana-liquidity-pool",
     "title": "Solana Liquidity Pools",
-    "desc": "Understand pool types, initial reserves, LP ownership and the costs involved in adding liquidity.",
-    "tag": "LIQUIDITY INFORMATION",
+    "desc": "Learn how Solana liquidity pools work, what sets their starting price, and how to choose a Raydium or PumpSwap market for an existing token.",
+    "tag": "SOLANA LIQUIDITY GUIDE",
     "sections": [
       [
         "Start by deciding what you need",
@@ -641,10 +667,10 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "raydium-pool-creator",
     "href": "/dashboard/create-pool?mode=pool",
-    "action": "Open CPMM pool creator",
+    "action": "Create a Raydium pool",
     "title": "Raydium CPMM Pool Creator",
-    "desc": "Create a Raydium CPMM liquidity pool using the existing pool-only form. Review token compatibility, initial liquidity and costs.",
-    "tag": "LIQUIDITY INFORMATION",
+    "desc": "Create a Raydium CPMM liquidity pool for an existing Solana token. Choose how much SOL and token supply to add, review the costs, and deploy your pool.",
+    "tag": "RAYDIUM POOL CREATOR",
     "sections": [
       [
         "CPMM and AMM V4",
@@ -722,10 +748,10 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "pumpswap-pool-creator",
     "title": "PumpSwap Pool Creator",
-    "desc": "Open the existing PumpSwap pool form for a compatible classic SPL mint. Check liquidity inputs, costs and pool identity before committing assets.",
-    "tag": "LIQUIDITY INFORMATION",
+    "desc": "Create a PumpSwap liquidity pool for a compatible SPL token you already own. Set the SOL and token deposits, review fees, and verify your new pool.",
+    "tag": "PUMPSWAP LIQUIDITY",
     "href": "/dashboard/pumpswap",
-    "action": "Open PumpSwap pool form",
+    "action": "Create a PumpSwap pool",
     "steps": [
       "Open the PumpSwap pool form and enter the existing compatible SPL mint.",
       "Review the wallet, token program and token/SOL liquidity amounts.",
@@ -791,10 +817,10 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-wallet-tools",
     "title": "Solana Wallet and Session Tools",
-    "desc": "View existing session wallets, check live-reported SOL and token balances, and understand the difference between admin and trading wallets.",
-    "tag": "WALLET INFORMATION",
+    "desc": "See the wallets in each trading session, check SOL and token balances, and manage eligible distributions and collections from one dashboard.",
+    "tag": "SOLANA WALLET MANAGEMENT",
     "href": "/dashboard/wallets",
-    "action": "Open wallet dashboard",
+    "action": "Manage session wallets",
     "steps": [
       "Open Wallets and choose the correct existing session.",
       "Review the admin and trading wallet roles, then refresh reported balances.",
@@ -855,10 +881,10 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "wallet-recovery",
     "title": "Solana Session and Wallet Recovery",
-    "desc": "Find an existing session, review settlement status, and distinguish access restoration from authorized on-chain asset recovery.",
-    "tag": "WALLET INFORMATION",
+    "desc": "Find an existing trading session, restore access, and recover eligible remaining SOL or account rent with the required permissions.",
+    "tag": "SESSION & WALLET RECOVERY",
     "href": "/dashboard/recover",
-    "action": "Open session recovery",
+    "action": "Recover a session",
     "steps": [
       "Open Recovery and identify the original session and its status.",
       "Review whether you need session restoration, settlement, or eligible empty-account closure.",
@@ -919,8 +945,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-volume-bot",
     "title": "Solana Volume Bot: Feature Information",
-    "desc": "Understand the metrics and limits of the existing Solana Volume Bot. Recorded trades and wallet counts don't automatically show independent market interest.",
-    "tag": "MARKET EDUCATION",
+    "desc": "See what a Solana volume bot does, how transaction counts and wallet metrics are measured, and why trading activity is not the same as independent demand.",
+    "tag": "SOLANA VOLUME BOT GUIDE",
     "sections": [
       [
         "What the application tracks",
