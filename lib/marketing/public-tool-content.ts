@@ -1,10 +1,10 @@
 /** Draft editorial content. Publication is disabled until review and domain verification. */
-export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; sections: string[][]; faq: string[][]; refs: string[][]; related: string[] }
+export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
 export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-creator",
-    "title": "Solana Token Creator",
-    "desc": "Understand classic SPL token creation, metadata, supply, decimals and authority choices before creating a token.",
+    "title": "Solana Token Creator — SPL Token Maker",
+    "desc": "Create a Solana SPL token with name, symbol, image, supply and decimals. Review mint and freeze authorities before signing in the existing token creator.",
     "tag": "TOKEN CREATION",
     "href": "/dashboard/create-token",
     "action": "Open token creator",
@@ -28,38 +28,64 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "SPL or Token-2022?",
         "Classic SPL is the established token program. Token-2022 supports additional extensions, but compatibility depends on the wallet, exchange and exact extension. Use the separate Token-2022 overview to review those differences. Do not assume every token is compatible with every liquidity venue."
+      ],
+      [
+        "Create a Solana SPL token using the existing token maker",
+        "The Solana token creator in this app is a browser-based form. Choose Classic SPL, add the name, symbol, description and artwork, then review token supply, decimals and authority settings. The app supports image upload and a later review step. The form creates a mint when the transaction succeeds; it does not automatically create liquidity or a trading market."
+      ],
+      [
+        "Token image, symbol and metadata",
+        "A mint address, not a ticker or image, uniquely identifies the token. Wallets can display a symbol, image and metadata URI; unrelated tokens can reuse similar names. Confirm the metadata location, use artwork you own, and check the final mint address before sharing it."
+      ],
+      [
+        "What token supply and decimals mean",
+        "Supply represents token units issued, while decimals control how fractional amounts are displayed. Neither setting guarantees a price. If the mint authority remains active, more units could potentially be issued. Freeze authority controls supported token-account restrictions; permanent revocation removes the ability to use that authority in the future."
+      ],
+      [
+        "Next step after creating a mint",
+        "Check the transaction and mint address independently. If you need extensions such as on-mint metadata or transfer fees, compare the separate Token-2022 creator. To provide liquidity later, first confirm the chosen token program is supported by the intended pool route."
       ]
     ],
     "faq": [
       [
-        "Does creation automatically make a token tradable?",
-        "No. A mint is not a market; liquidity and exchange compatibility are separate."
+        "Can I create an SPL token without coding?",
+        "The existing browser form provides a token creation workflow; a successful on-chain operation still requires proper authorization and transaction funding."
       ],
       [
-        "Can a revoked authority be restored?",
-        "No. Review authority settings before making an irreversible change."
+        "Can I upload a Solana token image?",
+        "Yes, the current form includes image upload or URI inputs. Verify that finalized metadata references the intended image."
+      ],
+      [
+        "Does creating a token create liquidity?",
+        "No. Mint creation and liquidity pool creation are separate operations."
       ]
     ],
     "refs": [
       [
-        "Solana token documentation",
-        "https://solana.com/developers/docs/tokens"
+        "Create a mint — Solana",
+        "https://solana.com/developers/docs/tokens/basics/create-mint"
       ],
       [
-        "Metaplex metadata documentation",
-        "https://solana.com/developers/docs/tokens/metaplex"
+        "Token programs — Solana",
+        "https://solana.com/developers/docs/tokens"
       ]
     ],
     "related": [
       "token-2022-creator",
       "solana-token-metadata",
       "solana-token-burn"
+    ],
+    "steps": [
+      "Open Create Token and select Classic SPL in the token-program step.",
+      "Enter the token name, ticker and description, and upload a token image or use a supported image URI.",
+      "Set supply and decimals. Review mint and freeze authority choices, then check the total cost.",
+      "After confirmation, verify the mint address, program, supply and authorities on-chain."
     ]
   },
   {
     "slug": "token-2022-creator",
-    "title": "Token-2022 Creator",
-    "desc": "Compare Token-2022 on-mint metadata, transfer fees and authority options with classic SPL before choosing a standard.",
+    "title": "Solana Token-2022 Creator",
+    "desc": "Create a Solana Token-2022 mint with supported on-mint metadata and optional transfer fees. Check extension compatibility and authority settings first.",
     "tag": "TOKEN STANDARDS",
     "href": "/dashboard/create-token",
     "action": "Open token creator",
@@ -83,34 +109,64 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "Verify on-chain state",
         "After creation, check the mint's owner program, decimals, supply and initialized extensions. Confirm fee settings and metadata separately from the display shown in a wallet."
+      ],
+      [
+        "Create a Token-2022 token with supported extensions",
+        "Token-2022 is a distinct Solana token program. The existing app lets you select it in the token creator and includes selected on-mint metadata and transfer-fee options. It does not expose every Token-2022 extension. The choice of program is significant and should be checked before the mint is created."
+      ],
+      [
+        "On-mint metadata versus classic SPL metadata",
+        "Classic SPL tokens typically use a separate Metaplex metadata account. Token-2022 can instead initialize metadata directly on the mint through extensions. The app has a separate Token-2022 metadata-authority tool for supported on-mint edits, not a generic editor for all classic SPL tokens."
+      ],
+      [
+        "Transfer-fee settings and withheld fees",
+        "A Token-2022 transfer-fee configuration can withhold a token-denominated amount on transfers. The creation form includes a rate in basis points and a raw maximum fee. Withheld-fee withdrawal and fee-setting changes are different authority operations. Describe those costs clearly to users."
+      ],
+      [
+        "Check wallet and pool compatibility",
+        "Not every exchange or AMM accepts each Token-2022 extension. In particular, a classic SPL Raydium CPMM form should not be assumed to support an extension-bearing Token-2022 mint. Verify the exact protocol and extension combination before funding a launch or pool."
       ]
     ],
     "faq": [
       [
-        "Are all Token-2022 extensions available here?",
-        "No. The current form supports specific metadata and transfer-fee options."
+        "Can a classic SPL token be converted to Token-2022 in place?",
+        "No. Its token program is part of the mint's identity."
       ],
       [
-        "Can a classic SPL mint be converted in place?",
-        "The token program is part of the mint's identity; do not treat selecting another standard as editing an existing mint."
+        "Does this creator include every Token-2022 extension?",
+        "No. It supports selected metadata and transfer-fee features."
+      ],
+      [
+        "Do all Solana pools support Token-2022?",
+        "No. Compatibility depends on the protocol and specific extensions."
       ]
     ],
     "refs": [
       [
-        "Solana Token-2022 extension guide",
-        "https://www.solana-program.com/docs/token-2022/extensions"
+        "Token-2022 extensions — Solana",
+        "https://solana.com/developers/docs/tokens/extensions"
+      ],
+      [
+        "Transfer fees — Solana",
+        "https://solana.com/developers/docs/tokens/extensions/transfer-fees"
       ]
     ],
     "related": [
       "solana-token-creator",
       "solana-token-metadata",
       "token-2022-transfer-fees"
+    ],
+    "steps": [
+      "Open Create Token and select Token-2022 instead of Classic SPL.",
+      "Enter token details, supply, decimals and supported on-mint metadata.",
+      "If needed, configure the transfer-fee rate, maximum fee and available authorities.",
+      "Review costs and verify the mint program and enabled extensions after confirmation."
     ]
   },
   {
     "slug": "solana-token-burn",
-    "title": "Burn Solana Tokens",
-    "desc": "Learn how authorized SPL and Token-2022 burns reduce token supply and why confirmed burns cannot be reversed.",
+    "title": "Solana Token Burn Tool",
+    "desc": "Burn SPL or Token-2022 tokens in an authorized wallet. Review partial or full-balance burns and irreversible supply changes.",
     "tag": "TOKEN MANAGEMENT",
     "href": "/dashboard/burn",
     "action": "Open token burn tool",
@@ -134,27 +190,49 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "Token burns versus LP burns",
         "Burning a token reduces its supply. Burning liquidity provider tokens may have separate consequences for rights to withdraw liquidity. Review the pool's actual rules rather than treating the two operations as interchangeable."
+      ],
+      [
+        "Burn SPL or Token-2022 tokens from a wallet",
+        "The existing token burn screen accepts a mint address and an authorized wallet. It displays token information, allows an amount to be entered and includes a Burn Entire Balance option. A valid burn removes token units from the source account and reduces the mint supply."
+      ],
+      [
+        "Partial burn versus full-balance burn",
+        "A partial burn destroys the specified quantity. Burning an entire balance removes every available unit selected in the source account. Confirm the mint, decimals and precise amount before signing. Once a burn is finalized, a later wallet recovery operation cannot restore the tokens."
+      ],
+      [
+        "Burning tokens is not burning LP tokens",
+        "Token supply and pool ownership are different. An ordinary token burn does not automatically lock pool liquidity or change LP withdrawal permissions. Burning supply also does not guarantee an increase in token price. After a burn, verify the on-chain supply and source balance."
       ]
     ],
     "faq": [
       [
-        "Can burned tokens be recovered?",
-        "A confirmed burn cannot be reversed."
+        "Can I burn Token-2022 tokens?",
+        "The existing burn screen supports eligible SPL and Token-2022 burns with valid account authorization."
       ],
       [
-        "Does a burn guarantee a higher price?",
-        "No. Supply and market demand are different; price can fall even when supply falls."
+        "Can burned tokens be recovered?",
+        "No. A confirmed token burn is irreversible."
+      ],
+      [
+        "Does burning tokens guarantee price appreciation?",
+        "No. Supply and market demand are distinct."
       ]
     ],
     "refs": [
       [
-        "Solana burn instruction reference",
+        "Burn tokens — Solana",
         "https://solana.com/developers/docs/tokens/basics/burn-tokens"
       ]
     ],
     "related": [
       "solana-token-creator",
       "solana-freeze-authority"
+    ],
+    "steps": [
+      "Open Burn Tokens and enter the exact mint address.",
+      "Review the source account and balance you are authorized to control.",
+      "Select a partial amount or Burn Entire Balance and confirm decimals.",
+      "Confirm the transaction and check the resulting supply. Burns are irreversible."
     ]
   },
   {
@@ -209,8 +287,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "solana-token-metadata",
-    "title": "Token-2022 Metadata Authority",
-    "desc": "Review supported on-mint metadata updates and the permissions needed to change or revoke Token-2022 metadata authority.",
+    "title": "Token-2022 Metadata Editor",
+    "desc": "Update supported on-mint Token-2022 name, symbol or URI fields with the current metadata authority; review irreversible revocation.",
     "tag": "TOKEN MANAGEMENT",
     "href": "/dashboard/token2022/metadata",
     "action": "Open metadata authority tool",
@@ -234,33 +312,51 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "Verification",
         "Verify the on-chain record and transaction result. Wallets and explorers may cache displayed metadata, so the updated record and a refreshed user interface can appear at different times."
+      ],
+      [
+        "Update Token-2022 on-mint metadata",
+        "The existing metadata tool can update a supported on-mint token name, symbol or metadata URI, or revoke metadata update authority. It does not imply a classic SPL Metaplex editor. A mint address identifies the token while its display name and image can be cached independently."
+      ],
+      [
+        "Authority and permanence",
+        "An update requires the correct metadata update authority. Token ownership does not automatically grant this permission. Permanent authority revocation prevents later metadata edits. Verify the URI points to valid project information before revoking the ability to change it."
       ]
     ],
     "faq": [
       [
-        "Does changing a name change the mint address?",
-        "No. A mint address is the token's on-chain identifier."
+        "Can this edit any classic SPL token?",
+        "No. This specific tool covers supported Token-2022 on-mint metadata."
       ],
       [
-        "Can all SPL metadata be updated here?",
-        "No. This page covers the supported Token-2022 on-mint metadata tool."
+        "Does a name change alter the mint address?",
+        "No."
+      ],
+      [
+        "Can a revoked metadata update authority be restored?",
+        "No. Revocation is permanent."
       ]
     ],
     "refs": [
       [
-        "Solana Token-2022 metadata reference",
+        "On-mint metadata — Solana",
         "https://solana.com/developers/docs/tokens/extensions/metadata"
       ]
     ],
     "related": [
       "token-2022-creator",
       "solana-token-creator"
+    ],
+    "steps": [
+      "Open the Token-2022 Metadata Authority tool and enter the mint.",
+      "Provide the current authorized metadata update wallet.",
+      "Choose name, symbol or URI to update, or review permanent revocation.",
+      "Verify the finalized on-mint metadata state."
     ]
   },
   {
     "slug": "token-2022-transfer-fees",
-    "title": "Token-2022 Transfer Fees",
-    "desc": "Understand withheld Token-2022 transfer fees, withdrawal authority and the difference between token fees and SOL network costs.",
+    "title": "Token-2022 Transfer Fee Withdrawal",
+    "desc": "Inspect withheld Token-2022 transfer fees and review authorized withdrawal to an eligible token account.",
     "tag": "TOKEN MANAGEMENT",
     "href": "/dashboard/token2022/fees",
     "action": "Review withheld fees",
@@ -284,33 +380,47 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "Disclose token fees",
         "Users should know whether transfers are subject to fees and what limits apply. The presence of a transfer-fee extension does not guarantee compatibility with every pool or wallet."
+      ],
+      [
+        "What are Token-2022 withheld transfer fees?",
+        "The Token-2022 transfer-fee extension can withhold part of a transfer in units of the token being transferred. This is distinct from the Solana network fee, which is paid in SOL. Fee rate, maximum fee and withheld amounts are separately recorded on token-program accounts."
+      ],
+      [
+        "Who can withdraw withheld fees?",
+        "Only the configured withdrawal authority may authorize fee withdrawal. Moving withheld fees is not the same as changing the fee rate, and it is not permission to withdraw ordinary holder balances. The app exposes an authorized Token-2022 withheld-fee workflow."
       ]
     ],
     "faq": [
       [
-        "Are withheld fees SOL?",
-        "They are denominated in the affected token, not necessarily SOL."
+        "Are withheld fees denominated in SOL?",
+        "Not generally. They are withheld in units of the affected token."
       ],
       [
-        "Can anybody withdraw withheld fees?",
-        "No. A valid configured withdrawal authority is required."
+        "Can any holder withdraw them?",
+        "No, the configured fee withdrawal authority must authorize withdrawal."
       ]
     ],
     "refs": [
       [
-        "Solana transfer fee extension reference",
+        "Transfer fees — Solana",
         "https://solana.com/developers/docs/tokens/extensions/transfer-fees"
       ]
     ],
     "related": [
       "token-2022-creator",
       "solana-token-metadata"
+    ],
+    "steps": [
+      "Identify the Token-2022 mint with the transfer-fee extension.",
+      "Inspect the withheld amount and configured withdrawal authority.",
+      "Review the destination token account and the authorized operation.",
+      "Confirm and check resulting balances on-chain."
     ]
   },
   {
     "slug": "pump-fun-token-creator",
-    "title": "Understanding Pump.fun Token Creation",
-    "desc": "Learn how bonding-curve token launches differ from ordinary token minting, including metadata, fees and graduation.",
+    "title": "Pump.fun Token Creator",
+    "desc": "Open the actual Pump.fun token creation form. Review token name, symbol, image upload, bonding-curve launch costs and on-chain confirmation.",
     "tag": "LAUNCH INFORMATION",
     "sections": [
       [
@@ -332,32 +442,56 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "Market activity and risk",
         "Transaction activity does not establish independent demand. Do not use coordinated transactions to misrepresent a token's popularity, price or liquidity. Token buyers can lose their entire investment."
+      ],
+      [
+        "Inside the Pump.fun token creation form",
+        "The existing app contains a Pump.fun launch screen with a Launch Token Only choice. Its token-details step includes the name, symbol, description and an image requirement. The screenshot on this page is a real development-browser capture of the form before submission, not proof that a new mint or destination pool was created."
+      ],
+      [
+        "Pump.fun bonding curves versus a standard mint",
+        "A Pump.fun token launch follows the venue's bonding-curve process rather than only initializing a standalone SPL mint. The mint address, curve and any later destination pool are distinct on-chain states. Confirm each record rather than assuming a token has graduated just because its creation completed."
+      ],
+      [
+        "Review fees and post-launch state",
+        "The code includes a Pump.fun platform fee, but a service charge is not the whole launch budget. Network fees and venue-specific requirements may also apply. After creation, verify the mint and transaction; token buyers can still experience liquidity and market risk."
       ]
     ],
     "faq": [
       [
-        "Does a new mint guarantee a liquid market?",
-        "No. Venue rules and actual pool state determine availability."
+        "Does this tool include token image upload?",
+        "The existing Pump.fun token-details form includes an image field."
       ],
       [
-        "Are launch fees the same as network fees?",
-        "No. Platform, protocol and network costs are separate."
+        "Does token creation guarantee a liquidity pool?",
+        "No. Bonding-curve state and any later graduation must be verified separately."
+      ],
+      [
+        "Is the base platform fee the total cost?",
+        "No. Network, protocol and other requirements may add to it."
       ]
     ],
     "refs": [
       [
-        "Pump.fun",
+        "Pump.fun official platform",
         "https://pump.fun/"
       ],
       [
-        "Solana token documentation",
-        "https://solana.com/developers/docs/tokens"
+        "Solana mint documentation",
+        "https://solana.com/developers/docs/tokens/basics/create-mint"
       ]
     ],
     "related": [
       "solana-token-creator",
       "raydium-launchlab",
       "solana-liquidity-pool"
+    ],
+    "href": "/dashboard/pumpfun",
+    "action": "Open Pump.fun token form",
+    "steps": [
+      "Open the Pump.fun form and choose Launch Token Only.",
+      "Enter the name, symbol, description and a token image.",
+      "Review venue, network and platform costs for the intended token launch.",
+      "Verify the confirmed mint and launch records after any authorized submission."
     ]
   },
   {
@@ -470,8 +604,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "slug": "raydium-pool-creator",
     "href": "/dashboard/create-pool?mode=pool",
     "action": "Open CPMM pool creator",
-    "title": "Raydium Liquidity Pool Types",
-    "desc": "Understand the distinction between Raydium CPMM and AMM V4 and review the requirements for ordinary pool creation.",
+    "title": "Raydium CPMM Pool Creator",
+    "desc": "Create a Raydium CPMM liquidity pool using the existing pool-only form. Review token compatibility, initial liquidity and costs.",
     "tag": "LIQUIDITY INFORMATION",
     "sections": [
       [
@@ -493,28 +627,58 @@ export const publicToolContent: readonly PublicToolContent[] = [
       [
         "Pool identification",
         "Verify the actual mint pair, pool address and owner program after creation. Check the confirmed status before retrying an uncertain operation."
+      ],
+      [
+        "Create a Raydium CPMM liquidity pool",
+        "The existing app has a direct Create Pool Only route for CPMM. Its wizard begins with an existing token mint address and the configured pool setup. This page is not a claim that every Token-2022 extension or other Raydium pool model is supported."
+      ],
+      [
+        "Liquidity deposits versus service fees",
+        "A CPMM pool requires initial assets as reserves, as well as network fees, pool account rent, protocol costs and a service charge. The reviewed application configuration lists a 0.09 SOL base platform fee for CPMM pool-only creation. It is not an all-in quote and does not include the deposited liquidity."
+      ],
+      [
+        "Pool price and LP ownership",
+        "A constant-product pool calculates swaps from its reserves. The initial reserve ratio affects the starting exchange rate but does not establish fair value. Review who receives liquidity-provider ownership, the destination vaults and withdrawal permissions. Verify the actual pool address rather than relying only on a launch receipt."
+      ],
+      [
+        "CPMM versus AMM V4 and PumpSwap",
+        "These are distinct programs with different requirements. A token supported in one pool does not automatically work in another. Review protocol compatibility and the intended mint pair before depositing liquidity."
       ]
     ],
     "faq": [
       [
-        "Does this mean Token-2022 pools are supported?",
-        "No. The current classic SPL pool path does not establish verified Token-2022 support."
+        "Is the Raydium CPMM form already in the app?",
+        "Yes. The linked dashboard route opens the existing pool-only wizard."
       ],
       [
-        "Are pool fees and liquidity the same?",
-        "No. Liquidity is a deposit into the pool; platform and protocol fees are charges."
+        "Is 0.09 SOL the whole pool cost?",
+        "No. It is the reviewed base application fee, not liquidity, protocol costs or network charges."
+      ],
+      [
+        "Are Token-2022 pools universally supported here?",
+        "No general Token-2022 compatibility is claimed for the classic SPL CPMM path."
       ]
     ],
     "refs": [
       [
         "Raydium documentation",
         "https://docs.raydium.io/"
+      ],
+      [
+        "Solana tokens",
+        "https://solana.com/developers/docs/tokens"
       ]
     ],
     "related": [
       "solana-liquidity-pool",
       "pumpswap-pool-creator",
       "solana-token-creator"
+    ],
+    "steps": [
+      "Open the CPMM Create Pool Only form.",
+      "Enter the mint address of an existing compatible token and check its program.",
+      "Review initial token and SOL liquidity, service charge and account costs.",
+      "Verify the confirmed pool address, token pair and LP ownership after creation."
     ]
   },
   {
