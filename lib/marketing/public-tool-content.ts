@@ -774,8 +774,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     ],
     "refs": [
       [
-        "Pump.fun",
-        "https://pump.fun/"
+        "Pump.fun official fees",
+        "https://pump.fun/docs/fees"
       ],
       [
         "Solana token documentation",
