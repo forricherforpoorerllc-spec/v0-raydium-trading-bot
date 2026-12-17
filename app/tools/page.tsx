@@ -1,9 +1,10 @@
 import { MarketingShell } from "@/components/marketing/Shell"
 import { MarketingToolCard } from "@/components/marketing/ToolCard"
 import { MarketingBreadcrumbs } from "@/components/marketing/Breadcrumbs"
-import { publicToolContent } from "@/lib/marketing/public-tool-content"
+import { publicCategories, categoryTools } from "@/lib/marketing/public-categories"
 import { createMarketingMetadata } from "@/lib/marketing/metadata"
-export const metadata = createMarketingMetadata({path:"/tools",title:"Solana Token Tools",description:"Browse token creation and management tools for classic SPL and supported Token-2022 operations."})
-export default function ToolsPage() {
-  return <MarketingShell><div className="mx-auto max-w-7xl px-5 py-10 sm:px-8"><MarketingBreadcrumbs items={[{label:"Tools"}]}/><h1 className="mt-6 text-4xl font-bold tracking-tight">Solana token tools</h1><p className="mt-4 max-w-2xl text-lg text-muted-foreground">Token creation, standards and management. Explore each operation, the requirements and what changes on-chain.</p><div className="mt-8 grid gap-3 min-[370px]:grid-cols-2 lg:grid-cols-3">{publicToolContent.map((tool,index)=><MarketingToolCard key={tool.slug} tool={tool} index={index}/>)}</div></div></MarketingShell>
+export const metadata=createMarketingMetadata({path:"/tools",title:"Solana Token Tools and Information",description:"Browse token creation, token management, liquidity and launch information, and wallet safety resources."})
+export default function ToolsPage(){
+ return <MarketingShell><section className="sl-hero border-b border-border"><div className="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-14"><MarketingBreadcrumbs items={[{label:"Tools"}]}/><p className="sl-eyebrow mt-6">TOOL DIRECTORY</p><h1 className="mt-2 text-4xl font-bold tracking-tight sm:text-5xl">Solana tools and resources</h1><p className="mt-4 max-w-2xl text-lg leading-7 text-muted-foreground">Choose a token operation or explore the relevant protocol, permissions and costs.</p><nav aria-label="Tool categories" className="mt-6 flex flex-wrap gap-2">{publicCategories.map(c=><a key={c.id} href={"#"+c.id} className="sl-secondary">{c.title}</a>)}</nav></div></section>
+ <div className="mx-auto max-w-7xl space-y-12 px-5 py-10 sm:px-8">{publicCategories.map((category,i)=><section key={category.id} id={category.id}><p className="sl-eyebrow">{String(i+1).padStart(2,"0")} / {category.title.toUpperCase()}</p><h2 className="mt-2 text-2xl font-semibold tracking-tight">{category.title}</h2><p className="mt-2 text-muted-foreground">{category.description}</p><div className="mt-5 grid grid-cols-1 gap-3 min-[370px]:grid-cols-2 lg:grid-cols-3">{categoryTools(category).map((tool,index)=><MarketingToolCard key={tool.slug} tool={tool} index={index}/>)}</div></section>)}</div></MarketingShell>
 }
