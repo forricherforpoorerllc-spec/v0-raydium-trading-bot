@@ -56,7 +56,7 @@ export const seoTargets = {
     ]
   },
   "solana-freeze-authority": {
-    "seoTitle": "Solana Freeze Authority | Token-2022",
+    "seoTitle": "Solana Freeze Authority | Freeze & Thaw Tokens",
     "primary": "Solana freeze authority",
     "secondary": [
       "freeze thaw token accounts"
