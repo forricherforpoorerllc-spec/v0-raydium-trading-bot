@@ -30,16 +30,16 @@ export const publicToolContent: readonly PublicToolContent[] = [
         "Classic SPL is the established token program. Token-2022 supports additional extensions, but compatibility depends on the wallet, exchange and exact extension. Use the separate Token-2022 overview to review those differences. Do not assume every token is compatible with every liquidity venue."
       ],
       [
-        "Create a Solana SPL token using the existing token maker",
-        "The Solana token creator in this app is a browser-based form. Choose Classic SPL, add the name, symbol, description and artwork, then review token supply, decimals and authority settings. The app supports image upload and a later review step. The form creates a mint when the transaction succeeds; it does not automatically create liquidity or a trading market."
+        "From draft details to an on-chain mint",
+        "Start with the token program, then enter the name, ticker, description and image. The next screen is where supply, decimals and authorities deserve a second look. Don't rush through those settings: a typo in the display name is inconvenient, but an incorrect authority choice can affect what you are able to do later. Review the actual transaction cost before signing. Once the operation confirms, copy the mint address from the result rather than relying on the token name to find it."
       ],
       [
-        "Token image, symbol and metadata",
-        "A mint address, not a ticker or image, uniquely identifies the token. Wallets can display a symbol, image and metadata URI; unrelated tokens can reuse similar names. Confirm the metadata location, use artwork you own, and check the final mint address before sharing it."
+        "Why a token image may not show up immediately",
+        "The image and symbol help people recognize a token, but they are not part of its unique identity. Wallets and explorers read metadata from their own services and may cache what they have already seen. If the image looks wrong, first check the metadata URI and the mint address in the transaction record; repeatedly creating new tokens will not fix a broken image reference. Use a stable asset URL and artwork you have the right to publish."
       ],
       [
-        "What token supply and decimals mean",
-        "Supply represents token units issued, while decimals control how fractional amounts are displayed. Neither setting guarantees a price. If the mint authority remains active, more units could potentially be issued. Freeze authority controls supported token-account restrictions; permanent revocation removes the ability to use that authority in the future."
+        "Supply and decimals, with a practical example",
+        "If you create one million tokens with nine decimal places, the supply is still one million displayed tokens; nine decimals simply allows smaller fractional transfers. Decimals do not multiply the number of tokens shown to users. Think through both settings before the mint is initialized, and decide whether anyone should retain mint authority to issue more later. A token with a fixed supply still needs an actual use case and market participants; supply alone tells you nothing about demand."
       ],
       [
         "Next step after creating a mint",
@@ -111,16 +111,16 @@ export const publicToolContent: readonly PublicToolContent[] = [
         "After creation, check the mint's owner program, decimals, supply and initialized extensions. Confirm fee settings and metadata separately from the display shown in a wallet."
       ],
       [
-        "Create a Token-2022 token with supported extensions",
-        "Token-2022 is a distinct Solana token program. The existing app lets you select it in the token creator and includes selected on-mint metadata and transfer-fee options. It does not expose every Token-2022 extension. The choice of program is significant and should be checked before the mint is created."
+        "Pick the extensions before creating the mint",
+        "Token-2022 is useful when a project genuinely needs an extension, not simply because it is newer. For example, on-mint metadata and transfer-fee configuration solve different problems and require different authority decisions. Choose only the options this creator actually exposes, then check whether your intended wallet, exchange or pool supports that exact combination. After creation, verify the owner program and initialized extensions on-chain. You cannot turn an existing classic SPL mint into a Token-2022 mint by changing its metadata."
       ],
       [
         "On-mint metadata versus classic SPL metadata",
         "Classic SPL tokens typically use a separate Metaplex metadata account. Token-2022 can instead initialize metadata directly on the mint through extensions. The app has a separate Token-2022 metadata-authority tool for supported on-mint edits, not a generic editor for all classic SPL tokens."
       ],
       [
-        "Transfer-fee settings and withheld fees",
-        "A Token-2022 transfer-fee configuration can withhold a token-denominated amount on transfers. The creation form includes a rate in basis points and a raw maximum fee. Withheld-fee withdrawal and fee-setting changes are different authority operations. Describe those costs clearly to users."
+        "What a Token-2022 transfer fee means for holders",
+        "A Token-2022 transfer fee is configured on the token itself, not added by this website each time someone visits a page. Eligible transfers can withhold part of the transferred tokens under the configured basis-point rate and maximum; that amount is denominated in the token, not SOL. Holders should be able to understand the rule before transacting. Withdrawing accumulated withheld amounts is a separate authorized operation, and a token fee should never be confused with the platform's own creation or launch charge."
       ],
       [
         "Check wallet and pool compatibility",
@@ -192,12 +192,12 @@ export const publicToolContent: readonly PublicToolContent[] = [
         "Burning a token reduces its supply. Burning liquidity provider tokens may have separate consequences for rights to withdraw liquidity. Review the pool's actual rules rather than treating the two operations as interchangeable."
       ],
       [
-        "Burn SPL or Token-2022 tokens from a wallet",
-        "The existing token burn screen accepts a mint address and an authorized wallet. It displays token information, allows an amount to be entered and includes a Burn Entire Balance option. A valid burn removes token units from the source account and reduces the mint supply."
+        "Walk through a burn before signing",
+        "The burn screen starts with the mint address and a source wallet you control. Once the token and balance have loaded, choose a specific quantity or the entire available balance. The important final check is not the button label; it is whether the mint, source account, displayed units and intended amount all match your decision. A successful burn removes those units permanently. Save the transaction signature and confirm the new token balance and mint supply before attempting another operation."
       ],
       [
-        "Partial burn versus full-balance burn",
-        "A partial burn destroys the specified quantity. Burning an entire balance removes every available unit selected in the source account. Confirm the mint, decimals and precise amount before signing. Once a burn is finalized, a later wallet recovery operation cannot restore the tokens."
+        "Avoid the two most common burn mistakes",
+        "First, check decimals. A token balance displayed in whole units may have a much larger raw integer amount on-chain, so the interface and token program must agree about the quantity. Second, check which token account is selected: similar tickers and images can refer to completely different mints. A partial burn leaves remaining tokens in the account, while a full-balance burn consumes the selected available amount. Neither can be undone by the wallet-recovery screen."
       ],
       [
         "Burning tokens is not burning LP tokens",
@@ -314,8 +314,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
         "Verify the on-chain record and transaction result. Wallets and explorers may cache displayed metadata, so the updated record and a refreshed user interface can appear at different times."
       ],
       [
-        "Update Token-2022 on-mint metadata",
-        "The existing metadata tool can update a supported on-mint token name, symbol or metadata URI, or revoke metadata update authority. It does not imply a classic SPL Metaplex editor. A mint address identifies the token while its display name and image can be cached independently."
+        "Before changing a token's public details",
+        "The existing metadata screen is for supported Token-2022 on-mint fields. If you need to correct a name, symbol or URI, begin by confirming the mint and current update authority, then check what the new URI actually serves. An image or description hosted somewhere else may change independently of the on-chain pointer. After the update, inspect the transaction and on-mint data rather than assuming every wallet will refresh immediately. Revoking update authority is a separate, permanent decision and should come only after those details are checked."
       ],
       [
         "Authority and permanence",
@@ -444,16 +444,16 @@ export const publicToolContent: readonly PublicToolContent[] = [
         "Transaction activity does not establish independent demand. Do not use coordinated transactions to misrepresent a token's popularity, price or liquidity. Token buyers can lose their entire investment."
       ],
       [
-        "Inside the Pump.fun token creation form",
-        "The existing app contains a Pump.fun launch screen with a Launch Token Only choice. Its token-details step includes the name, symbol, description and an image requirement. The screenshot on this page is a real development-browser capture of the form before submission, not proof that a new mint or destination pool was created."
+        "What you'll enter on the Pump.fun launch screen",
+        "The current launch form collects token details such as a name, symbol, description and artwork before moving to review and confirmation. You can prepare these details without sending a transaction. Use that review step to confirm the image, spelling and intended launch settings; changing a name later does not change which mint was created. The launch path is separate from the generic SPL creator, so use the Pump.fun workflow when you actually want to launch through that venue."
       ],
       [
         "Pump.fun bonding curves versus a standard mint",
         "A Pump.fun token launch follows the venue's bonding-curve process rather than only initializing a standalone SPL mint. The mint address, curve and any later destination pool are distinct on-chain states. Confirm each record rather than assuming a token has graduated just because its creation completed."
       ],
       [
-        "Review fees and post-launch state",
-        "The code includes a Pump.fun platform fee, but a service charge is not the whole launch budget. Network fees and venue-specific requirements may also apply. After creation, verify the mint and transaction; token buyers can still experience liquidity and market risk."
+        "Check the real cost and the resulting market",
+        "A launch can involve a platform charge, Solana transaction fees, account rent and venue-specific costs. Those are not interchangeable, and a quoted base fee does not necessarily describe the final amount. Before approving, verify the cost displayed by the application and the token details being submitted. After confirmation, check the minted token and venue state independently. Creating a token or executing an initial buy does not establish organic demand, a guaranteed listing or a predictable graduation date."
       ]
     ],
     "faq": [
@@ -629,12 +629,12 @@ export const publicToolContent: readonly PublicToolContent[] = [
         "Verify the actual mint pair, pool address and owner program after creation. Check the confirmed status before retrying an uncertain operation."
       ],
       [
-        "Create a Raydium CPMM liquidity pool",
-        "The existing app has a direct Create Pool Only route for CPMM. Its wizard begins with an existing token mint address and the configured pool setup. This page is not a claim that every Token-2022 extension or other Raydium pool model is supported."
+        "What the CPMM pool-only screen actually does",
+        "The dedicated pool-only path begins by identifying the token, checking the relevant pool inputs and reviewing the amounts to be supplied. It is not the same workflow as creating a token, and it is not an instruction to bundle first buys. Pay particular attention to the token program and mint addresses before continuing: a pool route that supports a classic SPL token should not be assumed to accept every Token-2022 extension. Once a transaction confirms, verify the pool address and the resulting liquidity position, not only the success message."
       ],
       [
-        "Liquidity deposits versus service fees",
-        "A CPMM pool requires initial assets as reserves, as well as network fees, pool account rent, protocol costs and a service charge. The reviewed application configuration lists a 0.09 SOL base platform fee for CPMM pool-only creation. It is not an all-in quote and does not include the deposited liquidity."
+        "Separate funds committed to the pool from charges",
+        "When you seed a pool, the token and SOL amounts you contribute are liquidity assets, not a flat payment to the website. They can fluctuate in value and may be exposed to trading and smart-contract risk. The platform's pool-creation fee, network transaction fee, account rent and any protocol-specific charge are separate categories. Review the entire transaction before signing and retain records of the pool address and liquidity ownership. This distinction matters much more than a single advertised fee number."
       ],
       [
         "Pool price and LP ownership",
