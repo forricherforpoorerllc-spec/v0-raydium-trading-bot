@@ -1,11 +1,12 @@
 import type { Metadata } from "next"
 import { marketingSite, marketingUrl } from "./site-config"
+import { MARKETING_PUBLICATION_APPROVED } from "./publication"
 
 /** Each future public route opts in to indexing only after verification. */
 export function createMarketingMetadata(input: { path: string; title: string; description: string; published?: boolean }): Metadata {
   const canonical = marketingUrl(input.path)
   const title = `${input.title} | ${marketingSite.name}`
-  const index = input.published === true
+  const index = MARKETING_PUBLICATION_APPROVED && input.published !== false
   return {
     title: { absolute: title },
     description: input.description,

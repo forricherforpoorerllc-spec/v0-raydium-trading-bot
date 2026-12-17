@@ -1,13 +1,12 @@
 import type { MetadataRoute } from "next"
+import { marketingUrl } from "@/lib/marketing/site-config"
+import { publicToolContent } from "@/lib/marketing/public-tool-content"
+import { MARKETING_PUBLICATION_APPROVED } from "@/lib/marketing/publication"
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const base = "https://raydiumPump.com"
-
-  // Only index the public landing page.
-  // Dashboard routes are blocked by robots.txt (they require a session cookie)
-  // so including them here would create a sitemap/robots contradiction.
-  return [
-    { url: base,               lastModified: new Date(), changeFrequency: "weekly", priority: 1.0 },
-    { url: `${base}/terms`,  lastModified: new Date(), changeFrequency: "monthly", priority: 0.3 },
-  ]
+  // Do not advertise the legacy hostname or any noindexed development URLs.
+  // Review domain ownership, accurate content and all pages before enabling this flag.
+  if (!MARKETING_PUBLICATION_APPROVED) return []
+  const paths = ["/", "/tools", "/pricing", "/terms", ...publicToolContent.map(tool=>"/"+tool.slug)]
+  return [...new Set(paths)].map(path=>({url:marketingUrl(path)}))
 }
