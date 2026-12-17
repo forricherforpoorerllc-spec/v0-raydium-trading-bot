@@ -23,7 +23,7 @@ for(const [standard,platformFee,fundingGuide] of [
     }))
     await page.route('**/api/wallet/preflight',route=>route.fulfill({
       status:200,contentType:'application/json',
-      body:JSON.stringify({ok:true,data:{address:'TEST_ONLY_NOT_A_REAL_WALLET',balanceSol:0.25,requiredSol:0,sufficient:true}})
+      body:JSON.stringify({ok:true,data:{address:'TEST_ONLY_NOT_A_REAL_WALLET',balanceSol:Number(fundingGuide),requiredSol:0,sufficient:true}})
     }))
     await page.goto('/dashboard/create-token')
     await page.getByRole('button',{name:standard,exact:true}).click()
