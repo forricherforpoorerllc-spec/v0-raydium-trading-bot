@@ -20,7 +20,7 @@ export default function GuidesDirectory() {
         <h1 className="mt-3 max-w-3xl text-3xl font-bold tracking-tight sm:text-5xl">Solana token guides</h1>
         <p className="mt-4 max-w-3xl text-base leading-7 text-muted-foreground sm:text-lg">Learn to create a token, choose a launchpad, add liquidity and manage permissions. Twelve practical guides, organized by the decision you're making.</p>
         <nav aria-label="Guide categories" className="mt-4 flex flex-wrap gap-2">
-          {publicGuideCategories.map(category=><a key={category} href={"#"+category.toLowerCase()} className="sl-secondary">{category === "Create" ? "Create" : category === "Launch" ? "Launch" : "Manage"}</a>)}
+          {publicGuideCategories.map(category=><a key={category} href={"#"+category.toLowerCase()} className="sl-secondary !min-h-10 !px-3 !py-2 !text-xs">{category === "Create" ? "Create" : category === "Launch" ? "Launch" : "Manage"}</a>)}
         </nav>
       </div>
     </header>
