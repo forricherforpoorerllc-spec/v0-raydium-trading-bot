@@ -29,7 +29,7 @@ export function LaunchCostCalculator({options,walletFeeSol}:{options:LaunchFeeOp
   return <div>
     <div className="flex items-center gap-2"><Calculator size={20} className="text-primary"/><h2 className="text-xl font-semibold">Calculate an estimated SOL budget</h2></div>
     <p className="mt-2 text-sm leading-6 text-muted-foreground">Select one action and customize the amounts you plan to spend. The platform fee is read from the current application pricing code. Network fees, account rent and venue costs are not a live quote.</p>
-    <div className="mt-6 grid gap-5 sm:grid-cols-2">
+    <div className="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)]"><div className="grid min-w-0 gap-4 rounded-xl border border-border bg-background/40 p-4 sm:grid-cols-2 lg:grid-cols-1">
       <label className="sm:col-span-2"><span className="mb-2 block text-sm font-semibold">What do you want to do?</span>
         <select data-testid="launch-action" value={selected} onChange={e=>{setSelected(e.target.value);setWallets(0)}} className="w-full rounded-lg border border-border bg-background p-3 text-sm text-foreground">
           {options.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}
@@ -45,19 +45,20 @@ export function LaunchCostCalculator({options,walletFeeSol}:{options:LaunchFeeOp
         <select value={wallets} aria-label="Additional buyer wallets" onChange={e=>setWallets(Number(e.target.value))} className="w-full rounded-lg border border-border bg-background p-3 text-sm">{[0,1,2,3].map(n=><option key={n} value={n}>{n} extra</option>)}</select>
       </label>}
     </div>
-    {!estimation?<p role="alert" className="mt-5 rounded-lg border border-destructive/40 p-4 text-sm text-destructive">Enter nonnegative SOL amounts with at most six decimal places.</p>:<section className="mt-7 rounded-xl border border-primary/30 bg-primary/5 p-5" aria-label="Estimated launch budget" data-testid="cost-result">
-      <div className="flex items-center justify-between gap-4"><h3 className="font-semibold">Estimated SOL budget</h3><span className="font-mono text-2xl font-bold text-primary" data-testid="estimated-sol">{amount(estimation.total)} SOL</span></div>
+    <div className="min-w-0">{!estimation?<p role="alert" className="mt-5 rounded-lg border border-destructive/40 p-4 text-sm text-destructive">Enter nonnegative SOL amounts with at most six decimal places.</p>:<section className="rounded-xl border border-primary/30 bg-primary/5 p-4 sm:p-5" aria-label="Estimated launch budget" data-testid="cost-result">
+      <div><p className="text-xs font-semibold uppercase tracking-wider text-primary">Your selected action</p><p className="mt-1 break-words text-sm font-medium">{option.label}</p><h3 className="mt-5 text-sm font-semibold">Estimated SOL budget</h3><span className="mt-2 block break-all font-mono text-3xl font-bold tabular-nums text-primary" data-testid="estimated-sol">{amount(estimation.total)} SOL</span></div>
       <dl className="mt-5 divide-y divide-border text-sm">
         {[
           ["Platform service charge",estimation.service],
           ["Initial token purchase",estimation.buy],
           ["Provided liquidity",estimation.liquid],
           ["Network, rent & venue estimate",estimation.extra],
-        ].map(([label,value])=><div key={String(label)} className="flex items-center justify-between gap-3 py-3"><dt className="text-muted-foreground">{label}</dt><dd className="font-mono font-semibold">{amount(Number(value))} SOL</dd></div>)}
+        ].map(([label,value])=><div key={String(label)} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3"><dt className="text-muted-foreground">{label}</dt><dd className="font-mono font-semibold">{amount(Number(value))} SOL</dd></div>)}
       </dl>
       {estimation.optional>0&&<p className="text-xs text-muted-foreground">The service charge includes {amount(estimation.optional)} SOL for {wallets} additional buyer wallet{wallets===1?"":"s"}.</p>}
       <p className="mt-4 flex items-start gap-2 text-xs leading-5 text-muted-foreground"><Info size={15} className="shrink-0"/>This total adds only the amounts entered above; zero does not mean a transaction has zero network costs. Live protocol charges, token contributions and price impact may differ.</p>
     </section>}
-    <div className="mt-6 flex flex-wrap gap-3"><Link prefetch={false} href={option.href} className="sl-primary inline-flex items-center gap-2">Open {option.label}<ArrowRight size={16}/></Link><Link href="/pricing" className="sl-secondary">Review fee breakdown</Link></div>
+    <div className="mt-4 flex flex-wrap gap-3"><Link prefetch={false} href={option.href} className="sl-primary inline-flex items-center gap-2">Open {option.label}<ArrowRight size={16}/></Link><Link href="/pricing" className="sl-secondary">Review fee breakdown</Link></div></div></div>
+    <section className="mt-6" aria-label="Compare platform charges"><h3 className="text-lg font-semibold">Compare launch paths</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Base platform charges only. Select an action to estimate your full budget above.</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{options.map(o=><button key={o.id} type="button" aria-pressed={o.id===option.id} onClick={()=>{if(o.id!==option.id){setSelected(o.id);setWallets(0)}}} className={"min-w-0 rounded-xl border p-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary "+(o.id===option.id?"border-primary/50 bg-primary/5":"border-border bg-background/40 hover:border-primary/40")}><span className="block text-xs font-semibold leading-5">{o.label}</span><span className="mt-2 block break-all font-mono text-lg font-bold text-primary">{amount(o.platformFeeSol)} SOL</span></button>)}</div></section>
   </div>
 }
