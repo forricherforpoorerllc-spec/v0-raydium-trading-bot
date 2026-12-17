@@ -49,3 +49,42 @@
 .sl-public .slx-screen-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:20px}.sl-public .slx-screen-panels>div{display:flex;flex-direction:column;gap:4px;background:#0b2530;border:1px solid #18464a;border-radius:9px;padding:12px}.sl-public .slx-screen-panels strong{font-size:12px}.sl-public .slx-screen-panels span{font-size:10px;color:#aacbd4}.sl-public .slx-screen-foot{margin-top:15px;font-size:10px;color:#7d9ba5}
 .sl-public .slx-brand-text{letter-spacing:-.045em}.sl-public .slx-topbar{background:#030d14f5;backdrop-filter:blur(14px)}.sl-public .slx-nav-cta{border-width:1.5px;box-shadow:0 0 15px #00eee521}
 @media(max-width:450px){.sl-public .slx-screen-side{width:42px}.sl-public .slx-screen-content{padding:13px}.sl-public .slx-screen-panels>div{padding:9px}.sl-public .slx-screen-panels strong{font-size:11px}}
+
+/* Mobile tool-first presentation. Keep the existing rich chart/coin hero on desktop. */
+.sl-public .slx-mobile-fast-actions { display:none }
+.sl-public .slx-feature-content { display:flex; flex-direction:column;align-items:center;gap:4px;min-width:0 }
+.sl-public .slx-feature-content strong { font-weight:800 }
+.sl-public .slx-feature-content>span { font-size:clamp(11px,1vw,15px);line-height:1.3;color:#d6e5ee }
+@media(max-width:800px){
+ .sl-public .slx-hero {padding:16px 0 0;min-height:0}
+ .sl-public .slx-art {display:none!important}
+ .sl-public .slx-copy {padding:0}
+ .sl-public .slx-eyebrow {margin:0 0 9px;font-size:10px;letter-spacing:.105em}
+ .sl-public .slx-copy h1 {font-size:clamp(31px,7.7vw,43px);line-height:1.09;letter-spacing:-.048em}
+ .sl-public .slx-subtitle {font-size:13px;line-height:1.4;margin:10px 0 13px;max-width:53ch}
+ .sl-public .slx-actions,.sl-public .slx-bullets {display:none}
+ .sl-public .slx-mobile-fast-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0}
+ .sl-public .slx-mobile-fast-actions .slx-button {min-height:45px;padding:8px 8px;gap:6px;border-radius:10px;font-size:13px;white-space:nowrap;line-height:1.2}
+ .sl-public .slx-mobile-fast-actions .slx-button svg{width:16px;height:16px;flex-shrink:0}
+ .sl-public .slx-feature-grid {width:min(100% - 50px,1544px);padding:14px 0 22px;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .sl-public .slx-feature {min-height:88px;flex-direction:row;justify-content:flex-start;align-items:center;text-align:left;padding:10px;gap:9px;border-radius:13px}
+ .sl-public .slx-feature-icon {height:40px;width:37px;flex:0 0 37px}
+ .sl-public .slx-feature-icon svg {height:29px;width:29px}
+ .sl-public .slx-feature-content {align-items:flex-start;gap:4px}
+ .sl-public .slx-feature-content strong {font-size:14px;line-height:1.2;letter-spacing:-.025em}
+ .sl-public .slx-feature-content>span {display:block;font-size:10px;line-height:1.3;color:#b4d3dc}
+ .sl-public .slx-feature:nth-child(5) {grid-column:1/-1;min-height:69px;justify-content:center}
+}
+@media(max-width:405px){
+ .sl-public .slx-hero,.sl-public .slx-feature-grid{width:calc(100% - 28px)}
+ .sl-public .slx-copy h1{font-size:clamp(30px,8.4vw,35px)}
+ .sl-public .slx-subtitle{font-size:12.5px;line-height:1.39;margin:9px 0 12px}
+ .sl-public .slx-mobile-fast-actions .slx-button{font-size:12px}
+ .sl-public .slx-feature-grid{gap:8px;padding-top:12px}
+ .sl-public .slx-feature{min-height:81px;padding:8px;gap:7px}
+ .sl-public .slx-feature-icon{height:34px;width:33px;flex-basis:33px}
+ .sl-public .slx-feature-icon svg{height:27px;width:27px}
+ .sl-public .slx-feature-content strong{font-size:12.5px}
+ .sl-public .slx-feature-content>span{font-size:9.5px}
+ .sl-public .slx-feature:nth-child(5){min-height:64px}
+}
