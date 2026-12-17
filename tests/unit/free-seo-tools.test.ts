@@ -3,7 +3,7 @@ import {
   resolveMintInput,formatTokenAmount,parseMetaplexMetadata,
   readPumpCurve,normalizeDexPairs,safeMediaUri,PUMP_PROGRAM
 } from "../../lib/marketing/free-tools/core"
-const mint="EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv"
+const mint="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 describe("free Solana checkers: input boundaries",()=>{
   test("accepts only canonical token addresses and supported Pump.fun coin links",()=>{
     expect(resolveMintInput(mint)).toBe(mint)
@@ -23,7 +23,7 @@ describe("free Solana checkers: input boundaries",()=>{
     expect(safeMediaUri("https://localhost/metadata.json")).toBeNull()
     expect(safeMediaUri("https://127.0.0.1/image.png")).toBeNull()
     expect(safeMediaUri("http://ipfs.io/image.png")).toBeNull()
-    expect(safeMediaUri("https://ipfs.io:443/image.png")).toBeNull()
+    expect(safeMediaUri("https://ipfs.io:444/image.png")).toBeNull()
     expect(safeMediaUri("https://ipfs.io@localhost/image.png")).toBeNull()
     expect(safeMediaUri("https://ipfs.io/ipfs/QmFoo")).toBe("https://ipfs.io/ipfs/QmFoo")
   })
