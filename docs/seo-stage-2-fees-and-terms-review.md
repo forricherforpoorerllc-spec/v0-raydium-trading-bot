@@ -30,3 +30,15 @@ Reviewed December 17, 2026 | DEVELOPMENT AUDIT ONLY
 5. Run browser checks confirming the user-visible quote and legal copy correspond to verified behavior.
 
 **Owner-facing summary:** The development pricing table is grounded in source. The legal Terms are not yet aligned with that source, so Stage 2 stays open and the publication gate must remain off.
+
+## Owner-approved standalone token-creator pricing — December 17, 2026
+
+- **Classic SPL mint-only creator: 0.10 SOL base platform fee.**
+- **Token-2022 mint-only creator: 0.15 SOL base platform fee.**
+- Matches J Tools' published **base** creation prices at decision time, not its separately priced add-ons. No new optional feature/authority surcharge has been authorized.
+- Development implementation: `src/launch/launchPricing.ts` defines the two fixed mint-only fees. `app/api/launch/route.ts` uses the same rate both for the preflight funding requirement and for the original post-mint fee collection path. The existing independent fee settlement/reconciliation behavior is unchanged; this is not evidence of a new atomic fee guarantee.
+- `app/dashboard/create-token/page.tsx` displays the base fee before the user can submit a mint and updates temporary-wallet guidance (approximately 0.15 SOL for classic SPL or 0.20 SOL for Token-2022, including a conservative 0.05 SOL allowance above the platform fee). `app/pricing/page.tsx` uses the same source of truth.
+- Raydium CPMM, AMM V4, Pump.fun, PumpSwap, LaunchLab, additional buyer-wallet charges, token management tools and trading fees **remain unchanged**.
+- S. Smith GitHub Actions [run #50101288072](https://github.com/sdotsmith060/Solbot-V4/actions/runs/50101288072): **28/28 unit tests**, TypeScript, Next.js production build, **4/4 Chromium tests** for both mint standards and dashboard visual checks, and mobile/desktop fee review screenshots all passed. [No-spend screenshot artifacts](https://github.com/sdotsmith060/Solbot-V4/actions/runs/50101288072/artifacts/17138950605).
+- Verified source revision `6b96242b47ba09abb1dc985e02f05841f154f858` on the isolated development branch. There was **no live fee transaction**, main-branch merge, or production deployment.
+- **Still a Stage 4 release blocker:** existing Terms are outdated; reconcile legal fee descriptions, actual deployed configuration and fee collection before publication. The marketing `noindex`/unpublished gate remains disabled for launch.
