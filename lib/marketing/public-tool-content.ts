@@ -644,42 +644,54 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "tag": "SOLANA LIQUIDITY GUIDE",
     "sections": [
       [
-        "Start by deciding what you need",
-        "Creating a mint and creating a market are two separate operations. If your token already exists, decide whether you need a standalone liquidity pool or a venue-specific launch. Your choice affects the accounts, required assets and the form you should use. The Solana pool guide links to the Raydium CPMM creator and the PumpSwap overview instead of pretending all liquidity routes are interchangeable."
+        "What does a liquidity pool actually do?",
+        "A Solana liquidity pool holds a pair of assets, such as your token and SOL, so traders can swap between them. The pool follows a pricing formula instead of matching a buyer and seller for every trade. Creating a token mint doesn't create a pool automatically. If you want your existing token to trade on an automated market maker, you'll need a compatible pool and assets to fund it."
       ],
       [
-        "How the reserves determine a quoted price",
-        "A pool holds two assets and uses its own mathematical rules to quote swaps. The initial ratio of those assets can influence the starting price, but it does not establish a fair market value or guarantee that someone can trade a large amount at that price. As swaps alter reserves, quoted prices and price impact change. Consider how much liquidity is actually available on both sides."
+        "How does a pool get its starting price?",
+        "When you open a pool, the ratio of the two deposited assets helps determine the initial swap quote. Supply more tokens for the same amount of SOL and the starting token/SOL ratio changes. That is a mathematical starting point, not a market valuation or a price guarantee. As people trade, reserves change, and larger trades can move the quoted price significantly in a shallow pool."
       ],
       [
-        "CPMM, AMM V4 and launch venues",
-        "Raydium CPMM and AMM V4 have different pool programs and creation paths. A launchpad's bonding curve is a different stage of a token's lifecycle, and a subsequent graduated pool may have its own identity. The existing dashboard keeps the CPMM pool-only route separate from the AMM V4 pool-and-initial-buy route. Check the exact venue and pool type before depositing funds."
+        "Raydium CPMM, AMM V4 or PumpSwap?",
+        "These are different pool programs, not interchangeable names for the same feature. The Raydium CPMM pool-only path creates a standard pool for a compatible existing mint. The app also has a separate Raydium AMM V4 launch-and-initial-buy route. PumpSwap is another venue for compatible token pairs, including certain markets associated with Pump.fun. Check the exact route and supported token type before depositing liquidity."
       ],
       [
-        "Compatibility is specific, not universal",
-        "Check the token program of each mint and any enabled Token-2022 extensions. A form that accepts a classic SPL mint is not automatically compatible with every extension-bearing Token-2022 token. Verify the intended protocol's current requirements and what this particular application form actually supports. Do not assume that a wallet displaying the token means every liquidity venue can use it."
+        "A launchpad curve isn't a normal pool",
+        "Pump.fun and Raydium LaunchLab let a new token begin trading on a bonding curve. A token that later meets the venue's graduation conditions can transition to a pool. The launch curve, the token mint and the eventual destination pool are different on-chain records. If your token already graduated, find its actual canonical pool rather than guessing from the token symbol."
       ],
       [
-        "Liquidity is not the same thing as a fee",
-        "Deposited SOL and tokens become capital in the liquidity position and can change in value. Separate those assets from the application's platform fee, on-chain account rent, network transaction charges and any protocol fees. Before approval, look at the total assets leaving your wallet and the rights you retain. Liquidity provision can involve market-price changes, impermanent loss and program risk."
+        "How much liquidity should you provide?",
+        "There isn't one universal amount suitable for every token. A smaller pool may be easier to fund but can suffer larger price impact and make trading costly. Your deposits are still assets exposed to market movements and the pool's contract rules. They aren't the same as the platform's creation fee, network charges or account rent. Choose a budget based on how much capital you're willing to put at risk."
       ],
       [
-        "Verify the pool instead of relying on a success banner",
-        "After a transaction confirms, record the pool address, the two mint addresses, the owning program and the withdrawal or LP position if one exists. Check the vaults and current reserves using independent chain data. A transaction count or a token's displayed volume alone will not tell you whether the market has independent participants or deep liquidity."
+        "Check your token's compatibility",
+        "The exact mint program matters. A classic SPL token may work with a route that doesn't support every Token-2022 extension. Check the two mint addresses, token program, extension settings and intended pool before funding. A wallet showing a token balance is not proof that your chosen liquidity venue can accept it."
+      ],
+      [
+        "Understand LP ownership and withdrawals",
+        "A pool creation can establish a liquidity-provider position with rules for adding or removing liquidity. Find out who owns that position and whether it can be withdrawn, transferred or permanently relinquished. 'Liquidity locked' and 'LP burned' are specific on-chain states, not labels that should be assumed from a success screen. Check them before telling users that reserves are permanent."
+      ],
+      [
+        "Verify the market you created",
+        "Once the transaction finalizes, record the pool address, both mint addresses, the pool program and the current reserves. Use an explorer to verify that this is the market you intended to create. Transaction volume by itself doesn't establish deep liquidity or independent demand. A precise pool address is far more helpful to someone trying to find the right market than a screenshot of a price chart."
       ]
     ],
     "faq": [
       [
-        "Is a token automatically tradable after minting?",
-        "Not necessarily. A mint and a liquidity market are separate, unless a particular launch venue provides its own trading route."
+        "Is a liquidity pool included when I create an SPL token?",
+        "No. The mint and trading market are separate unless a specific launch venue creates its own initial market."
       ],
       [
-        "Are liquidity deposits a one-time service charge?",
-        "No. They are assets committed to a pool and exposed to the pool's rules and market risks."
+        "Does depositing more SOL guarantee a higher token price?",
+        "No. Reserve ratios affect quotes, but prices change with trades and market participation."
       ],
       [
-        "Can I use a Token-2022 mint in every pool?",
-        "No. Check the exact token extensions, protocol program and application support."
+        "Can I use any Token-2022 mint in a pool?",
+        "No. Check the venue's compatibility with the mint's exact extensions."
+      ],
+      [
+        "Is liquidity deposited into a pool a platform fee?",
+        "No. It is capital exposed to the pool's risks and withdrawal rules."
       ]
     ],
     "refs": [
@@ -696,7 +708,9 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "raydium-pool-creator",
       "pumpswap-pool-creator",
       "token-2022-creator"
-    ]
+    ],
+    "crumbLabel": "Liquidity Pools",
+    "guideLead": "Understand how token and SOL reserves create a market, and which pool route suits a token you've already minted."
   },
   {
     "slug": "raydium-pool-creator",
@@ -872,49 +886,53 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "href": "/dashboard/wallets",
     "action": "Manage session wallets",
     "steps": [
-      "Open Wallets and choose the correct existing session.",
-      "Review the admin and trading wallet roles, then refresh reported balances.",
-      "Verify significant transfers and account details in a trusted Solana explorer.",
-      "Use distribution or collection only for an eligible settled session after reviewing its transaction details."
+      "Open Wallets and choose the session you want to check.",
+      "Review the admin and trading wallet balances, then refresh as needed.",
+      "Open the full wallet address or transaction in a Solana explorer.",
+      "Use distribution or collection only when the session is eligible and settled."
     ],
     "sections": [
       [
-        "Begin with the session you're looking for",
-        "The Wallets screen groups balances by existing trading session. Choose the appropriate session before comparing anything. The interface shows its associated admin and trading wallets, the token being tracked and session-level totals. If there is no session yet, the screen explains that there are no wallets to display. A session identifier organizes application data; it is not a wallet private key."
+        "See the wallets in your trading session",
+        "The Wallets dashboard groups addresses by session, so you can see which admin wallet and trading wallets belong to the token you're working with. Choose a session to review its addresses, roles and balances. If you haven't created a session yet, there won't be a wallet list to show. A session code identifies application state; it isn't a wallet private key."
       ],
       [
-        "What the balance cards mean",
-        "The dashboard reports admin SOL, trading SOL, token holdings and a swap count based on the latest data it has. Those figures are useful for monitoring a session but are not a substitute for a finalized blockchain receipt. Some funds may be committed to fees or account reserves, so a raw address balance and immediately spendable amount may differ."
+        "What the balance cards tell you",
+        "The dashboard summarizes admin SOL, SOL held by trading wallets, token holdings and recorded swaps. Use these figures to monitor the session, not as a final accounting receipt. Available funds can be lower than the raw SOL balance because of network reserves or accrued fees. A swap count is simply a number of trades, not a count of different people."
       ],
       [
-        "When you should refresh",
-        "Balances can be delayed by an RPC error, a pending transaction or a temporary connection problem. The existing screen has a Refresh balances action and an error state for unavailable readings. A dash or failed lookup does not mean the wallet is empty. For a significant funding or recovery decision, confirm the address and recent transactions directly on-chain."
+        "Refresh when a balance looks wrong",
+        "Transactions and RPC responses don't always update at the same moment. The Refresh balances button requests a new reading, while the dashboard can show an unavailable state if the lookup fails. An unavailable balance isn't proof that an address has zero SOL. When a transfer matters, compare the wallet address and transaction signature with a trusted blockchain explorer."
       ],
       [
-        "Generated and imported wallets are not equivalent",
-        "The application handles session-generated wallets and imported credentials in different ways. Understand who controls each signing key, what temporary recovery terms apply and what happens after a session ends. Do not assume the service is fully noncustodial. Never post secret keys, seed phrases or access credentials to a public support channel."
+        "Know the difference between wallet types",
+        "A session can involve generated temporary wallets and credentials imported by their owner. They don't necessarily have identical custody, retention or recovery rules. Protect your signing keys and review the relevant recovery terms before funding a generated wallet. Don't send a secret key, session access code or recovery credential through a support chat."
       ],
       [
-        "Distribution and collection require extra care",
-        "The wallet screen also exposes funding and collection actions for eligible sessions. These move assets, unlike refreshing a read-only balance. The application restricts some actions while a session is active. Review the selected session, recipient, total and settlement status before approving a transfer. If a previous action is still pending, establish its final state before repeating it."
+        "Distribute and collect SOL deliberately",
+        "Distribution moves funds from the admin side to eligible trading wallets. Collection returns assets through the configured session flow. These are real transfers, not read-only dashboard controls. The current Wallets screen restricts distribution and collection during active or unsettled sessions. Review the selected session and destination carefully before using either action."
       ],
       [
-        "Use explorer links for important checks",
-        "The on-screen wallet rows can link to the corresponding address in a blockchain explorer. Compare the displayed address, balance and latest transaction signature, especially after funding or collection. Copy the complete address rather than relying on the first few characters. Wallet counts or swap counts are not equivalent to a count of independent users."
+        "Check the full address and transaction",
+        "A shortened wallet address is useful for scanning a list, but it can't prove two records are the same. Copy or open the complete address when verifying funding and collection. After a transfer, use the signed transaction and final on-chain balances to confirm what happened. If a request times out, check the original transaction before repeating it."
       ]
     ],
     "faq": [
       [
-        "Do I need a session before wallets appear?",
-        "Yes. This screen displays wallets associated with existing application sessions."
+        "Why don't I see any wallets?",
+        "The Wallets page shows addresses for existing sessions. Choose a session or create one first."
       ],
       [
-        "Does an unavailable SOL balance mean zero SOL?",
-        "No. Recheck RPC connectivity and confirm the address on-chain."
+        "Does a dash next to SOL mean the wallet is empty?",
+        "Not necessarily. The balance may be unavailable until the RPC lookup succeeds."
       ],
       [
-        "Can I move funds while trading is running?",
-        "The existing screen restricts some distribution and collection actions during active or unsettled sessions. Check the current status."
+        "Can I collect SOL while a session is still trading?",
+        "Some collection and distribution actions are restricted until the session has stopped and settled."
+      ],
+      [
+        "Is a session code my private key?",
+        "No. Session access and wallet signing credentials are different."
       ]
     ],
     "refs": [
@@ -926,7 +944,9 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "related": [
       "wallet-recovery",
       "solana-token-creator"
-    ]
+    ],
+    "crumbLabel": "Wallet Management",
+    "guideLead": "Pick the right trading session, check wallet balances and understand which actions move funds."
   },
   {
     "slug": "wallet-recovery",
@@ -936,49 +956,57 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "href": "/dashboard/recover",
     "action": "Recover a session",
     "steps": [
-      "Open Recovery and identify the original session and its status.",
-      "Review whether you need session restoration, settlement, or eligible empty-account closure.",
-      "Check ownership, authority, source balances and intended recipient before any transfer.",
-      "Verify the resulting transaction and updated account balances independently."
+      "Open Recovery and select the original session.",
+      "Check whether it can be resumed or needs a settled-wallet operation.",
+      "Review source balances, permissions and the intended destination.",
+      "Confirm the operation and verify the resulting on-chain balances."
     ],
     "sections": [
       [
-        "Two different meanings of recovery",
-        "Restoring access means reopening the same application session and its settings. Recovering funds is a separate, authorized blockchain operation. One does not automatically accomplish the other. The existing dashboard provides session selection and recovery actions, and some workflows require the session to be stopped and settled before assets can be moved or empty accounts closed."
+        "Lost the page? Start with your original session",
+        "Closing a browser tab doesn't undo a blockchain transaction. Before creating another session, open Recovery and look for the original one. Check its token, status, wallet count and admin address. You may be able to resume the existing session without changing any funds. If a transaction is still confirming, its outcome won't depend on whether the original tab remains open."
       ],
       [
-        "Find the original session first",
-        "Open the session recovery screen and select the relevant session. Review its status, wallet count and admin address rather than creating a replacement session immediately. If a browser tab closed or the interface timed out, the previous transaction may still be pending or confirmed. Checking the original record prevents duplicate requests and confusion over which wallet holds the assets."
+        "Restoring access and recovering SOL are different",
+        "A session restore returns you to the same application state. Recovering SOL or closing eligible accounts is an on-chain operation that may need signatures and settlement checks. One action doesn't automatically do the other. The right next step depends on whether you lost the session view, a transfer is pending, or assets remain in eligible wallets."
       ],
       [
-        "Understand closing empty token accounts",
-        "Eligible token accounts that have zero token balance may be closed to reclaim a rent deposit. Closing an account does not burn its tokens and does not reverse a completed token burn. The recovery screen has a distinct close operation with prerequisites. Check whether accounts are empty, who is authorized to close them and where any recovered SOL will be sent."
+        "Check whether the session has settled",
+        "Some recovery actions are unavailable while trading is active or transfers are still being reconciled. Review the session status and any outstanding transaction references. This protects against sending another transfer while the first one might still complete. Don't interpret a timeout or disconnected RPC response as proof that the funds vanished."
       ],
       [
-        "Inspect the destination before recovering funds",
-        "A sweep is a real transfer. Review the wallet owner, intended destination and any required session state before authorizing it. Imported wallets should not be treated as platform-owned temporary wallets. Generated-wallet retention and settlement terms need to match the actual service disclosures. Do not rely on a marketing page to override consent or custody rules."
+        "Recover rent from eligible empty accounts",
+        "Some empty token accounts can be closed to return the SOL held as a rent-exempt deposit. The token balance must meet the program's closure rules and the signer must have permission. Closing an eligible empty token account is not the same as burning tokens or reversing a past trade. Check the affected accounts and recipient before authorizing the operation."
       ],
       [
-        "What to do after an interrupted operation",
-        "Look for the original transaction signature or launch/session recovery reference. Compare the current balances with the application receipts and use the existing status checks. If the first operation already succeeded, trying the same transfer again can produce errors or unexpected results. An unavailable RPC reading is not proof of missing funds."
+        "Review exactly where funds will go",
+        "A sweep is a real transfer. Confirm that you control or are authorized to act for the source wallet, and that the destination is the intended recovery or admin address. Generated temporary wallets and owner-imported wallets can have different terms. Don't assume all assets automatically belong to the platform or that recovery happens without consent."
       ],
       [
-        "Confirm the final state",
-        "Use an explorer to verify the transaction's finalized status and recipient address. Compare the remaining balances on any relevant wallets and the record shown by the application. Save your recovery code securely where applicable, but never send a private key or seed phrase to someone claiming they can retrieve lost assets."
+        "After an interrupted request",
+        "Use the original signature or recovery reference to see whether the operation landed. Compare the current wallet balances to the recorded transfer, and only retry when the original state is understood. Repeated clicks won't reverse an irreversible transaction and can create confusing duplicates. If you're stuck, keep the public transaction details—never a private key—for any support discussion."
+      ],
+      [
+        "Confirm the final balances",
+        "When recovery finishes, check the actual recipient address and finalized transaction. Review remaining balances in the relevant wallets and save receipts you may need later. A recovery screen can help you follow the process, but an on-chain confirmation is what establishes that a transfer occurred."
       ]
     ],
     "faq": [
       [
-        "Can restoring a session reverse a confirmed trade?",
-        "No. Session restoration does not undo finalized blockchain transactions."
+        "Does restoring a session reverse its trades?",
+        "No. Trades that finalized on-chain remain finalized."
       ],
       [
-        "Will closing an empty token account burn tokens?",
-        "No. Eligible account closure is different from burning token supply."
+        "Can an empty token account return its SOL rent?",
+        "Some eligible accounts can be closed to recover a rent deposit, subject to account and authority rules."
       ],
       [
-        "Should I start recovery again after a timeout?",
-        "First check the original status or transaction signature; the operation may already have been submitted."
+        "Should I retry a recovery after a timeout?",
+        "Check the original transaction or recovery status first. It may already have been submitted."
+      ],
+      [
+        "Can recovery tools undo a burned token?",
+        "No. A finalized token burn is irreversible."
       ]
     ],
     "refs": [
@@ -990,55 +1018,61 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "related": [
       "solana-wallet-tools",
       "solana-token-burn"
-    ]
+    ],
+    "crumbLabel": "Session Recovery",
+    "guideLead": "Find your original session first, then decide whether you need access restored or an authorized funds-recovery action."
   },
   {
     "slug": "solana-volume-bot",
-    "title": "Solana Volume Bot: Feature Information",
-    "desc": "See what a Solana volume bot does, how transaction counts and wallet metrics are measured, and why trading activity is not the same as independent demand.",
+    "title": "Solana Volume Bot: How Trading Sessions Work",
+    "desc": "Learn how the Solana Volume Bot tracks trading sessions, buys, sells and wallet balances. Understand transaction volume, costs and the limits of activity metrics.",
     "tag": "SOLANA VOLUME BOT GUIDE",
     "sections": [
       [
-        "What the application tracks",
-        "The Volume Bot interface has session status, wallet activity, buys, sells, elapsed time and trade-event information. Those readings describe activity processed or observed for the selected session. They are not a statement about how many unrelated traders exist in a market. A live feed is also subject to RPC delays, unavailable quotes and pending transaction status."
+        "What the Volume Bot is designed to show",
+        "The Volume Bot dashboard brings together a token chart, session status, wallet information and a feed of buy and sell events. It's a way to monitor the transactions associated with an automated session. The screen can show which token the session is trading, which wallets are involved and how activity changes over time. It isn't a substitute for a blockchain explorer or a guarantee of trade execution."
       ],
       [
-        "How trading volume is counted",
-        "A market data service usually adds the amounts exchanged over an interval, sometimes combining multiple pairs or venues. Buy and sell activity may both contribute to reported totals. Different dashboards can disagree because they use different markets, intervals and asset conversions. A volume figure is not a revenue figure and is not a measure of profit."
+        "Follow a session from start to finish",
+        "A session has settings, a status and a sequence of trading events. The interface reports progress such as elapsed time, wallet activity, buys and sells. Depending on the selected settings, a session may pause, stop or return assets through its wallet settlement flow. The event history helps explain what the application attempted and recorded; check transaction signatures for final confirmation."
       ],
       [
-        "Wallet count is not holder count",
-        "One person or organization can control many addresses, and one person can own tokens in multiple wallets. The number of session wallets therefore cannot be interpreted as the number of independent token holders. Even a chain explorer's owner count needs context about account ownership, custody and how the dataset was assembled."
+        "How volume and transaction counts are measured",
+        "Trading volume describes the amount exchanged over a period, not a project's sales or profit. Market data providers may include different pairs, routes and intervals, so two sites can display different totals. The app's buy and sell counters describe its session activity. They aren't a measure of unique outside investors or a promise of any ranking on a charting website."
       ],
       [
-        "Automated activity and independent demand",
-        "An automated session can submit genuine on-chain transactions without demonstrating that unrelated users want the token. Trades among related accounts can create a misleading impression of activity. Market participants should not represent operator-controlled transactions or their resulting chart movements as organic adoption or third-party interest."
+        "One person can control many wallets",
+        "A session can use multiple wallets without involving multiple people. That means wallet count, transaction count and holder count answer different questions. Someone evaluating a token should look beyond the headline numbers to actual liquidity, ownership concentration and independently observable participation. Presenting coordinated activity as unrelated buyers can be misleading."
       ],
       [
-        "Understanding the costs",
-        "Automated swaps can incur trading fees, network charges, priority fees and price impact. A session's raw wallet balance may differ from available funds once reserved costs and accrued fees are considered. Slippage can change the fill amount, and execution is never guaranteed. Treat these as real operating costs, not an automatic way to increase token value."
+        "Understand trading costs and execution risk",
+        "Every real swap can involve fees, price movement, network charges or slippage. A transaction that is broadcast isn't necessarily finalized, and a filled trade may receive a different price from an early quote. The dashboard's available SOL may account for accrued fees or reserved balances. Successful on-chain activity can still result in financial loss."
       ],
       [
-        "What offers better context",
-        "To understand a token market, examine verified pool liquidity, independent ownership evidence, authority settings, transparent disclosures and the transaction history. None of those signals proves future returns on its own. If data is unavailable, use the actual explorer records rather than filling the gaps with estimates or fabricated performance figures."
+        "How to interpret the live chart and feed",
+        "Use the chart to identify the selected token and observe market data, then compare individual entries with their on-chain signatures. A delayed RPC response can make the feed or wallet balance stale. If a balance or status seems inconsistent, check the source transaction instead of assuming the first display is correct. More activity on the screen doesn't establish genuine independent demand."
       ],
       [
-        "Where the session screen fits",
-        "The working dashboard is where an authorized user configures and observes their session. This public page is deliberately an explanation of the feature and its limits—not an invented performance showcase or a promise of trending placement. Actual operations remain in the existing application, subject to its controls and applicable rules."
+        "What makes a market worth evaluating",
+        "For a fuller picture, check pool reserves, token permissions, concentrated ownership and transparent project information. Those details help explain the risks that a volume graph alone can't show. No dashboard number guarantees liquidity, third-party interest, exchange visibility or future returns. This page explains the feature and the data without presenting automated trades as organic popularity."
       ]
     ],
     "faq": [
       [
-        "Is a higher swap count proof of more traders?",
-        "No. One operator may control multiple wallets and execute many transactions."
+        "Does a higher trade count mean more people bought the token?",
+        "No. A single operator or session may generate many transactions across several wallets."
       ],
       [
-        "Does a session's reported volume equal profit?",
-        "No. Volume measures activity, not trading profitability."
+        "Is displayed volume the same as profit?",
+        "No. Volume measures amounts traded, while profit depends on execution prices and costs."
       ],
       [
-        "Does a bot guarantee market attention or trending placement?",
-        "No. Market data, venue rules and independent participation determine what others see, and no outcome is guaranteed."
+        "Can the dashboard prove that a transaction finalized?",
+        "A status can help, but the transaction signature and on-chain record provide the confirmation."
+      ],
+      [
+        "Does automated trading guarantee trending or outside demand?",
+        "No. Activity alone does not establish independent market interest."
       ]
     ],
     "refs": [
@@ -1050,7 +1084,9 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "related": [
       "solana-liquidity-pool",
       "solana-wallet-tools"
-    ]
+    ],
+    "crumbLabel": "Volume Bot",
+    "guideLead": "Understand session setup, trading events and wallet activity—and what the displayed numbers actually mean."
   }
 ]
 export function getPublicTool(slug: string): PublicToolContent { const item=publicToolContent.find(p=>p.slug===slug); if(!item) throw new Error("Unregistered public tool: "+slug); return item }
