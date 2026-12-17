@@ -9,7 +9,7 @@ export const managementGuides = [
     "description": "Learn how Solana token burns work, who can authorize one, how to choose a partial or full balance, and how to verify the reduced supply on-chain.",
     "category": "Manage",
     "summary": "Understand the difference between burning supply and locking liquidity.",
-    "intro": "Burning a token is an irreversible on-chain action. It decreases a token account's balance and the mint's total supply; it is not the same as sending tokens to an inaccessible address or locking liquidity. Before making a burn, check the exact mint, the wallet authorized to sign and the amount you intend to remove.",
+    "intro": "Burning Solana tokens permanently reduces the account balance and total mint supply. Before signing, check the mint, your authority and the exact amount—and understand why burning supply is not the same as locking liquidity.",
     "takeaways": [
       "A normal burn requires authority over the token account, not just ownership of the mint.",
       "Decimals change how raw units are displayed, so check the human-readable amount.",
@@ -128,7 +128,7 @@ export const managementGuides = [
     "description": "Understand mint authority, freeze authority, token account freezes, irreversible revocation and what each permission means for Solana token holders.",
     "category": "Manage",
     "summary": "Know which powers can issue more supply and restrict transfers.",
-    "intro": "A token's mint authority and freeze authority do different things, even though both appear near each other in a mint's settings. One can create additional token units. The other can change whether eligible token accounts are allowed to transfer. Understanding those powers is important before you issue a token or tell holders that it is fixed-supply or unrestricted.",
+    "intro": "Mint authority controls who can issue more tokens. Freeze authority controls who can restrict eligible token accounts. Here's how each permission works and what happens if you permanently revoke it.",
     "takeaways": [
       "Mint authority controls authorized new supply; freeze authority acts on token accounts.",
       "Revoking an authority is permanent and can have unintended consequences.",
@@ -247,7 +247,7 @@ export const managementGuides = [
     "description": "Learn how Token-2022 transfer fees work, what basis points and maximum fees mean, who can withdraw withheld tokens and what to verify before using a pool.",
     "category": "Manage",
     "summary": "Understand token-denominated transfer fees and authority-controlled collection.",
-    "intro": "A Token-2022 transfer fee is not the same thing as a platform service fee or a Solana network fee. It is behavior configured on the token's mint: eligible transfers can withhold a portion of the transferred token amount. The details matter for both the issuer and anyone sending or receiving the token.",
+    "intro": "Token-2022 transfer fees withhold part of eligible transfers in token units. Learn how the rate and maximum work, who can collect withheld amounts and which wallets or pools support the extension.",
     "takeaways": [
       "Withheld fees are token units, not SOL network charges.",
       "Configuration authority and withheld-fee withdrawal authority can be separate.",
@@ -366,7 +366,7 @@ export const managementGuides = [
     "description": "Understand Solana trading volume, transaction counts, automated trading sessions, wallet activity, liquidity and why activity isn't proof of independent demand.",
     "category": "Manage",
     "summary": "Read on-chain activity carefully without confusing trade count and demand.",
-    "intro": "A token chart can show many trades and still tell you very little about how many unrelated people want the asset. Trading volume measures amounts exchanged, while a session dashboard describes the activity of its own wallets and orders. Understanding those differences helps creators and readers avoid misleading conclusions.",
+    "intro": "Volume shows amounts traded, not profit or independent buyers. Learn how to read Solana transaction counts, wallet activity and automated sessions without confusing real on-chain trades with unrelated market demand.",
     "takeaways": [
       "Volume is not profit and is not a count of unique traders.",
       "Several wallet addresses can belong to the same operator.",
