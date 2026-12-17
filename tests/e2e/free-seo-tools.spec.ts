@@ -116,3 +116,41 @@ test("launch cost calculator matches live platform fee definitions and requires 
   await expect(page.getByTestId("estimated-sol")).toContainText("0.085 SOL")
   expect(apiCalls).toBe(0)
 })
+
+test("polished checker results stay responsive and preserve the exact mint across tools",async({page})=>{
+  await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(sample)}))
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:850})
+    for(const [route,button] of [["/solana-token-checker","Check token"],["/pump-fun-graduation-checker","Check graduation"],["/solana-token-metadata-checker","Check metadata"]]){
+      await page.goto(route)
+      await page.getByLabel("Solana token mint address").fill(mint)
+      await page.getByRole("button",{name:button,exact:true}).click()
+      const result=page.getByTestId("token-result")
+      await expect(result).toBeVisible()
+      await expect(result.getByRole("button",{name:"Copy mint address",exact:true})).toBeVisible()
+      await expect(result.locator('a[href="https://explorer.solana.com/address/'+mint+'"]').first()).toBeVisible()
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),route+" result "+width).toBe(true)
+      if(route==="/solana-token-checker"){
+        await expect(result.getByText("Liquidity",{exact:true})).toBeVisible()
+        await expect(result.getByRole("button",{name:"Copy pool address"})).toBeVisible()
+        await expect(result.getByRole("link",{name:"Check metadata & logo"})).toHaveAttribute("href","/solana-token-metadata-checker?mint="+mint)
+      }else{
+        await expect(result.getByRole("link",{name:/Explore Raydium pool creation/})).toHaveCount(0)
+        await expect(result.getByRole("link",{name:"Check token & markets"})).toHaveAttribute("href","/solana-token-checker?mint="+mint)
+      }
+    }
+  }
+})
+test("calculator comparison selects the existing launch workflow and fits small screens",async({page})=>{
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:850})
+    await page.goto("/solana-token-cost-calculator")
+    const comparison=page.getByRole("region",{name:"Compare platform charges"})
+    await expect(comparison.getByRole("button")).toHaveCount(6)
+    await comparison.getByRole("button",{name:/Pump.fun Token Launch/}).click()
+    await expect(page.getByTestId("launch-action")).toHaveValue("pumpfun")
+    await expect(comparison.getByRole("button",{name:/Pump.fun Token Launch/})).toHaveAttribute("aria-pressed","true")
+    await expect(page.getByRole("link",{name:"Open Pump.fun Token Launch"})).toHaveAttribute("href","/dashboard/pumpfun")
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"calculator "+width).toBe(true)
+  }
+})
