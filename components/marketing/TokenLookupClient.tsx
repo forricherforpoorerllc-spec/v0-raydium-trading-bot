@@ -19,7 +19,7 @@ function supply(value:string,decimals:number):string{
     const n=BigInt(value),unit=10n**BigInt(decimals)
     const integral=(n/unit).toLocaleString("en-US")
     const frac=(n%unit).toString().padStart(decimals,"0").replace(/0+$/,"")
-    return integral+(frac?"."+frac.slice(0,8):"")
+    return integral+(frac?"."+frac:"")
   }catch{return "Unavailable"}
 }
 const dollars=(n:number|null)=>n===null?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:n>9999?"compact":"standard",maximumFractionDigits:n>=1?2:6}).format(n)
