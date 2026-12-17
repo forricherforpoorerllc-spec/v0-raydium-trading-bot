@@ -9,7 +9,7 @@ export const creationGuides = [
     "description": "Learn how to create a Solana SPL token, choose supply and decimals, set mint and freeze authority, add metadata, and verify the new mint on-chain.",
     "category": "Create",
     "summary": "A practical walkthrough from token idea to verified SPL mint.",
-    "intro": "You can create a Solana token without writing your own smart contract. The harder part is making the right decisions before you sign: what program the mint will use, how much supply to issue, which permissions to keep and whether you actually need a trading market. Here is the order that makes those decisions easier.",
+    "intro": "Creating a Solana token is straightforward. The important decisions come before signing: token program, supply, decimals and who controls future issuance. This guide takes you from those choices to a verified mint address.",
     "takeaways": [
       "Creating a mint is different from launching a market or adding liquidity.",
       "Supply, decimals and mint authority deserve a final check before signing.",
@@ -128,7 +128,7 @@ export const creationGuides = [
     "description": "Understand what Solana token creation really costs: network fees, rent, metadata, optional service charges, creator purchases and liquidity deposits.",
     "category": "Create",
     "summary": "Separate mint fees from network costs, creator buys and liquidity.",
-    "intro": "A token mint, a launchpad launch and a funded liquidity pool are three different purchases or transactions. Quoting a single 'Solana token creation price' without explaining which one you mean can make a project budget look much smaller than it is. Here is how to separate the costs before committing SOL.",
+    "intro": "A token mint, a launchpad launch and a liquidity pool have different costs. Learn which amounts pay for network execution, which are service charges and which are your own capital at risk.",
     "takeaways": [
       "Mint-account funding and network fees are not the same as a service charge.",
       "Creator purchases and pool liquidity are assets at trading risk, not setup fees.",
@@ -247,7 +247,7 @@ export const creationGuides = [
     "description": "Compare classic SPL tokens with Token-2022 for Solana creation, metadata, transfer fees, wallet support, pool compatibility and authority management.",
     "category": "Create",
     "summary": "Choose a token program based on features and real compatibility.",
-    "intro": "Both the original Solana Token Program and Token-2022 can represent fungible tokens. The difference is not that one makes a token 'better': Token-2022 introduces optional extensions that change how certain accounts or transfers behave. Those features are useful in the right project, but they can also complicate integrations.",
+    "intro": "Classic SPL and Token-2022 both create fungible Solana tokens, but Token-2022 adds optional extensions. Here's how to choose based on actual features, wallet support and pool compatibility—not simply which program sounds newer.",
     "takeaways": [
       "Classic SPL is a practical choice when standard minting and broad compatibility are enough.",
       "Token-2022 adds extensions, not automatic support for every wallet or pool.",
@@ -366,7 +366,7 @@ export const creationGuides = [
     "description": "Plan a Solana meme coin launch: choose Pump.fun, LaunchLab or an SPL mint, prepare metadata, understand bonding curves and verify launch costs and pool status.",
     "category": "Create",
     "summary": "Pick a launch route, prepare the token and understand what follows.",
-    "intro": "Creating a meme coin is technically similar to creating other fungible tokens. What changes is the launch experience: some creators start with a standalone SPL mint and later provide liquidity, while others choose a launchpad with an initial bonding curve. The route matters more than the label 'meme coin.'",
+    "intro": "You can mint a Solana meme coin directly or launch it through a bonding-curve venue. The right route depends on how you want trading to start, which fees apply and where liquidity goes afterward.",
     "takeaways": [
       "Decide on the launch venue before creating a standalone mint.",
       "A memorable ticker and image help recognition; the mint address proves identity.",
