@@ -1,7 +1,7 @@
 import Link from "next/link"
-import Image from "next/image"
 import { ArrowRight, Play, Rocket, Coins, Droplets, BarChart3, Settings2, Check } from "lucide-react"
 import { MarketingHeroChart } from "./MarketingHeroChart"
+import { SolanaMedallion } from "./SolanaMedallion"
 
 const features=[
  {href:"#tools",icon:Coins,title:"Create Tokens",subtitle:"SPL & Token-2022"},
@@ -17,7 +17,7 @@ export function MarketingHero() {
        <span className="slx-art-glow" aria-hidden="true"/><span className="slx-art-floor" aria-hidden="true"/>
        <MarketingHeroChart/>
        <span className="slx-coin-ring" aria-hidden="true"/>
-       <Image className="slx-coin" src="/marketing/solana-coin.webp" width={420} height={422} alt="" priority sizes="(max-width: 768px) 52vw, 35vw"/>
+       <SolanaMedallion/>
        <span className="slx-chart-badge"><span className="slx-bars" aria-hidden="true"><i/><i/><i/></span><span><small>CHART VISUAL</small><strong>Illustrative preview</strong></span></span>
      </div>
      <div className="slx-copy">
