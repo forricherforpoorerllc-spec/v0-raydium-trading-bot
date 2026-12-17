@@ -11,13 +11,21 @@ import { createMarketingMetadata } from "@/lib/marketing/metadata"
 
 export const metadata = createMarketingMetadata({path:"/",title:"Solana Token Creator, Launchpads & Liquidity Tools",description:"Create SPL and Token-2022 tokens, explore Pump.fun and LaunchLab, compare Raydium pool tools, and review token management and Volume Bot information."})
 
+// Keep the homepage's established compact tool grid while the full directory
+// lists the additional verified application destinations.
+const featuredToolSlugs = new Set([
+  "solana-token-creator", "token-2022-creator", "pump-fun-token-creator",
+  "raydium-pool-creator", "solana-token-burn", "solana-freeze-authority",
+  "solana-token-metadata", "token-2022-transfer-fees",
+])
+
 export default function LandingPage() {
   return <MarketingShell>
     <MarketingHero />
     <div className="slx-home-sections">
     <section id="tools" className="relative mx-auto max-w-7xl px-5 pb-12 pt-5 sm:px-8 sm:pb-16">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="sl-eyebrow">01 / TOKEN TOOLS</p><h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Find your next tool</h2><p className="mt-2 text-sm text-muted-foreground">Create a token or manage an existing mint from the corresponding application screen.</p></div><Link href="/tools" className="inline-flex items-center gap-2 text-sm font-semibold text-primary">View all <ArrowRight size={16}/></Link></div>
-      <div className="mt-5 grid grid-cols-1 gap-3 min-[370px]:grid-cols-2 lg:grid-cols-3 lg:gap-4">{publicToolContent.filter(tool=>Boolean(tool.href)).map((tool,index)=><MarketingToolCard key={tool.slug} tool={tool} index={index}/>)}</div>
+      <div className="mt-5 grid grid-cols-1 gap-3 min-[370px]:grid-cols-2 lg:grid-cols-3 lg:gap-4">{publicToolContent.filter(tool=>featuredToolSlugs.has(tool.slug)).map((tool,index)=><MarketingToolCard key={tool.slug} tool={tool} index={index}/>)}</div>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">{publicCategories.filter(c=>c.id==="launch"||c.id==="learn").map(c=><Link key={c.id} href={"/tools#"+c.id} className="sl-panel flex items-center justify-between gap-4 p-5"><div><h3 className="font-semibold">{c.title}</h3><p className="mt-1 text-sm leading-6 text-muted-foreground">{c.description}</p></div><ArrowRight size={18} className="shrink-0 text-primary"/></Link>)}</div>
     </section>
     <HomepageShowcase />
