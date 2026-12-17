@@ -4,6 +4,7 @@ import { MarketingShell } from "./Shell"
 import { MarketingBreadcrumbs } from "./Breadcrumbs"
 import { MarketingFAQ } from "./FAQ"
 import { MarketingToolCard } from "./ToolCard"
+import { ProductScreenshot, hasProductScreenshot } from "./ProductScreenshot"
 import { getPublicTool, type PublicToolContent } from "@/lib/marketing/public-tool-content"
 export function MarketingToolPage({tool}:{tool:PublicToolContent}) {
   return <MarketingShell>
@@ -12,7 +13,7 @@ export function MarketingToolPage({tool}:{tool:PublicToolContent}) {
       <div className="relative mx-auto max-w-7xl px-5 pt-6 sm:px-8"><MarketingBreadcrumbs items={[{label:"Tools",href:"/tools"},{label:tool.title}]}/></div>
       <div className="relative mx-auto grid max-w-7xl gap-5 px-5 pb-8 pt-8 sm:px-8 sm:pb-12 lg:grid-cols-[1.3fr_0.7fr] lg:items-center lg:gap-12">
         <div><p className="sl-eyebrow">{tool.tag}</p><h1 className="mt-3 text-[clamp(2.3rem,4.3vw,3.7rem)] font-bold leading-[1.1] tracking-[-0.045em]">{tool.title}</h1><p className="mt-4 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">{tool.desc}</p><div className="mt-5 flex flex-wrap gap-3">{tool.href && tool.action ? <Link prefetch={false} href={tool.href} className="sl-primary">{tool.action}<ArrowRight size={16}/></Link> : null}<a href="#topic-1" className="sl-secondary">Read details</a></div></div>
-        <aside className="sl-panel p-4 sm:p-6"><div className="flex items-center gap-2"><Info size={18} className="text-primary"/><h2 className="text-sm font-semibold sm:text-base">{tool.href ? "Before using this tool" : "What to verify"}</h2></div><ul className="mt-3 space-y-2.5 text-xs leading-5 text-muted-foreground sm:text-sm sm:leading-6">{["Verify the mint, program and account ownership.","Review permissions, costs and irreversible effects.","Check confirmed results before retrying."].map(t=><li key={t} className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-primary"/><span>{t}</span></li>)}</ul></aside>
+        {hasProductScreenshot(tool.slug) ? <ProductScreenshot slug={tool.slug}/> : <aside className="sl-panel p-4 sm:p-6"><div className="flex items-center gap-2"><Info size={18} className="text-primary"/><h2 className="text-sm font-semibold sm:text-base">{tool.href ? "Before using this tool" : "What to verify"}</h2></div><ul className="mt-3 space-y-2.5 text-xs leading-5 text-muted-foreground sm:text-sm sm:leading-6">{["Verify the mint, program and account ownership.","Review permissions, costs and irreversible effects.","Check confirmed results before retrying."].map(t=><li key={t} className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-primary"/><span>{t}</span></li>)}</ul></aside>}
       </div>
     </section>
     <div className="mx-auto grid max-w-7xl gap-7 px-5 py-8 sm:px-8 sm:py-12 lg:grid-cols-[250px_minmax(0,1fr)] lg:gap-14">

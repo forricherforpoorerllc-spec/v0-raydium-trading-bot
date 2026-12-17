@@ -468,6 +468,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "raydium-pool-creator",
+    "href": "/dashboard/create-pool?mode=pool",
+    "action": "Open CPMM pool creator",
     "title": "Raydium Liquidity Pool Types",
     "desc": "Understand the distinction between Raydium CPMM and AMM V4 and review the requirements for ordinary pool creation.",
     "tag": "LIQUIDITY INFORMATION",
