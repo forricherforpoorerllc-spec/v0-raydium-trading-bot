@@ -100,6 +100,12 @@ export function readPumpCurve(data: Buffer, owner: PublicKey, decimals: number):
   const remaining = data.readBigUInt64LE(24).toString()
   return {complete:data[48]===1,remaining:formatTokenAmount(remaining,decimals)}
 }
+/** Pump.fun V5 quote mint is at byte offsets 83–114. Legacy curves are SOL-quoted. */
+export function readPumpQuoteMint(data:Buffer):PublicKey{
+  if(data.length<115)return new PublicKey(SOL_MINT)
+  const raw=new PublicKey(data.subarray(83,115))
+  return raw.equals(PublicKey.default)?new PublicKey(SOL_MINT):raw
+}
 function safeNumber(value:unknown):number|null{
   const n=typeof value==="number"?value:typeof value==="string"&&value!==""?Number(value):NaN
   return Number.isFinite(n)&&n>=0?n:null
