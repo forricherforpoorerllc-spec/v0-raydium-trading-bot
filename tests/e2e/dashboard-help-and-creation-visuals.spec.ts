@@ -1,5 +1,17 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type Locator } from "@playwright/test"
 import fs from "node:fs"
+
+// SSR renders the mode buttons before React attaches their click handlers.
+// Wait for the real client onClick before taking a no-spend screenshot of the next step.
+async function clickAfterHydration(button: Locator) {
+  await expect(button).toBeVisible()
+  await expect.poll(() => button.evaluate(el =>
+    Object.entries(el).some(([key, props]) =>
+      key.startsWith("__reactProps$") && typeof (props as {onClick?: unknown})?.onClick === "function"
+    )
+  ), { timeout: 15_000 }).toBe(true)
+  await button.click()
+}
 
 // UI-only coverage. All screenshots use empty/offline form state.
 // No wallet is created, no private key is supplied and no transaction is submitted.
@@ -36,7 +48,7 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await expect(page.getByRole("button", { name: /Create Pool Only/ })).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pool-desktop.png", fullPage: true })
   // Read-only evidence of the normal CPMM pool creation form, no key or mint supplied.
-  await page.getByRole("button", {name:/Create Pool Only/}).click()
+  await clickAfterHydration(page.getByRole("button", { name: /Create Pool Only/ }))
   await expect(page.getByPlaceholder("Token mint address")).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pool-only-form-desktop.png", fullPage: true })
 
@@ -51,7 +63,7 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await expect(page.getByRole("heading", { name: /pump.fun/i }).first()).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pumpfun-desktop.png", fullPage: true })
   // Read-only evidence of the token details form; no upload, launch or signing.
-  await page.getByRole("button", {name:/Launch Token Only/}).click()
+  await clickAfterHydration(page.getByRole("button", { name: /Launch Token Only/ }))
   await expect(page.getByPlaceholder("My Token")).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pumpfun-token-only-form-desktop.png", fullPage: true })
 
