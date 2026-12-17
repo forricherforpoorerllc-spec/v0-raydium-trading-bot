@@ -15,6 +15,15 @@ test.setTimeout(120000)
 const screenshot = process.env.FREE_TOOL_ACCEPTANCE_ARTIFACTS || "free-acceptance"
 fs.mkdirSync(screenshot,{recursive:true})
 
+async function captureResultSizes(page:import("@playwright/test").Page,name:string){
+  const initial=page.viewportSize()
+  for(const width of [390,1366]){
+    await page.setViewportSize({width,height:900})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" "+width).toBe(true)
+    await page.screenshot({path:path.join(screenshot,name+"-"+width+".png"),fullPage:true,animations:"disabled"})
+  }
+  if(initial)await page.setViewportSize(initial)
+}
 async function getReport(request:import("@playwright/test").APIRequestContext,mint:string):Promise<TokenReport>{
   const resp=await request.get("/api/free-tools/token",{params:{mint},timeout:45000})
   const json=await resp.json()
@@ -54,6 +63,7 @@ test("LIVE USDC: raw RPC mint decoding exactly matches free checker, and browser
   await expect(page.getByTestId("token-result")).toContainText("SPL Token")
   await expect(page.getByTestId("token-result")).toContainText("6")
   await page.screenshot({path:path.join(screenshot,"live-usdc-scanner.png"),fullPage:true})
+  await captureResultSizes(page,"live-usdc-scanner")
   save("live-usdc-crosscheck",{report, independentParsed:info,source:"getParsedAccountInfo"})
 })
 test("LIVE PYUSD: Token-2022 raw RPC mint and metadata are shown accurately",async({page,request})=>{
@@ -79,6 +89,7 @@ test("LIVE PYUSD: Token-2022 raw RPC mint and metadata are shown accurately",asy
   await expect(page.locator('img[alt="Token artwork from its metadata document"]')).toBeVisible()
   await expect.poll(()=>page.locator('img[alt="Token artwork from its metadata document"]').evaluate(node=>(node as HTMLImageElement).naturalWidth),{timeout:30000}).toBeGreaterThan(0)
   await page.screenshot({path:path.join(screenshot,"live-pyusd-metadata.png"),fullPage:true})
+  await captureResultSizes(page,"live-pyusd-metadata")
   save("live-pyusd-crosscheck",{report,independentParsed:info,source:"getParsedAccountInfo"})
 })
 test("LIVE BONK: classic mint has exact identity and indexed markets obey chain+mint",async({page,request})=>{
@@ -101,6 +112,7 @@ test("LIVE BONK: classic mint has exact identity and indexed markets obey chain+
   await page.getByRole("button",{name:"Check token"}).click()
   await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
   await page.screenshot({path:path.join(screenshot,"live-bonk-dex.png"),fullPage:true})
+  await captureResultSizes(page,"live-bonk-dex")
   save("live-bonk-markets",{report,independentParsed:parsed.parsed.info})
 })
 test("LIVE Pump.fun migrated mint: independently check curve completion and PumpSwap owner, and render status",async({page,request})=>{
@@ -122,6 +134,7 @@ test("LIVE Pump.fun migrated mint: independently check curve completion and Pump
   await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
   await expect(page.getByText("PumpSwap migration verified",{exact:true})).toBeVisible()
   await page.screenshot({path:path.join(screenshot,"live-pump-migrated.png"),fullPage:true})
+  await captureResultSizes(page,"live-pump-migrated")
   await page.goto("/solana-token-metadata-checker?mint="+MIGRATED)
   await expect(page.getByLabel("Solana token mint address")).toHaveValue(MIGRATED)
   await page.getByRole("button",{name:"Check metadata"}).click()
@@ -162,6 +175,7 @@ test("LIVE active Pump.fun curve: discover on-chain active mint and confirm UI s
   await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
   await expect(page.getByText("Bonding curve active",{exact:true})).toBeVisible()
   await page.screenshot({path:path.join(screenshot,"live-pump-active.png"),fullPage:true})
+  await captureResultSizes(page,"live-pump-active")
   save("live-pump-active",{mint,curveKey,report,candidatesScanned:candidates.length,independentCurveComplete:false})
 })
 test("LIVE negative cases return safe actual HTTP errors, not fabricated token results",async({request})=>{
