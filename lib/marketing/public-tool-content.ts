@@ -238,40 +238,54 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-freeze-authority",
     "title": "Solana Freeze Authority",
-    "desc": "Understand authorized token-account freeze and thaw operations, their effect on transfers and permanent authority revocation.",
+    "desc": "Use the existing freeze and thaw interface with the correct mint and authority. Learn what a frozen token account means before changing its state.",
     "tag": "TOKEN MANAGEMENT",
     "href": "/dashboard/freeze",
     "action": "Review freeze authority",
+    "steps": [
+      "Open Freeze Authority and enter the exact mint address.",
+      "Inspect the authority and eligible token accounts before making a selection.",
+      "Use only your own authorized freeze-authority credential and review the intended freeze or thaw.",
+      "Confirm the transaction and recheck the affected account's on-chain state."
+    ],
     "sections": [
       [
-        "What freeze authority controls",
-        "A mint's freeze authority may freeze or thaw supported token accounts. A frozen account cannot perform normal transfers until it is thawed. This is an account-level state, not a general pause of the Solana network."
+        "Start with the token, not the ticker",
+        "Open the freeze tool with the mint address, not a token name copied from a chat or screenshot. Two tokens can share a symbol, but their mint addresses are different. The interface checks the token and its associated accounts before you choose an operation. Confirm the token program and recorded authority before entering any signing credentials."
       ],
       [
-        "Authorization matters",
-        "Only use an authority you are entitled to control, for a documented purpose. Do not use freezes to mislead purchasers, confiscate assets or prevent legitimate exits. A token account's owner and the mint's freeze authority are distinct roles."
+        "What actually gets frozen",
+        "Freeze authority applies to eligible token accounts, not to the blockchain or an entire exchange. When a token account is frozen, ordinary transfers from that account are restricted until an authorized thaw. Other accounts may have a different status. Review exactly which account or set of accounts you are selecting, rather than assuming that a mint-wide action applies identically to everyone."
       ],
       [
-        "Review before an operation",
-        "Check the mint address, token program, recorded freeze authority and account state. Understand the consequences for affected users. A freeze must not be represented as revoking freeze authority; those are different operations."
+        "Use the authority you are entitled to control",
+        "The existing screen asks for the key corresponding to the mint's freeze authority. Possessing the token or holding its supply does not automatically make you the freeze authority. Only use credentials you are authorized to use; never paste them into support chat or send them to someone offering help. The interface's account lookup is useful for reviewing state, but signing and permissions still matter."
       ],
       [
-        "Thawing and permanent revocation",
-        "An authorized thaw can restore normal transfers to a frozen account. Revoking the freeze authority is permanent and can leave already-frozen accounts unable to be thawed. Review account states before revocation."
+        "A sensible review before a freeze or thaw",
+        "Check the mint address, current account status, intended account selection, and why the change is necessary. Freezing an account may prevent its owner from transferring tokens. Thawing can restore normal eligible transfers. Both actions are separate from burning a token, editing metadata, or revoking an authority. Explain retained freeze powers transparently to anyone relying on the token."
       ],
       [
-        "Verify and disclose",
-        "Use a trusted explorer or protocol reference to check account status after confirmation. Clearly disclose retained freeze permissions and any actual restrictions to token users."
+        "Revocation has a different consequence",
+        "Permanently revoking freeze authority does not thaw accounts that are already frozen. Once that authority is gone, those accounts can become impossible to thaw through the normal authority route. Inspect account state first and do not describe freeze, thaw and revocation as interchangeable actions. The current public page explains the distinction; it does not advertise a separate revocation tool that the dashboard has not verified."
+      ],
+      [
+        "Confirm the result",
+        "A clicked button or pending signature is not a finalized on-chain change. Check the transaction status and affected token-account state in a trusted explorer before attempting another action. If an RPC request times out, establish whether the first operation landed rather than sending the same command repeatedly."
       ]
     ],
     "faq": [
       [
-        "Is freezing an account the same as burning tokens?",
-        "No. Freezing restricts account actions; burning reduces supply."
+        "Is a frozen token burned?",
+        "No. Freezing restricts an account's transfers; burning permanently reduces the token balance and mint supply."
       ],
       [
-        "Can the tool restore a revoked authority?",
-        "No. Revocation is permanent."
+        "Can I freeze any holder using my ordinary wallet?",
+        "No. The operation requires the recorded freeze authority and the token program's required permissions."
+      ],
+      [
+        "Can authority revocation undo a freeze?",
+        "No. Revocation is permanent and may prevent already-frozen accounts from being thawed."
       ]
     ],
     "refs": [
@@ -496,39 +510,55 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "raydium-launchlab",
-    "title": "Raydium LaunchLab Explained",
-    "desc": "Compare standard bonding-curve launches, token program compatibility and the distinction between creation and pool graduation.",
+    "title": "Raydium LaunchLab Token Launch",
+    "desc": "Explore the existing LaunchLab token form, bonding-curve launch steps, optional creator purchase, fees and pool-graduation checks.",
     "tag": "LAUNCH INFORMATION",
+    "href": "/dashboard/launchlab",
+    "action": "Open LaunchLab form",
+    "steps": [
+      "Open the Raydium LaunchLab form and check the selected venue.",
+      "Enter the name, ticker, description and artwork for the new token.",
+      "Review the curve launch settings, optional creator purchase, authorities and total cost.",
+      "After submission, verify the mint and launch state; check the destination pool separately if graduation occurs."
+    ],
     "sections": [
       [
-        "How LaunchLab differs from a mint",
-        "LaunchLab is a venue-specific launch mechanism rather than a standalone SPL minting instruction. The launch program defines the curve configuration and associated accounts. The current application contains a standard LaunchLab form; it is not evidence that all custom curve configurations are supported."
+        "The right workflow for a new token",
+        "Raydium LaunchLab is a token launch venue, not just a shortcut to a standard mint. The development application has a LaunchLab-specific screen with token metadata fields and launch settings. Use it when you intend to launch through LaunchLab's supported standard route. If you already have a classic SPL mint and want a conventional liquidity pool, the separate Raydium pool creator is the more relevant starting point."
       ],
       [
-        "Token program compatibility",
-        "A token's owner program and enabled extensions determine its compatibility. Check the launch venue's actual requirements. Do not assume a Token-2022 extension works simply because a classic SPL token does."
+        "Prepare the token details",
+        "Give the token a clear name, a recognizable symbol and an accurate description. The form includes artwork upload or an image URL, so verify what you have permission to publish. The on-chain mint address—not the logo—is what uniquely identifies the asset. Check these fields before you reach the launch review stage; wallet and explorer displays may cache metadata after a successful transaction."
       ],
       [
-        "Graduation and pool verification",
-        "A bonding curve reaching its threshold does not by itself identify the final pool address. Check the finalized on-chain state and destination pool program. A receipt that confirms mint creation may not confirm the destination market."
+        "Understand the bonding curve",
+        "A bonding curve is a pricing and liquidity mechanism set by the launch venue. The token's early market behavior follows that venue's rules; it is not equivalent to choosing an arbitrary opening price in an ordinary pool. A creator purchase, if selected, is a separate funded trading action. It should never be described as independent investor interest or as proof that the token is popular."
       ],
       [
-        "Cost and permissions",
-        "Distinguish the service charge from network and protocol costs. Read the recorded authority settings and understand whether future minting, freezing or metadata changes are permitted."
+        "Review what you will pay",
+        "The reviewed development configuration contains a platform launch charge, but that is not the whole transaction cost. Solana network fees, accounts, any creator purchase and venue-specific costs can change the total. Check the amount shown in the current application before signing. A public fee reference cannot replace the actual transaction review."
       ],
       [
-        "Responsible launch information",
-        "Explain the project, supply and permissions accurately. Do not present generated trade counts or activity controlled by one operator as proof of broad adoption."
+        "Graduation and destination pools",
+        "A curve meeting its graduation conditions does not mean that the new destination pool address is already verified by this application's receipt. Read the returned launch and graduation state independently. When a destination is known, confirm its program, mint pair and canonical address using trusted on-chain data rather than assuming any similarly named pool is the right one."
+      ],
+      [
+        "What to verify after launch",
+        "Keep the transaction signature, mint address and any available launch status reference. Confirm that the token was created under the expected program and that the launch venue reports the correct state. If the browser disconnects, check the original transaction or recovery reference before attempting a duplicate launch."
       ]
     ],
     "faq": [
       [
-        "Is LaunchLab identical to Pump.fun?",
-        "No. They are different launch venues and may use different rules, programs and destination pools."
+        "Is LaunchLab the same as the Raydium CPMM pool creator?",
+        "No. LaunchLab creates a token on a launch venue; a standalone CPMM pool is a separate workflow for an existing mint."
       ],
       [
-        "Does creation establish a token value?",
-        "No. Creation alone does not establish independent demand or market value."
+        "Does this page show a confirmed production launch?",
+        "No. It describes the supported development form. A successful live launch requires a finalized on-chain transaction."
+      ],
+      [
+        "Does a creator purchase represent independent demand?",
+        "No. An operator-controlled purchase is not evidence of independent market interest."
       ]
     ],
     "refs": [
@@ -554,34 +584,42 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "tag": "LIQUIDITY INFORMATION",
     "sections": [
       [
-        "What a liquidity pool is",
-        "A liquidity pool holds assets used by an automated market maker. Its reserves and pricing rules affect the price available to a swap. A token mint and a pool are distinct on-chain accounts."
+        "Start by deciding what you need",
+        "Creating a mint and creating a market are two separate operations. If your token already exists, decide whether you need a standalone liquidity pool or a venue-specific launch. Your choice affects the accounts, required assets and the form you should use. The Solana pool guide links to the Raydium CPMM creator and the PumpSwap overview instead of pretending all liquidity routes are interchangeable."
       ],
       [
-        "Compare pool types",
-        "Constant-product pools and other AMM designs use different account structures and pricing models. A venue can support multiple designs. Verify the actual program and pool type instead of treating all Raydium or PumpSwap pools as identical."
+        "How the reserves determine a quoted price",
+        "A pool holds two assets and uses its own mathematical rules to quote swaps. The initial ratio of those assets can influence the starting price, but it does not establish a fair market value or guarantee that someone can trade a large amount at that price. As swaps alter reserves, quoted prices and price impact change. Consider how much liquidity is actually available on both sides."
       ],
       [
-        "Initial liquidity and ownership",
-        "Assets deposited into a pool become liquidity, not simply a service fee. Understand how LP ownership and withdrawal rights work, and disclose those rights accurately. Initial reserve ratios can influence the displayed starting price; they do not establish fair value."
+        "CPMM, AMM V4 and launch venues",
+        "Raydium CPMM and AMM V4 have different pool programs and creation paths. A launchpad's bonding curve is a different stage of a token's lifecycle, and a subsequent graduated pool may have its own identity. The existing dashboard keeps the CPMM pool-only route separate from the AMM V4 pool-and-initial-buy route. Check the exact venue and pool type before depositing funds."
       ],
       [
-        "Pool costs and risks",
-        "Network charges, account rent, protocol fees and platform fees are different from the liquidity itself. Liquidity providers may experience losses, including price changes, impermanent loss and program risk."
+        "Compatibility is specific, not universal",
+        "Check the token program of each mint and any enabled Token-2022 extensions. A form that accepts a classic SPL mint is not automatically compatible with every extension-bearing Token-2022 token. Verify the intended protocol's current requirements and what this particular application form actually supports. Do not assume that a wallet displaying the token means every liquidity venue can use it."
       ],
       [
-        "Read on-chain records",
-        "Check the pool account, mint pair, vaults, LP ownership and current program. Transaction volume and wallet counts are not reliable stand-alone measures of independent demand."
+        "Liquidity is not the same thing as a fee",
+        "Deposited SOL and tokens become capital in the liquidity position and can change in value. Separate those assets from the application's platform fee, on-chain account rent, network transaction charges and any protocol fees. Before approval, look at the total assets leaving your wallet and the rights you retain. Liquidity provision can involve market-price changes, impermanent loss and program risk."
+      ],
+      [
+        "Verify the pool instead of relying on a success banner",
+        "After a transaction confirms, record the pool address, the two mint addresses, the owning program and the withdrawal or LP position if one exists. Check the vaults and current reserves using independent chain data. A transaction count or a token's displayed volume alone will not tell you whether the market has independent participants or deep liquidity."
       ]
     ],
     "faq": [
       [
-        "Is initial liquidity a platform charge?",
-        "No. It is capital deposited into the pool and subject to its rules."
+        "Is a token automatically tradable after minting?",
+        "Not necessarily. A mint and a liquidity market are separate, unless a particular launch venue provides its own trading route."
       ],
       [
-        "Can all token extensions be used in every pool?",
-        "No. Compatibility depends on the program, token and extensions."
+        "Are liquidity deposits a one-time service charge?",
+        "No. They are assets committed to a pool and exposed to the pool's rules and market risks."
+      ],
+      [
+        "Can I use a Token-2022 mint in every pool?",
+        "No. Check the exact token extensions, protocol program and application support."
       ]
     ],
     "refs": [
@@ -683,39 +721,55 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "pumpswap-pool-creator",
-    "title": "PumpSwap Liquidity Pools",
-    "desc": "Review PumpSwap pool fundamentals, compatible token mints and the distinction between initial liquidity and fees.",
+    "title": "PumpSwap Pool Creator",
+    "desc": "Open the existing PumpSwap pool form for a compatible classic SPL mint. Check liquidity inputs, costs and pool identity before committing assets.",
     "tag": "LIQUIDITY INFORMATION",
+    "href": "/dashboard/pumpswap",
+    "action": "Open PumpSwap pool form",
+    "steps": [
+      "Open the PumpSwap pool form and enter the existing compatible SPL mint.",
+      "Review the wallet, token program and token/SOL liquidity amounts.",
+      "Check the platform charge separately from liquidity, network fees and account costs.",
+      "Confirm the pool transaction, then verify its address and reserves on-chain."
+    ],
     "sections": [
       [
-        "A market for an existing token",
-        "PumpSwap pools represent a trading market rather than a new mint. A standalone pool can have different requirements from a pool created by graduation. The application contains a venue-specific form for existing compatible classic SPL mints."
+        "Use an existing mint",
+        "The PumpSwap path in this app is for adding a pool to a token that already exists. It does not create a new token as part of the pool-only flow. Begin with the exact mint address and confirm the token program. If you need a new mint first, use the token creator or a launch venue rather than filling the pool form with a ticker or an unverified address."
       ],
       [
-        "Token and account compatibility",
-        "Check the token mint, token program and accounts before using a pool. An existing token name is not enough to identify the intended asset. Token-2022 support is not inferred from SPL support."
+        "How the PumpSwap screen is organized",
+        "The existing venue-specific screen starts with a compatible token and liquidity setup, rather than asking for a new token name and symbol. Review the amount of SOL and tokens committed to the pool, the wallet supplying those assets and the resulting cost estimate. This is an actual application form in the development branch, not a separate tool rebuilt solely for a search landing page."
       ],
       [
-        "Cost categories",
-        "A pool may require token reserves, SOL reserves, account rent, network charges and a platform fee. The reviewed source has a base PumpSwap service charge of 0.045 SOL; this is not an all-in quote or independently verified production price."
+        "A standalone pool is not a graduation receipt",
+        "Pump.fun tokens that graduate through their launch mechanism can have a canonical PumpSwap pool. That is different from independently creating a pool for an existing mint. When checking a token's market, distinguish the pool returned by the venue from other pools that happen to contain the same token. Do not assume a newly created address is the canonical destination of a different launch."
       ],
       [
-        "Pool ownership and risk",
-        "Understand the withdrawal rules, LP ownership and possible losses before providing liquidity. A reserve balance is not a guarantee that a user can exit at the displayed price."
+        "Separate assets from charges",
+        "The source configuration lists a base PumpSwap platform charge of 0.045 SOL. That development value is not a guaranteed final quote. Pool reserves, transaction fees, account rent and protocol charges are separate. Pump.fun also maintains its own fee schedule, which can change independently of this application's service fees. Confirm what you are approving in the transaction review."
       ],
       [
-        "Verification",
-        "Confirm the exact pool address, mint pair, vaults and protocol program through a trusted explorer. Do not infer independent trading demand from transaction activity alone."
+        "What happens to liquidity",
+        "A successful creation does not mean liquidity is risk-free or permanently locked. Review the position or withdrawal rights associated with the exact pool. Changes in token price, pool reserves and smart-contract behavior can affect the value of the supplied assets. Be particularly careful when a token has low liquidity or similarly named markets."
+      ],
+      [
+        "Verify the pool on-chain",
+        "Record the transaction signature, new pool address and both mint addresses. Confirm the program and vault balances using independent chain data. If the app returns an uncertain result, check the original transaction before starting again. On-chain activity controlled by the pool creator is not proof of independent demand."
       ]
     ],
     "faq": [
       [
-        "Is a PumpSwap pool identical to a bonding curve?",
-        "No. A liquidity pool and a launch bonding curve are distinct mechanisms."
+        "Does this form create my token?",
+        "No. This form is for a pool using an existing compatible mint."
       ],
       [
-        "Does pool creation prove the token is safe?",
-        "No. Users must evaluate authority settings, ownership, liquidity and market risk independently."
+        "Is every PumpSwap pool a canonical graduation pool?",
+        "No. A standalone pool must be distinguished from the canonical pool associated with a launch venue's graduation."
+      ],
+      [
+        "Does 0.045 SOL include the liquidity I provide?",
+        "No. The development source lists that as the base service charge, separate from deposited assets and other costs."
       ]
     ],
     "refs": [
@@ -736,39 +790,55 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "solana-wallet-tools",
-    "title": "Solana Wallet and Session Safety",
-    "desc": "Understand imported and temporary wallets, verified balances and why ownership and recovery terms matter.",
+    "title": "Solana Wallet and Session Tools",
+    "desc": "View existing session wallets, check live-reported SOL and token balances, and understand the difference between admin and trading wallets.",
     "tag": "WALLET INFORMATION",
+    "href": "/dashboard/wallets",
+    "action": "Open wallet dashboard",
+    "steps": [
+      "Open Wallets and choose the correct existing session.",
+      "Review the admin and trading wallet roles, then refresh reported balances.",
+      "Verify significant transfers and account details in a trusted Solana explorer.",
+      "Use distribution or collection only for an eligible settled session after reviewing its transaction details."
+    ],
     "sections": [
       [
-        "Wallets and session references",
-        "A wallet controls assets through signing credentials. A session reference identifies application state; it is not a substitute for independent control of a wallet. Protect both and never share private keys in support messages."
+        "Begin with the session you're looking for",
+        "The Wallets screen groups balances by existing trading session. Choose the appropriate session before comparing anything. The interface shows its associated admin and trading wallets, the token being tracked and session-level totals. If there is no session yet, the screen explains that there are no wallets to display. A session identifier organizes application data; it is not a wallet private key."
       ],
       [
-        "Imported and generated wallets",
-        "Imported wallets and temporary platform-generated wallets have different custody and recovery arrangements. Review the actual service terms and consent prompts before using either. Do not assume the platform is fully noncustodial."
+        "What the balance cards mean",
+        "The dashboard reports admin SOL, trading SOL, token holdings and a swap count based on the latest data it has. Those figures are useful for monitoring a session but are not a substitute for a finalized blockchain receipt. Some funds may be committed to fees or account reserves, so a raw address balance and immediately spendable amount may differ."
       ],
       [
-        "Balance verification",
-        "The dashboard reads balances for existing sessions. RPC failures can make values unavailable or stale; an unavailable value is not a zero balance. Confirm important balances on-chain."
+        "When you should refresh",
+        "Balances can be delayed by an RPC error, a pending transaction or a temporary connection problem. The existing screen has a Refresh balances action and an error state for unavailable readings. A dash or failed lookup does not mean the wallet is empty. For a significant funding or recovery decision, confirm the address and recent transactions directly on-chain."
       ],
       [
-        "Costs and reserves",
-        "Spendable SOL can differ from the raw balance because of fees and account requirements. A pending transfer may not be finalized. Review the actual status before taking another action."
+        "Generated and imported wallets are not equivalent",
+        "The application handles session-generated wallets and imported credentials in different ways. Understand who controls each signing key, what temporary recovery terms apply and what happens after a session ends. Do not assume the service is fully noncustodial. Never post secret keys, seed phrases or access credentials to a public support channel."
       ],
       [
-        "Protect your access",
-        "Store access and wallet credentials securely, understand retention and recovery conditions, and verify the recipient of any transfer. No recovery process should redirect assets away from their rightful owner without authorization."
+        "Distribution and collection require extra care",
+        "The wallet screen also exposes funding and collection actions for eligible sessions. These move assets, unlike refreshing a read-only balance. The application restricts some actions while a session is active. Review the selected session, recipient, total and settlement status before approving a transfer. If a previous action is still pending, establish its final state before repeating it."
+      ],
+      [
+        "Use explorer links for important checks",
+        "The on-screen wallet rows can link to the corresponding address in a blockchain explorer. Compare the displayed address, balance and latest transaction signature, especially after funding or collection. Copy the complete address rather than relying on the first few characters. Wallet counts or swap counts are not equivalent to a count of independent users."
       ]
     ],
     "faq": [
       [
-        "Is a session code a wallet private key?",
-        "No. They serve different purposes."
+        "Do I need a session before wallets appear?",
+        "Yes. This screen displays wallets associated with existing application sessions."
       ],
       [
-        "Does an unavailable balance mean the wallet is empty?",
-        "No. Confirm current on-chain data."
+        "Does an unavailable SOL balance mean zero SOL?",
+        "No. Recheck RPC connectivity and confirm the address on-chain."
+      ],
+      [
+        "Can I move funds while trading is running?",
+        "The existing screen restricts some distribution and collection actions during active or unsettled sessions. Check the current status."
       ]
     ],
     "refs": [
@@ -784,39 +854,55 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "wallet-recovery",
-    "title": "Solana Wallet Recovery and Access",
-    "desc": "Learn how to distinguish session restoration, owned-wallet recovery, rent refunds and confirmed transaction reconciliation.",
+    "title": "Solana Session and Wallet Recovery",
+    "desc": "Find an existing session, review settlement status, and distinguish access restoration from authorized on-chain asset recovery.",
     "tag": "WALLET INFORMATION",
+    "href": "/dashboard/recover",
+    "action": "Open session recovery",
+    "steps": [
+      "Open Recovery and identify the original session and its status.",
+      "Review whether you need session restoration, settlement, or eligible empty-account closure.",
+      "Check ownership, authority, source balances and intended recipient before any transfer.",
+      "Verify the resulting transaction and updated account balances independently."
+    ],
     "sections": [
       [
-        "Restore access versus recover assets",
-        "Restoring a session opens existing application state. Recovering funds is a distinct operation that can involve on-chain transactions. A session reference does not itself establish ownership of all associated wallets."
+        "Two different meanings of recovery",
+        "Restoring access means reopening the same application session and its settings. Recovering funds is a separate, authorized blockchain operation. One does not automatically accomplish the other. The existing dashboard provides session selection and recovery actions, and some workflows require the session to be stopped and settled before assets can be moved or empty accounts closed."
       ],
       [
-        "Check outstanding transactions",
-        "Before repeating an operation, verify any previously submitted transaction and its final status. An interruption in the interface does not establish that a transaction failed."
+        "Find the original session first",
+        "Open the session recovery screen and select the relevant session. Review its status, wallet count and admin address rather than creating a replacement session immediately. If a browser tab closed or the interface timed out, the previous transaction may still be pending or confirmed. Checking the original record prevents duplicate requests and confusion over which wallet holds the assets."
       ],
       [
-        "Understand temporary wallet terms",
-        "Generated wallets may have a temporary retention and recovery policy. Imported wallets should remain under their rightful owner's control. Read the actual consent and recovery terms before using the service; do not rely on an assumed time window or an unconditional recovery promise."
+        "Understand closing empty token accounts",
+        "Eligible token accounts that have zero token balance may be closed to reclaim a rent deposit. Closing an account does not burn its tokens and does not reverse a completed token burn. The recovery screen has a distinct close operation with prerequisites. Check whether accounts are empty, who is authorized to close them and where any recovered SOL will be sent."
       ],
       [
-        "Rent and account closure",
-        "Closing an eligible empty token account can recover its rent deposit. It is different from burning a token. Ensure the account is eligible, that the action is authorized and the recipient is correct."
+        "Inspect the destination before recovering funds",
+        "A sweep is a real transfer. Review the wallet owner, intended destination and any required session state before authorizing it. Imported wallets should not be treated as platform-owned temporary wallets. Generated-wallet retention and settlement terms need to match the actual service disclosures. Do not rely on a marketing page to override consent or custody rules."
       ],
       [
-        "Verify recovery results",
-        "Review the final transaction receipt and destination address. A recovery operation must be authorized by the rightful owner and must not result in an undisclosed transfer. Never send your private key to someone offering support."
+        "What to do after an interrupted operation",
+        "Look for the original transaction signature or launch/session recovery reference. Compare the current balances with the application receipts and use the existing status checks. If the first operation already succeeded, trying the same transfer again can produce errors or unexpected results. An unavailable RPC reading is not proof of missing funds."
+      ],
+      [
+        "Confirm the final state",
+        "Use an explorer to verify the transaction's finalized status and recipient address. Compare the remaining balances on any relevant wallets and the record shown by the application. Save your recovery code securely where applicable, but never send a private key or seed phrase to someone claiming they can retrieve lost assets."
       ]
     ],
     "faq": [
       [
-        "Can a confirmed token burn be reversed through recovery?",
-        "No. Token burns and wallet recovery are separate."
+        "Can restoring a session reverse a confirmed trade?",
+        "No. Session restoration does not undo finalized blockchain transactions."
       ],
       [
-        "Should I repeat a recovery when the interface times out?",
-        "Check the original transaction and session status before retrying."
+        "Will closing an empty token account burn tokens?",
+        "No. Eligible account closure is different from burning token supply."
+      ],
+      [
+        "Should I start recovery again after a timeout?",
+        "First check the original status or transaction signature; the operation may already have been submitted."
       ]
     ],
     "refs": [
@@ -833,38 +919,50 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-volume-bot",
     "title": "Solana Volume Bot: Feature Information",
-    "desc": "The existing Volume Bot includes automated transaction sessions. Learn what reported trading volume measures and why self-controlled activity does not establish independent demand.",
+    "desc": "Understand the metrics and limits of the existing Solana Volume Bot. Recorded trades and wallet counts don't automatically show independent market interest.",
     "tag": "MARKET EDUCATION",
     "sections": [
       [
-        "What reported volume measures",
-        "Trading volume measures executed activity during a given time window. Different data services may aggregate venues and pairs differently. It does not directly measure how many independent people want to buy a token."
+        "What the application tracks",
+        "The Volume Bot interface has session status, wallet activity, buys, sells, elapsed time and trade-event information. Those readings describe activity processed or observed for the selected session. They are not a statement about how many unrelated traders exist in a market. A live feed is also subject to RPC delays, unavailable quotes and pending transaction status."
       ],
       [
-        "Activity is not independent demand",
-        "Transactions among wallets controlled by the same person can inflate activity without creating genuine independent demand. More transactions, addresses or reported makers are not proof of a wider user base."
+        "How trading volume is counted",
+        "A market data service usually adds the amounts exchanged over an interval, sometimes combining multiple pairs or venues. Buy and sell activity may both contribute to reported totals. Different dashboards can disagree because they use different markets, intervals and asset conversions. A volume figure is not a revenue figure and is not a measure of profit."
       ],
       [
-        "Wash trading and market integrity",
-        "Trading against oneself or coordinating trades to create misleading market signals may violate applicable rules or laws. Do not use automated activity to misrepresent a token's popularity, liquidity or value."
+        "Wallet count is not holder count",
+        "One person or organization can control many addresses, and one person can own tokens in multiple wallets. The number of session wallets therefore cannot be interpreted as the number of independent token holders. Even a chain explorer's owner count needs context about account ownership, custody and how the dataset was assembled."
       ],
       [
-        "Interpreting charts responsibly",
-        "Compare actual liquidity, ownership and concentration, disclosures, and independently observable activity. Even on-chain data can be misleading when the same operator controls multiple wallets. No metric by itself guarantees investment quality."
+        "Automated activity and independent demand",
+        "An automated session can submit genuine on-chain transactions without demonstrating that unrelated users want the token. Trades among related accounts can create a misleading impression of activity. Market participants should not represent operator-controlled transactions or their resulting chart movements as organic adoption or third-party interest."
       ],
       [
-        "Risk",
-        "Automated transactions can incur fees, slippage and losses. They do not guarantee trending positions, returns or exit liquidity."
+        "Understanding the costs",
+        "Automated swaps can incur trading fees, network charges, priority fees and price impact. A session's raw wallet balance may differ from available funds once reserved costs and accrued fees are considered. Slippage can change the fill amount, and execution is never guaranteed. Treat these as real operating costs, not an automatic way to increase token value."
+      ],
+      [
+        "What offers better context",
+        "To understand a token market, examine verified pool liquidity, independent ownership evidence, authority settings, transparent disclosures and the transaction history. None of those signals proves future returns on its own. If data is unavailable, use the actual explorer records rather than filling the gaps with estimates or fabricated performance figures."
+      ],
+      [
+        "Where the session screen fits",
+        "The working dashboard is where an authorized user configures and observes their session. This public page is deliberately an explanation of the feature and its limits—not an invented performance showcase or a promise of trending placement. Actual operations remain in the existing application, subject to its controls and applicable rules."
       ]
     ],
     "faq": [
       [
-        "Does high reported volume prove broad adoption?",
-        "No. The origin and independence of activity matter."
+        "Is a higher swap count proof of more traders?",
+        "No. One operator may control multiple wallets and execute many transactions."
       ],
       [
-        "Do more wallet addresses mean more people?",
-        "Not necessarily. One person can control multiple addresses."
+        "Does a session's reported volume equal profit?",
+        "No. Volume measures activity, not trading profitability."
+      ],
+      [
+        "Does a bot guarantee market attention or trending placement?",
+        "No. Market data, venue rules and independent participation determine what others see, and no outcome is guaranteed."
       ]
     ],
     "refs": [
