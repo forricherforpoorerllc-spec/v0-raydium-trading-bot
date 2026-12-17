@@ -14,13 +14,13 @@ export const metadata = createMarketingMetadata({
 export default function GuidesDirectory() {
   return <MarketingShell>
     <header className="sl-hero border-b border-border">
-      <div className="mx-auto max-w-7xl px-5 pb-10 pt-6 sm:px-8 sm:pb-12">
+      <div className="mx-auto max-w-7xl px-5 pb-7 pt-6 sm:px-8 sm:pb-12">
         <MarketingBreadcrumbs items={[{ label:"Guides" }]}/>
-        <p className="sl-eyebrow mt-7">SOLANA KNOW-HOW</p>
+        <p className="sl-eyebrow mt-5">SOLANA KNOW-HOW</p>
         <h1 className="mt-3 max-w-3xl text-3xl font-bold tracking-tight sm:text-5xl">Solana token guides</h1>
-        <p className="mt-4 max-w-3xl text-base leading-7 text-muted-foreground sm:text-lg">Creating a token, picking a launchpad or figuring out pool liquidity? Start with the decision you're making. Each guide explains the steps, tradeoffs and on-chain checks without the jargon.</p>
-        <nav aria-label="Guide categories" className="mt-6 flex flex-wrap gap-2">
-          {publicGuideCategories.map(category=><a key={category} href={"#"+category.toLowerCase()} className="sl-secondary">{category === "Create" ? "Create tokens" : category === "Launch" ? "Launch and liquidity" : "Manage and understand"}</a>)}
+        <p className="mt-4 max-w-3xl text-base leading-7 text-muted-foreground sm:text-lg">Learn to create a token, choose a launchpad, add liquidity and manage permissions. Twelve practical guides, organized by the decision you're making.</p>
+        <nav aria-label="Guide categories" className="mt-4 flex flex-wrap gap-2">
+          {publicGuideCategories.map(category=><a key={category} href={"#"+category.toLowerCase()} className="sl-secondary">{category === "Create" ? "Create" : category === "Launch" ? "Launch" : "Manage"}</a>)}
         </nav>
       </div>
     </header>
