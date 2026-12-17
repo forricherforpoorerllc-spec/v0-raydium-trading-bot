@@ -13,7 +13,7 @@ const paths = new Set([
   ...publicGuides.map(x=>"/guides/"+x.slug),
   ...supportingPages.map(x=>"/"+x.slug),
 ])
-if (supportingPages.length!==7 || bySlug.size!==supportingPages.length) throw new Error("Expected seven unique supporting pages")
+if (supportingPages.length!==5 || bySlug.size!==supportingPages.length) throw new Error("Expected five unique planned supporting pages")
 for (const page of supportingPages) {
   if(page.description.length > 165 || page.sections.length < 4) throw new Error("Invalid editorial support page: "+page.slug)
   for(const [label,url] of [...page.links,...page.sections.flatMap(section=>section.links)]) {
@@ -26,5 +26,3 @@ for (const page of supportingPages) {
 export function getSupportingPage(slug:string): SupportingPage | undefined {
   return bySlug.get(slug)
 }
-/** Draft contact and release history may not enter the public sitemap without review. */
-export const publiclySearchableSupportingPages = supportingPages.filter(page=>page.approvedForPublication!==false)
