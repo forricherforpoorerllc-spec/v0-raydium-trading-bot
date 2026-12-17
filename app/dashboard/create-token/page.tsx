@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { HelpTooltip } from "@/lib/dashboard-help"
+import { mintOnlyPlatformFeeSol } from "@/src/launch/launchPricing"
 import * as api from "@/lib/api-client"
 import {
   AlertCircle,
@@ -80,6 +81,8 @@ export default function CreateTokenPage() {
   const [supply, setSupply] = useState("1000000000")
   const [decimals, setDecimals] = useState("9")
   const [tokenStandard,setTokenStandard]=useState<'spl'|'token2022'>('spl')
+  const mintPlatformFeeSol=mintOnlyPlatformFeeSol(tokenStandard)
+  const estimatedMintFundingSol=mintPlatformFeeSol+0.05
   const [imageUri, setImageUri] = useState("")
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState("")
@@ -184,7 +187,7 @@ export default function CreateTokenPage() {
       if (!genPubkey) errs.push("Click 'Generate wallet' before continuing")
       else if (!genKeySaved) errs.push("Confirm you have saved your private key before continuing")
       else if (genBalance === null || genBalanceLoading) errs.push("Confirm the admin wallet balance before minting")
-      else if (genBalance < 0.05) errs.push("Admin wallet needs at least 0.05 SOL to cover the current minting fee, rent and reserve")
+      else if (genBalance < estimatedMintFundingSol) errs.push(`Admin wallet needs about ${estimatedMintFundingSol.toFixed(2)} SOL for the creation fee, rent and network reserve`)
     }
     setErrors(errs)
     return errs.length === 0
@@ -544,7 +547,7 @@ export default function CreateTokenPage() {
                 {!genPubkey ? (
                   <>
                     <div className="p-3 rounded-md border border-border bg-background text-xs text-muted-foreground leading-relaxed">
-                      A temporary platform wallet will be generated. You&apos;ll see the wallet address, fund it with~0.05 SOL for transaction fees, then mint.
+                      A temporary platform wallet will be generated. You&apos;ll see the wallet address, fund it with about {estimatedMintFundingSol.toFixed(2)} SOL for the creation fee and network costs, then mint.
                     </div>
                     <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={temporaryRecoveryAccepted} onChange={e=>setTemporaryRecoveryAccepted(e.target.checked)} className="mt-0.5 accent-primary" /><span>I authorize recovery of remaining assets from platform-generated temporary wallets after their 12-hour expiry to the designated recovery custody wallet. Imported wallets are excluded; recovered funds remain mine to claim.</span></label>
                     <button type="button" onClick={generateWallet}
@@ -556,7 +559,7 @@ export default function CreateTokenPage() {
                   <>
                     {/* Wallet address */}
                     <div className="rounded-lg border border-border bg-background p-3 flex flex-col gap-2">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Wallet Address — send ~0.05 SOL here before minting</p>
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Wallet Address — send about {estimatedMintFundingSol.toFixed(2)} SOL here before minting</p>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-mono break-all flex-1 text-foreground">{genPubkey}</span>
                         <button type="button" onClick={() => { navigator.clipboard.writeText(genPubkey); setGenAddrCopied(true); setTimeout(() => setGenAddrCopied(false), 2000) }}
@@ -573,11 +576,11 @@ export default function CreateTokenPage() {
                           <><Loader2 className="w-3 h-3 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground">Checking balance...</span></>
                         ) : genBalance !== null ? (
                           <>
-                            <span className={`text-xs font-mono font-bold ${genBalance >= 0.05 ? "text-buy" : "text-foreground"}`}>
+                            <span className={`text-xs font-mono font-bold ${genBalance >= estimatedMintFundingSol ? "text-buy" : "text-foreground"}`}>
                               {genBalance.toFixed(4)} SOL
                             </span>
                             <span className="text-xs text-muted-foreground">on mainnet</span>
-                            {genBalance < 0.05 && (
+                            {genBalance < estimatedMintFundingSol && (
                               <span className="text-xs text-yellow-400/80 ml-1">— unfunded · send SOL before minting</span>
                             )}
                             <button type="button" onClick={() => {
@@ -673,6 +676,8 @@ export default function CreateTokenPage() {
               )}
             </div>
           </div>
+
+          <p className="text-xs text-muted-foreground">Platform creation fee: <strong className="text-foreground">{mintPlatformFeeSol.toFixed(2)} SOL</strong> · Network fees and account rent are separate.</p>
 
           {mintRecoveryId && (
             <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-xs">
