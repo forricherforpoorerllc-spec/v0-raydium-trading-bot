@@ -1106,5 +1106,202 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "guideLead": "Understand session setup, trading events and wallet activity—and what the displayed numbers actually mean.",
     "guideTitle": "Session basics"
   }
+,
+{
+  "slug": "solana-token-checker",
+  "title": "Free Solana Token & DEX Checker",
+  "tag": "FREE SOLANA TOKEN SCANNER",
+  "desc": "Check any Solana token mint, supply, authorities and indexed PumpSwap, Raydium, Meteora or Orca markets. Free SPL and Token-2022 token scanner.",
+  "sections": [
+    [
+      "Check a token by its real mint address",
+      "Paste an SPL or Token-2022 mint address to view program ownership, total supply, decimals, mint authority and freeze authority. These facts come from the on-chain mint account, not a token name or ticker that another project could copy."
+    ],
+    [
+      "Explore indexed PumpSwap, Raydium and Jupiter liquidity markets",
+      "The checker lists supported Solana markets reported by DexScreener and sorts them by indexed liquidity. Market labels may include PumpSwap, Raydium, Meteora and Orca. Jupiter can route through supported underlying liquidity, but a listed pool is not a guaranteed executable quote."
+    ],
+    [
+      "Discover the appropriate next tool",
+      "If you are preparing a new token, use the Solana Token Creator. If you already have a compatible mint and want to open a liquidity market, explore the existing Raydium or PumpSwap pool creators. The checker itself never signs a transaction."
+    ]
+  ],
+  "faq": [
+    [
+      "Can I check a token without connecting a wallet?",
+      "Yes. Enter a mint address or supported Pump.fun coin link. The checker only reads public information."
+    ],
+    [
+      "Does a DEX pair result prove I can swap on Jupiter?",
+      "No. A market listing is informational. Jupiter's available executable route depends on live liquidity and the token's swap requirements."
+    ],
+    [
+      "Does revoked mint authority mean the token is safe?",
+      "No. Authority state is one useful on-chain fact, not a security or investment rating."
+    ]
+  ],
+  "refs": [
+    [
+      "Solana Token documentation",
+      "https://solana.com/developers/docs/tokens"
+    ],
+    [
+      "DEX Screener API documentation",
+      "https://docs.dexscreener.com/api/reference"
+    ]
+  ],
+  "related": [
+    "pump-fun-graduation-checker",
+    "solana-token-metadata-checker",
+    "raydium-pool-creator"
+  ]
+},
+{
+  "slug": "pump-fun-graduation-checker",
+  "title": "Pump.fun Graduation Checker",
+  "tag": "FREE PUMP.FUN CHECKER",
+  "desc": "Check a Pump.fun token's bonding-curve status and verify its canonical PumpSwap migration using public on-chain accounts. No wallet connection required.",
+  "sections": [
+    [
+      "Check if the bonding curve is active",
+      "Paste the Pump.fun coin mint address. The checker derives its on-chain bonding-curve account, verifies ownership by the Pump.fun program and reads the curve's recorded completion state. You can review the remaining curve token balance without guessing a graduation percentage."
+    ],
+    [
+      "Understand completion versus PumpSwap migration",
+      "Completing the Pump.fun curve and verifying its canonical PumpSwap destination are separate on-chain events. The checker reports completion independently and only marks migration confirmed when the relevant canonical pool and cleared reserves are verified."
+    ],
+    [
+      "Use the right launch or liquidity tools",
+      "If you are creating a token, explore the existing Pump.fun launch flow. If you have a compatible mint and need a separate liquidity pool, review PumpSwap pool creation. A token that already migrated does not need a duplicate pool created just to prove graduation."
+    ]
+  ],
+  "faq": [
+    [
+      "Can I verify Pump.fun graduation for free?",
+      "Yes. A token mint is enough for a public read-only check; no secret keys are required."
+    ],
+    [
+      "Why does a completed curve show migration unverified?",
+      "The bonding curve can finish before the destination pool is confirmed. The checker won't infer the migration from a token price chart."
+    ],
+    [
+      "Does a PumpSwap pool automatically mean the token graduated?",
+      "No. Different pools can exist for the same mint. The checker verifies the canonical destination instead of accepting any similarly named pair."
+    ]
+  ],
+  "refs": [
+    [
+      "Pump.fun official public docs",
+      "https://github.com/pump-fun/pump-public-docs"
+    ],
+    [
+      "PumpSwap SDK",
+      "https://www.npmjs.com/package/@pump-fun/pump-swap-sdk"
+    ]
+  ],
+  "related": [
+    "solana-token-checker",
+    "pump-fun-token-creator",
+    "pumpswap-pool-creator"
+  ]
+},
+{
+  "slug": "solana-token-metadata-checker",
+  "title": "Solana Token Metadata & Logo Checker",
+  "tag": "FREE METADATA & LOGO CHECK",
+  "desc": "Check a Solana token's on-chain name, symbol, metadata URI, update authority and logo availability for supported metadata hosts.",
+  "sections": [
+    [
+      "Find the actual token metadata source",
+      "For a classic SPL token, the checker reads the Metaplex metadata account when it exists. For eligible Token-2022 mints, it reads the on-mint metadata pointer and token metadata. A wallet's cached name or icon may differ from the chain's current record."
+    ],
+    [
+      "Troubleshoot missing token artwork",
+      "The checker inspects the on-chain metadata URI and, for a limited set of trusted public gateways, checks the referenced image's response. It distinguishes a missing image URL from one that cannot be verified automatically. It does not promise when a wallet or listing site will refresh its cache."
+    ],
+    [
+      "Choose the next action based on token permissions",
+      "If you control an eligible Token-2022 metadata update authority, you can continue to the existing metadata management tool with the mint prefilled. Otherwise, review the token-creation guidance or contact the service that displays outdated metadata."
+    ]
+  ],
+  "faq": [
+    [
+      "Why isn't my Solana token logo showing in wallets?",
+      "A wallet may cache metadata, and an image URI may be missing or temporarily inaccessible. Compare the on-chain URI and image status first."
+    ],
+    [
+      "Can the free checker change my token's logo?",
+      "No. It is read-only. Supported metadata edits require the appropriate authority in the existing application."
+    ],
+    [
+      "Does this checker support SPL and Token-2022?",
+      "It validates both mint programs and reads supported Metaplex or on-mint Token-2022 metadata when available."
+    ]
+  ],
+  "refs": [
+    [
+      "Solana metadata guide",
+      "https://solana.com/developers/cookbook/tokens/fetch-token-metadata"
+    ],
+    [
+      "Token-2022 metadata extensions",
+      "https://www.solana-program.com/docs/token-2022/extensions"
+    ]
+  ],
+  "related": [
+    "solana-token-checker",
+    "solana-token-metadata",
+    "solana-token-creator"
+  ]
+},
+{
+  "slug": "solana-token-cost-calculator",
+  "title": "Solana Token Launch Cost Calculator",
+  "tag": "FREE SOL LAUNCH BUDGET ESTIMATOR",
+  "desc": "Estimate SOL budgets for SPL and Token-2022 creation, Pump.fun or LaunchLab launches, Raydium CPMM pools and PumpSwap liquidity.",
+  "sections": [
+    [
+      "Compare fees from the actual launch tools",
+      "Choose an action to see its service charge from the existing Solana Launch Tools pricing definitions. Standalone token creation, bonding-curve launches and pool creation have different fee models. This estimator does not add a separate tool fee."
+    ],
+    [
+      "Include initial purchases and liquidity",
+      "Add any planned creator purchase and SOL to provide as initial pool liquidity. Those amounts are not interchangeable with network fees or platform service charges. You can adjust optional buyer wallets on launch paths where the existing pricing code supports them."
+    ],
+    [
+      "Budget for network charges and account rent",
+      "Enter your own allowance for Solana network fees, rent and venue-level charges. Values are estimates, not a live Solana transaction simulation. The existing tool displays the actual amounts and necessary authorizations before any transaction."
+    ]
+  ],
+  "faq": [
+    [
+      "Is the launch cost estimate a final payment quote?",
+      "No. Platform charges are drawn from development pricing code; network and protocol charges depend on the final transaction and venue."
+    ],
+    [
+      "Does creating an SPL token automatically create liquidity?",
+      "No. Token minting and providing pool liquidity are separate actions with different costs."
+    ],
+    [
+      "Can I use this calculator without a wallet?",
+      "Yes. All calculations happen in your browser without RPC calls or a wallet connection."
+    ]
+  ],
+  "refs": [
+    [
+      "Solana fee documentation",
+      "https://solana.com/docs/core/fees"
+    ],
+    [
+      "Raydium pool documentation",
+      "https://docs.raydium.io/"
+    ]
+  ],
+  "related": [
+    "solana-token-creator",
+    "pump-fun-token-creator",
+    "raydium-pool-creator"
+  ]
+}
 ]
 export function getPublicTool(slug: string): PublicToolContent { const item=publicToolContent.find(p=>p.slug===slug); if(!item) throw new Error("Unregistered public tool: "+slug); return item }
