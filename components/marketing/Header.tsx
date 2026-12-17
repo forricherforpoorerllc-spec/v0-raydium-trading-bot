@@ -5,6 +5,7 @@ import { marketingSite } from "@/lib/marketing/site-config"
 const nav = [
   { href: "/tools", label: "Tools" },
   { href: "/guides", label: "Guides" },
+  { href: "/docs", label: "Docs" },
   { href: "/solana-token-creator", label: "Token creator" },
   { href: "/#volume-bot", label: "Volume Bot" },
   { href: "/#pumpfun", label: "Launch" },
