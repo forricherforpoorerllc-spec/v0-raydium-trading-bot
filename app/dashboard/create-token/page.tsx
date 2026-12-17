@@ -82,7 +82,7 @@ export default function CreateTokenPage() {
   const [decimals, setDecimals] = useState("9")
   const [tokenStandard,setTokenStandard]=useState<'spl'|'token2022'>('spl')
   const mintPlatformFeeSol=mintOnlyPlatformFeeSol(tokenStandard)
-  const estimatedMintFundingSol=mintPlatformFeeSol+0.05
+  const estimatedMintFundingSol=Number((mintPlatformFeeSol+0.05).toFixed(2))
   const [imageUri, setImageUri] = useState("")
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState("")
