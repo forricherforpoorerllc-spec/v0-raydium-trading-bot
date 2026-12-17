@@ -101,9 +101,16 @@ export const seoTargets = {
     ]
   },
   "solana-volume-bot": {
-    "seoTitle": "Solana Volume Bot | Volume Metrics Guide",
+    "seoTitle": "Solana Volume Bot | Jupiter, PumpSwap & Raydium",
     "primary": "Solana volume bot",
     "secondary": [
+      "PumpSwap volume bot",
+      "Raydium volume bot",
+      "Jupiter swap routing",
+      "Metis routing",
+      "DFlow routing",
+      "Meteora DLMM liquidity",
+      "Orca Whirlpools",
       "automated volume interpretation"
     ]
   }
