@@ -37,7 +37,7 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await page.screenshot({ path: "artifacts/creation-pool-desktop.png", fullPage: true })
   // Read-only evidence of the normal CPMM pool creation form, no key or mint supplied.
   await page.getByRole("button", {name:/Create Pool Only/}).click()
-  await expect(page.getByText("Token Address", {exact:true})).toBeVisible()
+  await expect(page.getByPlaceholder("Token mint address")).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pool-only-form-desktop.png", fullPage: true })
 
 
@@ -52,7 +52,7 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await page.screenshot({ path: "artifacts/creation-pumpfun-desktop.png", fullPage: true })
   // Read-only evidence of the token details form; no upload, launch or signing.
   await page.getByRole("button", {name:/Launch Token Only/}).click()
-  await expect(page.getByText("Token Name", {exact:true}).first()).toBeVisible()
+  await expect(page.getByPlaceholder("My Token")).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pumpfun-token-only-form-desktop.png", fullPage: true })
 
 

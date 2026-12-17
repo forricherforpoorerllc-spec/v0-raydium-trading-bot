@@ -17,7 +17,7 @@ const screenshots: Record<string,ProofImage> = {
   "token-2022-creator": {
     src: "/marketing/token-creator-ui.webp",
     alt: "Actual token creation interface with Classic SPL and Token-2022 token program selection",
-    caption: "Program selection in the actual app. Token-2022 is an available option; this capture shows Classic SPL selected.",
+    caption: "Program selection in the actual development app. Token-2022 is an available option; this capture shows Classic SPL selected.",
     width: 718, height: 682,
   },
   "raydium-pool-creator": {
