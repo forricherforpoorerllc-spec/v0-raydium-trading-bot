@@ -56,6 +56,7 @@ function MetaView({report}:{report:TokenReport}){
 }
 function GraduationView({report}:{report:TokenReport}){
   const g=report.graduation
+  const quoteLabel=g.quoteMint==="So11111111111111111111111111111111111111112"?"SOL (wrapped SOL)":g.quoteMint==="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"?"USDC":g.quoteMint?short(g.quoteMint):"Not available"
   const label={
     "active":"Bonding curve active","complete-unverified":"Curve complete · migration unverified",
     "migrated":"PumpSwap migration verified","not-pumpfun":"No verified Pump.fun curve",
@@ -63,7 +64,7 @@ function GraduationView({report}:{report:TokenReport}){
   return <section className="mt-6 space-y-4" aria-label="Pump.fun graduation result">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-lg font-semibold">Pump.fun graduation status</h3><span className={"rounded-full border px-3 py-1 text-xs font-semibold "+(g.phase==="migrated"?"border-primary/60 text-primary":"border-border text-foreground")}>{label}</span></div>
     <p className="text-sm leading-7 text-muted-foreground">{g.note}</p>
-    <dl className="rounded-lg border border-border bg-background/30 px-4"><Field name="Bonding-curve account" value={g.curveAddress?short(g.curveAddress):"Not detected"}/><Field name="Canonical PumpSwap pool" value={g.destinationPool?short(g.destinationPool):"Not verified"}/><Field name="Remaining curve token balance" value={g.remainingCurveTokens??"Not available"}/></dl>
+    <dl className="rounded-lg border border-border bg-background/30 px-4"><Field name="Bonding-curve account" value={g.curveAddress?short(g.curveAddress):"Not detected"}/><Field name="Quote asset" value={quoteLabel}/><Field name="Canonical PumpSwap pool" value={g.destinationPool?short(g.destinationPool):"Not verified"}/><Field name="Remaining curve token balance" value={g.remainingCurveTokens??"Not available"}/></dl>
     <p className="text-xs text-muted-foreground">Graduation progress percentages require the exact launch configuration; this checker reports verified on-chain stages instead of inventing a percentage.</p>
     <Link href="/pump-fun-token-creator" className="sl-secondary inline-flex items-center gap-2 text-sm">Explore Pump.fun launch tools <ArrowRight size={15}/></Link>
   </section>
