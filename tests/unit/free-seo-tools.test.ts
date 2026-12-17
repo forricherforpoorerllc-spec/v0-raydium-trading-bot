@@ -1,7 +1,7 @@
 import {PublicKey} from "@solana/web3.js"
 import {
   resolveMintInput,formatTokenAmount,parseMetaplexMetadata,
-  readPumpCurve,normalizeDexPairs,safeMediaUri,PUMP_PROGRAM
+  readPumpCurve,readPumpQuoteMint,normalizeDexPairs,safeMediaUri,PUMP_PROGRAM
 } from "../../lib/marketing/free-tools/core"
 const mint="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 describe("free Solana checkers: input boundaries",()=>{
@@ -46,6 +46,14 @@ describe("read-only on-chain layouts",()=>{
     expect(parseMetaplexMetadata(packed,PublicKey.default)).toBeNull()
     const bad=Buffer.from(packed);bad.writeUInt32LE(60000,65)
     expect(parseMetaplexMetadata(bad,new PublicKey(mint))).toBeNull()
+  })
+  test("decodes Pump.fun V5 quote mint rather than assuming SOL for every destination pool",()=>{
+    const legacy=Buffer.alloc(83)
+    expect(readPumpQuoteMint(legacy).toBase58()).toBe("So11111111111111111111111111111111111111112")
+    const latest=Buffer.alloc(115)
+    expect(readPumpQuoteMint(latest).toBase58()).toBe("So11111111111111111111111111111111111111112")
+    new PublicKey(mint).toBuffer().copy(latest,83)
+    expect(readPumpQuoteMint(latest).toBase58()).toBe(mint)
   })
   test("checks Pump.fun owner and curve state",()=>{
     const data=Buffer.alloc(49)
