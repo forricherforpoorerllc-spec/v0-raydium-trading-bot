@@ -1,5 +1,5 @@
 /** Draft editorial content. Publication is disabled until review and domain verification. */
-export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; ctaTitle?: string; ctaText?: string; crumbLabel?: string; guideLead?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
+export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; ctaTitle?: string; ctaText?: string; crumbLabel?: string; guideLead?: string; guideTitle?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
 export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-creator",
@@ -88,7 +88,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "crumbLabel": "SPL Token Creator",
     "guideLead": "Choose a supply, add your artwork and decide who can issue or freeze tokens before you create the mint.",
     "ctaTitle": "Have your token details ready?",
-    "ctaText": "Create a classic SPL token with a guided review of supply, decimals, artwork and authorities."
+    "ctaText": "Create a classic SPL token with a guided review of supply, decimals, artwork and authorities.",
+    "guideTitle": "Before you create"
   },
   {
     "slug": "token-2022-creator",
@@ -169,7 +170,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "crumbLabel": "Token-2022 Creator",
     "guideLead": "Choose the token extensions you actually need, then check where that token will be supported.",
     "ctaTitle": "Need Token-2022 features?",
-    "ctaText": "Choose your supported extensions and review the token's permissions before creating the mint."
+    "ctaText": "Choose your supported extensions and review the token's permissions before creating the mint.",
+    "guideTitle": "Choose your extensions"
   },
   {
     "slug": "solana-token-burn",
@@ -239,7 +241,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "Approve the burn and verify the resulting supply on-chain."
     ],
     "crumbLabel": "Burn Tokens",
-    "guideLead": "Choose a token and quantity, check the wallet you control, and understand what a permanent burn changes."
+    "guideLead": "Choose a token and quantity, check the wallet you control, and understand what a permanent burn changes.",
+    "guideTitle": "Before you burn"
   },
   {
     "slug": "solana-freeze-authority",
@@ -309,7 +312,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-burn"
     ],
     "crumbLabel": "Freeze Authority",
-    "guideLead": "Check which accounts can be frozen, who controls that permission and what it takes to thaw them."
+    "guideLead": "Check which accounts can be frozen, who controls that permission and what it takes to thaw them.",
+    "guideTitle": "Check your authority"
   },
   {
     "slug": "solana-token-metadata",
@@ -379,7 +383,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "Confirm the operation and inspect the updated on-chain metadata."
     ],
     "crumbLabel": "Edit Token Metadata",
-    "guideLead": "Change supported Token-2022 display details with the correct authority, then check what the chain actually recorded."
+    "guideLead": "Change supported Token-2022 display details with the correct authority, then check what the chain actually recorded.",
+    "guideTitle": "Before you edit"
   },
   {
     "slug": "token-2022-transfer-fees",
@@ -449,7 +454,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "Submit the withdrawal and verify the updated token balances."
     ],
     "crumbLabel": "Withheld Transfer Fees",
-    "guideLead": "See how Token-2022 transfer fees accumulate and when an authorized withdrawal is possible."
+    "guideLead": "See how Token-2022 transfer fees accumulate and when an authorized withdrawal is possible.",
+    "guideTitle": "Before withdrawing fees"
   },
   {
     "slug": "pump-fun-token-creator",
@@ -538,7 +544,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "crumbLabel": "Pump.fun Launch",
     "guideLead": "Create your token, choose whether to make a first purchase, and understand what happens on the Pump.fun curve.",
     "ctaTitle": "Ready to launch on Pump.fun?",
-    "ctaText": "Bring your token name, ticker and logo. The launch screen lets you review the settings and total SOL needed before you sign."
+    "ctaText": "Bring your token name, ticker and logo. The launch screen lets you review the settings and total SOL needed before you sign.",
+    "guideTitle": "Plan your launch"
   },
   {
     "slug": "raydium-launchlab",
@@ -635,7 +642,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "ctaTitle": "Ready to launch on Raydium?",
     "ctaText": "Have your token name, ticker, and artwork ready? Open LaunchLab to review the launch settings and SOL required before signing.",
     "crumbLabel": "LaunchLab",
-    "guideLead": "What happens when you launch, how the first buy works, and when a token can graduate to a Raydium pool."
+    "guideLead": "What happens when you launch, how the first buy works, and when a token can graduate to a Raydium pool.",
+    "guideTitle": "Plan your launch"
   },
   {
     "slug": "solana-liquidity-pool",
@@ -710,7 +718,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "token-2022-creator"
     ],
     "crumbLabel": "Liquidity Pools",
-    "guideLead": "Understand how token and SOL reserves create a market, and which pool route suits a token you've already minted."
+    "guideLead": "Understand how token and SOL reserves create a market, and which pool route suits a token you've already minted.",
+    "guideTitle": "Pool basics"
   },
   {
     "slug": "raydium-pool-creator",
@@ -795,7 +804,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "crumbLabel": "Raydium Pool",
     "guideLead": "Already minted your token? Learn what goes into its first Raydium liquidity pool and how the starting price is set.",
     "ctaTitle": "Have your token ready for a pool?",
-    "ctaText": "Enter the mint and compare the SOL and token deposits before you create a Raydium CPMM market."
+    "ctaText": "Enter the mint and compare the SOL and token deposits before you create a Raydium CPMM market.",
+    "guideTitle": "Plan your pool"
   },
   {
     "slug": "pumpswap-pool-creator",
@@ -876,7 +886,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "crumbLabel": "PumpSwap Pool",
     "guideLead": "Start with a compatible mint, set the assets you want to provide, and learn how to verify the resulting PumpSwap pool.",
     "ctaTitle": "Ready to add PumpSwap liquidity?",
-    "ctaText": "Use your token's mint address to review the pool funding and costs before approving creation."
+    "ctaText": "Use your token's mint address to review the pool funding and costs before approving creation.",
+    "guideTitle": "Plan your pool"
   },
   {
     "slug": "solana-wallet-tools",
@@ -946,7 +957,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-creator"
     ],
     "crumbLabel": "Wallet Management",
-    "guideLead": "Pick the right trading session, check wallet balances and understand which actions move funds."
+    "guideLead": "Pick the right trading session, check wallet balances and understand which actions move funds.",
+    "guideTitle": "Your session wallets"
   },
   {
     "slug": "wallet-recovery",
@@ -1020,7 +1032,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-burn"
     ],
     "crumbLabel": "Session Recovery",
-    "guideLead": "Find your original session first, then decide whether you need access restored or an authorized funds-recovery action."
+    "guideLead": "Find your original session first, then decide whether you need access restored or an authorized funds-recovery action.",
+    "guideTitle": "Find the right recovery"
   },
   {
     "slug": "solana-volume-bot",
@@ -1086,7 +1099,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-wallet-tools"
     ],
     "crumbLabel": "Volume Bot",
-    "guideLead": "Understand session setup, trading events and wallet activity—and what the displayed numbers actually mean."
+    "guideLead": "Understand session setup, trading events and wallet activity—and what the displayed numbers actually mean.",
+    "guideTitle": "Session basics"
   }
 ]
 export function getPublicTool(slug: string): PublicToolContent { const item=publicToolContent.find(p=>p.slug===slug); if(!item) throw new Error("Unregistered public tool: "+slug); return item }
