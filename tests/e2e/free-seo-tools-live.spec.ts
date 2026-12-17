@@ -116,6 +116,36 @@ test("LIVE Pump.fun migrated mint: independently check curve completion and Pump
   await page.screenshot({path:path.join(screenshot,"live-pump-migrated.png"),fullPage:true})
   save("live-pump-migrated",{report,curveOwner:curve?.owner.toBase58(),poolOwner:pool?.owner.toBase58(),complete:Buffer.from(curve!.data)[48]})
 })
+test("LIVE active Pump.fun curve: discover on-chain active mint and confirm UI state independently",async({page,request})=>{
+  const profileResp=await request.get("https://api.dexscreener.com/token-profiles/latest/v1",{timeout:25000})
+  expect(profileResp.status()).toBe(200)
+  const profiles=await profileResp.json()
+  const candidates=Array.isArray(profiles)?profiles
+    .filter((p:any)=>p?.chainId==="solana"&&typeof p.tokenAddress==="string"&&p.tokenAddress.endsWith("pump"))
+    .map((p:any)=>p.tokenAddress).slice(0,30):[]
+  expect(candidates.length,"recent Solana Pump.fun candidates").toBeGreaterThan(0)
+  const program=new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P")
+  const keys=candidates.map((mint:string)=>PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"),new PublicKey(mint).toBuffer()],program)[0])
+  const accounts=await conn.getMultipleAccountsInfo(keys,"confirmed")
+  const found=accounts.findIndex((account,index)=>Boolean(
+    account?.owner.equals(program)&&account.data.length>48&&
+    Buffer.from(account.data).subarray(0,8).equals(Buffer.from([23,183,248,55,96,216,172,96]))&&
+    account.data[48]===0
+  ))
+  expect(found,"at least one recent Pump.fun token with an active on-chain curve").toBeGreaterThanOrEqual(0)
+  const mint=candidates[found], curveKey=keys[found].toBase58()
+  const report=await getReport(request,mint)
+  expect(report.graduation.phase).toBe("active")
+  expect(report.graduation.curveAddress).toBe(curveKey)
+  expect(report.graduation.destinationPool).toBeNull()
+  await page.goto("/pump-fun-graduation-checker")
+  await page.getByLabel("Solana token mint address").fill(mint)
+  await page.getByRole("button",{name:"Check graduation"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
+  await expect(page.getByText("Bonding curve active",{exact:true})).toBeVisible()
+  await page.screenshot({path:path.join(screenshot,"live-pump-active.png"),fullPage:true})
+  save("live-pump-active",{mint,curveKey,report,candidatesScanned:candidates.length,independentCurveComplete:false})
+})
 test("LIVE negative cases return safe actual HTTP errors, not fabricated token results",async({request})=>{
   const bad=await request.get("/api/free-tools/token",{params:{mint:"this-is-not-a-token"}})
   expect(bad.status()).toBe(400)
