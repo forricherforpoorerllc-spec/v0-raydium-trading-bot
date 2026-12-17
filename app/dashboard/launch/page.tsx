@@ -1,5 +1,6 @@
 "use client"
 
+import {readBudgetHandoff} from "@/lib/marketing/launch-budget"
 import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
 
 import { useEffect, useState } from "react"
@@ -171,9 +172,17 @@ export default function LaunchPage() {
   const [recoveringNativePump,setRecoveringNativePump]=useState(false)
   useEffect(() => {
     try {
-      setLaunchRecoveryId(sessionStorage.getItem("general-launch-current-id") || "")
+      const pending=sessionStorage.getItem("general-launch-current-id") || ""
+      setLaunchRecoveryId(pending)
       setRecoveringAmmV4(sessionStorage.getItem("general-launch-current-ammv4")==="1")
       setRecoveringNativePump(sessionStorage.getItem("general-launch-current-nativepump")==="1")
+      if(pending)return
+      const params=new URLSearchParams(window.location.search)
+      if(initialMode==="launchlab"||initialMode==="pumpswap"){
+        const plan=readBudgetHandoff(params,initialMode)
+        if(plan?.creatorBuy!==undefined)setDevBuySol(plan.creatorBuy)
+        if(plan?.liquidity!==undefined)setInitialLiquiditySol(plan.liquidity)
+      }
     } catch { /* Browser storage may be unavailable. */ }
   }, [])
 
@@ -720,7 +729,7 @@ export default function LaunchPage() {
           sub="Creates a new classic SPL token and LaunchLab curve; optional creator buy occurs in the same signed transaction.">
           <Field label="Creator Purchase (SOL)" tooltip="This is your own initial purchase built inside the same creation transaction. Set 0 to create only.">
             <div className="flex items-center gap-2">
-              <input type="number" min={0} max={10} step={0.01} value={devBuySol}
+              <input type="number" aria-label="Initial creator purchase SOL" min={0} max={10} step={0.01} value={devBuySol}
                 onChange={(e)=>setDevBuySol(e.target.value)}
                 className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
               <span className="text-sm text-muted-foreground">SOL</span>
@@ -740,7 +749,7 @@ export default function LaunchPage() {
           </Field>
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Quote Liquidity SOL" required>
-              <input type="number" min={0.001} step={0.01} value={initialLiquiditySol}
+              <input type="number" aria-label="SOL liquidity" min={0.001} step={0.01} value={initialLiquiditySol}
                 onChange={(e)=>setInitialLiquiditySol(e.target.value)}
                 className="bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
             </Field>

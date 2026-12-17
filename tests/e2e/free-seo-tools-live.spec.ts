@@ -185,31 +185,36 @@ test("LIVE negative cases return safe actual HTTP errors, not fabricated token r
   expect(program.status()).toBe(422)
   save("live-negative-cases",{invalid:{status:bad.status(),response:await bad.json()},programAddress:{status:program.status(),response:await program.json()}})
 })
-test("LIVE cost calculator all six choices match existing fee definitions and link to real actions",async({page})=>{
+test("LIVE cost calculator seven workflows match fee definitions and link to existing actions",async({page})=>{
   await page.goto("/solana-token-cost-calculator")
   const expected=[
     ["spl",mintOnlyPlatformFeeSol("spl"),"/dashboard/create-token"],
     ["token2022",mintOnlyPlatformFeeSol("token2022"),"/dashboard/create-token"],
     ["pumpfun",launchPlatformFeeSol("pumpfun"),"/dashboard/pumpfun"],
     ["launchlab",launchPlatformFeeSol("launchlab"),"/dashboard/launchlab"],
-    ["raydium-cpmm",launchPlatformFeeSol("raydium-cpmm"),"/dashboard/create-pool?mode=pool"],
+    ["raydium-cpmm",launchPlatformFeeSol("raydium-cpmm"),"/dashboard/create-pool"],
+    ["raydium-amm-v4",launchPlatformFeeSol("raydium-amm-v4",1),"/dashboard/create-pool"],
     ["pumpswap",launchPlatformFeeSol("pumpswap"),"/dashboard/pumpswap"],
   ] as const
   const proof=[]
-  for(const [id,fee,href] of expected){
+  for(const [id,fee,route] of expected){
     await page.getByTestId("launch-action").selectOption(id)
-    const shown=await page.getByTestId("estimated-sol").innerText()
+    const shown=await page.getByTestId("platform-service-charge").innerText()
     expect(Number(shown.replace(/[^\d.]/g,""))).toBe(fee)
     const action=page.getByRole("link",{name:/^Open /})
-    expect(await action.getAttribute("href")).toBe(href)
+    const href=(await action.getAttribute("href"))!
+    const url=new URL(href,"https://solanalaunchtools.com")
+    expect(url.pathname).toBe(route)
+    expect(url.searchParams.get("source")).toBe("cost-calculator")
+    expect(url.searchParams.get("action")).toBe(id)
     const target=await page.request.get(href,{maxRedirects:0,timeout:10000})
     expect([200,301,302,303,307,308,401,403]).toContain(target.status())
     proof.push({id,feeSol:fee,displayed:shown,destination:href,targetStatus:target.status()})
   }
   await page.getByTestId("launch-action").selectOption("pumpfun")
   await page.getByLabel("Additional buyer wallets").selectOption("3")
-  expect(Number((await page.getByTestId("estimated-sol").innerText()).replace(/[^\d.]/g,""))).toBe(launchPlatformFeeSol("pumpfun",3))
-  await page.screenshot({path:path.join(screenshot,"live-cost-six-options.png"),fullPage:true})
-  await captureResultSizes(page,"live-cost-six-options")
+  expect(Number((await page.getByTestId("platform-service-charge").innerText()).replace(/[^\d.]/g,""))).toBe(launchPlatformFeeSol("pumpfun",3))
+  await page.screenshot({path:path.join(screenshot,"live-cost-seven-options.png"),fullPage:true})
+  await captureResultSizes(page,"live-cost-seven-options")
   save("live-cost-matrix",proof)
 })

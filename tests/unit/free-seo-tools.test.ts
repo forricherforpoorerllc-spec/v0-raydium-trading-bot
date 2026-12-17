@@ -117,3 +117,23 @@ describe("free tool editorial SEO",()=>{
     expect(new Set(slugs.map(s=>seoTargets[s].seoTitle)).size).toBe(slugs.length)
   })
 })
+
+import {parseBudgetSol,readBudgetHandoff,budgetHandoffHref} from "../../lib/marketing/launch-budget"
+describe("cost-calculator context",()=>{
+  test("only bounded decimal strings and action-specific planning fields are accepted",()=>{
+    for(const amount of ["1e5","-1","Infinity","5.0000001","9999999","https://evil.example","1 SOL",""])expect(parseBudgetSol(amount)).toBeUndefined()
+    expect(parseBudgetSol("0")).toBe("0")
+    expect(parseBudgetSol("0.125")).toBe("0.125")
+    const invalid=new URLSearchParams("source=cost-calculator&action=launchlab&creatorBuy=11&buyers=3&liquidity=3")
+    expect(readBudgetHandoff(invalid,"launchlab")).toEqual({creatorBuy:undefined,liquidity:undefined,buyers:undefined,buyerSol:undefined})
+    expect(readBudgetHandoff(invalid,"pumpfun")).toBeUndefined()
+    expect(readBudgetHandoff(new URLSearchParams("source=wrong&action=pumpfun"),"pumpfun")).toBeUndefined()
+  })
+  test("AMM V4 handoff preserves only supported numeric configuration",()=>{
+    const href=budgetHandoffHref({id:"raydium-amm-v4",label:"Pool",platformFeeSol:0.1,href:"/dashboard/create-pool?mode=pool%2Bsnipe",buyers:"required-variable",liquidity:true},{buy:"99",liquidity:"1.25",wallets:2,buyerSol:"0.3"})
+    const url=new URL(href,"https://solanalaunchtools.com")
+    expect(url.searchParams.get("mode")).toBe("pool+snipe")
+    expect(readBudgetHandoff(url.searchParams,"raydium-amm-v4")).toEqual({creatorBuy:undefined,liquidity:"1.25",buyers:2,buyerSol:"0.3"})
+    expect(url.searchParams.get("creatorBuy")).toBeNull()
+  })
+})

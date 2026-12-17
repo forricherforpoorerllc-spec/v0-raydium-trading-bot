@@ -1123,7 +1123,7 @@ export const publicToolContent: readonly PublicToolContent[] = [
     ],
     [
       "Discover the appropriate next tool",
-      "If you are preparing a new token, use the Solana Token Creator. If you already have a compatible mint and want to open a liquidity market, explore the existing Raydium or PumpSwap pool creators. The checker itself never signs a transaction."
+      "If you are preparing a new token, use the Solana Token Creator. If you have a compatible classic SPL mint and want to open a liquidity market, explore the existing Raydium or PumpSwap pool creators. Do not assume that a Token-2022 mint is compatible. The checker itself never signs a transaction."
     ]
   ],
   "faq": [
@@ -1258,7 +1258,7 @@ export const publicToolContent: readonly PublicToolContent[] = [
   "slug": "solana-token-cost-calculator",
   "title": "Solana Token Launch Cost Calculator",
   "tag": "FREE SOL LAUNCH BUDGET ESTIMATOR",
-  "desc": "Estimate SOL budgets for SPL and Token-2022 creation, Pump.fun or LaunchLab launches, Raydium CPMM pools and PumpSwap liquidity.",
+  "desc": "Estimate SOL budgets for SPL and Token-2022 creation, Pump.fun and LaunchLab launches, Raydium CPMM and AMM V4 pools, and PumpSwap liquidity.",
   "sections": [
     [
       "Compare fees from the actual launch tools",
@@ -1266,7 +1266,7 @@ export const publicToolContent: readonly PublicToolContent[] = [
     ],
     [
       "Include initial purchases and liquidity",
-      "Add any planned creator purchase and SOL to provide as initial pool liquidity. Those amounts are not interchangeable with network fees or platform service charges. You can adjust optional buyer wallets on launch paths where the existing pricing code supports them."
+      "Add any planned creator purchase and SOL to provide as initial pool liquidity. Those amounts are not interchangeable with network fees or platform service charges. Only Pump.fun and the Raydium AMM V4 pool-and-initial-buy path include launch buyer wallets; standard LaunchLab supports a creator purchase only."
     ],
     [
       "Budget for network charges and account rent",
