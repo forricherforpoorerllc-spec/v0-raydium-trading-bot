@@ -1,0 +1,77 @@
+import {test,expect} from "@playwright/test"
+const mint="EPjFWdd5AufqSSqeM2q3aVnBwrTnYP3jeL7bEKcVv"
+const sample={
+  mint,program:"SPL Token",decimals:6,supplyBaseUnits:"5000000000000",initialized:true,
+  mintAuthority:null,freezeAuthority:null,
+  metadata:{
+    name:"Example Token",symbol:"EXM",uri:"https://arweave.net/test",
+    source:"metaplex",updateAuthority:mint,pointerAddress:null,imageUrl:null,imageCheck:"missing"
+  },
+  graduation:{phase:"active",curveAddress:mint,destinationPool:null,remainingCurveTokens:"100.50",note:"A verified Pump.fun bonding curve exists and has not completed."},
+  markets:[{dex:"raydium",pairAddress:mint,baseSymbol:"EXM",quoteSymbol:"SOL",liquidityUsd:1200,volume24hUsd:300,priceUsd:0.01,href:"https://dexscreener.com/solana/"+mint}],
+  marketsStatus:"available",checkedAt:"2026-12-17T17:00:00.000Z"
+}
+test("all four tools are real indexable-after-launch pages, mobile-safe and currently noindex",async({page})=>{
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:850})
+    for(const route of ["/solana-token-checker","/pump-fun-graduation-checker","/solana-token-metadata-checker","/solana-token-cost-calculator"]){
+      const response=await page.goto(route,{waitUntil:"domcontentloaded"})
+      expect(response?.status(),route).toBe(200)
+      await expect(page.getByRole("heading",{level:1})).toHaveCount(1)
+      expect(await page.locator('meta[name="robots"]').getAttribute("content"),route).toMatch(/noindex/)
+      expect(await page.locator('link[rel="canonical"]').getAttribute("href"),route).toContain("solanalaunchtools.com"+route)
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),route+" width "+width).toBe(true)
+    }
+  }
+})
+test("token and DEX scanner shows verified facts and indexed liquidity",async({page})=>{
+  await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(sample)}))
+  await page.goto("/solana-token-checker")
+  await page.getByLabel("Solana token mint address").fill(mint)
+  await page.getByRole("button",{name:"Check token"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible()
+  await expect(page.getByText("SPL Token",{exact:false}).first()).toBeVisible()
+  await expect(page.getByText("Raydium",{exact:false}).first()).toBeVisible()
+  await expect(page.getByText("Revoked / none",{exact:true}).first()).toBeVisible()
+  await expect(page.getByRole("link",{name:/Explore Raydium pool creation/})).toHaveAttribute("href",/mode=pool&token=/)
+})
+test("graduation checker shows actual stage and never invents a progress percentage",async({page})=>{
+  await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(sample)}))
+  await page.goto("/pump-fun-graduation-checker")
+  await page.getByLabel("Solana token mint address").fill(mint)
+  await page.getByRole("button",{name:"Check graduation"}).click()
+  await expect(page.getByText("Bonding curve active",{exact:true})).toBeVisible()
+  await expect(page.getByText("100.50",{exact:true})).toBeVisible()
+})
+test("metadata checker reports metadata and logo status without silently inventing artwork",async({page})=>{
+  await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(sample)}))
+  await page.goto("/solana-token-metadata-checker")
+  await page.getByLabel("Solana token mint address").fill(mint)
+  await page.getByRole("button",{name:"Check metadata"}).click()
+  await expect(page.getByText("Example Token")).toBeVisible()
+  await expect(page.getByText("No logo URL found")).toBeVisible()
+})
+test("token scanner shows safe public API errors",async({page})=>{
+  await page.route("**/api/free-tools/token?*",route=>route.fulfill({status:400,contentType:"application/json",body:JSON.stringify({error:"Enter a valid Solana token mint or a Pump.fun coin link."})}))
+  await page.goto("/solana-token-checker")
+  await page.getByLabel("Solana token mint address").fill("bad")
+  await page.getByRole("button",{name:"Check token"}).click()
+  await expect(page.getByRole("alert")).toContainText("valid Solana token mint")
+})
+test("launch cost calculator matches live platform fee definitions and requires no RPC",async({page})=>{
+  let apiCalls=0
+  page.on("request",req=>{if(req.url().includes("/api/free-tools/"))apiCalls++})
+  await page.goto("/solana-token-cost-calculator")
+  await expect(page.getByTestId("estimated-sol")).toContainText("0.10 SOL")
+  await page.getByLabel("Initial token purchase SOL").fill("1")
+  await page.getByLabel("Liquidity SOL").fill("2")
+  await page.getByLabel("Network rent and venue SOL").fill("0.03")
+  await expect(page.getByTestId("estimated-sol")).toContainText("3.13 SOL")
+  await page.getByTestId("launch-action").selectOption("pumpfun")
+  await page.getByLabel("Initial token purchase SOL").fill("0")
+  await page.getByLabel("Liquidity SOL").fill("0")
+  await page.getByLabel("Network rent and venue SOL").fill("0")
+  await page.getByLabel("Additional buyer wallets").selectOption("1")
+  await expect(page.getByTestId("estimated-sol")).toContainText("0.085 SOL")
+  expect(apiCalls).toBe(0)
+})
