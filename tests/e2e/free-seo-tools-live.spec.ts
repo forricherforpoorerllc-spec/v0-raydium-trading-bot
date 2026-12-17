@@ -126,7 +126,8 @@ test("LIVE active Pump.fun curve: discover on-chain active mint and confirm UI s
   expect(candidates.length,"recent Solana Pump.fun candidates").toBeGreaterThan(0)
   const program=new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P")
   const keys=candidates.map((mint:string)=>PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"),new PublicKey(mint).toBuffer()],program)[0])
-  const accounts=await conn.getMultipleAccountsInfo(keys,"confirmed")
+  const accounts: Array<Awaited<ReturnType<Connection["getAccountInfo"]>>> = []
+  for(let offset=0;offset<keys.length;offset+=10)accounts.push(...await conn.getMultipleAccountsInfo(keys.slice(offset,offset+10),"confirmed"))
   const found=accounts.findIndex((account,index)=>Boolean(
     account?.owner.equals(program)&&account.data.length>48&&
     Buffer.from(account.data).subarray(0,8).equals(Buffer.from([23,183,248,55,96,216,172,96]))&&
