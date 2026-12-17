@@ -89,3 +89,10 @@
  .sl-public .slx-feature-content>span{font-size:9.5px}
  .sl-public .slx-feature:nth-child(5){min-height:64px}
 }
+
+/* Preserve all website sections; reposition the detailed directory below product content on mobile. */
+@media(max-width:800px){
+ .sl-public .slx-home-sections{display:flex;flex-direction:column}
+ .sl-public .slx-home-sections>#tools{order:2;border-top:1px solid hsl(174 100% 44% / .17);padding-top:28px}
+ .sl-public .slx-home-sections>:not(#tools){order:1}
+}
