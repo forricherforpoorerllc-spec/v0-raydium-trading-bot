@@ -1,9 +1,9 @@
 /** Lightweight server-rendered procedural steps based on verified application forms. */
-export function ToolQuickSteps({title,steps}:{title:string;steps:readonly string[]}) {
+export function ToolQuickSteps({steps}:{steps:readonly string[]}) {
   return <section id="how-to-use" className="sl-panel overflow-hidden">
     <div className="border-b border-border bg-primary/5 px-5 py-4">
-      <p className="text-xs font-bold uppercase tracking-[.13em] text-primary">Using the existing application</p>
-      <h2 className="mt-1 text-xl font-semibold">How to use the {title}</h2>
+      <p className="text-xs font-bold uppercase tracking-[.13em] text-primary">YOUR NEXT STEPS</p>
+      <h2 className="mt-1 text-xl font-semibold">Get started in {steps.length} steps</h2>
     </div>
     <ol className="grid gap-0 divide-y divide-border">
       {steps.map((step,i)=><li key={i} className="flex gap-4 px-5 py-4">
