@@ -1,7 +1,7 @@
 import Link from "next/link"
-import { ArrowUpRight, Coins, Layers, Flame, Snowflake, FileText, Wallet, Droplets, Rocket, BookOpen, KeyRound } from "lucide-react"
+import { ArrowUpRight, Coins, Layers, Flame, Snowflake, FileText, Wallet, Droplets, Rocket, BookOpen, KeyRound, Search, Activity, Image, Calculator } from "lucide-react"
 import type { PublicToolContent } from "@/lib/marketing/public-tool-content"
-const iconBySlug={ "solana-token-creator":Coins,"token-2022-creator":Layers,"solana-token-burn":Flame,"solana-freeze-authority":Snowflake,"solana-token-metadata":FileText,"token-2022-transfer-fees":Wallet,"pump-fun-token-creator":Rocket,"raydium-launchlab":Rocket,"solana-liquidity-pool":Droplets,"raydium-pool-creator":Droplets,"pumpswap-pool-creator":Droplets,"solana-wallet-tools":Wallet,"wallet-recovery":KeyRound,"solana-volume-bot":BookOpen }
+const iconBySlug={ "solana-token-creator":Coins,"token-2022-creator":Layers,"solana-token-burn":Flame,"solana-freeze-authority":Snowflake,"solana-token-metadata":FileText,"token-2022-transfer-fees":Wallet,"pump-fun-token-creator":Rocket,"raydium-launchlab":Rocket,"solana-liquidity-pool":Droplets,"raydium-pool-creator":Droplets,"pumpswap-pool-creator":Droplets,"solana-wallet-tools":Wallet,"wallet-recovery":KeyRound,"solana-volume-bot":BookOpen,"solana-token-checker":Search,"pump-fun-graduation-checker":Activity,"solana-token-metadata-checker":Image,"solana-token-cost-calculator":Calculator }
 const summary: Record<string,string> = {
   "solana-token-creator": "Set supply, artwork and authorities.",
   "token-2022-creator": "Choose metadata and transfer-fee options.",
@@ -17,6 +17,10 @@ const summary: Record<string,string> = {
   "solana-wallet-tools": "Check SOL and token balances by session.",
   "wallet-recovery": "Restore sessions and recover eligible SOL.",
   "solana-volume-bot": "Understand trades, wallets and volume.",
+  "solana-token-checker": "Check mint authorities and indexed liquidity.",
+  "pump-fun-graduation-checker": "Verify curve completion and PumpSwap migration.",
+  "solana-token-metadata-checker": "Inspect token metadata, URIs and logo health.",
+  "solana-token-cost-calculator": "Estimate launch and liquidity budgets in SOL.",
 }
 export function MarketingToolCard({tool,index=0}:{tool:PublicToolContent;index?:number}) {
   const Icon=iconBySlug[tool.slug as keyof typeof iconBySlug]??Layers
