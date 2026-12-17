@@ -1,4 +1,5 @@
 import "./marketing.css"
+import "./hero-reference.css"
 import { MarketingHeader } from "./Header"
 import { MarketingFooter } from "./Footer"
 export function MarketingShell({children}:{children:React.ReactNode}) {
