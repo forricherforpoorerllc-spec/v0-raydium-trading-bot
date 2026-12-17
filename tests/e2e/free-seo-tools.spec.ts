@@ -198,6 +198,7 @@ test("free tool schema and contextual guide links are truthful and reciprocal", 
 })
 
 test("calculator opens the selected mint standard and never overrides pending mint recovery", async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("rv:recovery-seen","1"))
   await page.goto("/solana-token-cost-calculator")
   await page.getByTestId("launch-action").selectOption("token2022")
   await page.getByRole("link",{name:"Open Token-2022 Creator"}).click()
@@ -211,6 +212,7 @@ test("calculator opens the selected mint standard and never overrides pending mi
 })
 
 test("calculator hands creator cost to real launch forms without submitting a transaction",async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("rv:recovery-seen","1"))
   test.setTimeout(90000)
   const mutations:string[]=[]
   await page.route("**/api/**",async route=>{
@@ -238,6 +240,7 @@ test("calculator hands creator cost to real launch forms without submitting a tr
 })
 
 test("pool calculator opens correct workflow and prefilled budget without importing an old wallet",async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("rv:recovery-seen","1"))
   test.setTimeout(90000)
   const mutations:string[]=[]
   await page.route("**/api/**",async route=>{
@@ -286,6 +289,7 @@ test("token checker does not recommend unsupported Token-2022 pool creation",asy
 })
 
 test("dashboard discovers free tools on desktop and mobile",async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("rv:recovery-seen","1"))
   await page.setViewportSize({width:1280,height:850})
   await page.goto("/dashboard/create-token")
   const free=page.getByRole("link",{name:"Free tools",exact:true})
