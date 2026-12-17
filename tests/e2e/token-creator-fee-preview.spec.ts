@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test'
+import fs from 'node:fs'
 
 /** No spend: the generated wallet and balance are mocked, and /api/launch is blocked. */
 for(const [standard,platformFee,fundingGuide] of [
@@ -38,6 +39,12 @@ for(const [standard,platformFee,fundingGuide] of [
     await page.getByRole('button',{name:/^Review/}).click()
     await expect(page.locator('p').filter({hasText:'Platform creation fee:'})).toContainText(platformFee+' SOL')
     await expect(page.getByRole('button',{name:/Mint Token/})).toBeVisible()
+    fs.mkdirSync('artifacts',{recursive:true})
+    const slug=standard==='Classic SPL'?'spl':'token-2022'
+    await page.screenshot({path:'artifacts/token-fee-'+slug+'-desktop.png',fullPage:true,animations:'disabled'})
+    await page.setViewportSize({width:390,height:844})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true)
+    await page.screenshot({path:'artifacts/token-fee-'+slug+'-mobile.png',fullPage:true,animations:'disabled'})
     expect(launchCalls).toBe(0)
   })
 }
