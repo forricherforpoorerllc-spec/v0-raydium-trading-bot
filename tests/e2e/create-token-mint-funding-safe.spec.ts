@@ -40,7 +40,7 @@ test('SPL token mint wizard does not accept a wallet below the required launch r
   await expect(page.getByText('0.0400 SOL')).toBeVisible()
   await page.getByLabel('I have saved my private key somewhere safe').check()
   await page.getByRole('button',{name:/^Review/}).click()
-  await expect(page.getByText(/Admin wallet needs at least 0.05 SOL/)).toBeVisible()
+  await expect(page.getByText(/Admin wallet needs about 0.15 SOL/)).toBeVisible()
   await expect(page.getByRole('button',{name:/Mint Token/})).toHaveCount(0)
 })
 
