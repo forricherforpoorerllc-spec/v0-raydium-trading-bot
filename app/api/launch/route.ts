@@ -1,4 +1,4 @@
-import {launchPlatformFeeLamports} from '@/src/launch/launchPricing'
+import {launchPlatformFeeLamports,mintOnlyPlatformFeeLamports} from '@/src/launch/launchPricing'
 import { NextRequest, NextResponse } from 'next/server'
 import {
   type Connection,
@@ -1723,6 +1723,7 @@ export async function POST(req: NextRequest) {
       const decimals = body.decimals ?? 9
       const initialLiquiditySol = body.initialLiquiditySol ?? 5
       const liquidityTokenPct = body.liquidityTokenPct ?? 20
+      const mintOnlyFeeLamports = mintOnlyPlatformFeeLamports(body.tokenStandard==='token2022'?'token2022':'spl')
 
       // Hard preflight: ensure admin wallet has enough SOL before attempting any tx.
       // This prevents opaque simulation failures like "Attempt to debit an account...".
@@ -1730,7 +1731,7 @@ export async function POST(req: NextRequest) {
       {
         const adminBalanceLamports = await connection.getBalance(adminKeypair.publicKey, 'confirmed')
         const liquidityForCheck = shouldCreatePool ? initialLiquiditySol : 0
-        const launchFeeLamports = shouldCreatePool ? launchPlatformFeeLamports('raydium-cpmm') : Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
+        const launchFeeLamports = shouldCreatePool ? launchPlatformFeeLamports('raydium-cpmm') : mintOnlyFeeLamports
         const mintRentLamports = body.existingMintAddress ? 0 : await getMinimumBalanceForRentExemptMint(connection)
         // Extra conservative PDA rent, before charging any platform fee.
         const metadataRentReserveLamports=body.existingMintAddress ? 0 : await connection.getMinimumBalanceForRentExemption(1000)
@@ -1883,7 +1884,6 @@ export async function POST(req: NextRequest) {
         let mintPlatformFeeStatus:'confirmed'|'needs_review'|'not-charged'='not-charged'
         let mintPlatformFeeSignature:string|undefined
         let mintPlatformFeeNote:string|undefined
-        const mintOnlyFeeLamports=Math.floor(Math.max(0.01,(body.initialLiquiditySol??0)*0.01)*LAMPORTS_PER_SOL)
         if(mintOnlyFeeLamports>0){
           try{
             const feeWallet=new PublicKey(process.env.PLATFORM_FEE_WALLET||
