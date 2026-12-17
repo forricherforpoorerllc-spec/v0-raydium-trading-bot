@@ -141,10 +141,16 @@ export function normalizeDexPairs(value:unknown,mint:string):MarketSnapshot[]{
 /** SSRF guard: public media never fetches a hostname controlled by token owners. */
 export function safeMediaUri(value:unknown):string|null{
   if(typeof value!=="string"||value.length>550)return null
+  const input=value.trim()
+  // Resolve immutable decentralized identifiers through pre-approved HTTPS gateways.
+  const ipfs=/^ipfs:\/\/([A-Za-z0-9]{46,120})(?:\/([A-Za-z0-9._/-]{1,220}))?$/.exec(input)
+  if(ipfs&&!ipfs[2]?.split("/").some(segment=>segment==="."||segment===".."))return "https://ipfs.io/ipfs/"+ipfs[1]+(ipfs[2]?"/"+ipfs[2]:"")
+  const ar=/^ar:\/\/([A-Za-z0-9_-]{43})$/.exec(input)
+  if(ar)return "https://arweave.net/"+ar[1]
   try{
-    const url=new URL(value)
+    const url=new URL(input)
     if(url.protocol!=="https:"||url.username||url.password||url.port||url.hash)return null
-    const allowed=new Set(["arweave.net","ipfs.io","gateway.pinata.cloud","nftstorage.link","gateway.irys.xyz"])
+    const allowed=new Set(["arweave.net","ipfs.io","gateway.pinata.cloud","nftstorage.link","gateway.irys.xyz","token-metadata.paxos.com"])
     if(!allowed.has(url.hostname.toLowerCase()))return null
     return url.href
   }catch{return null}
