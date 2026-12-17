@@ -19,7 +19,7 @@ const inflight=new Map<string,Promise<TokenReport>>()
 const CACHE_MS=90000
 
 async function limitedFetch(url:string,method:"GET"|"HEAD"="GET",accept="application/json"):Promise<Response>{
-  return fetch(url,{method,headers:{"Accept":accept},redirect:"error",signal:AbortSignal.timeout(4500),cache:"no-store"})
+  return fetch(url,{method,headers:{"Accept":accept},redirect:"error",signal:AbortSignal.timeout(10000),cache:"no-store"})
 }
 async function fetchSmallJson(url:string):Promise<Record<string,unknown>|null>{
   const res=await limitedFetch(url)
