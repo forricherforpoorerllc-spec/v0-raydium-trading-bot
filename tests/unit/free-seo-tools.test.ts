@@ -26,6 +26,11 @@ describe("free Solana checkers: input boundaries",()=>{
     expect(safeMediaUri("https://ipfs.io:444/image.png")).toBeNull()
     expect(safeMediaUri("https://ipfs.io@localhost/image.png")).toBeNull()
     expect(safeMediaUri("https://ipfs.io/ipfs/QmFoo")).toBe("https://ipfs.io/ipfs/QmFoo")
+    expect(safeMediaUri("ar://QPC6FYdUn-3V8ytFNuoCS85S2tHAuiDblh6u3CIZLsw")).toBe("https://arweave.net/QPC6FYdUn-3V8ytFNuoCS85S2tHAuiDblh6u3CIZLsw")
+    expect(safeMediaUri("ipfs://bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4")).toBe("https://ipfs.io/ipfs/bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4")
+    expect(safeMediaUri("ipfs://bafkreiasa66255cp4xhfsidvt2oupm5nul564ontjgl2wiaomctsbqxwj4/../private")).toBeNull()
+    expect(safeMediaUri("https://token-metadata.paxos.com/pyusd_metadata/prod/solana/pyusd_metadata.json")).toBe("https://token-metadata.paxos.com/pyusd_metadata/prod/solana/pyusd_metadata.json")
+
   })
 })
 describe("read-only on-chain layouts",()=>{
