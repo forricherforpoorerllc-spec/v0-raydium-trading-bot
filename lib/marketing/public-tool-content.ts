@@ -249,49 +249,53 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "href": "/dashboard/freeze",
     "action": "Open freeze & thaw tool",
     "steps": [
-      "Open Freeze Authority and enter the exact mint address.",
-      "Inspect the authority and eligible token accounts before making a selection.",
-      "Use only your own authorized freeze-authority credential and review the intended freeze or thaw.",
-      "Confirm the transaction and recheck the affected account's on-chain state."
+      "Open Freeze Authority and enter the mint address.",
+      "Review the recorded authority and eligible account states.",
+      "Select the intended freeze or thaw operation and provide an authorized signer.",
+      "Confirm the transaction and verify each affected account on-chain."
     ],
     "sections": [
       [
-        "Start with the token, not the ticker",
-        "Open the freeze tool with the mint address, not a token name copied from a chat or screenshot. Two tokens can share a symbol, but their mint addresses are different. The interface checks the token and its associated accounts before you choose an operation. Confirm the token program and recorded authority before entering any signing credentials."
+        "Freeze or thaw eligible token accounts",
+        "Solana freeze authority lets an authorized signer freeze eligible token accounts or thaw accounts that were previously frozen. When an account is frozen, ordinary token transfers from that account are restricted. A thaw can restore normal transfer behavior. These changes affect token accounts, not the entire Solana network or every wallet that happens to hold a similarly named token."
       ],
       [
-        "What actually gets frozen",
-        "Freeze authority applies to eligible token accounts, not to the blockchain or an entire exchange. When a token account is frozen, ordinary transfers from that account are restricted until an authorized thaw. Other accounts may have a different status. Review exactly which account or set of accounts you are selecting, rather than assuming that a mint-wide action applies identically to everyone."
+        "Start with the exact mint address",
+        "Enter the mint address to look up the token and relevant accounts. Don't rely on a ticker: unrelated tokens can share a name or symbol. Check which token program owns the mint and whether a freeze authority is still recorded. If that authority has been revoked, normal freeze or thaw operations may no longer be possible."
       ],
       [
-        "Use the authority you are entitled to control",
-        "The existing screen asks for the key corresponding to the mint's freeze authority. Possessing the token or holding its supply does not automatically make you the freeze authority. Only use credentials you are authorized to use; never paste them into support chat or send them to someone offering help. The interface's account lookup is useful for reviewing state, but signing and permissions still matter."
+        "Check who has permission to act",
+        "The signer must control the mint's actual freeze authority. Owning tokens in a wallet doesn't give that wallet permission to freeze other accounts. The current interface asks for the appropriate authority credential to authorize an operation. Treat that credential like any other private key—don't send it to support or include it in a screenshot."
       ],
       [
-        "A sensible review before a freeze or thaw",
-        "Check the mint address, current account status, intended account selection, and why the change is necessary. Freezing an account may prevent its owner from transferring tokens. Thawing can restore normal eligible transfers. Both actions are separate from burning a token, editing metadata, or revoking an authority. Explain retained freeze powers transparently to anyone relying on the token."
+        "Choose the accounts and action carefully",
+        "Review which eligible accounts are selected and whether each is currently frozen. Freezing can stop an account owner from transferring their tokens, so use the operation only for an authorized, properly disclosed purpose. Thawing an account that has been frozen is a different transaction. Neither action reduces token supply or changes who owns the mint."
       ],
       [
-        "Revocation has a different consequence",
-        "Permanently revoking freeze authority does not thaw accounts that are already frozen. Once that authority is gone, those accounts can become impossible to thaw through the normal authority route. Inspect account state first and do not describe freeze, thaw and revocation as interchangeable actions. The current public page explains the distinction; it does not advertise a separate revocation tool that the dashboard has not verified."
+        "Revoking authority isn't the same as thawing",
+        "If you permanently revoke freeze authority, you generally can't get it back. That also means accounts already frozen may be left without a signer able to thaw them. Check account states before any revocation, and don't promise that the tool can restore an authority after it has been removed. Freeze, thaw and authority revocation are separate decisions."
       ],
       [
-        "Confirm the result",
-        "A clicked button or pending signature is not a finalized on-chain change. Check the transaction status and affected token-account state in a trusted explorer before attempting another action. If an RPC request times out, establish whether the first operation landed rather than sending the same command repeatedly."
+        "Verify the status after submission",
+        "When the transaction finalizes, inspect the affected accounts in a trusted explorer to confirm their new state. If the browser times out, check the original signature rather than automatically sending the same command again. Share accurate information about any freeze restrictions your token retains."
       ]
     ],
     "faq": [
       [
-        "Is a frozen token burned?",
-        "No. Freezing restricts an account's transfers; burning permanently reduces the token balance and mint supply."
+        "Does freezing an account destroy its tokens?",
+        "No. It restricts eligible transfers; burning is the operation that permanently reduces supply."
       ],
       [
-        "Can I freeze any holder using my ordinary wallet?",
-        "No. The operation requires the recorded freeze authority and the token program's required permissions."
+        "Can any token holder freeze accounts?",
+        "No. A signer must control the mint's recorded freeze authority."
       ],
       [
-        "Can authority revocation undo a freeze?",
-        "No. Revocation is permanent and may prevent already-frozen accounts from being thawed."
+        "Can I undo a freeze?",
+        "An authorized thaw can reverse a freeze while the required authority remains available."
+      ],
+      [
+        "Can I restore a revoked freeze authority?",
+        "No. Permanent revocation can also leave previously frozen accounts unable to be thawed."
       ]
     ],
     "refs": [
@@ -303,7 +307,9 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "related": [
       "solana-token-creator",
       "solana-token-burn"
-    ]
+    ],
+    "crumbLabel": "Freeze Authority",
+    "guideLead": "Check which accounts can be frozen, who controls that permission and what it takes to thaw them."
   },
   {
     "slug": "solana-token-metadata",
@@ -314,46 +320,46 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "action": "Open metadata authority tool",
     "sections": [
       [
-        "Identify the metadata model",
-        "Solana token metadata may be held by a separate metadata program or directly on a Token-2022 mint. The existing metadata authority tool is specifically for supported on-mint Token-2022 operations. It is not a general classic SPL metadata editor."
+        "Update your Token-2022 token details",
+        "Need to correct a token's name, ticker or metadata link? The editor handles supported metadata fields stored on a Token-2022 mint. You can review the existing values, make an authorized change and confirm the new on-chain record. This is not a universal editor for every classic SPL token, which may use a different metadata program."
       ],
       [
-        "Check the update authority",
-        "Only the correct authorized account may update mutable metadata. The mint address, update authority and token account ownership are separate concepts. Verify the authority before preparing a change."
+        "Find the mint and update authority",
+        "Start with the exact Token-2022 mint address. The metadata update authority—not simply the token owner—must authorize mutable metadata changes. Check which authority is recorded before preparing the edit. If update authority was permanently revoked, the normal authorized update route is no longer available."
       ],
       [
-        "Review public information",
-        "Names, symbols, URIs and descriptions may be displayed by other applications. Use accurate project identifiers and artwork you have rights to use. Do not impersonate another token, team or project."
+        "Choose what actually needs changing",
+        "A name or symbol changes how wallets may label the asset; it doesn't create a new mint or move balances. The URI can point to off-chain information such as the project's description and image. Make sure that destination works, is trustworthy and contains what you intend to publish. If you only need a new image, check whether the URI or the content it serves is what must change."
       ],
       [
-        "Permanent revocation",
-        "Revoking metadata update authority can prevent future changes. Confirm that current metadata and its referenced resources are correct before taking an irreversible action."
+        "Know what revocation means",
+        "Keeping metadata update authority lets the approved signer make future supported changes. Permanently revoking it can prevent corrections later, even for an accidental typo or broken URI. Finish your review of the fields and linked content before deciding to lock that permission."
       ],
       [
-        "Verification",
-        "Verify the on-chain record and transaction result. Wallets and explorers may cache displayed metadata, so the updated record and a refreshed user interface can appear at different times."
+        "Don't confuse metadata with mint controls",
+        "Changing a token's displayed name is not the same as changing supply, transfer fees or freeze authority. Each permission has its own rules. The metadata editor is for the supported on-mint fields; use the appropriate token-management tool for any separate operation."
       ],
       [
-        "Before changing a token's public details",
-        "The existing metadata screen is for supported Token-2022 on-mint fields. If you need to correct a name, symbol or URI, begin by confirming the mint and current update authority, then check what the new URI actually serves. An image or description hosted somewhere else may change independently of the on-chain pointer. After the update, inspect the transaction and on-mint data rather than assuming every wallet will refresh immediately. Revoking update authority is a separate, permanent decision and should come only after those details are checked."
-      ],
-      [
-        "Authority and permanence",
-        "An update requires the correct metadata update authority. Token ownership does not automatically grant this permission. Permanent authority revocation prevents later metadata edits. Verify the URI points to valid project information before revoking the ability to change it."
+        "Verify the result in the right place",
+        "After submitting, check the transaction and the Token-2022 mint's metadata on-chain. Wallets and explorers may show cached artwork for a while, so a delayed display refresh isn't necessarily a failed update. If the original transaction is still pending, check its status before repeating the change."
       ]
     ],
     "faq": [
       [
-        "Can this edit any classic SPL token?",
-        "No. This specific tool covers supported Token-2022 on-mint metadata."
+        "Can I edit the name of any classic SPL token here?",
+        "No. This screen is for supported Token-2022 on-mint metadata."
       ],
       [
-        "Does a name change alter the mint address?",
-        "No."
+        "Will changing the name change the mint address?",
+        "No. The mint address remains the token's unique on-chain identifier."
       ],
       [
-        "Can a revoked metadata update authority be restored?",
-        "No. Revocation is permanent."
+        "Can I update metadata after revoking authority?",
+        "Not through the revoked authority. Treat permanent revocation as irreversible."
+      ],
+      [
+        "Why does my wallet still show the old logo?",
+        "Wallets may cache metadata. Check the on-chain URI and allow the display service to refresh."
       ]
     ],
     "refs": [
@@ -367,11 +373,13 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-creator"
     ],
     "steps": [
-      "Open the Token-2022 Metadata Authority tool and enter the mint.",
-      "Provide the current authorized metadata update wallet.",
-      "Choose name, symbol or URI to update, or review permanent revocation.",
-      "Verify the finalized on-mint metadata state."
-    ]
+      "Open Token-2022 Metadata and enter the mint address.",
+      "Verify the recorded metadata update authority.",
+      "Choose the name, ticker or URI change and review the final values.",
+      "Confirm the operation and inspect the updated on-chain metadata."
+    ],
+    "crumbLabel": "Edit Token Metadata",
+    "guideLead": "Change supported Token-2022 display details with the correct authority, then check what the chain actually recorded."
   },
   {
     "slug": "token-2022-transfer-fees",
@@ -382,42 +390,46 @@ export const publicToolContent: readonly PublicToolContent[] = [
     "action": "Review withheld fees",
     "sections": [
       [
-        "How withheld fees work",
-        "The Token-2022 transfer-fee extension can withhold part of a transfer in token units. Fee parameters include a rate and a maximum. The withheld amount is not the same as a Solana network fee paid in SOL."
+        "Collect eligible Token-2022 transfer fees",
+        "A Token-2022 mint can be configured to withhold a small amount of the token when eligible transfers occur. The withheld amount belongs to the fee mechanism defined by that mint, not to Solana's network fee system. If you control the correct withdrawal authority, the fee tool can help review and withdraw eligible accumulated amounts."
       ],
       [
-        "Withdrawal authority",
-        "Withheld-fee withdrawal is restricted to the authority configured for that purpose. Only collect fees you are authorized to withdraw. Token ownership alone does not grant this authority."
+        "Understand what gets withheld",
+        "Transfer fees are calculated in units of the token being transferred, using a configured rate and maximum. That is different from the SOL required to submit a blockchain transaction. For example, a token transfer may result in a smaller amount reaching its recipient because some tokens are withheld under the mint's rules. Don't label these as SOL network charges."
       ],
       [
-        "Review the source and recipient",
-        "Confirm the mint, eligible source accounts and intended recipient. Check that fees exist and the recorded authority matches before approving any operation. Do not mistake customer balances for withdrawable fees."
+        "Check the mint and available fees",
+        "Enter the exact Token-2022 mint and inspect its transfer-fee configuration. Review the recorded fee amounts and where they are currently held. An ordinary user's token balance isn't the same thing as a fee balance available for withdrawal. If no eligible fees are present, there may be nothing to collect."
       ],
       [
-        "Confirm results",
-        "Review the confirmed transaction and resulting account balances. If an operation is pending, check its on-chain status before retrying. A successful withdrawal of withheld fees does not change the configured rate by itself."
+        "Use the right withdrawal authority",
+        "Only the configured authority can authorize the applicable fee-withdrawal operation. Holding the token, controlling the mint's display name or being the owner of an unrelated wallet does not automatically grant that permission. Choose an eligible destination token account that matches the mint and review the signer before submitting."
       ],
       [
-        "Disclose token fees",
-        "Users should know whether transfers are subject to fees and what limits apply. The presence of a transfer-fee extension does not guarantee compatibility with every pool or wallet."
+        "Withdrawing fees doesn't change the rate",
+        "A fee withdrawal moves eligible withheld tokens according to the program's rules. It doesn't automatically change the transfer fee charged to future users. Changing fee settings is a separate authority-controlled action. Make the rate and maximum clear to token holders, and check protocol compatibility before relying on transfer fees for any market."
       ],
       [
-        "What are Token-2022 withheld transfer fees?",
-        "The Token-2022 transfer-fee extension can withhold part of a transfer in units of the token being transferred. This is distinct from the Solana network fee, which is paid in SOL. Fee rate, maximum fee and withheld amounts are separately recorded on token-program accounts."
-      ],
-      [
-        "Who can withdraw withheld fees?",
-        "Only the configured withdrawal authority may authorize fee withdrawal. Moving withheld fees is not the same as changing the fee rate, and it is not permission to withdraw ordinary holder balances. The app exposes an authorized Token-2022 withheld-fee workflow."
+        "Confirm the withdrawal on-chain",
+        "Save the transaction signature and check the updated withheld amount and recipient balance after finalization. If the interface disconnects, verify the original transaction before retrying. A wallet showing no change immediately may simply be waiting for updated on-chain data."
       ]
     ],
     "faq": [
       [
-        "Are withheld fees denominated in SOL?",
-        "Not generally. They are withheld in units of the affected token."
+        "Are Token-2022 withheld fees paid in SOL?",
+        "No. They are typically withheld in units of the token being transferred; Solana network fees are separate."
       ],
       [
-        "Can any holder withdraw them?",
-        "No, the configured fee withdrawal authority must authorize withdrawal."
+        "Can every token holder withdraw withheld fees?",
+        "No. The mint's configured withdrawal authority controls the withdrawal."
+      ],
+      [
+        "Does a withdrawal turn off future transfer fees?",
+        "No. Withdrawing withheld tokens and changing a fee configuration are different actions."
+      ],
+      [
+        "Does every token use transfer fees?",
+        "No. They apply only when the appropriate Token-2022 extension and settings are present."
       ]
     ],
     "refs": [
@@ -431,11 +443,13 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-metadata"
     ],
     "steps": [
-      "Identify the Token-2022 mint with the transfer-fee extension.",
-      "Inspect the withheld amount and configured withdrawal authority.",
-      "Review the destination token account and the authorized operation.",
-      "Confirm and check resulting balances on-chain."
-    ]
+      "Open the withheld-fee tool and enter the Token-2022 mint.",
+      "Review the configured rate, withheld amounts and withdrawal authority.",
+      "Choose the eligible destination and authorized signer.",
+      "Submit the withdrawal and verify the updated token balances."
+    ],
+    "crumbLabel": "Withheld Transfer Fees",
+    "guideLead": "See how Token-2022 transfer fees accumulate and when an authorized withdrawal is possible."
   },
   {
     "slug": "pump-fun-token-creator",
