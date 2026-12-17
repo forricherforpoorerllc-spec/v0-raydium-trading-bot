@@ -35,6 +35,11 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await expect(page.getByRole("heading", { name: "Raydium Pool Creator" })).toBeVisible()
   await expect(page.getByRole("button", { name: /Create Pool Only/ })).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pool-desktop.png", fullPage: true })
+  // Read-only evidence of the normal CPMM pool creation form, no key or mint supplied.
+  await page.getByRole("button", {name:/Create Pool Only/}).click()
+  await expect(page.getByText("Token Address", {exact:true})).toBeVisible()
+  await page.screenshot({ path: "artifacts/creation-pool-only-form-desktop.png", fullPage: true })
+
 
   await page.goto("/dashboard/launch", { waitUntil: "domcontentloaded" })
   await expect(page.getByRole("heading", { name: "Launch Token" })).toBeVisible()
@@ -45,6 +50,11 @@ test("dashboard guidance is accessible and token/pool creation screens render cl
   await page.goto("/dashboard/pumpfun", { waitUntil: "domcontentloaded" })
   await expect(page.getByRole("heading", { name: /pump.fun/i }).first()).toBeVisible()
   await page.screenshot({ path: "artifacts/creation-pumpfun-desktop.png", fullPage: true })
+  // Read-only evidence of the token details form; no upload, launch or signing.
+  await page.getByRole("button", {name:/Launch Token Only/}).click()
+  await expect(page.getByText("Token Name", {exact:true}).first()).toBeVisible()
+  await page.screenshot({ path: "artifacts/creation-pumpfun-token-only-form-desktop.png", fullPage: true })
+
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/dashboard/create-token", { waitUntil: "domcontentloaded" })
