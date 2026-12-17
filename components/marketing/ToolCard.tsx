@@ -2,7 +2,22 @@ import Link from "next/link"
 import { ArrowUpRight, Coins, Layers, Flame, Snowflake, FileText, Wallet, Droplets, Rocket, BookOpen, KeyRound } from "lucide-react"
 import type { PublicToolContent } from "@/lib/marketing/public-tool-content"
 const iconBySlug={ "solana-token-creator":Coins,"token-2022-creator":Layers,"solana-token-burn":Flame,"solana-freeze-authority":Snowflake,"solana-token-metadata":FileText,"token-2022-transfer-fees":Wallet,"pump-fun-token-creator":Rocket,"raydium-launchlab":Rocket,"solana-liquidity-pool":Droplets,"raydium-pool-creator":Droplets,"pumpswap-pool-creator":Droplets,"solana-wallet-tools":Wallet,"wallet-recovery":KeyRound,"solana-volume-bot":BookOpen }
-const summary:Record<string,string>={"solana-token-creator":"Create a token with your supply, logo and permissions.","token-2022-creator":"Set up Token-2022 metadata or transfer fees.","solana-token-burn":"Burn part or all of the tokens you control.","solana-freeze-authority":"Freeze or thaw accounts you are authorized to manage.","solana-token-metadata":"Update your token name, ticker or metadata link.","token-2022-transfer-fees":"Check and collect eligible withheld token fees."}
+const summary: Record<string,string> = {
+  "solana-token-creator": "Set supply, artwork and authorities.",
+  "token-2022-creator": "Choose metadata and transfer-fee options.",
+  "pump-fun-token-creator": "Create a token on Pump.fun’s bonding curve.",
+  "raydium-launchlab": "Launch on Raydium with an optional first buy.",
+  "raydium-pool-creator": "Seed a Raydium pool with SOL and tokens.",
+  "pumpswap-pool-creator": "Add liquidity for a compatible SPL token.",
+  "solana-liquidity-pool": "Compare pool types and starting liquidity.",
+  "solana-token-burn": "Burn part or all of your token balance.",
+  "solana-freeze-authority": "Freeze or thaw eligible token accounts.",
+  "solana-token-metadata": "Update Token-2022 name, ticker or URI.",
+  "token-2022-transfer-fees": "Collect eligible withheld token fees.",
+  "solana-wallet-tools": "Check SOL and token balances by session.",
+  "wallet-recovery": "Restore sessions and recover eligible SOL.",
+  "solana-volume-bot": "Understand trades, wallets and volume.",
+}
 export function MarketingToolCard({tool,index=0}:{tool:PublicToolContent;index?:number}) {
   const Icon=iconBySlug[tool.slug as keyof typeof iconBySlug]??Layers
   return <Link href={"/"+tool.slug} className="sl-panel group relative flex h-full min-w-0 flex-col p-4 sm:p-5">
