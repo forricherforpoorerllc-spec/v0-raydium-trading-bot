@@ -93,8 +93,8 @@ export const coreSupportingPages = [
             "/wallet-recovery"
           ],
           [
-            "Wallet safety",
-            "/wallet-safety"
+            "Wallet and session tools",
+            "/solana-wallet-tools"
           ]
         ]
       },
@@ -311,105 +311,8 @@ export const coreSupportingPages = [
             "/supported-platforms"
           ],
           [
-            "Wallet safety",
-            "/wallet-safety"
-          ]
-        ]
-      }
-    ]
-  },
-  {
-    "slug": "wallet-safety",
-    "title": "Wallet and Session Safety",
-    "seoTitle": "Solana Wallet Safety: Keys, Sessions & Recovery",
-    "description": "Protect Solana wallet signing keys, track session balances, distinguish generated and imported wallets, and verify recoveries and transaction outcomes.",
-    "eyebrow": "KEYS & RECOVERY",
-    "intro": "Token launches, pool deposits and trading sessions can move real assets. Check who controls each wallet, the exact address receiving funds and what the transaction is asking you to sign.",
-    "links": [
-      [
-        "Wallet tools",
-        "/solana-wallet-tools"
-      ],
-      [
-        "Recovery overview",
-        "/wallet-recovery"
-      ],
-      [
-        "Get help",
-        "/support"
-      ]
-    ],
-    "sections": [
-      {
-        "heading": "Keep public addresses separate from private keys",
-        "paragraphs": [
-          "A public wallet address can identify token accounts and transactions. Private keys and seed phrases authorize spending and should not be shared in support chats, screenshots or public messages.",
-          "Use a signing wallet you are authorized to operate. Consider separating limited project funds from your primary holdings. Before approving an operation, inspect the program, receiving address, assets and amounts."
-        ],
-        "links": [
-          [
-            "Wallet dashboard",
+            "Wallet and session tools",
             "/solana-wallet-tools"
-          ]
-        ]
-      },
-      {
-        "heading": "Generated and imported wallets have different roles",
-        "paragraphs": [
-          "A trading session may use temporary generated wallets and other credentials provided by the owner. Do not assume their custody, retention or recovery permissions are identical just because the dashboard lists both.",
-          "Preserve the session reference and understand which wallet controls each balance. Recovery is limited to authorized and eligible assets; it is not a universal instruction that moves funds from any address."
-        ],
-        "links": [
-          [
-            "Session and wallet recovery",
-            "/wallet-recovery"
-          ]
-        ]
-      },
-      {
-        "heading": "Budget for the next transaction",
-        "paragraphs": [
-          "A raw SOL balance may include funds effectively needed for network execution, account deposits or accrued charges. Spending every lamport can leave insufficient SOL to close an account or complete an authorized follow-up operation.",
-          "Keep records of funding, transfers, buys and sells, including signatures and intended destinations. Collection and distribution are actual on-chain movements, not merely status labels."
-        ],
-        "links": [
-          [
-            "Costs explained",
-            "/pricing"
-          ],
-          [
-            "Session wallets",
-            "/solana-wallet-tools"
-          ]
-        ]
-      },
-      {
-        "heading": "Check the chain before retrying",
-        "paragraphs": [
-          "A browser timeout or delayed RPC response does not prove a transaction failed. Check its signature and finalized balance changes before submitting another mint, pool, burn or sweep.",
-          "Some on-chain actions are irreversible. A burn cannot be recovered, a completed trade cannot be undone by restoring a dashboard tab, and eligible account rent can only be returned under the applicable program rules."
-        ],
-        "links": [
-          [
-            "Burn guide",
-            "/guides/how-to-burn-solana-tokens"
-          ],
-          [
-            "Recovery guide",
-            "/wallet-recovery"
-          ]
-        ]
-      },
-      {
-        "heading": "Treat help requests carefully",
-        "paragraphs": [
-          "Public transaction signatures and wallet addresses can be useful when describing a problem. Private signing keys, seed phrases and full recovery credentials should never be sent to someone claiming to provide support.",
-          "Before authorizing a sweep, confirm the source and destination. If a session appears missing, search its existing recovery route before creating a replacement session that might confuse your records."
-        ],
-        "links": [
-          [
-            "Troubleshooting",
-            "/support"
           ]
         ]
       }
