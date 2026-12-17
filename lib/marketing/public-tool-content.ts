@@ -1,5 +1,5 @@
 /** Draft editorial content. Publication is disabled until review and domain verification. */
-export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; ctaTitle?: string; ctaText?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
+export type PublicToolContent = { slug: string; title: string; desc: string; tag: string; href?: string; action?: string; ctaTitle?: string; ctaText?: string; crumbLabel?: string; guideLead?: string; sections: string[][]; steps?: string[]; faq: string[][]; refs: string[][]; related: string[] }
 export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-token-creator",
@@ -601,7 +601,9 @@ export const publicToolContent: readonly PublicToolContent[] = [
       "solana-token-creator"
     ],
     "ctaTitle": "Ready to launch on Raydium?",
-    "ctaText": "Have your token name, ticker, and artwork ready? Open LaunchLab to review the launch settings and SOL required before signing."
+    "ctaText": "Have your token name, ticker, and artwork ready? Open LaunchLab to review the launch settings and SOL required before signing.",
+    "crumbLabel": "LaunchLab",
+    "guideLead": "What happens when you launch, how the first buy works, and when a token can graduate to a Raydium pool."
   },
   {
     "slug": "solana-liquidity-pool",
