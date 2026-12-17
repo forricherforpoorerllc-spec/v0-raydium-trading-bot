@@ -144,14 +144,16 @@ export function safeMediaUri(value:unknown):string|null{
   const input=value.trim()
   // Resolve immutable decentralized identifiers through pre-approved HTTPS gateways.
   const ipfs=/^ipfs:\/\/([A-Za-z0-9]{46,120})(?:\/([A-Za-z0-9._/-]{1,220}))?$/.exec(input)
-  if(ipfs&&!ipfs[2]?.split("/").some(segment=>segment==="."||segment===".."))return "https://ipfs.io/ipfs/"+ipfs[1]+(ipfs[2]?"/"+ipfs[2]:"")
+  if(ipfs&&!ipfs[2]?.split("/").some(segment=>segment==="."||segment===".."))return "https://gateway.pinata.cloud/ipfs/"+ipfs[1]+(ipfs[2]?"/"+ipfs[2]:"")
   const ar=/^ar:\/\/([A-Za-z0-9_-]{43})$/.exec(input)
   if(ar)return "https://arweave.net/"+ar[1]
   try{
     const url=new URL(input)
     if(url.protocol!=="https:"||url.username||url.password||url.port||url.hash)return null
-    const allowed=new Set(["arweave.net","ipfs.io","gateway.pinata.cloud","nftstorage.link","gateway.irys.xyz","token-metadata.paxos.com"])
+    const allowed=new Set(["arweave.net","ipfs.io","gateway.pinata.cloud","nftstorage.link","gateway.irys.xyz","token-metadata.paxos.com","424565.fs1.hubspotusercontent-na1.net"])
     if(!allowed.has(url.hostname.toLowerCase()))return null
+    // The IPFS content ID is immutable; Pinata served the tested files while ipfs.io rate-limited the free checker.
+    if(url.hostname.toLowerCase()==="ipfs.io"&&url.pathname.startsWith("/ipfs/"))return "https://gateway.pinata.cloud"+url.pathname+url.search
     return url.href
   }catch{return null}
 }
