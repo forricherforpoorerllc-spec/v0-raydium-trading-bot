@@ -66,13 +66,17 @@ test("LIVE PYUSD: Token-2022 raw RPC mint and metadata are shown accurately",asy
   expect(report.freezeAuthority).toBe(info.freezeAuthority)
   const a=BigInt(report.supplyBaseUnits),b=BigInt(info.supply)
   expect(a>=b?a-b:b-a).toBeLessThan(b/200n+1n)
-  // Metadata may use Metaplex or on-mint Token-2022 pointer; any null must be explained by chain configuration.
-  expect(report.metadata.pointerAddress || report.metadata.source!=="not-found").toBeTruthy()
+  // Independently observed PYUSD metadata JSON HTTP 200 and official artwork image/png HTTP 200.
+  expect(report.metadata.source).toBe("token-2022")
+  expect(report.metadata.name).toBe("PayPal USD")
+  expect(report.metadata.imageCheck,"PYUSD real hosted image HEAD").toBe("available")
+  expect(report.metadata.imageUrl).toBe("https://424565.fs1.hubspotusercontent-na1.net/hubfs/424565/PYUSDLOGO.png")
   await page.goto("/solana-token-metadata-checker")
   await page.getByLabel("Solana token mint address").fill(PYUSD)
   await page.getByRole("button",{name:"Check metadata"}).click()
   await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
   await expect(page.getByTestId("token-result")).toContainText("Token-2022")
+  await expect(page.locator('img[alt="Token artwork from its metadata document"]')).toBeVisible()
   await page.screenshot({path:path.join(screenshot,"live-pyusd-metadata.png"),fullPage:true})
   save("live-pyusd-crosscheck",{report,independentParsed:info,source:"getParsedAccountInfo"})
 })
@@ -101,6 +105,9 @@ test("LIVE BONK: classic mint has exact identity and indexed markets obey chain+
 test("LIVE Pump.fun migrated mint: independently check curve completion and PumpSwap owner, and render status",async({page,request})=>{
   const report=await getReport(request,MIGRATED)
   const g=report.graduation
+  // Independent probe verified IPFS metadata on Pinata and its image JPEG HTTP 200.
+  expect(report.metadata.imageCheck,"Pump.fun Pinata artwork HEAD").toBe("available")
+  expect(report.metadata.imageUrl).toContain("https://gateway.pinata.cloud/ipfs/")
   expect(g.phase).toBe("migrated")
   expect(g.curveAddress).toBeTruthy()
   expect(g.destinationPool).toBeTruthy()
