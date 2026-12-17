@@ -4,7 +4,6 @@ import type { PublicGuide } from "@/lib/marketing/guide-types"
 import { getPublicGuide } from "@/lib/marketing/public-guides"
 import { getPublicTool } from "@/lib/marketing/public-tool-content"
 import { marketingSite, marketingUrl } from "@/lib/marketing/site-config"
-import { MARKETING_PUBLICATION_APPROVED } from "@/lib/marketing/publication"
 import { MarketingShell } from "./Shell"
 import { MarketingBreadcrumbs } from "./Breadcrumbs"
 import { MarketingFAQ } from "./FAQ"
@@ -46,7 +45,7 @@ export function MarketingGuidePage({ guide }: { guide: PublicGuide }) {
     inLanguage: "en",
     author: { "@type": "Organization", name: marketingSite.name },
     publisher: { "@type": "Organization", name: marketingSite.name, url: marketingSite.origin },
-    ...(MARKETING_PUBLICATION_APPROVED ? { isAccessibleForFree: true } : {}),
+    isAccessibleForFree: true,
   }
 
   return <MarketingShell>
