@@ -5,6 +5,7 @@ import { MarketingToolCard } from "@/components/marketing/ToolCard"
 import { MarketingFAQ } from "@/components/marketing/FAQ"
 import { MarketingHero } from "@/components/marketing/MarketingHero"
 import { HomepageShowcase } from "@/components/marketing/HomepageShowcase"
+import { FreeToolsSpotlight } from "@/components/marketing/FreeToolsSpotlight"
 import { publicCategories } from "@/lib/marketing/public-categories"
 import { publicToolContent } from "@/lib/marketing/public-tool-content"
 import { createMarketingMetadata } from "@/lib/marketing/metadata"
@@ -23,6 +24,7 @@ export default function LandingPage() {
   return <MarketingShell>
     <MarketingHero />
     <div className="slx-home-sections">
+    <FreeToolsSpotlight />
     <section id="tools" className="relative mx-auto max-w-7xl px-5 pb-12 pt-5 sm:px-8 sm:pb-16">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="sl-eyebrow">01 / TOKEN TOOLS</p><h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Find your next tool</h2><p className="mt-2 text-sm text-muted-foreground">Create a token, choose a launchpad, or manage a token you already own.</p></div><Link href="/tools" className="inline-flex items-center gap-2 text-sm font-semibold text-primary">View all <ArrowRight size={16}/></Link></div>
       <div className="mt-5 grid grid-cols-1 gap-3 min-[370px]:grid-cols-2 lg:grid-cols-3 lg:gap-4">{publicToolContent.filter(tool=>featuredToolSlugs.has(tool.slug)).map((tool,index)=><MarketingToolCard key={tool.slug} tool={tool} index={index}/>)}</div>
