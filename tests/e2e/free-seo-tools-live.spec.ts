@@ -1,0 +1,152 @@
+import { test, expect } from "@playwright/test"
+import { Connection, PublicKey } from "@solana/web3.js"
+import fs from "node:fs"
+import path from "node:path"
+import type { TokenReport } from "../../lib/marketing/free-tools/core"
+import { launchPlatformFeeSol, mintOnlyPlatformFeeSol } from "../../src/launch/launchPricing"
+
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+const PYUSD = "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
+const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+const MIGRATED = "5WmWUoRaA8VLgwpv4rjnbFEnchtbW6nnuXqYxKuYpump"
+const RPC = "https://solana-rpc.publicnode.com"
+const conn = new Connection(RPC, { commitment: "confirmed", disableRetryOnRateLimit: true })
+test.setTimeout(120000)
+const screenshot = process.env.FREE_TOOL_ACCEPTANCE_ARTIFACTS || "free-acceptance"
+fs.mkdirSync(screenshot,{recursive:true})
+
+async function getReport(request:import("@playwright/test").APIRequestContext,mint:string):Promise<TokenReport>{
+  const resp=await request.get("/api/free-tools/token",{params:{mint},timeout:45000})
+  const json=await resp.json()
+  expect(resp.status(),JSON.stringify(json)).toBe(200)
+  expect(json.mint).toBe(mint)
+  expect(json.checkedAt).toMatch(/^\d{4}-\d\d-\d\dT/)
+  return json as TokenReport
+}
+async function independParsed(mint:string){
+  const acc=await conn.getParsedAccountInfo(new PublicKey(mint),"confirmed")
+  expect(acc.value?.data).toHaveProperty("parsed")
+  const data=acc.value!.data as {parsed:{info:{decimals:number;supply:string;mintAuthority:string|null;freezeAuthority:string|null};type:string};program:string}
+  expect(data.parsed.type).toBe("mint")
+  return data
+}
+function save(name:string,data:unknown){
+  fs.writeFileSync(path.join(screenshot,name+".json"),JSON.stringify(data,null,2))
+}
+test("LIVE USDC: raw RPC mint decoding exactly matches free checker, and browser renders it",async({page,request})=>{
+  const [report,parsed]=await Promise.all([getReport(request,USDC),independParsed(USDC)])
+  const info=parsed.parsed.info
+  expect(report.program).toBe("SPL Token")
+  expect(report.decimals).toBe(info.decimals)
+  expect(report.decimals).toBe(6)
+  expect(report.mintAuthority).toBe(info.mintAuthority)
+  expect(report.freezeAuthority).toBe(info.freezeAuthority)
+  // USDC supply can change between RPC reads; compare within 0.5% at current slot.
+  const a=BigInt(report.supplyBaseUnits),b=BigInt(info.supply)
+  expect(a>=b?a-b:b-a).toBeLessThan(b/200n+1n)
+  expect(report.metadata.source).toBe("metaplex")
+  expect(report.metadata.name).toMatch(/USD Coin/i)
+  const res=await page.goto("/solana-token-checker")
+  expect(res?.status()).toBe(200)
+  await page.getByLabel("Solana token mint address").fill(USDC)
+  await page.getByRole("button",{name:"Check token"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
+  await expect(page.getByTestId("token-result")).toContainText("SPL Token")
+  await expect(page.getByTestId("token-result")).toContainText("6")
+  await page.screenshot({path:path.join(screenshot,"live-usdc-scanner.png"),fullPage:true})
+  save("live-usdc-crosscheck",{report, independentParsed:info,source:"getParsedAccountInfo"})
+})
+test("LIVE PYUSD: Token-2022 raw RPC mint and metadata are shown accurately",async({page,request})=>{
+  const [report,parsed]=await Promise.all([getReport(request,PYUSD),independParsed(PYUSD)])
+  const info=parsed.parsed.info
+  expect(report.program).toBe("Token-2022")
+  expect(report.decimals).toBe(6)
+  expect(report.decimals).toBe(info.decimals)
+  expect(report.mintAuthority).toBe(info.mintAuthority)
+  expect(report.freezeAuthority).toBe(info.freezeAuthority)
+  const a=BigInt(report.supplyBaseUnits),b=BigInt(info.supply)
+  expect(a>=b?a-b:b-a).toBeLessThan(b/200n+1n)
+  // Metadata may use Metaplex or on-mint Token-2022 pointer; any null must be explained by chain configuration.
+  expect(report.metadata.pointerAddress || report.metadata.source!=="not-found").toBeTruthy()
+  await page.goto("/solana-token-metadata-checker")
+  await page.getByLabel("Solana token mint address").fill(PYUSD)
+  await page.getByRole("button",{name:"Check metadata"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
+  await expect(page.getByTestId("token-result")).toContainText("Token-2022")
+  await page.screenshot({path:path.join(screenshot,"live-pyusd-metadata.png"),fullPage:true})
+  save("live-pyusd-crosscheck",{report,independentParsed:info,source:"getParsedAccountInfo"})
+})
+test("LIVE BONK: classic mint has exact identity and indexed markets obey chain+mint",async({page,request})=>{
+  const report=await getReport(request,BONK), parsed=await independParsed(BONK)
+  expect(report.program).toBe("SPL Token")
+  expect(report.decimals).toBe(parsed.parsed.info.decimals)
+  expect(report.mintAuthority).toBe(parsed.parsed.info.mintAuthority)
+  expect(report.freezeAuthority).toBe(parsed.parsed.info.freezeAuthority)
+  if(report.marketsStatus==="available"){
+    expect(report.markets.length).toBeGreaterThan(0)
+    const pairs=await request.get("https://api.dexscreener.com/tokens/v1/solana/"+BONK,{timeout:25000})
+    if(pairs.ok()){
+      const raw=await pairs.json()
+      const eligible=Array.isArray(raw)?raw.filter((p:any)=>p.chainId==="solana"&&(p.baseToken?.address===BONK||p.quoteToken?.address===BONK)).map((p:any)=>p.pairAddress):[]
+      for(const p of report.markets)expect(eligible).toContain(p.pairAddress)
+    }
+  }
+  await page.goto("/solana-token-checker")
+  await page.getByLabel("Solana token mint address").fill(BONK)
+  await page.getByRole("button",{name:"Check token"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
+  await page.screenshot({path:path.join(screenshot,"live-bonk-dex.png"),fullPage:true})
+  save("live-bonk-markets",{report,independentParsed:parsed.parsed.info})
+})
+test("LIVE Pump.fun migrated mint: independently check curve completion and PumpSwap owner, and render status",async({page,request})=>{
+  const report=await getReport(request,MIGRATED)
+  const g=report.graduation
+  expect(g.phase).toBe("migrated")
+  expect(g.curveAddress).toBeTruthy()
+  expect(g.destinationPool).toBeTruthy()
+  const [curve,pool]=await Promise.all([conn.getAccountInfo(new PublicKey(g.curveAddress!)),conn.getAccountInfo(new PublicKey(g.destinationPool!))])
+  expect(curve?.owner.toBase58()).toBe("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P")
+  expect(pool?.owner.toBase58()).toBe("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA")
+  expect(Buffer.from(curve!.data)[48]).toBe(1)
+  await page.goto("/pump-fun-graduation-checker")
+  await page.getByLabel("Solana token mint address").fill(MIGRATED)
+  await page.getByRole("button",{name:"Check graduation"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
+  await expect(page.getByText("PumpSwap migration verified",{exact:true})).toBeVisible()
+  await page.screenshot({path:path.join(screenshot,"live-pump-migrated.png"),fullPage:true})
+  save("live-pump-migrated",{report,curveOwner:curve?.owner.toBase58(),poolOwner:pool?.owner.toBase58(),complete:Buffer.from(curve!.data)[48]})
+})
+test("LIVE negative cases return safe actual HTTP errors, not fabricated token results",async({request})=>{
+  const bad=await request.get("/api/free-tools/token",{params:{mint:"this-is-not-a-token"}})
+  expect(bad.status()).toBe(400)
+  const program=await request.get("/api/free-tools/token",{params:{mint:"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},timeout:45000})
+  expect(program.status()).toBe(422)
+  save("live-negative-cases",{invalid:{status:bad.status(),response:await bad.json()},programAddress:{status:program.status(),response:await program.json()}})
+})
+test("LIVE cost calculator all six choices match existing fee definitions and link to real actions",async({page})=>{
+  await page.goto("/solana-token-cost-calculator")
+  const expected=[
+    ["spl",mintOnlyPlatformFeeSol("spl"),"/dashboard/create-token"],
+    ["token2022",mintOnlyPlatformFeeSol("token2022"),"/dashboard/create-token"],
+    ["pumpfun",launchPlatformFeeSol("pumpfun"),"/dashboard/pumpfun"],
+    ["launchlab",launchPlatformFeeSol("launchlab"),"/dashboard/launchlab"],
+    ["raydium-cpmm",launchPlatformFeeSol("raydium-cpmm"),"/dashboard/create-pool?mode=pool"],
+    ["pumpswap",launchPlatformFeeSol("pumpswap"),"/dashboard/pumpswap"],
+  ] as const
+  const proof=[]
+  for(const [id,fee,href] of expected){
+    await page.getByTestId("launch-action").selectOption(id)
+    const shown=await page.getByTestId("estimated-sol").innerText()
+    expect(Number(shown.replace(/[^\d.]/g,""))).toBe(fee)
+    const action=page.getByRole("link",{name:/^Open /})
+    expect(await action.getAttribute("href")).toBe(href)
+    const target=await page.request.get(href,{maxRedirects:0,timeout:10000})
+    expect([200,301,302,303,307,308,401,403]).toContain(target.status())
+    proof.push({id,feeSol:fee,displayed:shown,destination:href,targetStatus:target.status()})
+  }
+  await page.getByTestId("launch-action").selectOption("pumpfun")
+  await page.getByLabel("Additional buyer wallets").selectOption("3")
+  expect(Number((await page.getByTestId("estimated-sol").innerText()).replace(/[^\d.]/g,""))).toBe(launchPlatformFeeSol("pumpfun",3))
+  await page.screenshot({path:path.join(screenshot,"live-cost-six-options.png"),fullPage:true})
+  save("live-cost-matrix",proof)
+})
