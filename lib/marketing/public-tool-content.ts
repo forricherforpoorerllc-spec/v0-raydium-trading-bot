@@ -666,8 +666,8 @@ export const publicToolContent: readonly PublicToolContent[] = [
   },
   {
     "slug": "solana-volume-bot",
-    "title": "Understanding Automated Solana Trading Volume",
-    "desc": "Learn what reported trading volume measures, what it does not prove, and why self-controlled trading can mislead market participants.",
+    "title": "Solana Volume Bot: Feature Information",
+    "desc": "The existing Volume Bot includes automated transaction sessions. Learn what reported trading volume measures and why self-controlled activity does not establish independent demand.",
     "tag": "MARKET EDUCATION",
     "sections": [
       [
