@@ -77,6 +77,7 @@ test("LIVE PYUSD: Token-2022 raw RPC mint and metadata are shown accurately",asy
   await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
   await expect(page.getByTestId("token-result")).toContainText("Token-2022")
   await expect(page.locator('img[alt="Token artwork from its metadata document"]')).toBeVisible()
+  await expect.poll(()=>page.locator('img[alt="Token artwork from its metadata document"]').evaluate(node=>(node as HTMLImageElement).naturalWidth),{timeout:30000}).toBeGreaterThan(0)
   await page.screenshot({path:path.join(screenshot,"live-pyusd-metadata.png"),fullPage:true})
   save("live-pyusd-crosscheck",{report,independentParsed:info,source:"getParsedAccountInfo"})
 })
@@ -121,6 +122,15 @@ test("LIVE Pump.fun migrated mint: independently check curve completion and Pump
   await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
   await expect(page.getByText("PumpSwap migration verified",{exact:true})).toBeVisible()
   await page.screenshot({path:path.join(screenshot,"live-pump-migrated.png"),fullPage:true})
+  await page.goto("/solana-token-metadata-checker?mint="+MIGRATED)
+  await expect(page.getByLabel("Solana token mint address")).toHaveValue(MIGRATED)
+  await page.getByRole("button",{name:"Check metadata"}).click()
+  await expect(page.getByTestId("token-result")).toBeVisible({timeout:45000})
+  const realArtwork=page.locator('img[alt="Token artwork from its metadata document"]')
+  await expect(realArtwork).toBeVisible()
+  await expect.poll(()=>realArtwork.evaluate(node=>(node as HTMLImageElement).naturalWidth),{timeout:30000}).toBeGreaterThan(0)
+  await page.screenshot({path:path.join(screenshot,"live-pump-migrated-artwork.png"),fullPage:true})
+
   save("live-pump-migrated",{report,curveOwner:curve?.owner.toBase58(),poolOwner:pool?.owner.toBase58(),complete:Buffer.from(curve!.data)[48]})
 })
 test("LIVE active Pump.fun curve: discover on-chain active mint and confirm UI state independently",async({page,request})=>{
