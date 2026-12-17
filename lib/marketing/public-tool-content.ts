@@ -1038,12 +1038,16 @@ export const publicToolContent: readonly PublicToolContent[] = [
   {
     "slug": "solana-volume-bot",
     "title": "Solana Volume Bot: How Trading Sessions Work",
-    "desc": "Learn how the Solana Volume Bot tracks trading sessions, buys, sells and wallet balances. Understand transaction volume, costs and the limits of activity metrics.",
+    "desc": "Explore Solana Volume Bot sessions, Jupiter Metis and DFlow routing, PumpSwap and Raydium markets, and on-chain trading records.",
     "tag": "SOLANA VOLUME BOT GUIDE",
     "sections": [
       [
         "What the Volume Bot is designed to show",
         "The Volume Bot dashboard brings together a token chart, session status, wallet information and a feed of buy and sell events. It's a way to monitor the transactions associated with an automated session. The screen can show which token the session is trading, which wallets are involved and how activity changes over time. It isn't a substitute for a blockchain explorer or a guarantee of trade execution."
+      ],
+      [
+        "Jupiter swap routes, Meteora and Orca liquidity",
+        "The trading engine uses Jupiter Swap V2 with eligible Metis and DFlow routes. Through Jupiter, token swaps may access liquidity on Raydium, Meteora DLMM and Orca Whirlpools markets. The same existing application also supports direct Pump.fun, PumpSwap and Raydium trading routes. Each transaction follows its selected executable route; the platform does not require a separate trading product for each liquidity venue."
       ],
       [
         "Follow a session from start to finish",
