@@ -113,5 +113,41 @@ export const seoTargets = {
       "Orca Whirlpools",
       "automated volume interpretation"
     ]
+  },
+  "solana-token-checker": {
+    "seoTitle": "Solana Token & DEX Checker | SPL Token Scanner",
+    "primary": "solana token checker",
+    "secondary": [
+      "SPL token checker",
+      "Solana token scanner",
+      "check Solana mint authority",
+      "Solana DEX checker"
+    ]
+  },
+  "pump-fun-graduation-checker": {
+    "seoTitle": "Pump.fun Graduation Checker | PumpSwap Migration",
+    "primary": "Pump.fun graduation checker",
+    "secondary": [
+      "Pump.fun bonding curve checker",
+      "PumpSwap migration checker"
+    ]
+  },
+  "solana-token-metadata-checker": {
+    "seoTitle": "Solana Token Metadata & Logo Checker",
+    "primary": "Solana token metadata checker",
+    "secondary": [
+      "Solana token logo not showing",
+      "SPL token metadata checker",
+      "Token-2022 metadata checker"
+    ]
+  },
+  "solana-token-cost-calculator": {
+    "seoTitle": "Solana Token Launch Cost Calculator | SOL Fees",
+    "primary": "Solana token launch cost calculator",
+    "secondary": [
+      "Solana token creation cost calculator",
+      "Pump.fun launch cost calculator",
+      "Raydium pool creation cost calculator"
+    ]
   }
 } as const

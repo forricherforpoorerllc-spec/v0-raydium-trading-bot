@@ -91,3 +91,29 @@ describe("untrusted public DEX market data",()=>{
     expect(normalizeDexPairs({},mint)).toEqual([])
   })
 })
+
+import {freeToolGuideLinks,freeToolsForGuide,guidesForFreeTool} from "../../lib/marketing/free-tool-guide-links"
+import {getPublicGuide} from "../../lib/marketing/public-guides"
+import {getPublicTool} from "../../lib/marketing/public-tool-content"
+import {seoTargets} from "../../lib/marketing/seo-targets"
+
+describe("free tool editorial SEO",()=>{
+  const slugs=["solana-token-checker","pump-fun-graduation-checker","solana-token-metadata-checker","solana-token-cost-calculator"] as const
+  test("every linked guide and free tool exists, with reciprocal links",()=>{
+    for(const [guide,tools] of Object.entries(freeToolGuideLinks)){
+      expect(getPublicGuide(guide)).toBeDefined()
+      expect(new Set(tools).size).toBe(tools.length)
+      for(const tool of tools){
+        expect(slugs).toContain(tool)
+        expect(getPublicTool(tool).slug).toBe(tool)
+        expect(guidesForFreeTool(tool)).toContain(guide)
+        expect(freeToolsForGuide(guide)).toContain(tool)
+      }
+    }
+    for(const slug of slugs)expect(guidesForFreeTool(slug).length).toBeGreaterThan(0)
+  })
+  test("free tool search intent and page titles remain distinct",()=>{
+    expect(new Set(slugs.map(s=>seoTargets[s].primary.toLowerCase())).size).toBe(slugs.length)
+    expect(new Set(slugs.map(s=>seoTargets[s].seoTitle)).size).toBe(slugs.length)
+  })
+})

@@ -154,3 +154,30 @@ test("calculator comparison selects the existing launch workflow and fits small 
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"calculator "+width).toBe(true)
   }
 })
+
+test("free tool schema and contextual guide links are truthful and reciprocal", async ({page,request})=>{
+  const pairs=[
+    ["/solana-token-checker","/guides/solana-mint-vs-freeze-authority"],
+    ["/pump-fun-graduation-checker","/guides/pump-fun-vs-raydium-launchlab"],
+    ["/solana-token-metadata-checker","/guides/spl-vs-token-2022"],
+    ["/solana-token-cost-calculator","/guides/solana-token-creation-cost"],
+  ]
+  const sitemap=await (await request.get("/sitemap.xml")).text()
+  for(const [tool,guide] of pairs){
+    await page.setViewportSize({width:320,height:850})
+    expect((await page.goto(tool))?.status()).toBe(200)
+    const schemas=await page.locator('script[type="application/ld+json"]').allTextContents()
+    const schema=schemas.map(s=>JSON.parse(s)).find(s=>s["@type"]==="WebApplication")
+    expect(schema.url).toBe("https://solanalaunchtools.com"+tool)
+    expect(schema.isAccessibleForFree).toBe(true)
+    expect(schema.offers.price).toBe(0)
+    expect(schema.aggregateRating).toBeUndefined()
+    expect(schema.review).toBeUndefined()
+    await expect(page.getByRole("region",{name:"Related guides"}).locator('a[href="'+guide+'"]')).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+    expect((await page.goto(guide))?.status()).toBe(200)
+    await expect(page.getByRole("region",{name:"Try a free tool"}).locator('a[href="'+tool+'"]')).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+    expect(sitemap).toContain("https://solanalaunchtools.com"+guide)
+  }
+})
