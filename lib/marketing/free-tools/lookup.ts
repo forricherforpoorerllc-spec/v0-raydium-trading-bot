@@ -121,6 +121,7 @@ async function lookupOnchain(mintAddress:string):Promise<{
     phase:migrated?"migrated":curve.complete?"complete-unverified":"active",
     curveAddress:curveAddress.toBase58(),
     destinationPool:isCanonicalPumpSwap?canonicalPool!.toBase58():null,
+    quoteMint:quoteMint?.toBase58()??null,
     remainingCurveTokens:curve.remaining,
     note:migrated
       ?"Canonical PumpSwap pool owner and completed, cleared Pump.fun curve verified on-chain."
@@ -128,7 +129,7 @@ async function lookupOnchain(mintAddress:string):Promise<{
         ?"The bonding curve reports completion. Canonical PumpSwap migration is not yet verified."
         :"A verified Pump.fun bonding curve exists and has not completed.",
   }:{
-    phase:"not-pumpfun",curveAddress:null,destinationPool:null,remainingCurveTokens:null,
+    phase:"not-pumpfun",curveAddress:null,destinationPool:null,quoteMint:null,remainingCurveTokens:null,
     note:"No supported Pump.fun bonding curve was verified for this mint. This does not mean the token is invalid.",
   }
   return {
