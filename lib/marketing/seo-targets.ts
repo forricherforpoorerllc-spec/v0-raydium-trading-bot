@@ -1,7 +1,7 @@
 /** Single source for distinct public-page search intent. Keyword Planner figures are broad rounded estimates; never treat unspecified exact-volume values as measured. */
 export const seoTargets = {
   "solana-token-creator": {
-    "seoTitle": "Create Solana SPL Tokens | Token Creator",
+    "seoTitle": "Create a Solana Token | SPL Token Creator",
     "primary": "solana token creator",
     "secondary": [
       "create SPL token",
@@ -18,7 +18,7 @@ export const seoTargets = {
     ]
   },
   "pump-fun-token-creator": {
-    "seoTitle": "Pump.fun Token Creator | Solana Launch",
+    "seoTitle": "Create a Pump.fun Token | Solana Launchpad",
     "primary": "Pump.fun token creator",
     "secondary": [
       "create token",
@@ -63,14 +63,16 @@ export const seoTargets = {
     ]
   },
   "raydium-launchlab": {
-    "seoTitle": "Raydium LaunchLab | Solana Launch Guide",
+    "seoTitle": "Create a Token on Raydium LaunchLab",
     "primary": "Raydium LaunchLab",
     "secondary": [
-      "Solana launchpad"
+      "create token on Raydium",
+      "Raydium launchpad",
+      "LaunchLab bonding curve"
     ]
   },
   "pumpswap-pool-creator": {
-    "seoTitle": "PumpSwap Liquidity Pool Requirements",
+    "seoTitle": "Create a PumpSwap Pool | Solana Liquidity",
     "primary": "PumpSwap pool creator",
     "secondary": [
       "Solana liquidity pool"
