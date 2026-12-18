@@ -101,7 +101,7 @@ test("token scanner shows safe public API errors",async({page})=>{
 })
 test("calculator budgets match supported workflow fields and run without RPC",async({page})=>{
   let apiCalls=0
-  page.on("request",req=>{if(req.url().includes("/api/free-tools/"))apiCalls++})
+  page.on("request",req=>{if(req.url().includes("/api/free-tools/token"))apiCalls++})
   await page.goto("/solana-token-cost-calculator")
   await expect(page.getByTestId("estimated-sol")).toHaveText("0.10 SOL")
   await expect(page.getByLabel("Initial token purchase SOL")).toHaveCount(0)
@@ -216,7 +216,7 @@ test("calculator hands creator cost to real launch forms without submitting a tr
   test.setTimeout(90000)
   const mutations:string[]=[]
   await page.route("**/api/**",async route=>{
-    if(route.request().method()!=="GET"&&route.request().method()!=="HEAD"){mutations.push(route.request().url());return route.abort()}
+    if(new URL(route.request().url()).pathname!=="/api/free-tools/events"&&route.request().method()!=="GET"&&route.request().method()!=="HEAD"){mutations.push(route.request().url());return route.abort()}
     return route.continue()
   })
   await page.goto("/solana-token-cost-calculator")
@@ -244,7 +244,7 @@ test("pool calculator opens correct workflow and prefilled budget without import
   test.setTimeout(90000)
   const mutations:string[]=[]
   await page.route("**/api/**",async route=>{
-    if(route.request().method()!=="GET"&&route.request().method()!=="HEAD"){mutations.push(route.request().url());return route.abort()}
+    if(new URL(route.request().url()).pathname!=="/api/free-tools/events"&&route.request().method()!=="GET"&&route.request().method()!=="HEAD"){mutations.push(route.request().url());return route.abort()}
     return route.continue()
   })
   await page.goto("/solana-token-cost-calculator")

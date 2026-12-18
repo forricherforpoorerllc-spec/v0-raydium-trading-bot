@@ -15,6 +15,21 @@ services:
         sync: false
       - key: RPC_URL_3
         sync: false
+      # Reference only; configure the existing service at the authorized release step.
+      - key: FREE_TOOLS_RPC_URL
+        sync: false
+      - key: FREE_TOOLS_REQUIRE_DEDICATED_RPC
+        value: 'true'
+      - key: FREE_TOOLS_STATE_MODE
+        value: 'shared'
+      - key: FREE_TOOLS_STATE_REST_URL
+        sync: false
+      - key: FREE_TOOLS_STATE_REST_TOKEN
+        sync: false
+      - key: FREE_TOOLS_RATE_LIMIT_SALT
+        sync: false
+      - key: FREE_TOOLS_TRUSTED_PROXY_HOPS
+        sync: false
       - key: SESSION_AUTH_SECRET
         generateValue: true
       - key: SESSION_ENCRYPTION_KEY

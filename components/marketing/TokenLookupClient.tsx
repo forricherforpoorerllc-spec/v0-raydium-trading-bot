@@ -103,7 +103,7 @@ export function TokenLookupClient({view}:{view:View}){
     if(loading)return
     setLoading(true);setError("");setReport(null)
     try{
-      const res=await fetch("/api/free-tools/token?mint="+encodeURIComponent(input.trim()),{cache:"no-store"})
+      const res=await fetch("/api/free-tools/token?mint="+encodeURIComponent(input.trim())+"&view="+view,{cache:"no-store"})
       const body=await res.json()
       if(!res.ok)throw Error(typeof body?.error==="string"?body.error:"The token lookup could not be completed.")
       if(!body?.mint||!body?.program)throw Error("Incomplete token response; no result shown.")

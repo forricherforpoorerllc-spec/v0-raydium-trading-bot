@@ -27,6 +27,7 @@ export function MarketingFooter() {
       <div>
         <Link href="/" className="flex items-center gap-2.5 font-bold"><BrandMark/>{marketingSite.name}</Link>
         <p className="mt-3 max-w-xs text-sm leading-6 text-muted-foreground">Create Solana tokens, compare launch routes and manage token settings with clear explanations.</p>
+        <p className="mt-3 max-w-xs text-xs leading-5 text-muted-foreground">Public-tool analytics use aggregate counts, respect browser privacy signals, and exclude wallet and transaction data.</p>
       </div>
       <div className="grid grid-cols-2 gap-5">
         <nav aria-label="Featured Solana tools" className="space-y-2">

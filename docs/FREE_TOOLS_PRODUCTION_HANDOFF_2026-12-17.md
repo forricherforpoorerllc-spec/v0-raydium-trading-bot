@@ -1,0 +1,27 @@
+# Free-tool production handoff (DRAFT — do not deploy)
+
+This adds safeguards to the public free-token lookup route and first-party marketing metrics only. Do not modify the trading engine, transaction APIs, wallet/signing/custody code, trading RPCs, or existing fee definitions. The cost calculator is local and never reads RPC.
+
+## Before deployment, on the existing service only
+
+- Set the dedicated Alchemy mainnet endpoint as the **server-only** `FREE_TOOLS_RPC_URL` secret. Rotate the exposed credential first. Never put it in `RPC_URL`, `RPC_URL_2/3`, fallback variables or `NEXT_PUBLIC_*`. Do not commit any actual credentials. Set `FREE_TOOLS_REQUIRE_DEDICATED_RPC=true` (missing/invalid then returns a safe tool-only 503).
+- Use a dedicated Redis-compatible HTTPS REST state store for the tools. Set `FREE_TOOLS_STATE_MODE=shared`, `FREE_TOOLS_STATE_REST_URL`, `FREE_TOOLS_STATE_REST_TOKEN`, and a separately generated `FREE_TOOLS_RATE_LIMIT_SALT` (at least 32 characters, identical across tool instances). No dependency or service purchase is required to test the code; provision the state provider separately before production. Redis commands are namespaced; do not point the tools at a trading datastore. Memory mode is a single-process/volatile development fallback, **not** shared production state. A configured but unreachable shared store denies new lookups rather than silently bypass quotas. Marketing counters are best-effort.
+- Verify the actual ingress proxy sanitizes/appends forwarding headers and the origin cannot be reached directly. Set `FREE_TOOLS_TRUSTED_PROXY_HOPS` to the verified count from the right of X-Forwarded-For. Never guess this based on browser headers. Default is an anonymous shared bucket.
+- Verify provider limits and enable Alchemy usage alerts or spending controls where available. No rate increase without load evidence.
+- Run `node scripts/check-free-tools-readiness.cjs` in the intended environment (configuration shape, no network). With explicit authorization to perform read-only remote checks, run `node scripts/check-free-tools-readiness.cjs --check-remote` (expected classic USDC account + Redis PING; no signing, writes or trading RPC calls). Confirm actual provider compatibility, ingress identity behavior, and durable shared state separately before exposing traffic.
+- Keep the existing persistent trading/session disk/release checks in `docs/PREDEPLOY_RENDER_PERSISTENT_DISK_AND_TEST_GATES_2026-12-15.md`. No branch merge, main push, Render configuration change, duplicate service, actual deployment, or funded acceptance is authorized by this handoff.
+
+## Protections
+
+- Tool-only 24 lookup admissions/client/hour, 250/global/hour, 3 concurrent admissions; existing conservative limits. Shared Lua admission atomically counts requests and uses expiring leases. Local concurrency guard also limits state calls on each Node process.
+- Shared token cache TTL 90 seconds; local in-flight request coalescing and per-mint shared lease prevent duplicate upstream reads on two instances. Cache reads retain the original check time.
+- Read-only RPC with 10-second per-call timeout, no automatic rate-limit retry, per-process cooldown after repeated failures. User sees honest temporarily unavailable/busy error, never invented token data. No fallback to trade RPCs.
+- Marketing-only, best-effort aggregate page/tab counts, source categories, calculator interaction and dashboard handoff count, lookup outcomes, latency and actual RPC attempt/HTTP-network-error counts. No raw referrer, raw mint, wallet address, private key, recovery code, transaction, or analytics visitor ID retained. Browser do-not-track/global privacy signals honored. Shared counters expire after 35 days; report last 30 UTC days. Owner-only entry in existing owner console; existing accounting remains unchanged. Tab visits are not unique people; handoffs are not paid conversions. No new tracking in dashboard/trading pages, and no revenue attribution claim.
+- This isolates public RPC and state budgets, but does not make the existing Next.js host physically independent. A future separately deployed worker/service and actual hosting benchmark would be required to claim full CPU/memory isolation under live traffic. Keep the existing single-instance trading deployment unless independently approved; do not add replicas to the file-backed custody architecture.
+
+## Proof gates
+
+- Exact incremental diff restricted to free-tools/public marketing, owner analytics UI/read-only endpoint, tests, example env and handoff docs only.
+- Unit tests cover quotas, expiry, proxy trust, circuit, privacy schema, state failures. Dedicated local Redis acceptance covers real Lua shared admission, shared cache, TTL and aggregates; use only an ephemeral Redis server on 127.0.0.1:6391.
+- Existing 23 read-only browser tests, seven calculator paths, mainnet public RPC checks, mobile/SEO route audit, owner-auth analytics checks, and deliberate bounded free-tool load test. No paid transactions or signing or trading-engine changes. Confirm all published evidence is pinned to exact source before deciding whether to deploy.
+- After explicit release approval only: configure Search Console property/verification, submit sitemap and validate public URLs, monitor free-tool health and provider usage. Real Alchemy, actual shared provider, persistent disk, public hostname, Search Console ownership and production traffic remain environment-specific checks.

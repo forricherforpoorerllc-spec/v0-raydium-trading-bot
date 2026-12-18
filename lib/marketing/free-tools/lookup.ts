@@ -1,4 +1,4 @@
-import { Connection, PublicKey } from "@solana/web3.js"
+import { Connection, PublicKey, type ConnectionConfig } from "@solana/web3.js"
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, unpackMint, getMetadataPointerState, getTokenMetadata } from "@solana/spl-token"
 import { canonicalPumpPoolPda } from "@pump-fun/pump-swap-sdk"
 import {
@@ -7,12 +7,35 @@ import {
   safeMediaUri, type TokenReport,type MetadataSnapshot,type GraduationSnapshot,
 } from "./core"
 
+import {getToolState} from "./state"
+import {sharedTokenLookup} from "./shared-cache"
+import {ToolRpcCircuit} from "./circuit"
+import {noteMetrics} from "./metrics"
+
 /** Never import or use the trading engine's RPC selection, secret, signer or quote services. */
-const RPC = process.env.FREE_TOOLS_RPC_URL?.startsWith("https://")
-  ? process.env.FREE_TOOLS_RPC_URL
-  : "https://api.mainnet-beta.solana.com"
+const breaker=new ToolRpcCircuit()
+function publicRpcUrl(){
+  const raw=process.env.FREE_TOOLS_RPC_URL
+  if(!raw){
+    if(process.env.FREE_TOOLS_REQUIRE_DEDICATED_RPC==="true")throw Error("TOOL_RPC_UNCONFIGURED")
+    return "https://api.mainnet-beta.solana.com"
+  }
+  try{
+    const url=new URL(raw)
+    if(url.protocol!=="https:"||url.username||url.password||url.hash)throw Error()
+    return url.href
+  }catch{throw Error("TOOL_RPC_UNCONFIGURED")}
+}
 let connection:Connection|undefined
-function conn(){return connection??(connection=new Connection(RPC,{commitment:"confirmed",disableRetryOnRateLimit:true}))}
+const timedRpcFetch:NonNullable<ConnectionConfig["fetch"]>=async(input,init)=>{
+  noteMetrics({event:"rpc_request",scope:"all"})
+  try{
+    const res=await fetch(input as string,{...(init as RequestInit),redirect:"error",signal:AbortSignal.timeout(10000)})
+    if(!res.ok)noteMetrics({event:"rpc_failure",scope:"all"})
+    return res
+  }catch(e){noteMetrics({event:"rpc_failure",scope:"all"});throw e}
+}
+function conn(){return connection??(connection=new Connection(publicRpcUrl(),{commitment:"confirmed",disableRetryOnRateLimit:true,fetch:timedRpcFetch}))}
 
 const cache=new Map<string,{at:number;result:TokenReport}>()
 const inflight=new Map<string,Promise<TokenReport>>()
@@ -153,7 +176,13 @@ async function readDexMarkets(mint:string){
   }catch{return {markets:[],status:"unavailable" as const}}
 }
 async function uncachedLookup(mint:string):Promise<TokenReport>{
-  const [chain,market]=await Promise.all([lookupOnchain(mint),readDexMarkets(mint)])
+  breaker.enter()
+  const chainPromise=lookupOnchain(mint).then(result=>{breaker.success();return result}).catch(e=>{
+    if(e instanceof Error&&["MINT_NOT_FOUND","NOT_TOKEN_MINT"].includes(e.message))breaker.success()
+    else breaker.failure()
+    throw e
+  })
+  const [chain,market]=await Promise.all([chainPromise,readDexMarkets(mint)])
   return {
     mint,program:chain.program,decimals:chain.decimals,supplyBaseUnits:chain.supply,
     initialized:chain.initialized,mintAuthority:chain.mintAuthority,freezeAuthority:chain.freezeAuthority,
@@ -163,11 +192,12 @@ async function uncachedLookup(mint:string):Promise<TokenReport>{
 }
 export async function lookupPublicToken(mint:string):Promise<TokenReport>{
   const existing=cache.get(mint)
-  if(existing && Date.now()-existing.at<CACHE_MS)return existing.result
+  if(existing && Date.now()-existing.at<CACHE_MS){noteMetrics({event:"cache_hit",scope:"all"});return existing.result}
   const pending=inflight.get(mint)
-  if(pending)return pending
-  const promise=uncachedLookup(mint).then(result=>{
-    cache.set(mint,{result,at:Date.now()})
+  if(pending){noteMetrics({event:"cache_hit",scope:"all"});return pending}
+  const state=getToolState()
+  const promise=(state?sharedTokenLookup(state,mint,()=>uncachedLookup(mint),()=>noteMetrics({event:"cache_hit",scope:"all"})):uncachedLookup(mint)).then(result=>{
+    cache.set(mint,{result,at:Date.parse(result.checkedAt)})
     if(cache.size>250)cache.delete(cache.keys().next().value!)
     return result
   }).finally(()=>inflight.delete(mint))
