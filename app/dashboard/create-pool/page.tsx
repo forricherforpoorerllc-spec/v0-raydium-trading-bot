@@ -1,5 +1,6 @@
 "use client"
 
+import {readBudgetHandoff} from "@/lib/marketing/launch-budget"
 import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
 
 import { Suspense, useEffect, useState } from "react"
@@ -119,7 +120,17 @@ function CreatePoolInner() {
   const [deployRecoveryId, setDeployRecoveryId] = useState("")
   const [checkingDeployRecovery, setCheckingDeployRecovery] = useState(false)
   useEffect(() => {
-    try { setDeployRecoveryId(sessionStorage.getItem("raydium-pool-current-id") || "") }
+    try {
+      const pending=sessionStorage.getItem("raydium-pool-current-id") || ""
+      setDeployRecoveryId(pending)
+      if(pending)return
+      const params=new URLSearchParams(window.location.search)
+      const action=prefilledMode==="pool+snipe"?"raydium-amm-v4":prefilledMode==="pool"?"raydium-cpmm":null
+      const plan=action?readBudgetHandoff(params,action):undefined
+      if(plan?.liquidity!==undefined)setInitialLiquiditySol(plan.liquidity)
+      if(plan?.buyers!==undefined)setRaydiumSnipeCount(plan.buyers)
+      if(plan?.buyerSol!==undefined)setRaydiumSnipeSolPerWallet(plan.buyerSol)
+    }
     catch { /* optional browser storage */ }
   }, [])
   const [result, setResult] = useState<{
@@ -176,6 +187,9 @@ function CreatePoolInner() {
   const pipelineConsumed = useState(false)
   useEffect(() => {
     try {
+      // A public planning link must not import a prior token-mint wallet.
+      const source=new URLSearchParams(window.location.search).get("source")
+      if(source==="cost-calculator"||source==="free-tool")return
       const raw = sessionStorage.getItem("pipeline")
       if (!raw) return
       const ctx = JSON.parse(raw)
@@ -565,7 +579,7 @@ function CreatePoolInner() {
         <div className="flex flex-col gap-5">
           <Field label="SOL Liquidity" required tip="Initial SOL to seed the CPMM pool.">
             <div className="flex items-center gap-2">
-              <input type="number" min={0.1} step={0.1} value={initialLiquiditySol} onChange={(e) => setInitialLiquiditySol(e.target.value)}
+              <input type="number" aria-label="SOL liquidity" min={0.1} step={0.1} value={initialLiquiditySol} onChange={(e) => setInitialLiquiditySol(e.target.value)}
                 className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
               <span className="text-sm text-muted-foreground">SOL</span>
             </div>
@@ -586,7 +600,7 @@ function CreatePoolInner() {
           {mode === "pool+snipe" && <Field label="Snipe Wallets" tip="Number of initial purchases to include after pool creation in ONE atomic Jito bundle.">
             <div className="flex gap-2">
               {[1, 2, 3].map((n) => (
-                <button key={n} type="button" onClick={() => setRaydiumSnipeCount(n)}
+                <button key={n} type="button" onClick={() => setRaydiumSnipeCount(n)} aria-pressed={raydiumSnipeCount===n}
                   className={`px-3.5 py-2 rounded-md text-sm font-mono font-semibold border transition-colors ${
                     raydiumSnipeCount === n ? "bg-primary/10 border-primary text-primary" : "bg-card border-border text-muted-foreground hover:text-foreground"
                   }`}>
@@ -599,7 +613,7 @@ function CreatePoolInner() {
           {mode === "pool+snipe" && raydiumSnipeCount > 0 && (
             <Field label="SOL per Snipe Wallet" tip="Each snipe wallet buys with this SOL amount; a small fee buffer is added automatically.">
               <div className="flex items-center gap-2">
-                <input type="number" min={0.01} step={0.1} value={raydiumSnipeSolPerWallet} onChange={(e) => setRaydiumSnipeSolPerWallet(e.target.value)}
+                <input type="number" aria-label="SOL per initial buyer" min={0.01} step={0.1} value={raydiumSnipeSolPerWallet} onChange={(e) => setRaydiumSnipeSolPerWallet(e.target.value)}
                   className="w-40 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono" />
                 <span className="text-sm text-muted-foreground">SOL each</span>
               </div>

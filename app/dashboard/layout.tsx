@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import {
   Zap, LayoutDashboard, Rocket, Coins, Droplets, TrendingUp, Snowflake,
   Settings, ChevronLeft, ChevronRight, Menu, X, ExternalLink,
-  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame, Key
+  Shield, MoreHorizontal, ListOrdered, Wallet, LifeBuoy, Flame, Key, Search
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -185,6 +185,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <Link href="/dashboard" onClick={() => handleNav("/dashboard")} aria-current={isActive("/dashboard") ? "page" : undefined} title={collapsed ? "Home" : undefined} className={`flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm ${isActive("/dashboard") ? "bg-primary/10 text-primary border border-primary/20" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"}`}>
           <LayoutDashboard className="w-4 h-4 shrink-0" />{!collapsed && <span className="font-medium">Home</span>}
         </Link>
+        <Link href="/tools#free" prefetch={false} title="Free tools" aria-label="Free tools" onClick={()=>setMobileOpen(false)} className="flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground">
+          <Search className="w-4 h-4 shrink-0"/>{!collapsed&&<span className="flex flex-col min-w-0"><span className="font-medium">Free tools</span><span className="text-xs text-muted-foreground/80">Check tokens and launch costs</span></span>}
+        </Link>
         {NAV_SECTIONS.map((section) => (
           <div key={section.label}>
             {!collapsed && (
@@ -250,7 +253,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {!collapsed && (
           <div className="px-2.5 py-2.5 mt-1 rounded-lg bg-primary/5 border border-primary/10">
             <p className="text-xs text-primary font-semibold uppercase tracking-wider">Platform tools</p>
-            <p className="text-xs text-muted-foreground mt-0.5">Only pay Solana gas + Jito tips</p>
+            <p className="text-xs text-muted-foreground mt-0.5">Paid workflows include disclosed service and network fees</p>
           </div>
         )}
       </div>

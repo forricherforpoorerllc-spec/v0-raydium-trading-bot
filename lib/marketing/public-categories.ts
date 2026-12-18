@@ -3,6 +3,12 @@ import { publicToolContent } from "./public-tool-content"
 /** Categorize by stable slug, never a marketing label that editors may rewrite. */
 export const publicCategories = [
   {
+    id: "free",
+    title: "Free Solana checkers & calculators",
+    description: "Check token mints, DEX liquidity, Pump.fun graduation, metadata and launch costs before choosing a paid tool.",
+    slugs: ["solana-token-checker", "pump-fun-graduation-checker", "solana-token-metadata-checker", "solana-token-cost-calculator"],
+  },
+  {
     id: "create",
     title: "Create tokens",
     description: "Create an SPL token or choose Token-2022 features such as on-mint metadata and transfer fees.",

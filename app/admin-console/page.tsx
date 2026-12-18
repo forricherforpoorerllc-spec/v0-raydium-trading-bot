@@ -1,5 +1,7 @@
 'use client'
 
+import {FreeToolsAnalyticsPanel} from "@/components/marketing/FreeToolsAnalyticsPanel"
+
 import { useState, useEffect, useCallback, useRef } from 'react'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -302,9 +304,9 @@ function OwnerConsole({ token, onLogout }: { token: string; onLogout: () => void
       {/* Header */}
       <div className="border-b border-white/10 px-6 py-3 flex items-center justify-between">
         <span className="text-emerald-400 font-semibold tracking-widest text-xs uppercase">Owner Console</span>
-        <button onClick={onLogout} className="text-white/30 hover:text-white/70 text-xs transition-colors">
+        <div className="flex items-center gap-3"><FreeToolsAnalyticsPanel token={token}/><button onClick={onLogout} className="text-white/30 hover:text-white/70 text-xs transition-colors">
           Sign out
-        </button>
+        </button></div>
       </div>
 
       <div className="flex h-[calc(100vh-49px)]">

@@ -17,7 +17,6 @@ export const metadata: Metadata = {
   title: { default: "Solana Launch Tools", template: "%s | Solana Launch Tools" },
   description: marketingSite.description,
   metadataBase: new URL(marketingSite.origin),
-  robots: { index: false, follow: false },
   openGraph: { type: "website", siteName: marketingSite.name, locale: marketingSite.locale },
   twitter: { card: "summary_large_image" },
   icons: {

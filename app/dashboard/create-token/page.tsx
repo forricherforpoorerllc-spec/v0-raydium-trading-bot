@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { HelpTooltip } from "@/lib/dashboard-help"
+import {readBudgetHandoff} from "@/lib/marketing/launch-budget"
 import { mintOnlyPlatformFeeSol } from "@/src/launch/launchPricing"
 import * as api from "@/lib/api-client"
 import {
@@ -118,10 +119,17 @@ export default function CreateTokenPage() {
   const [mintRecoveryChecking,setMintRecoveryChecking]=useState(false)
   useEffect(()=>{
     try{
-      setMintRecoveryId(sessionStorage.getItem('token-mint-current-request')||'')
+      const pending=sessionStorage.getItem('token-mint-current-request')||''
+      setMintRecoveryId(pending)
       const previousStandard=sessionStorage.getItem('token-mint-current-standard')
-      if(previousStandard==='spl'||previousStandard==='token2022')
+      const params=new URLSearchParams(window.location.search)
+      const requested=params.get("action")
+      // A pending mint always retains its original recovery context.
+      if(!pending&&(requested==="spl"||requested==="token2022")&&readBudgetHandoff(params,requested)){
+        setTokenStandard(requested)
+      }else if(previousStandard==='spl'||previousStandard==='token2022'){
         setTokenStandard(previousStandard)
+      }
     }catch{}
   },[])
   const [result, setResult] = useState<{
@@ -406,11 +414,11 @@ export default function CreateTokenPage() {
         <div className="flex flex-col gap-5">
           <Field label="Token Program" required tip="Classic SPL supports the current Raydium CPMM creator. Token-2022 uses on-mint metadata; Raydium pool deployment for Token-2022 has not been verified.">
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={()=>setTokenStandard('spl')}
+              <button type="button" onClick={()=>setTokenStandard('spl')} aria-pressed={tokenStandard==='spl'}
                 className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='spl'?'border-primary bg-primary/10':'border-border'}`}>
                 Classic SPL
               </button>
-              <button type="button" onClick={()=>setTokenStandard('token2022')}
+              <button type="button" onClick={()=>setTokenStandard('token2022')} aria-pressed={tokenStandard==='token2022'}
                 className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='token2022'?'border-primary bg-primary/10':'border-border'}`}>
                 Token-2022
               </button>

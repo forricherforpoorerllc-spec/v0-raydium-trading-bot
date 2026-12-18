@@ -1,5 +1,6 @@
 "use client"
 
+import {readBudgetHandoff} from "@/lib/marketing/launch-budget"
 import { launchPlatformFeeSol } from "@/src/launch/launchPricing"
 
 import { useEffect, useState, useRef } from "react"
@@ -139,7 +140,16 @@ export default function PumpfunLaunchPage() {
   const [recoveryState,setRecoveryState]=useState("")
   const [checkingRecovery,setCheckingRecovery]=useState(false)
   useEffect(()=>{
-    try{setRecoveryId(window.sessionStorage.getItem('pumpfun-current-launch-id')||'')}catch{}
+    try{
+      const pending=window.sessionStorage.getItem('pumpfun-current-launch-id')||''
+      setRecoveryId(pending)
+      if(pending)return
+      const plan=readBudgetHandoff(new URLSearchParams(window.location.search),"pumpfun")
+      if(!plan)return
+      if(plan.creatorBuy!==undefined)setDevBuySol(plan.creatorBuy)
+      if(plan.buyers!==undefined)setSnipeCount(plan.buyers)
+      setMode("launch");setStep(1)
+    }catch{}
   },[])
   const [preflightLoading, setPreflightLoading] = useState(false)
   const [preflightError, setPreflightError] = useState("")
@@ -589,7 +599,7 @@ export default function PumpfunLaunchPage() {
           <Field label="Dev Buy SOL" tip="SOL the dev wallet spends buying the token at launch. Bundled with the create tx via Jito. Set to 0 to skip dev buy.">
             <div className="flex items-center gap-3">
               <input
-                type="number" min={0} step={0.01} value={devBuySol}
+                type="number" aria-label="Initial creator purchase SOL" min={0} step={0.01} value={devBuySol}
                 onChange={(e) => setDevBuySol(e.target.value)}
                 className="w-32 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary transition-colors"
               />
@@ -603,7 +613,7 @@ export default function PumpfunLaunchPage() {
                 <button
                   key={n}
                   type="button"
-                  onClick={() => setSnipeCount(n)}
+                  onClick={() => setSnipeCount(n)} aria-pressed={snipeCount===n}
                   className={`w-10 h-10 rounded-md text-sm font-semibold border transition-colors ${
                     snipeCount === n ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:text-foreground"
                   }`}

@@ -2,9 +2,9 @@ import Link from "next/link"
 import { ArrowRight, BookOpen, CheckCircle2, ChevronRight } from "lucide-react"
 import type { PublicGuide } from "@/lib/marketing/guide-types"
 import { getPublicGuide } from "@/lib/marketing/public-guides"
+import { freeToolsForGuide } from "@/lib/marketing/free-tool-guide-links"
 import { getPublicTool } from "@/lib/marketing/public-tool-content"
 import { marketingSite, marketingUrl } from "@/lib/marketing/site-config"
-import { MARKETING_PUBLICATION_APPROVED } from "@/lib/marketing/publication"
 import { MarketingShell } from "./Shell"
 import { MarketingBreadcrumbs } from "./Breadcrumbs"
 import { MarketingFAQ } from "./FAQ"
@@ -27,6 +27,7 @@ function GuideCard({ slug }: { slug: string }) {
 }
 
 export function MarketingGuidePage({ guide }: { guide: PublicGuide }) {
+  const freeTools = freeToolsForGuide(guide.slug).map(getPublicTool)
   const canonical = marketingUrl("/guides/" + guide.slug)
   const breadcrumbs = {
     "@context": "https://schema.org",
@@ -46,7 +47,7 @@ export function MarketingGuidePage({ guide }: { guide: PublicGuide }) {
     inLanguage: "en",
     author: { "@type": "Organization", name: marketingSite.name },
     publisher: { "@type": "Organization", name: marketingSite.name, url: marketingSite.origin },
-    ...(MARKETING_PUBLICATION_APPROVED ? { isAccessibleForFree: true } : {}),
+    isAccessibleForFree: true,
   }
 
   return <MarketingShell>
@@ -69,6 +70,15 @@ export function MarketingGuidePage({ guide }: { guide: PublicGuide }) {
           <h2 className="text-lg font-semibold">What to know first</h2>
           <ul className="mt-4 space-y-3">{guide.takeaways.map(item=><li key={item} className="flex gap-3 text-sm leading-6 text-muted-foreground"><CheckCircle2 size={17} className="mt-1 shrink-0 text-primary"/><span>{item}</span></li>)}</ul>
         </section>
+        {freeTools.length > 0 && <section aria-label="Try a free tool" className="sl-panel mt-6 p-5 sm:p-6">
+          <h2 className="text-lg font-semibold">Try a free tool</h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {freeTools.map(tool => <Link key={tool.slug} href={"/" + tool.slug} className="group rounded-lg border border-border p-3 hover:border-primary/50">
+              <span className="flex items-center gap-2 text-sm font-semibold text-primary">{tool.title}<ArrowRight size={15} className="shrink-0"/></span>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">{tool.desc}</p>
+            </Link>)}
+          </div>
+        </section>}
         <div id="guide-start" className="mt-9 space-y-9">
           {guide.sections.map((section,i)=><section id={"step-"+(i+1)} key={section.heading} className="scroll-mt-24 border-b border-border pb-8 last:border-b-0">
             <div className="flex items-start gap-3"><span aria-hidden="true" className="mt-1 rounded-md border border-primary/20 bg-primary/5 px-2 py-1 text-xs font-mono text-primary">{String(i+1).padStart(2,"0")}</span>
