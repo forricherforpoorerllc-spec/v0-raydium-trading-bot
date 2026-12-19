@@ -68,6 +68,13 @@ describe('LaunchLab graduation trading route verifies actual source, CPMM and qu
       loadPool:readPool(),quote:jest.fn(()=>({outputAmount:new BN(0)})) as any,
     })).rejects.toThrow('LAUNCHLAB_MIGRATION_CPMM_NOT_LIQUID_NO_TRADE')
   })
+  test('CPMM SDK account indexing lag keeps migration pending without re-routing',async()=>{
+    migrated.mockResolvedValue(verified())
+    const loadPool=jest.fn(async()=>{throw Error('Account not found')})
+    await expect(verifiedGraduatedLaunchLabCpmm(conn(),mint,'2000','buy',{loadPool}))
+      .rejects.toThrow('LAUNCHLAB_MIGRATION_CPMM_NOT_LIQUID_NO_TRADE')
+    expect(loadPool).toHaveBeenCalledTimes(1)
+  })
   test('mismatched source program refuses read before destination',async()=>{
     const fake=Keypair.generate().publicKey,loadPool=readPool()
     await expect(verifiedGraduatedLaunchLabCpmm(conn(fake),mint,'2000','buy',{loadPool}))

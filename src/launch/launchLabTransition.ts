@@ -28,6 +28,14 @@ export function isLaunchLabMigrationPending(error:unknown):boolean{
     'LAUNCHLAB_MIGRATION_NOT_TRADABLE_NO_SEND',
   ].some(x=>code===x||code.startsWith(x+':'));
 }
+/** An RPC read can fail while the protocol migration is taking place. These
+ * are transient transport/indexing errors, not evidence of a failed trade.
+ * Program/mint/fee identity failures must still stop the session.
+ */
+export function isTransientLaunchLabReadFailure(error:unknown):boolean{
+  if(!(error instanceof Error))return false;
+  return /(?:429|408|500|502|503|504|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|fetch failed|failed to fetch|socket hang up|network (?:timeout|error)|request timed out|aborterror|service unavailable)/i.test(error.message);
+}
 export type LaunchLabMarketPhase='curve'|'cpmm'|'pending';
 export interface LaunchLabTransitionDeps{
   read?:(conn:Connection,mint:PublicKey,curve:PublicKey)=>Promise<{
@@ -43,7 +51,13 @@ export async function launchLabMarketPhase(
   conn:Connection,mint:PublicKey,deps:LaunchLabTransitionDeps={},
 ):Promise<LaunchLabMarketPhase>{
   const curve=getPdaLaunchpadPoolId(LAUNCHPAD_PROGRAM,mint,NATIVE_MINT).publicKey;
-  const status=await (deps.read??readLaunchLabGraduation)(conn,mint,curve);
+  let status:{phase:GraduationPhase};
+  try{
+    status=await (deps.read??readLaunchLabGraduation)(conn,mint,curve);
+  }catch(error){
+    if(isTransientLaunchLabReadFailure(error))return 'pending';
+    throw error;
+  }
   if(status.phase==='curve-active')return 'curve';
   if(status.phase!=='migration-confirmed')return 'pending';
   let ready:boolean;
@@ -52,7 +66,8 @@ export async function launchLabMarketPhase(
       await verifiedGraduatedLaunchLabCpmm(conn,mint,'1000000','buy')
     )))(conn,mint);
   }catch(error){
-    if(!isLaunchLabMigrationPending(error))throw error;
+    if(!isLaunchLabMigrationPending(error)&&
+       !isTransientLaunchLabReadFailure(error))throw error;
     return 'pending';
   }
   return ready?'cpmm':'pending';

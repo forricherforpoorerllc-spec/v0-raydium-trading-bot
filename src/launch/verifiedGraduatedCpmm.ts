@@ -34,16 +34,28 @@ export async function verifiedGraduatedLaunchLabCpmm(
      !graduation.canonicalDestinationPool)
     throw Error('LAUNCHLAB_MIGRATION_DESTINATION_UNRESOLVED_NO_TRADE')
   const destination=graduation.canonicalDestinationPool
-  const {poolInfo,rpcData}=deps.loadPool
-    ?await deps.loadPool(conn,destination)
-    :await (async()=>{
-      const sdk=await Raydium.load({
-        owner:Keypair.generate(),connection:conn,cluster:'mainnet',
-        disableFeatureCheck:true,disableLoadToken:true,
-        blockhashCommitment:'confirmed',
-      })
-      return sdk.cpmm.getPoolInfoFromRpc(destination)
-    })()
+  let loaded:{poolInfo:any;rpcData:any}
+  try{
+    loaded=deps.loadPool
+      ?await deps.loadPool(conn,destination)
+      :await (async()=>{
+        const sdk=await Raydium.load({
+          owner:Keypair.generate(),connection:conn,cluster:'mainnet',
+          disableFeatureCheck:true,disableLoadToken:true,
+          blockhashCommitment:'confirmed',
+        })
+        return sdk.cpmm.getPoolInfoFromRpc(destination)
+      })()
+  }catch(error){
+    // The destination has already been verified against the original curve
+    // and CPMM program. RPC/SDK visibility can still lag migration by a few
+    // slots. Wait for this exact pool rather than failing the entire session.
+    const msg=error instanceof Error?error.message:''
+    if(/(?:not found|not initialized|account does not exist|pool info|rpc.*(?:429|503|timeout)|fetch failed|ECONNRESET|ETIMEDOUT)/i.test(msg))
+      throw Error('LAUNCHLAB_MIGRATION_CPMM_NOT_LIQUID_NO_TRADE')
+    throw error
+  }
+  const {poolInfo,rpcData}=loaded
   const mints=[poolInfo.mintA?.address,poolInfo.mintB?.address]
   if(poolInfo.programId!==CREATE_CPMM_POOL_PROGRAM.toBase58() ||
      poolInfo.id!==destination ||
