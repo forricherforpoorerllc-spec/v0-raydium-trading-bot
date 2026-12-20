@@ -1,5 +1,6 @@
 /** Conservative, read-only SOL/token swap attribution for one watched signer. */
-import {ParsedTransactionWithMeta,PublicKey} from '@solana/web3.js';
+import {ParsedInstruction,ParsedTransactionWithMeta,PublicKey} from '@solana/web3.js';
+import {getAssociatedTokenAddressSync} from '@solana/spl-token';
 
 const WSOL='So11111111111111111111111111111111111111112';
 const DEX_PROGRAMS=new Set([
@@ -14,8 +15,46 @@ export type CopySignal={
   signature:string;slot:number;source:string;mint:string;decimals:number;
   direction:'buy'|'sell';sourceTokenDelta:string;sourceSolDeltaLamports:string;
   sourceTokenBefore:string;observedAt:number;
+  /** Exact owner-to-WSOL input when independently proven by signed instructions. */
+  sourceInputLamports?:string;
   blockTimeMs?:number|null;
 };
+
+function wrappedBuyDebit(tx:ParsedTransactionWithMeta,wallet:string):
+  {debit:bigint;input:bigint}|null{
+  const meta=tx.meta!;
+  const keys=tx.transaction.message.accountKeys;
+  const wrapped=getAssociatedTokenAddressSync(new PublicKey(WSOL),new PublicKey(wallet)).toBase58();
+  const index=keys.findIndex(k=>k.pubkey.toBase58()===wrapped);
+  if(index<0||index>=meta.preBalances.length||
+     meta.preTokenBalances?.filter(x=>x.accountIndex===index&&x.owner===wallet&&
+       x.mint===WSOL).length!==1||
+     meta.postTokenBalances?.some(x=>x.accountIndex===index&&x.owner===wallet&&
+       x.mint===WSOL)||meta.postBalances[index]!==0)return null;
+  const balance=BigInt(meta.preBalances[index]);
+  const initialWsol=meta.preTokenBalances!.find(x=>x.accountIndex===index&&
+    x.owner===wallet&&x.mint===WSOL)!.uiTokenAmount.amount;
+  if(balance<=0n||!/^(0|[1-9][0-9]*)$/.test(initialWsol)||
+     BigInt(initialWsol)>balance)return null;
+  const ixs=tx.transaction.message.instructions;
+  const transfers=ixs.filter((ix):ix is ParsedInstruction=>'parsed' in ix&&
+    ix.programId.toBase58()==='11111111111111111111111111111111'&&
+    ix.parsed?.type==='transfer'&&ix.parsed.info?.source===wallet&&
+    ix.parsed.info?.destination===wrapped);
+  const close=ixs.some(ix=>'parsed' in ix&&
+    ix.programId.toBase58()==='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'&&
+    ix.parsed?.type==='closeAccount'&&
+    ix.parsed.info?.account===wrapped&&ix.parsed.info?.destination===wallet&&
+    ix.parsed.info?.owner===wallet);
+  if(transfers.length!==1||!close||
+     !Number.isSafeInteger(transfers[0].parsed.info.lamports)||
+     transfers[0].parsed.info.lamports<=0)return null;
+  const input=BigInt(transfers[0].parsed.info.lamports);
+  const ownerDelta=BigInt(meta.postBalances[0])-BigInt(meta.preBalances[0]);
+  const effective=ownerDelta-balance;
+  if(effective> -input||-effective>input+9_000_000n)return null;
+  return {debit:-effective,input};
+}
 
 /** Ignore transfers, ambiguous multi-token activity and missing owner attribution. */
 export function classifyCopySignal(
@@ -57,12 +96,15 @@ export function classifyCopySignal(
      before.get(mint)!.decimals!==after.get(mint)!.decimals)return null;
   const tokenDelta=(after.get(mint)?.amount||0n)-(before.get(mint)?.amount||0n);
   const solDelta=BigInt(tx.meta.postBalances[0])-BigInt(tx.meta.preBalances[0]);
-  if((tokenDelta>0n&&solDelta>=-BigInt(tx.meta.fee))||
+  const wrapped=tokenDelta>0n&&solDelta>=-BigInt(tx.meta.fee)
+    ?wrappedBuyDebit(tx,wallet):null;
+  if((tokenDelta>0n&&solDelta>=-BigInt(tx.meta.fee)&&!wrapped)||
      (tokenDelta<0n&&solDelta<=0n)||tokenDelta===0n)return null;
   return {signature,slot:tx.slot,source:wallet,mint,
     decimals:(after.get(mint)||before.get(mint))!.decimals,
     direction:tokenDelta>0n?'buy':'sell',sourceTokenDelta:tokenDelta.toString(),
-    sourceSolDeltaLamports:solDelta.toString(),
+    sourceSolDeltaLamports:(wrapped?-wrapped.debit:solDelta).toString(),
+    ...(wrapped?{sourceInputLamports:wrapped.input.toString()}:{}),
     blockTimeMs:typeof tx.blockTime==='number'?tx.blockTime*1000:null,
     sourceTokenBefore:(before.get(mint)?.amount||0n).toString(),observedAt:now};
 }
@@ -84,7 +126,8 @@ export function planCopyIntent(signal:CopySignal,ownedTokenUnits:bigint,
   if(limits.maxBuyLamports<10_000n||limits.maxBuyLamports>5_000_000_000n)
     throw Error('COPY_BUY_CAP_INVALID_NO_SEND');
   if(signal.direction==='buy'){
-    const sourceDebit=-BigInt(signal.sourceSolDeltaLamports);
+    const sourceDebit=signal.sourceInputLamports===undefined?
+      -BigInt(signal.sourceSolDeltaLamports):BigInt(signal.sourceInputLamports);
     const input=sourceDebit<limits.maxBuyLamports?sourceDebit:limits.maxBuyLamports;
     if(input<10_000n)throw Error('COPY_BUY_TOO_SMALL_NO_SEND');
     return {mint:signal.mint,direction:'buy',inputAmountBaseUnits:input.toString(),
