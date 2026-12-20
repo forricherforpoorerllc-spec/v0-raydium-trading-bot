@@ -32,6 +32,7 @@ const NAV_SECTIONS = [
     label: "Volume",
     items: [
       { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Set up & monitor volume sessions" },
+      { href: "/dashboard/automation",    icon: Zap, label: "Copy & Sniper Bots", sub: "Watch wallets or new Raydium pools" },
     ],
   },
   {
@@ -72,6 +73,7 @@ const SUBTITLES: Record<string, string> = {
   "/dashboard/create-token": "Mint a new SPL token on Solana",
   "/dashboard/create-pool":  "Create a Raydium liquidity pool",
   "/dashboard/volume":       "Configure and monitor your volume session",
+  "/dashboard/automation":   "Configure and stop copy or sniper sessions",
   "/dashboard/freeze":       "Freeze, thaw & monitor token holders",
   "/dashboard/burn":         "Permanently burn SPL tokens from supply",
   "/dashboard/token2022/metadata": "Manage Token-2022 on-mint metadata and authority",

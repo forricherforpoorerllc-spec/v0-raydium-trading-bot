@@ -6,6 +6,7 @@ import {createHash,randomBytes} from 'crypto';
 export type SignalState='claimed'|'skipped-no-send'|'finalized'|'unknown';
 export type SignalEntry={version:1;sourceSignature:string;strategy:'copy'|'sniper';
   owner:string;mint:string;state:SignalState;tradeSignature?:string;
+  buySignature?:string;buyAmountUnits?:string;poolId?:string;
   reason?:string;createdAt:string;updatedAt:string};
 function directory():string{
   const dir=process.env.AUTOMATION_JOURNAL_DIR;
@@ -61,6 +62,50 @@ export function markSignal(entry:SignalEntry,state:Exclude<SignalState,'claimed'
   const updated={...old,state,...details,reason:details.reason?.slice(0,160),
     updatedAt:new Date().toISOString()};
   write(fileFor(entry),updated);return updated;
+}
+/** A finalized buy is recorded before waiting or attempting the sell. */
+export function recordSniperBuy(entry:SignalEntry,buySignature:string,
+  amountUnits:string,poolId:string):SignalEntry{
+  const old=readSignal(entry);
+  if(old?.strategy!=='sniper'||old.state!=='claimed'||old.buySignature||
+     !/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(buySignature)||
+     !/^[1-9][0-9]*$/.test(amountUnits)||
+     !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(poolId))
+    throw Error('SNIPER_BUY_JOURNAL_INVALID');
+  const updated={...old,buySignature,buyAmountUnits:amountUnits,poolId,
+    updatedAt:new Date().toISOString()};
+  write(fileFor(entry),updated);return updated;
+}
+
+/** Principal is reserved durably before signing, including unknown outcomes. */
+export function reserveCopyPrincipal(owner:string,sessionId:string,amount:bigint,
+  maxTotal:bigint,maxBuys:number):void{
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(owner)||
+     !/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId)||
+     amount<10_000n||maxTotal<amount||maxTotal>5_000_000_000n||
+     !Number.isInteger(maxBuys)||maxBuys<1||maxBuys>100)
+    throw Error('COPY_BUDGET_INVALID_NO_SEND');
+  const file=path.join(directory(),'copy-budget-'+createHash('sha256').update(
+    owner+'|'+sessionId).digest('hex')+'.json');
+  let spent=0n,count=0;
+  if(fs.existsSync(file)){
+    const previous=JSON.parse(fs.readFileSync(file,'utf8'));
+    if(previous?.owner!==owner||previous?.sessionId!==sessionId||
+       !/^(0|[1-9][0-9]*)$/.test(previous.spent)||
+       !Number.isSafeInteger(previous.count)||previous.count<0)
+      throw Error('COPY_BUDGET_CORRUPT_NO_SEND');
+    spent=BigInt(previous.spent);count=previous.count;
+  }
+  if(spent+amount>maxTotal||count>=maxBuys)
+    throw Error('COPY_BUDGET_EXHAUSTED_NO_SEND');
+  const tmp=file+'.'+process.pid+'.'+randomBytes(4).toString('hex')+'.tmp';
+  try{
+    const fd=fs.openSync(tmp,'wx',0o600);
+    try{fs.writeFileSync(fd,JSON.stringify({version:1,owner,sessionId,
+      spent:(spent+amount).toString(),count:count+1}));fs.fsyncSync(fd)}
+    finally{fs.closeSync(fd)}
+    fs.renameSync(tmp,file);syncDir(path.dirname(file));
+  }finally{try{fs.unlinkSync(tmp)}catch{}}
 }
 
 /** One automated strategy per funded wallet; a crash or unknown result locks it. */

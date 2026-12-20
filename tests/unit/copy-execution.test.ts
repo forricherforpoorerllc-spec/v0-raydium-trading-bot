@@ -15,9 +15,10 @@ const mint='BSpYeRzoxEnVXSAeVsHaRpKTqP7XdcWB6xnoNXtBf1ow';
 const now=100000;
 const signal:CopySignal={signature,source,slot:500,mint,decimals:6,
   direction:'buy',sourceTokenDelta:'1000000',sourceSolDeltaLamports:'-1000000',
-  sourceTokenBefore:'0',observedAt:now};
+  sourceTokenBefore:'0',observedAt:now,blockTimeMs:now};
 const auth:CopyAuthorization={owner:signer.publicKey.toBase58(),source,
   sessionId:'copy-test',approvedFeeBps:50,maxBuyLamports:'100000',
+  maxTotalPrincipalLamports:'200000',maxBuys:2,
   expiresAt:now+60000,ownerConsent:true};
 let dir:string;
 beforeEach(()=>{dir=fs.mkdtempSync(path.join(os.tmpdir(),'copy-execution-'));
@@ -59,4 +60,23 @@ test('unknown outcome blocks duplicate trade and further use of the wallet',asyn
   await expect(executeCopySignal({...signal,signature:fee},auth,signer,{} as Connection,
     {execute,now:()=>now})).rejects.toMatchObject({code:'EEXIST'});
   expect(execute).toHaveBeenCalledTimes(1);
+});
+test('durable principal and buy count stop further spend before dispatch',async()=>{
+  const execute=jest.fn(async(req)=>({receipt:{direction:req.direction,signature:trade},
+    platformFee:{rateBps:50,signature:fee}})) as any;
+  const capped={...auth,maxTotalPrincipalLamports:'100000',maxBuys:1};
+  await executeCopySignal(signal,capped,signer,{} as Connection,{execute,now:()=>now});
+  await expect(executeCopySignal({...signal,signature:fee},capped,signer,
+    {} as Connection,{execute,now:()=>now}))
+    .rejects.toThrow('COPY_BUDGET_EXHAUSTED_NO_SEND');
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(readSignal({sourceSignature:fee,strategy:'copy',owner:auth.owner})?.state)
+    .toBe('skipped-no-send');
+});
+test('an old source trade cannot be made fresh by late observation',async()=>{
+  const execute=jest.fn() as any;
+  await expect(executeCopySignal({...signal,blockTimeMs:now-20000},auth,
+    signer,{} as Connection,{execute,now:()=>now}))
+    .rejects.toThrow('COPY_SOURCE_TRADE_STALE_OR_UNTIMED_NO_SEND');
+  expect(execute).not.toHaveBeenCalled();
 });

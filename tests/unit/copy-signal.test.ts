@@ -8,7 +8,7 @@ const cpmm='CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C';
 const balance=(amount:string,m=mint)=>({accountIndex:1,mint:m,owner:wallet,
   uiTokenAmount:{amount,decimals:6,uiAmount:null,uiAmountString:amount}});
 function tx(pre='0',post='1000000',solBefore=100000000,solAfter=98000000){
-  return {slot:500,transaction:{signatures:[signature],message:{accountKeys:[
+  return {slot:500,blockTime:10,transaction:{signatures:[signature],message:{accountKeys:[
     {pubkey:new PublicKey(wallet),signer:true,writable:true}],
     instructions:[{programId:new PublicKey(cpmm),accounts:[],data:''}]}},
     meta:{err:null,fee:5000,preBalances:[solBefore],postBalances:[solAfter],

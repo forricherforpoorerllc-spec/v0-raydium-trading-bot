@@ -3,11 +3,12 @@ import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {readCustodyTokenInventory} from '../custodyInventory';
 import {executeApprovedUnifiedSpotOrder} from '../unifiedSpotRouter';
 import {CopySignal,planCopyIntent} from './copySignal';
-import {claimSignal,markSignal,withAutomationOwnerLock} from './signalJournal';
+import {claimSignal,markSignal,reserveCopyPrincipal,withAutomationOwnerLock} from './signalJournal';
 
 export type CopyAuthorization={
   owner:string;source:string;sessionId:string;approvedFeeBps:50;
-  maxBuyLamports:string;expiresAt:number;ownerConsent:true;
+  maxBuyLamports:string;maxTotalPrincipalLamports:string;maxBuys:number;
+  expiresAt:number;ownerConsent:true;
 };
 export async function executeCopySignal(
   signal:CopySignal,authorization:CopyAuthorization,signer:Keypair,conn:Connection,
@@ -26,6 +27,12 @@ export async function executeCopySignal(
      !/^[A-Za-z0-9_.-]{1,128}$/.test(authorization.sessionId)||
      !/^[1-9][0-9]*$/.test(authorization.maxBuyLamports))
     throw Error('COPY_AUTHORIZATION_INVALID_NO_SEND');
+  if(!/^[1-9][0-9]*$/.test(authorization.maxTotalPrincipalLamports)||
+     BigInt(authorization.maxTotalPrincipalLamports)>5_000_000_000n||
+     BigInt(authorization.maxBuyLamports)>BigInt(authorization.maxTotalPrincipalLamports)||
+     !Number.isInteger(authorization.maxBuys)||authorization.maxBuys<1||
+     authorization.maxBuys>100)
+    throw Error('COPY_AUTHORIZATION_BUDGET_INVALID_NO_SEND');
   return withAutomationOwnerLock(authorization.owner,async()=>{
     let entry:ReturnType<typeof claimSignal>;
     try{entry=claimSignal({sourceSignature:signal.signature,strategy:'copy',
@@ -38,6 +45,7 @@ export async function executeCopySignal(
       }
       throw error;
     }
+    let dispatchStarted=false;
     try{
       let owned=0n;
       if(signal.direction==='sell'){
@@ -50,6 +58,10 @@ export async function executeCopySignal(
       const intent=planCopyIntent(signal,owned,{
         maxBuyLamports:BigInt(authorization.maxBuyLamports),
         maxSignalAgeMs:15000},now);
+      if(intent.direction==='buy')reserveCopyPrincipal(authorization.owner,
+        authorization.sessionId,BigInt(intent.inputAmountBaseUnits),
+        BigInt(authorization.maxTotalPrincipalLamports),authorization.maxBuys);
+      dispatchStarted=true;
       const result=await (deps.execute??executeApprovedUnifiedSpotOrder)({
         owner:authorization.owner,tokenMint:intent.mint,direction:intent.direction,
         inputAmountBaseUnits:intent.inputAmountBaseUnits,tokenDecimals:intent.tokenDecimals,
@@ -63,6 +75,13 @@ export async function executeCopySignal(
       return {signature:result.receipt.signature,
         feeSignature:result.platformFee.signature,sourceSignature:signal.signature};
     }catch(error){
+      if(!dispatchStarted||error&&typeof error==='object'&&
+         (error as {noBroadcastProven?:unknown}).noBroadcastProven===true){
+        markSignal(entry,'skipped-no-send',{reason:error instanceof Error?error.message:'unknown'});
+        const safe=error instanceof Error?error:Error('COPY_PREFLIGHT_FAILED_NO_SEND');
+        (safe as Error & {noBroadcastProven:boolean}).noBroadcastProven=true;
+        throw safe;
+      }
       // Once execution begins, a failed HTTP/RPC call may still have sent a
       // transaction. Keep the source claim and owner lock until reconciliation.
       markSignal(entry,'unknown',{reason:error instanceof Error?error.message:'unknown'});

@@ -14,6 +14,7 @@ export type CopySignal={
   signature:string;slot:number;source:string;mint:string;decimals:number;
   direction:'buy'|'sell';sourceTokenDelta:string;sourceSolDeltaLamports:string;
   sourceTokenBefore:string;observedAt:number;
+  blockTimeMs?:number|null;
 };
 
 /** Ignore transfers, ambiguous multi-token activity and missing owner attribution. */
@@ -62,6 +63,7 @@ export function classifyCopySignal(
     decimals:(after.get(mint)||before.get(mint))!.decimals,
     direction:tokenDelta>0n?'buy':'sell',sourceTokenDelta:tokenDelta.toString(),
     sourceSolDeltaLamports:solDelta.toString(),
+    blockTimeMs:typeof tx.blockTime==='number'?tx.blockTime*1000:null,
     sourceTokenBefore:(before.get(mint)?.amount||0n).toString(),observedAt:now};
 }
 
@@ -75,6 +77,10 @@ export function planCopyIntent(signal:CopySignal,ownedTokenUnits:bigint,
   if(!Number.isSafeInteger(signal.observedAt)||signal.observedAt>now+500||
      now-signal.observedAt>limits.maxSignalAgeMs||limits.maxSignalAgeMs>30_000||
      limits.maxSignalAgeMs<1)throw Error('COPY_SIGNAL_STALE_NO_SEND');
+  if(!Number.isSafeInteger(signal.blockTimeMs)||
+     signal.blockTimeMs!>now+500||
+     now-signal.blockTimeMs!>limits.maxSignalAgeMs)
+    throw Error('COPY_SOURCE_TRADE_STALE_OR_UNTIMED_NO_SEND');
   if(limits.maxBuyLamports<10_000n||limits.maxBuyLamports>5_000_000_000n)
     throw Error('COPY_BUY_CAP_INVALID_NO_SEND');
   if(signal.direction==='buy'){

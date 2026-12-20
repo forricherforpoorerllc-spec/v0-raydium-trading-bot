@@ -10,7 +10,7 @@ const INIT=createHash('sha256').update('global:initialize').digest().subarray(0,
 const MAX_AGE_SLOTS=12;
 export type FreshCpmmSignal={pool:string;mint:string;creationSignature:string;
   creationSlot:number;observedSlot:number;vaultA:string;vaultB:string;
-  verifiedAt:number;noTransactionSubmitted:true};
+  decimals:number;verifiedAt:number;noTransactionSubmitted:true};
 
 function initialization(tx:ParsedTransactionWithMeta|null,pool:PublicKey):boolean{
   if(!tx?.meta||tx.meta.err)return false;
@@ -96,6 +96,7 @@ export async function verifyFreshCpmmSignal(
       mint:mints.find(m=>m!==NATIVE_MINT.toBase58())!,
       creationSignature:item.signature,creationSlot:item.slot,observedSlot,
       vaultA:state.vaultA.toBase58(),vaultB:state.vaultB.toBase58(),
+      decimals:token.decimals,
       verifiedAt:now,noTransactionSubmitted:true};
   }
   throw Error('SNIPER_CREATION_TRANSACTION_UNVERIFIED_NO_SEND');

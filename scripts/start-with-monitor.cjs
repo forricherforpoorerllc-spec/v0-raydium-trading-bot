@@ -28,8 +28,34 @@ const child = spawn(process.execPath, [require.resolve('next/dist/bin/next'), 's
   stdio: 'inherit', env: process.env,
 })
 const stopMonitor = startRecoveryMonitor({ port })
+let automationWorker = null
+let automationRestart = null
+let shuttingDown = false
+function startAutomationWorker(){
+  if(shuttingDown || process.env.AUTOMATION_LIVE_ENABLED !== 'true' ||
+     process.env.DRY_RUN === 'true') return
+  automationWorker = spawn(process.execPath,
+    ['-r', require.resolve('../src/node_modules/ts-node/register'),
+      require.resolve('../src/automation/worker.ts')],
+    {stdio:'inherit', env:process.env})
+  automationWorker.once('error',()=>{
+    console.error('[automation] worker failed to start')
+  })
+  automationWorker.once('exit',()=>{
+    automationWorker = null
+    if(!shuttingDown){
+      automationRestart = setTimeout(startAutomationWorker,5000)
+      automationRestart.unref()
+    }
+  })
+}
+startAutomationWorker()
 let shutdownTimer
 function shutdown(signal) {
+  shuttingDown = true
+  clearTimeout(automationRestart)
+  if(automationWorker && automationWorker.exitCode === null)
+    automationWorker.kill(signal)
   stopMonitor()
   if (child.exitCode === null && child.signalCode === null) {
     child.kill(signal)
@@ -40,11 +66,16 @@ function shutdown(signal) {
 process.once('SIGTERM', () => shutdown('SIGTERM'))
 process.once('SIGINT', () => shutdown('SIGINT'))
 child.once('error', () => {
+  shutdown('SIGTERM')
   stopMonitor()
   console.error('[startup] Next server could not start')
   process.exitCode = 1
 })
 child.once('exit', (code, signal) => {
+  shuttingDown = true
+  clearTimeout(automationRestart)
+  if(automationWorker && automationWorker.exitCode === null)
+    automationWorker.kill('SIGTERM')
   stopMonitor()
   clearTimeout(shutdownTimer)
   process.exitCode = code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1)
