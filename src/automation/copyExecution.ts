@@ -3,7 +3,8 @@ import {Connection,Keypair,PublicKey} from '@solana/web3.js';
 import {readCustodyTokenInventory} from '../custodyInventory';
 import {executeApprovedUnifiedSpotOrder} from '../unifiedSpotRouter';
 import {CopySignal,planCopyIntent} from './copySignal';
-import {claimSignal,markSignal,reserveCopyPrincipal,withAutomationOwnerLock} from './signalJournal';
+import {claimSignal,markSignal,readCopyInventory,recordCopyInventory,
+  reserveCopyPrincipal,withAutomationOwnerLock} from './signalJournal';
 
 export type CopyAuthorization={
   owner:string;source:string;sessionId:string;approvedFeeBps:50;
@@ -53,7 +54,10 @@ export async function executeCopySignal(
           conn,new PublicKey(authorization.owner));
         const matching=accounts.filter(a=>a.mint.toBase58()===signal.mint);
         if(matching.some(a=>a.isFrozen))throw Error('COPY_SELL_FROZEN_NO_SEND');
-        owned=matching.reduce((sum,a)=>sum+a.amount,0n);
+        const wallet=matching.reduce((sum,a)=>sum+a.amount,0n);
+        const session=readCopyInventory(authorization.owner,
+          authorization.sessionId,signal.mint);
+        owned=wallet<session?wallet:session;
       }
       const intent=planCopyIntent(signal,owned,{
         maxBuyLamports:BigInt(authorization.maxBuyLamports),
@@ -68,9 +72,17 @@ export async function executeCopySignal(
       },signer,conn,{approvedFeeBps:50,sessionId:authorization.sessionId});
       if(result.receipt.direction!==intent.direction||
          typeof result.receipt.signature!=='string'||
+         typeof result.receipt.tokenDeltaBaseUnits!=='string'||
          result.platformFee.rateBps!==50||
          !result.platformFee.signature)
         throw Error('COPY_FINAL_RECEIPT_OR_FEE_UNVERIFIED');
+      const delta=BigInt(result.receipt.tokenDeltaBaseUnits);
+      if(intent.direction==='buy'&&delta<=0n||
+         intent.direction==='sell'&&
+         (delta>=0n||-delta>BigInt(intent.inputAmountBaseUnits)))
+        throw Error('COPY_FINAL_TOKEN_DELTA_UNVERIFIED');
+      recordCopyInventory(authorization.owner,authorization.sessionId,
+        signal.mint,delta);
       markSignal(entry,'finalized',{tradeSignature:result.receipt.signature});
       return {signature:result.receipt.signature,
         feeSignature:result.platformFee.signature,sourceSignature:signal.signature};

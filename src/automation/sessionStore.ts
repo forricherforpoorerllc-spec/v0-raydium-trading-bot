@@ -112,8 +112,10 @@ export function updateAutomationSession(id:string,status:AutomationStatus,
   lastResult?:string):AutomationSession{
   const old=readAutomationSession(id),file=location(id);
   if(old.status==='stopped'||old.status==='completed'||
-     (old.status==='stopping'&&status==='active'))return old;
-  const next={...old,status,lastResult:lastResult?.slice(0,160)||old.lastResult};
+     (old.status==='stopping'&&status!=='stopped'&&status!=='completed'))return old;
+  const next={...old,status,
+    encryptedSigner:['stopped','completed','blocked'].includes(status)?'':old.encryptedSigner,
+    lastResult:lastResult?.slice(0,160)||old.lastResult};
   const tmp=file+'.'+process.pid+'.'+randomBytes(4).toString('hex')+'.tmp';
   try{const fd=fs.openSync(tmp,'wx',0o600);
     try{fs.writeFileSync(fd,JSON.stringify(next));fs.fsyncSync(fd)}

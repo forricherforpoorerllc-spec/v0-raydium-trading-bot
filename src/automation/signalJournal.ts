@@ -107,6 +107,41 @@ export function reserveCopyPrincipal(owner:string,sessionId:string,amount:bigint
     fs.renameSync(tmp,file);syncDir(path.dirname(file));
   }finally{try{fs.unlinkSync(tmp)}catch{}}
 }
+function inventoryFile(owner:string,sessionId:string,mint:string):string{
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(owner)||
+     !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)||
+     !/^[A-Za-z0-9_.-]{1,128}$/.test(sessionId))
+    throw Error('COPY_INVENTORY_IDENTITY_INVALID_NO_SEND');
+  return path.join(directory(),'copy-inventory-'+createHash('sha256').update(
+    owner+'|'+sessionId+'|'+mint).digest('hex')+'.json');
+}
+export function readCopyInventory(owner:string,sessionId:string,mint:string):bigint{
+  const file=inventoryFile(owner,sessionId,mint);
+  if(!fs.existsSync(file))return 0n;
+  const item=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(item?.version!==1||item.owner!==owner||item.sessionId!==sessionId||
+     item.mint!==mint||typeof item.units!=='string'||
+     !/^(0|[1-9][0-9]*)$/.test(item.units))
+    throw Error('COPY_INVENTORY_CORRUPT_NO_SEND');
+  return BigInt(item.units);
+}
+/** Update only from a finalized trade receipt, while holding the owner lock. */
+export function recordCopyInventory(owner:string,sessionId:string,mint:string,
+  change:bigint):bigint{
+  if(change===0n)throw Error('COPY_INVENTORY_ZERO_RECEIPT');
+  const file=inventoryFile(owner,sessionId,mint),current=readCopyInventory(owner,sessionId,mint);
+  const next=current+change;
+  if(next<0n)throw Error('COPY_INVENTORY_EXCEEDS_SESSION_HOLDINGS');
+  const tmp=file+'.'+process.pid+'.'+randomBytes(4).toString('hex')+'.tmp';
+  try{
+    const fd=fs.openSync(tmp,'wx',0o600);
+    try{fs.writeFileSync(fd,JSON.stringify({version:1,owner,sessionId,mint,
+      units:next.toString()}));fs.fsyncSync(fd)}
+    finally{fs.closeSync(fd)}
+    fs.renameSync(tmp,file);syncDir(path.dirname(file));
+  }finally{try{fs.unlinkSync(tmp)}catch{}}
+  return next;
+}
 
 /** One automated strategy per funded wallet; a crash or unknown result locks it. */
 export async function withAutomationOwnerLock<T>(owner:string,

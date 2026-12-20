@@ -2,6 +2,7 @@
 import {Connection} from '@solana/web3.js';
 import {classifyCopySignal} from './copySignal';
 import {watchWalletSwaps,watchNewCpmmPools} from './watchers';
+import {prepareCpmmExit} from './sniperPlan';
 
 async function main(){
   const args=process.argv.slice(2);
@@ -23,6 +24,17 @@ async function main(){
       ...(signal?{direction:signal.direction,mint:signal.mint,slot:signal.slot,
         sourceTokenDelta:signal.sourceTokenDelta}:{}),noTransactionSubmitted:true}));
     if(!signal)process.exitCode=2;
+    return;
+  }
+  if(mode==='sniper-exit-replay'){
+    const pool=value('--pool'),mint=value('--mint'),owner=value('--owner');
+    const amount=value('--amount');
+    if(!pool||!mint||!owner||!amount)throw Error('SNIPER_REPLAY_ARGUMENTS_REQUIRED');
+    const plan=await prepareCpmmExit(conn,pool,mint,owner,amount);
+    console.log('SNIPER_EXIT_REPLAY_RESULT='+JSON.stringify({
+      pool,venue:plan.selectedVenue,direction:plan.request.direction,
+      mint:plan.request.tokenMint,decimals:plan.request.tokenDecimals,
+      noTransactionSubmitted:true}));
     return;
   }
   const seconds=Number(value('--seconds'));

@@ -53,7 +53,10 @@ async function main(){
       :watchNewCpmmPools(conn,async signal=>{
         if(busy||readAutomationSession(s.id).status!=='active')return;
         busy=true;
-        updateAutomationSession(s.id,'executing','Buy and timed exit in progress');
+        if(updateAutomationSession(s.id,'executing',
+          'Buy and timed exit in progress').status!=='executing'){
+          busy=false;return;
+        }
         try{
           const result=await executeSniperCycle(signal,{
             owner:s.owner,sessionId:s.id,ownerConsent:true,

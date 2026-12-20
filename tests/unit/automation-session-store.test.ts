@@ -32,6 +32,8 @@ test('saves a user-scoped encrypted signer and a bounded session on disk',()=>{
   expect(()=>createAutomationSession(input())).toThrow('AUTOMATION_WALLET_ALREADY_ACTIVE');
   expect(updateAutomationSession(s.id,'stopping').status).toBe('stopping');
   expect(updateAutomationSession(s.id,'active').status).toBe('stopping');
+  expect(updateAutomationSession(s.id,'executing').status).toBe('stopping');
+  expect(updateAutomationSession(s.id,'stopped').encryptedSigner).toBe('');
 });
 test('rejects bad limits and absent encryption before persisting secrets',()=>{
   expect(()=>createAutomationSession({...input(),maxBuys:101}))

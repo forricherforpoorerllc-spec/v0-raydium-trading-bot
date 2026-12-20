@@ -4,7 +4,7 @@ import * as path from 'path';
 import {Connection,Keypair} from '@solana/web3.js';
 import {executeCopySignal,CopyAuthorization} from '../../src/automation/copyExecution';
 import {CopySignal} from '../../src/automation/copySignal';
-import {readSignal} from '../../src/automation/signalJournal';
+import {readSignal,readCopyInventory,recordCopyInventory} from '../../src/automation/signalJournal';
 
 const signer=Keypair.generate();
 const source='DQeSuTR5MnvYNXEdoU5vtnY6x6BoA1mxJFyKuxvN7ibs';
@@ -28,7 +28,8 @@ afterEach(()=>{delete process.env.AUTOMATION_JOURNAL_DIR;
   delete process.env.AUTOMATION_LIVE_ENABLED;delete process.env.DRY_RUN;
   fs.rmSync(dir,{recursive:true,force:true})});
 test('one authorized source event settles through the existing fee boundary',async()=>{
-  const execute=jest.fn(async(req)=>({receipt:{direction:req.direction,signature:trade},
+  const execute=jest.fn(async(req)=>({receipt:{direction:req.direction,signature:trade,
+    tokenDeltaBaseUnits:req.direction==='buy'?'250000':'-250000'},
     platformFee:{rateBps:50,signature:fee}})) as any;
   const result=await executeCopySignal(signal,auth,signer,{} as Connection,{execute,now:()=>now});
   expect(result).toMatchObject({signature:trade,feeSignature:fee,sourceSignature:signature});
@@ -37,6 +38,7 @@ test('one authorized source event settles through the existing fee boundary',asy
     signer,expect.anything(),{approvedFeeBps:50,sessionId:'copy-test'});
   expect(readSignal({sourceSignature:signature,strategy:'copy',owner:auth.owner})?.state)
     .toBe('finalized');
+  expect(readCopyInventory(auth.owner,auth.sessionId,mint)).toBe(250000n);
   await expect(executeCopySignal(signal,auth,signer,{} as Connection,{execute,now:()=>now}))
     .rejects.toThrow('COPY_SIGNAL_ALREADY_HANDLED_NO_SEND');
   expect(execute).toHaveBeenCalledTimes(1);
@@ -62,7 +64,8 @@ test('unknown outcome blocks duplicate trade and further use of the wallet',asyn
   expect(execute).toHaveBeenCalledTimes(1);
 });
 test('durable principal and buy count stop further spend before dispatch',async()=>{
-  const execute=jest.fn(async(req)=>({receipt:{direction:req.direction,signature:trade},
+  const execute=jest.fn(async(req)=>({receipt:{direction:req.direction,signature:trade,
+    tokenDeltaBaseUnits:'250000'},
     platformFee:{rateBps:50,signature:fee}})) as any;
   const capped={...auth,maxTotalPrincipalLamports:'100000',maxBuys:1};
   await executeCopySignal(signal,capped,signer,{} as Connection,{execute,now:()=>now});
@@ -79,4 +82,20 @@ test('an old source trade cannot be made fresh by late observation',async()=>{
     signer,{} as Connection,{execute,now:()=>now}))
     .rejects.toThrow('COPY_SOURCE_TRADE_STALE_OR_UNTIMED_NO_SEND');
   expect(execute).not.toHaveBeenCalled();
+});
+test('copy sell cannot spend pre-existing tokens outside this session',async()=>{
+  recordCopyInventory(auth.owner,auth.sessionId,mint,100n);
+  const sell:CopySignal={...signal,direction:'sell',sourceTokenBefore:'1000',
+    sourceTokenDelta:'-500',sourceSolDeltaLamports:'10000'};
+  const inventory=jest.fn(async()=>[{mint:{toBase58:()=>mint},amount:1000000n,
+    isFrozen:false}]) as any;
+  const execute=jest.fn(async(req)=>({receipt:{direction:req.direction,
+    signature:trade,tokenDeltaBaseUnits:'-50'},
+    platformFee:{rateBps:50,signature:fee}})) as any;
+  await executeCopySignal(sell,auth,signer,{} as Connection,
+    {inventory,execute,now:()=>now});
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+    direction:'sell',inputAmountBaseUnits:'50'}),
+    signer,expect.anything(),expect.anything());
+  expect(readCopyInventory(auth.owner,auth.sessionId,mint)).toBe(50n);
 });

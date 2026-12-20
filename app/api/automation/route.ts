@@ -11,7 +11,8 @@ function authorized(req:NextRequest){return getUserId(req)}
 export async function GET(req:NextRequest){
   const userId=authorized(req)
   if(!userId)return NextResponse.json({error:'Session required'},{status:401})
-  try{return NextResponse.json({enabled:process.env.AUTOMATION_LIVE_ENABLED==='true',
+  try{return NextResponse.json({enabled:process.env.AUTOMATION_LIVE_ENABLED==='true'&&
+    process.env.DRY_RUN!=='true',
     sessions:listAutomationSessions().filter(s=>s.userId===userId)
       .map(publicAutomationSession)})}
   catch{return NextResponse.json({error:'Automation storage unavailable'},{status:503})}
@@ -24,7 +25,9 @@ export async function POST(req:NextRequest){
   if(Number(req.headers.get('content-length')||0)>4096)
     return NextResponse.json({error:'Request too large'},{status:413})
   try{
-    const body=await req.json()
+    const raw=await req.text()
+    if(raw.length>4096)return NextResponse.json({error:'Request too large'},{status:413})
+    const body=JSON.parse(raw)
     const created=createAutomationSession({userId,mode:body.mode,
       secretKey:body.secretKey,source:body.source,
       maxBuyLamports:body.maxBuyLamports,
