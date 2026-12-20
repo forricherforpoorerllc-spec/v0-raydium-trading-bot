@@ -6,7 +6,9 @@ import bs58 from 'bs58';
 import {
   Connection,Keypair,PublicKey,VersionedTransaction,TransactionMessage,
   TransactionInstruction,
+  SystemProgram,
 } from '@solana/web3.js';
+import {getAssociatedTokenAddressSync,TOKEN_PROGRAM_ID} from '@solana/spl-token';
 import {executeForwardJupiter,ForwardJupiterCandidate} from '../../src/spotForwardAdapters';
 import {sendJitoBundle} from '../../src/jito';
 import {prepareStandaloneSpotJournal,markStandaloneSpotJournal} from '../../src/jupiterSpotJournal';
@@ -89,6 +91,67 @@ describe('funded-tested Jupiter Build through existing Jito one-swap bundle tran
     expect(jito).toHaveBeenCalledTimes(1);
     expect(saved).toHaveBeenCalledTimes(1);
     expect(mark).toHaveBeenCalledWith(receipt.signature,'finalized-verified','EXACT_MESSAGE_AND_BALANCES_MATCH');
+  });
+  test('accepts the exact finalized buy when closing pre-existing WSOL returns SOL',async()=>{
+    const owner=Keypair.generate(),build=candidate(owner);
+    const wrapped=getAssociatedTokenAddressSync(new PublicKey(SOL),owner.publicKey);
+    const tx=new VersionedTransaction(new TransactionMessage({
+      payerKey:owner.publicKey,
+      recentBlockhash:Keypair.generate().publicKey.toBase58(),
+      instructions:[
+        SystemProgram.transfer({fromPubkey:owner.publicKey,toPubkey:wrapped,lamports:1000000}),
+        new TransactionInstruction({programId:new PublicKey(METIS),
+          keys:[{pubkey:owner.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([1])}),
+        new TransactionInstruction({programId:TOKEN_PROGRAM_ID,
+          keys:[{pubkey:wrapped,isSigner:false,isWritable:true},
+            {pubkey:owner.publicKey,isSigner:false,isWritable:true},
+            {pubkey:owner.publicKey,isSigner:true,isWritable:false}],data:Buffer.from([9])}),
+      ],
+    }).compileToV0Message());
+    build.order.transactionBase64=Buffer.from(tx.serialize()).toString('base64');
+    let signed:VersionedTransaction|null=null;
+    const conn:any={
+      isBlockhashValid:jest.fn(async()=>({value:true})),
+      simulateTransaction:jest.fn(async()=>({value:{err:null}})),
+      getTransaction:jest.fn(async(signature:string)=>{
+        const message=(signed as VersionedTransaction).message;
+        const wrappedIndex=message.staticAccountKeys.findIndex(k=>k.equals(wrapped));
+        const pre=message.staticAccountKeys.map(()=>0),post=[...pre];
+        pre[0]=117490701;post[0]=118190096;
+        pre[wrappedIndex]=1704806;post[wrappedIndex]=0;
+        return {slot:483888613,transaction:{signatures:[signature],message},
+          meta:{err:null,fee:5411,preBalances:pre,postBalances:post,
+            preTokenBalances:[{accountIndex:wrappedIndex,mint:SOL,
+              owner:owner.publicKey.toBase58(),uiTokenAmount:{amount:'950331'}},
+              {accountIndex:20,mint:TOKEN,owner:owner.publicKey.toBase58(),
+                uiTokenAmount:{amount:'0'}}],
+            postTokenBalances:[{accountIndex:20,mint:TOKEN,
+              owner:owner.publicKey.toBase58(),uiTokenAmount:{amount:'60326'}}]}};
+      }),
+    };
+    jito.mockImplementation(async(txs:VersionedTransaction[])=>{
+      signed=txs[0];return {status:'landed',
+        signatures:[bs58.encode(Buffer.from(signed.signatures[0]))]};
+    });
+    const result=await executeForwardJupiter(build,owner,conn as Connection,undefined,'jito');
+    expect(result).toMatchObject({direction:'buy',slot:483888613,
+      tokenDeltaBaseUnits:'60326',netSolDeltaLamports:'699395',
+      effectiveNativeDeltaLamports:'-1005411'});
+    const original=conn.getTransaction.getMockImplementation();
+    conn.getTransaction.mockImplementationOnce(async(signature:string)=>{
+      const receipt=await original(signature);
+      receipt.meta.preTokenBalances=[];
+      return receipt;
+    });
+    await expect(executeForwardJupiter(build,owner,conn as Connection,undefined,'jito'))
+      .rejects.toThrow('FORWARD_FINALIZED_BUY_BALANCE_POLICY');
+    conn.getTransaction.mockImplementationOnce(async(signature:string)=>{
+      const receipt=await original(signature);
+      receipt.meta.postBalances[0]+=100000;
+      return receipt;
+    });
+    await expect(executeForwardJupiter(build,owner,conn as Connection,undefined,'jito'))
+      .rejects.toThrow('FORWARD_FINALIZED_BUY_BALANCE_POLICY');
   });
   test('Jito landed RTSE swap at 4% price movement uses the protected quoted floor, not the old 2% cutoff',async()=>{
     const owner=Keypair.generate(),build=candidate(owner),conn=connection('96');
