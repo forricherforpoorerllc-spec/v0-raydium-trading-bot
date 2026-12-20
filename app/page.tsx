@@ -10,7 +10,7 @@ import { publicCategories } from "@/lib/marketing/public-categories"
 import { publicToolContent } from "@/lib/marketing/public-tool-content"
 import { createMarketingMetadata } from "@/lib/marketing/metadata"
 
-export const metadata = createMarketingMetadata({path:"/",title:"Solana Token Creator, Launchpads & Liquidity Tools",description:"Create Solana SPL and Token-2022 tokens, launch on Pump.fun or Raydium LaunchLab, add compatible liquidity, and manage tokens with practical tools."})
+export const metadata = createMarketingMetadata({path:"/",title:"Solana Token Creator & Launchpads",description:"Create SPL or Token-2022 tokens, launch on Pump.fun or Raydium LaunchLab, compare pool options and manage your Solana tokens in one guided toolkit."})
 
 // Keep the homepage's established compact tool grid while the full directory
 // lists the additional verified application destinations.

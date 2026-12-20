@@ -6,26 +6,26 @@
  */
 
 import { APIRequestContext, expect } from '@playwright/test'
-import * as crypto from 'crypto'
 
 export const BASE_URL = process.env.TEST_BASE_URL || 'http://127.0.0.1:3100'
 
 /**
- * Acquire a uid cookie by hitting any authenticated endpoint.
- * The middleware sets the cookie on first visit.
- * Returns { cookieHeader } for use in subsequent requests.
+ * Acquire a signed uid cookie from the session endpoint.
  */
 export async function getCookie(request: APIRequestContext): Promise<string> {
   const res = await request.get(`${BASE_URL}/api/sessions`, {
     failOnStatusCode: false,
   })
   const cookies = res.headers()['set-cookie']
-  if (!cookies) {
-    // Cookie may already exist in the context — try to read it
-    return 'uid=' + crypto.randomBytes(16).toString('hex')
-  }
-  const match = cookies.match(/uid=([^;]+)/)
-  return match ? `uid=${match[1]}` : ''
+  const match = cookies?.match(/uid=([^;]+)/)
+  if (match) return `uid=${match[1]}`
+  // APIRequestContext retains a valid cookie between calls. Never fabricate
+  // an unsigned raw uid: that masks a broken test server's auth setup.
+  const stored = (await request.storageState()).cookies.find(cookie =>
+    cookie.name === 'uid' && new URL(BASE_URL).hostname === cookie.domain.replace(/^\./, '')
+  )
+  if (!stored) throw new Error('Test server did not issue a signed uid cookie')
+  return `uid=${stored.value}`
 }
 
 /**

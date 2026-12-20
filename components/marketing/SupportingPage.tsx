@@ -42,6 +42,7 @@ export function MarketingSupportingPage({page}:{page:SupportingPage}) {
         {page.sections.map((section,i)=><section id={"topic-"+(i+1)} key={section.heading} className="scroll-mt-24 border-b border-border pb-8 last:border-b-0">
           <h2 className="text-xl font-semibold leading-7 tracking-tight sm:text-2xl">{section.heading}</h2>
           {section.paragraphs.map(text=><p key={text} className="mt-4 text-base leading-8 text-muted-foreground">{text}</p>)}
+          {page.slug==="support"&&section.heading==="How to contact support"&&<a className="mt-4 inline-flex min-h-11 items-center text-primary underline" href="mailto:underdoglocalinc@gmail.com">Email underdoglocalinc@gmail.com</a>}
           <div className="mt-4 flex flex-wrap gap-2">{section.links.map(([label,href])=><Link key={href} href={href} className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-2 text-sm text-primary hover:border-primary/50">{label}<ArrowRight size={14}/></Link>)}</div>
         </section>)}
         <section className="sl-panel p-5 sm:p-6">

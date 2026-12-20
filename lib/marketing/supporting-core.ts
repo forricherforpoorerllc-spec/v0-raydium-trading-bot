@@ -3,8 +3,8 @@ export const coreSupportingPages = [
   {
     "slug": "docs",
     "title": "Solana Launch Tools Documentation",
-    "seoTitle": "Solana Launch Tools Documentation & Getting Started",
-    "description": "Find the right Solana token creation, launchpad, liquidity, wallet and recovery workflow, with practical steps and links to relevant guides.",
+    "seoTitle": "Solana Token & Launch Documentation",
+    "description": "Find help for SPL and Token-2022 creation, Pump.fun and Raydium launches, liquidity pools, session wallets and recovery in one documentation hub.",
     "eyebrow": "START HERE",
     "intro": "Choose the task you want to complete, then use the corresponding application screen. These notes explain the setup decisions and on-chain checks that matter before signing.",
     "links": [
@@ -120,8 +120,8 @@ export const coreSupportingPages = [
   {
     "slug": "supported-platforms",
     "title": "Solana Launch and Liquidity Platforms",
-    "seoTitle": "Solana Platforms: Jupiter, PumpSwap & Raydium",
-    "description": "Explore Jupiter Metis and DFlow swaps across Raydium, Meteora and Orca liquidity, alongside Pump.fun, PumpSwap and Raydium launch routes.",
+    "seoTitle": "Supported Solana Platforms | Launchpads & DEXs",
+    "description": "See supported Solana launch and liquidity routes across Pump.fun, PumpSwap and Raydium, plus Jupiter swap routing through compatible markets.",
     "eyebrow": "VENUES & COMPATIBILITY",
     "intro": "Each launch and liquidity route serves a different purpose. The best place to begin depends on whether you already have a token, how the initial market should work and which token program it supports.",
     "links": [
@@ -246,8 +246,8 @@ export const coreSupportingPages = [
   {
     "slug": "about",
     "title": "About Solana Launch Tools",
-    "seoTitle": "About Solana Launch Tools: Product & Documentation",
-    "description": "Learn what Solana Launch Tools does, how its guided token and launch workflows connect to educational pages, and why accurate on-chain verification matters.",
+    "seoTitle": "About the Solana Token & Launch Platform",
+    "description": "See how Solana Launch Tools connects token creation, supported launchpads, liquidity and wallet management with clear costs and on-chain verification.",
     "eyebrow": "ABOUT THE PRODUCT",
     "intro": "Solana Launch Tools combines token creation, selected launchpad and liquidity routes, and session management tools in a browser-based application. The website helps explain those workflows before a transaction is signed.",
     "links": [

@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { ArrowRight, Menu } from "lucide-react"
 import { marketingSite } from "@/lib/marketing/site-config"
+import { BrandGlyph } from "./BrandGlyph"
 
 const nav = [
   { href: "/tools", label: "Tools" },
@@ -13,10 +14,7 @@ const nav = [
   { href: "/pricing", label: "Pricing" },
 ]
 export function BrandMark() {
-  return <svg aria-hidden="true" className="h-10 w-10 shrink-0 drop-shadow-[0_0_10px_rgba(0,235,221,0.25)]" viewBox="0 0 90 76" fill="none">
-    <defs><linearGradient id="slx-brand-cyan" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#00ffcc"/><stop offset="1" stopColor="#08b6e9"/></linearGradient><linearGradient id="slx-brand-mid" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#b865fd"/><stop offset="1" stopColor="#00cef0"/></linearGradient><linearGradient id="slx-brand-purple" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#ee5de0"/><stop offset="1" stopColor="#9a5df8"/></linearGradient></defs>
-    <path d="M25 4H82L67 21H10Z" fill="url(#slx-brand-cyan)"/><path d="M9 29H66L81 46H24Z" fill="url(#slx-brand-mid)"/><path d="M23 54H80L65 71H8Z" fill="url(#slx-brand-purple)"/>
-  </svg>
+  return <BrandGlyph className="h-10 w-10 shrink-0 drop-shadow-[0_0_10px_rgba(0,235,221,0.25)]"/>
 }
 export function MarketingHeader() {
   return <header className="slx-topbar sticky top-0 z-40 border-b border-border bg-background">

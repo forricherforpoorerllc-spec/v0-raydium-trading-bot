@@ -7,7 +7,7 @@ import {seoTargets} from "@/lib/marketing/seo-targets"
 import {mintOnlyPlatformFeeSol,launchPlatformFeeSol,LAUNCH_ADDITIONAL_WALLET_FEE_LAMPORTS} from "@/src/launch/launchPricing"
 const slug="solana-token-cost-calculator"
 const tool=getPublicTool(slug)
-export const metadata=createMarketingMetadata({path:"/"+slug,title:seoTargets[slug].seoTitle,description:tool.desc})
+export const metadata=createMarketingMetadata({path:"/"+slug,title:seoTargets[slug].seoTitle,description:seoTargets[slug].seoDescription})
 const options:LaunchFeeOption[]=[
   {id:"spl",label:"Classic SPL Token Creator",platformFeeSol:mintOnlyPlatformFeeSol("spl"),href:"/dashboard/create-token"},
   {id:"token2022",label:"Token-2022 Creator",platformFeeSol:mintOnlyPlatformFeeSol("token2022"),href:"/dashboard/create-token"},

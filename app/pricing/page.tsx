@@ -3,7 +3,7 @@ import { MarketingBreadcrumbs } from "@/components/marketing/Breadcrumbs"
 import { createMarketingMetadata } from "@/lib/marketing/metadata"
 import { LAUNCH_BASE_FEE_LAMPORTS, LAUNCH_ADDITIONAL_WALLET_FEE_LAMPORTS, mintOnlyPlatformFeeSol } from "@/src/launch/launchPricing"
 
-export const metadata=createMarketingMetadata({path:"/pricing",title:"Solana Token Launch Fees & Costs",description:"Compare development platform fees for Pump.fun, Raydium LaunchLab, Raydium pools and PumpSwap. Understand network fees, rent and liquidity costs."})
+export const metadata=createMarketingMetadata({path:"/pricing",title:"Solana Token & Pool Costs | Platform Fees",description:"Compare displayed platform charges for token creation, Pump.fun, Raydium LaunchLab, CPMM and PumpSwap. See network fees, rent and liquidity separately."})
 const mintRows = [{name:"Classic SPL token creator",standard:"spl"},{name:"Token-2022 creator",standard:"token2022"}] as const
 const rows = [{name:"Raydium CPMM pool-only",key:"raydium-cpmm"},{name:"Raydium AMM V4 base fee",key:"raydium-amm-v4"},{name:"PumpSwap",key:"pumpswap"},{name:"Pump.fun",key:"pumpfun"},{name:"Raydium LaunchLab",key:"launchlab"}] as const
 export default function Pricing(){

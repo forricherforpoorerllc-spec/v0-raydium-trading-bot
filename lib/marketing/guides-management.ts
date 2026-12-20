@@ -5,8 +5,8 @@ export const managementGuides = [
   {
     "slug": "how-to-burn-solana-tokens",
     "title": "How to Burn Solana Tokens",
-    "seoTitle": "How to Burn Solana Tokens Safely",
-    "description": "Learn how Solana token burns work, who can authorize one, how to choose a partial or full balance, and how to verify the reduced supply on-chain.",
+    "seoTitle": "How to Burn Solana Tokens | Supply Guide",
+    "description": "Burn owned Solana tokens safely: check the mint and balance, choose a partial or full amount, understand the irreversible result and verify supply on-chain.",
     "category": "Manage",
     "summary": "Understand the difference between burning supply and locking liquidity.",
     "intro": "Burning Solana tokens permanently reduces the account balance and total mint supply. Before signing, check the mint, your authority and the exact amount—and understand why burning supply is not the same as locking liquidity.",
@@ -124,8 +124,8 @@ export const managementGuides = [
   {
     "slug": "solana-mint-vs-freeze-authority",
     "title": "Solana Mint Authority vs. Freeze Authority",
-    "seoTitle": "Solana Mint vs Freeze Authority Explained",
-    "description": "Understand mint authority, freeze authority, token account freezes, irreversible revocation and what each permission means for Solana token holders.",
+    "seoTitle": "Solana Mint vs Freeze Authority",
+    "description": "See what Solana mint and freeze authorities control, how account freezes affect holders and what happens when either permission is revoked.",
     "category": "Manage",
     "summary": "Know which powers can issue more supply and restrict transfers.",
     "intro": "Mint authority controls who can issue more tokens. Freeze authority controls who can restrict eligible token accounts. Here's how each permission works and what happens if you permanently revoke it.",
@@ -243,8 +243,8 @@ export const managementGuides = [
   {
     "slug": "token-2022-transfer-fees-explained",
     "title": "Token-2022 Transfer Fees Explained",
-    "seoTitle": "Token-2022 Transfer Fees: Setup & Withdrawal",
-    "description": "Learn how Token-2022 transfer fees work, what basis points and maximum fees mean, who can withdraw withheld tokens and what to verify before using a pool.",
+    "seoTitle": "Token-2022 Transfer Fees | Setup & Withdrawal",
+    "description": "Understand Token-2022 transfer fee rates, maximums and withheld token balances. Learn which authority can withdraw fees and what to check before using a pool.",
     "category": "Manage",
     "summary": "Understand token-denominated transfer fees and authority-controlled collection.",
     "intro": "Token-2022 transfer fees withhold part of eligible transfers in token units. Learn how the rate and maximum work, who can collect withheld amounts and which wallets or pools support the extension.",
@@ -362,8 +362,8 @@ export const managementGuides = [
   {
     "slug": "solana-trading-volume-explained",
     "title": "Solana Trading Volume and Automated Activity",
-    "seoTitle": "Solana Trading Volume: Bots, Wallets & Metrics",
-    "description": "Understand Solana trading volume, transaction counts, automated trading sessions, wallet activity, liquidity and why activity isn't proof of independent demand.",
+    "seoTitle": "Solana Trading Volume Explained | Bots & Metrics",
+    "description": "Understand Solana swap volume, bot activity, wallet counts and liquidity metrics. Learn why automated transactions do not prove independent demand.",
     "category": "Manage",
     "summary": "Read on-chain activity carefully without confusing trade count and demand.",
     "intro": "Volume shows amounts traded, not profit or independent buyers. Learn how to read Solana transaction counts, wallet activity and automated sessions without confusing real on-chain trades with unrelated market demand.",

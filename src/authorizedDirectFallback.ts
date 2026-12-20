@@ -107,6 +107,13 @@ export async function prepareAuthorizedDirectFallback(
     if(!launchPool)
       throw Error('LAUNCHLAB_MIGRATION_NOT_TRADABLE_NO_SEND');
   }
+  // A session explicitly launched on LaunchLab must remain bound to that
+  // exact on-chain curve and its independently verified migrated CPMM. A
+  // missing original curve must not silently route to an unrelated CPMM
+  // pool found through a public DEX index.
+  if(process.env.BOT_SESSION_POOL_TYPE==='LaunchLab'&&
+     process.env.TOKEN_ADDRESS===request.tokenMint&&!launchPool)
+    throw Error('LAUNCHLAB_SESSION_ORIGINAL_CURVE_NOT_VERIFIED_NO_SEND');
   // The session's original fresh PumpSwap pool may predate public DEX index
   // discovery. Its persisted ID is just a hint: official on-chain PumpSwap
   // program, mint and SOL quote are checked by verifySolQuotedPumpMarket.

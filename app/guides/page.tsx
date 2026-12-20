@@ -7,8 +7,8 @@ import { createMarketingMetadata } from "@/lib/marketing/metadata"
 
 export const metadata = createMarketingMetadata({
   path: "/guides",
-  title: "Solana Guides: Tokens, Launchpads & Liquidity",
-  description: "Read practical guides to creating Solana tokens, comparing Pump.fun and LaunchLab, funding liquidity pools, managing authorities and understanding trading volume.",
+  title: "Solana Token Guides | Launch, Liquidity & Fees",
+  description: "Learn to create an SPL token, compare Pump.fun and LaunchLab, add Raydium or PumpSwap liquidity, manage authorities and understand costs with practical guides.",
 })
 
 export default function GuidesDirectory() {

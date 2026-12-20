@@ -100,7 +100,7 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           (cd src && npm ci --ignore-scripts --no-audit --no-fund)
-      - name: Test API launch preview, preflight and metadata fail-closed contracts
+      - name: Test dry-run launch and preview contracts
         run: |
           set -euo pipefail
           test "$DRY_RUN" = true
@@ -108,9 +108,10 @@ jobs:
           test -z "${QA_WALLET_BACKUP_JSON:-}"
           ./node_modules/.bin/playwright test \
             tests/integration/pump-launch-budget-no-spend.test.ts \
-            tests/integration/spl-metadata-preflight.test.ts \
             tests/integration/full-capability.test.ts \
-            --project=api --workers=1 --reporter=line --grep 'unfunded|invalid launch|requires a real image|requires configured image|FC-3:'
+            --project=api --workers=1 --reporter=line --grep 'server dry-run|invalid launch|FC-3:'
+      - name: Test metadata validation against an unreachable RPC
+        run: bash scripts/run-metadata-preflight-no-broadcast.sh
 
   browser-acceptance:
     runs-on: ubuntu-24.04

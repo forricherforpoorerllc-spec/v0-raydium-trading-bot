@@ -76,6 +76,30 @@ describe('real LaunchLab session graduation handoff, read-only and stoppable',()
     expect(isLaunchLabMigrationPending(Error(
       'LAUNCHLAB_JITO_MIGRATED_CPMM_IDENTITY_CHANGED'))).toBe(false);
   });
+  test('brief RPC 429 during migration pauses but does not kill the session',async()=>{
+    let n=0;
+    const states:string[]=[];
+    const result=await waitForLaunchLabMarket(conn,mint,()=>true,{
+      read:async()=>{
+        if(n++===0)throw Error('RPC 429 Too Many Requests');
+        return phase('migration-confirmed');
+      },
+      proveCpmm:async()=>true,
+      pollMs:1,sleep:async()=>{},
+      onChange:s=>states.push(s),
+    });
+    expect(result.state).toBe('cpmm');
+    expect(states).toEqual(['pending','cpmm']);
+  });
+  test('transient RPC pool SDK read error pauses, but wrong program identity remains fatal',async()=>{
+    await expect(launchLabMarketPhase(conn,mint,{
+      read:async()=>phase('migration-confirmed'),
+      proveCpmm:async()=>{throw Error('fetch failed')},
+    })).resolves.toBe('pending');
+    await expect(launchLabMarketPhase(conn,mint,{
+      read:async()=>{throw Error('LAUNCHLAB_GRADUATION_MINT_POOL_MISMATCH')},
+    })).rejects.toThrow('LAUNCHLAB_GRADUATION_MINT_POOL_MISMATCH');
+  });
   test('invalid readiness poll interval rejected before any RPC activity',async()=>{
     const read=jest.fn();
     await expect(waitForLaunchLabMarket(conn,mint,()=>true,{
