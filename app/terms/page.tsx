@@ -34,7 +34,7 @@ export default function TermsPage() {
           <ul className="mt-3 list-disc space-y-1 pl-5">
             <li>Classic SPL mint: <strong>{sol(MINT_ONLY_PLATFORM_FEE_LAMPORTS.spl)}</strong>; Token-2022 mint: <strong>{sol(MINT_ONLY_PLATFORM_FEE_LAMPORTS.token2022)}</strong>.</li>
             <li>Raydium CPMM pool-only: <strong>{sol(LAUNCH_BASE_FEE_LAMPORTS["raydium-cpmm"])}</strong>; Raydium AMM V4: <strong>{sol(LAUNCH_BASE_FEE_LAMPORTS["raydium-amm-v4"])}</strong>.</li>
-            <li>PumpSwap, Pump.fun, or Raydium LaunchLab launch: <strong>{sol(LAUNCH_BASE_FEE_LAMPORTS.pumpswap)}</strong> base charge each.</li>
+            <li>PumpSwap: <strong>{sol(LAUNCH_BASE_FEE_LAMPORTS.pumpswap)}</strong>; Pump.fun: <strong>{sol(LAUNCH_BASE_FEE_LAMPORTS.pumpfun)}</strong>; Raydium LaunchLab: <strong>{sol(LAUNCH_BASE_FEE_LAMPORTS.launchlab)}</strong>.</li>
             <li>Where supported, up to three extra buyer wallets: <strong>{sol(LAUNCH_ADDITIONAL_WALLET_FEE_LAMPORTS)}</strong> each. The CPMM pool-only path does not offer extra buyer wallets.</li>
             <li>Trading wallet distribution: the application currently shows a <strong>1.5%</strong> initial funding charge. Finalized spot trades have a separate <strong>{SPOT_TRADE_FEE_BPS / 100}%</strong> fee on the SOL buy input or gross SOL sell proceeds, depending on direction. Funding or wallet rotation alone is not a finalized spot trade.</li>
           </ul>
