@@ -64,6 +64,8 @@ export interface ForwardJupiterReceipt{
   venue:ForwardVenue;router:string;direction:'buy'|'sell';
   signature:string;slot:number;tokenDeltaBaseUnits:string;
   netSolDeltaLamports:string;feeLamports:number;explorerUrl:string;
+  /** Owner SOL plus the owner's wrapped-SOL ATA when a buy closes that ATA. */
+  effectiveNativeDeltaLamports?:string;
 }
 function checkIntent(i:ForwardSpotIntent):ForwardSpotIntent{
   if(i.direction!=='buy'&&i.direction!=='sell')throw Error('FORWARD_DIRECTION');
@@ -369,6 +371,48 @@ function ownedTotal(rows:any[]|null|undefined,mint:string,owner:string):bigint{
   }
   return count;
 }
+/** A Jupiter buy may close a pre-existing WSOL ATA and refund its rent and
+ * unused WSOL. The owner's SOL balance then rises even though the exact
+ * approved input was transferred and spent. Admit that case only when the
+ * finalized signed message proves the input transfer and authorized close,
+ * and the combined native balances prove the full input debit. */
+function verifiedNativeBuyDelta(
+  r:NonNullable<Awaited<ReturnType<Connection['getTransaction']>>>,
+  owner:string,input:bigint,solDelta:bigint,
+):bigint{
+  if(solDelta<=-input)return solDelta;
+  if(solDelta<=0n||!r.meta)throw Error('FORWARD_BUY_WSOLA_CREDIT_NOT_PROVEN');
+  const message=r.transaction.message;
+  const ownerIndex=message.staticAccountKeys.findIndex(k=>k.toBase58()===owner);
+  const wrapped=getAssociatedTokenAddressSync(new PublicKey(SOL),new PublicKey(owner));
+  const wrappedIndex=message.staticAccountKeys.findIndex(k=>k.equals(wrapped));
+  if(ownerIndex!==0||wrappedIndex<0||wrappedIndex>=r.meta.preBalances.length)
+    throw Error('FORWARD_BUY_WSOLA_ACCOUNT_NOT_PROVEN');
+  const before=(r.meta.preTokenBalances||[]).filter(row=>
+    row.accountIndex===wrappedIndex&&row.owner===owner&&row.mint===SOL);
+  const after=(r.meta.postTokenBalances||[]).filter(row=>
+    row.accountIndex===wrappedIndex&&row.owner===owner&&row.mint===SOL);
+  const initial=BigInt(r.meta.preBalances[wrappedIndex]);
+  if(before.length!==1||after.length!==0||initial<=0n||
+     BigInt(r.meta.postBalances[wrappedIndex])!==0n||
+     !/^(0|[1-9][0-9]*)$/.test(before[0].uiTokenAmount?.amount||'')||
+     initial<BigInt(before[0].uiTokenAmount.amount))
+    throw Error('FORWARD_BUY_WSOLA_CLOSURE_NOT_PROVEN');
+  let exactInput=false,close=false;
+  for(const ix of message.compiledInstructions){
+    const program=message.staticAccountKeys[ix.programIdIndex];
+    const data=Buffer.from(ix.data),keys=ix.accountKeyIndexes;
+    if(program?.equals(SystemProgram.programId)&&data.length===12&&
+       data.readUInt32LE(0)===2&&keys[0]===ownerIndex&&
+       keys[1]===wrappedIndex&&data.readBigUInt64LE(4)===input)
+      exactInput=true;
+    if(program?.equals(TOKEN_PROGRAM_ID)&&data.length===1&&data[0]===9&&
+       keys[0]===wrappedIndex&&keys[1]===ownerIndex&&keys[2]===ownerIndex)
+      close=true;
+  }
+  if(!exactInput||!close)throw Error('FORWARD_BUY_WSOLA_INSTRUCTIONS_NOT_PROVEN');
+  return solDelta-initial;
+}
 async function settleForwardJupiter(
   conn:Connection,candidate:ForwardJupiterCandidate,signature:string,
   signedMessage:Buffer,
@@ -404,9 +448,19 @@ async function settleForwardJupiter(
         BigInt(r.meta.fee)>NETWORK_FEE_CAP)
         throw Error('FORWARD_FINALIZED_FEE_CAP_'+signature);
       if(i.direction==='buy'){
-        if(tokenDelta<min||solDelta> -BigInt(i.inputAmountBaseUnits)||
-          -solDelta>BigInt(i.inputAmountBaseUnits)+MAX_NATIVE_BUY_DEBIT_OVERHEAD)
+        let effective:bigint;
+        try{effective=verifiedNativeBuyDelta(r,i.owner,
+          BigInt(i.inputAmountBaseUnits),solDelta);}catch{
           throw Error('FORWARD_FINALIZED_BUY_BALANCE_POLICY_'+signature);
+        }
+        if(tokenDelta<min||effective> -BigInt(i.inputAmountBaseUnits)||
+          -effective>BigInt(i.inputAmountBaseUnits)+MAX_NATIVE_BUY_DEBIT_OVERHEAD)
+          throw Error('FORWARD_FINALIZED_BUY_BALANCE_POLICY_'+signature);
+        return {venue:candidate.venue,router:candidate.router,direction:i.direction,
+          signature,slot:r.slot,tokenDeltaBaseUnits:tokenDelta.toString(),
+          netSolDeltaLamports:solDelta.toString(),feeLamports:r.meta.fee,
+          effectiveNativeDeltaLamports:effective.toString(),
+          explorerUrl:'https://solscan.io/tx/'+signature};
       }else if(tokenDelta!== -BigInt(i.inputAmountBaseUnits)||
         solDelta<min-NETWORK_FEE_CAP||solDelta<=0n)
         throw Error('FORWARD_FINALIZED_SELL_BALANCE_POLICY_'+signature);
