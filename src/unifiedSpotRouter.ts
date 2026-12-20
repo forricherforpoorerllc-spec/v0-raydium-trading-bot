@@ -116,7 +116,14 @@ function validateFinalizedUnifiedReceipt(
     throw Error('UNIFIED_SPOT_RECEIPT_IDENTITY_MISMATCH');
   const token=BigInt(receipt.tokenDeltaBaseUnits);
   const sol=BigInt(receipt.netSolDeltaLamports);
-  if(plan.request.direction==='buy'&&(token<=0n||sol>=0n)||
+  const wrappedBuyCredit=plan.request.direction==='buy'&&sol>0n&&
+    (receipt.venue==='jupiter-build'||receipt.venue==='jupiter-order')&&
+    'effectiveNativeDeltaLamports' in receipt&&
+    typeof receipt.effectiveNativeDeltaLamports==='string'&&
+    /^-[1-9][0-9]*$/.test(receipt.effectiveNativeDeltaLamports)&&
+    BigInt(receipt.effectiveNativeDeltaLamports)<=
+      -BigInt(plan.request.inputAmountBaseUnits);
+  if(plan.request.direction==='buy'&&(token<=0n||sol>=0n&&!wrappedBuyCredit)||
      plan.request.direction==='sell'&&(token>=0n||sol<=0n))
     throw Error('UNIFIED_SPOT_RECEIPT_DIRECTION_OR_BALANCES_MISMATCH');
 }
