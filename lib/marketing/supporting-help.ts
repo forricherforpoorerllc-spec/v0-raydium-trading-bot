@@ -5,7 +5,7 @@ export const helpSupportingPages = [
     "title": "Help and Troubleshooting",
     "seoTitle": "Solana Launch Tools Help & Wallet Recovery",
     "description": "Find help with token creation, pending transactions, missing metadata, liquidity pools, session recovery and transaction costs.",
-    "eyebrow": "SELF-SERVICE HELP — PREVIEW",
+    "eyebrow": "HELP AND TROUBLESHOOTING",
     "intro": "Most questions start with one of three records: the mint address, the session reference or the transaction signature. Use the original record to work out what happened before trying again.",
     "links": [
       [
@@ -110,7 +110,7 @@ export const helpSupportingPages = [
       {
         "heading": "How to contact support",
         "paragraphs": [
-          "A public contact channel for the new brand has not yet been verified. This development preview therefore does not list an unconfirmed email address or promise a response time. A verified support route must be added before publication.",
+          "Contact Underdog Local INC at underdoglocalinc@gmail.com. Include the public transaction signature or mint address, the action you attempted, and the error shown. We do not promise a fixed response time.",
           "Use public transaction signatures and wallet addresses when documenting a problem. Never send seed phrases, private signing keys, full recovery credentials or encrypted wallet files to someone claiming to provide help."
         ],
         "links": [
@@ -152,7 +152,7 @@ export const helpSupportingPages = [
         "heading": "December 17, 2026 — twelve educational guides",
         "paragraphs": [
           "Twelve original guides were added across token creation, launch and liquidity, and token management. The new guide directory has statically generated routes, metadata, internal links, structured data and official protocol references.",
-          "The no-spend browser workflow passed the new public-route checks alongside existing dashboard regression tests. The guides remain in preview with noindex until the public site is approved."
+          "The no-spend browser workflow passed the new public-route checks alongside existing dashboard regression tests. This was development-preview evidence, not a production release or live search result."
         ],
         "links": [
           [

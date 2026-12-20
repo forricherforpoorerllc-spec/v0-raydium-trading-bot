@@ -1,0 +1,34 @@
+# Solana Launch Tools relaunch gate — December 20, 2026
+
+Release branch: `release/solana-launch-tools-relaunch-2026-12-19`  
+Target domain: `SolanaLaunchTools.com` (purchase and DNS ownership not yet verified)  
+Operator/contact supplied by owner: Underdog Local INC, underdoglocalinc@gmail.com
+
+This is a preparation branch. Do not merge it to `main` or point Render at it until the open gates below are verified. The existing Render service auto-deploys `main`.
+
+## Branch reconciliation
+
+- The SEO/free-tools head is the first parent of the release merge; Stage A integration is its second parent. The ten Stage A-only LaunchLab safeguards, unit tests, and read-only/local-validator QA files were carried into the merge tree. The three QA scripts contain no mainnet transaction submission.
+- Four `main`-only commits add CPMM and AMM V4 QA files. Reconcile their test harness before final cutover; do not overwrite production configuration by treating a branch compare as a clean fast-forward.
+- The old PR #10 is a draft against the SEO development branch. This release branch is separate.
+
+## Release checks
+
+| Gate | Current evidence and required finish |
+| --- | --- |
+| Domain and SEO | The canonical origin and sitemap use `https://solanalaunchtools.com`. Verify domain purchase, DNS ownership, HTTPS, canonical host, robots, sitemap, 404s, structured data, and old-domain redirects after cutover. Do not submit a sitemap before the public content is approved. |
+| Legal and support | The Terms, Privacy Notice, and Help route now use the supplied operator and email. Terms fees derive from the application pricing constants. Owner and legal review must confirm the operator, actual inbox, custody/retention practice, relevant terms and live fees before publication. The older Terms had material fee and custody errors. |
+| Fee configuration | Confirm production `PLATFORM_FEE_BPS` matches the 1.5% shown in the dashboard/Terms. Confirm the 0.5% finalized spot policy, mint and launch base charges, added-wallet fee, and actual pre-sign breakdown/receipts in every live flow. No funded acceptance is claimed here. |
+| Existing sessions | Follow `docs/SECURE_SESSION_IDENTITY_MIGRATION_2026-12-13.md`. Preserve a verified owner recovery path for legacy unsigned identities; never reassign wallet records by cookie alone. Check restart survival and safe account boundaries. |
+| Render persistence/secrets | Use the existing service and inspect its configuration without changing it first. Verify a persistent disk mounted at `/data`, all journal/session paths on that disk, one instance, stable `SESSION_AUTH_SECRET` and encryption key, owner credentials, startup preflight, and health checks. Follow `docs/PREDEPLOY_RENDER_PERSISTENT_DISK_AND_TEST_GATES_2026-12-15.md`. |
+| Free tools | Provision a dedicated, rotated read-only `FREE_TOOLS_RPC_URL`, require dedicated RPC, shared state and salt, and verify proxy hops. Run `scripts/check-free-tools-readiness.cjs` in opt-in remote mode with the real environment. Avoid a trading RPC fallback. |
+| QA | Run root and `src` dependency installs, TypeScript checks, focused unit and browser/API tests, no-broadcast recovery tests, and the bounded real-pool read-only/local-validator acceptance. Investigate the failing recovery workflow on the SEO head (run 50189487219); its job logs were unavailable from the connector. Complete live smoke checks on the existing service before a deploy. |
+| Migration/launch | Back up and verify restore of persistent data and credentials; coordinate domain cutover and old-domain access; inspect live transaction/recovery status. Require owner review of fees, legal copy and release evidence before merging/deploying. |
+
+## Scope of the release copy update
+
+- Replaced obsolete RaydiumPump Terms text that claimed a 1.5% fee on every lap and a 1% token launch fee. Current source instead has a 1.5% initial distribution default, 0.5% finalized spot trade fee, and fixed launch/mint charges.
+- Added a Privacy Notice grounded in the signed browser cookie, encrypted funded-session keys, journals, rate limits, and aggregate free-tool metrics; it does not promise deletion of on-chain records or automatic session purging.
+- Added the supplied support channel to Help, added Privacy to the footer and sitemap, and updated old dashboard title/canonical references. Dashboard routes remain excluded from public robots rules.
+
+Do not interpret this document or a draft PR as approval to publish or transact.

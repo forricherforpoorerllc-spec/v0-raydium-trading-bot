@@ -346,7 +346,7 @@ export default function DashboardOverview() {
     return (
       <div className="p-4 sm:p-8 flex flex-col items-center gap-8 max-w-3xl mx-auto">
         <div className="text-center">
-          <h2 className="text-lg font-bold mb-1">Welcome to RaydiumPump</h2>
+          <h2 className="text-lg font-bold mb-1">Welcome to Solana Launch Tools</h2>
           <p className="text-sm text-muted-foreground max-w-xs mx-auto">
             Create or launch a token, add liquidity, or open the Volume Bot. All tools are available in the menu.
           </p>
