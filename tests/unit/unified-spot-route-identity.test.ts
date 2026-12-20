@@ -92,6 +92,19 @@ describe('unified spot intent and receipt identity',()=>{
     await expect(executeUnifiedSpotOrder(request('sell'),signer,conn,undefined,deps))
       .rejects.toThrow('UNIFIED_SPOT_RECEIPT_DIRECTION_OR_BALANCES_MISMATCH');
   });
+  test('wrapped SOL closure credit needs a proven full native buy debit',async()=>{
+    const forward=quote('buy');
+    const native={...receipt('buy'),netSolDeltaLamports:'699395',
+      effectiveNativeDeltaLamports:'-1005411'};
+    const run=(value:typeof native)=>executeUnifiedSpotOrder(
+      request('buy'),signer,conn,undefined,{
+        prepareForward:async()=>forward,
+        executeForward:async()=>({plan:forward,receipt:value}),
+      } as unknown as UnifiedSpotRouterDeps);
+    await expect(run(native)).resolves.toMatchObject({receipt:native});
+    await expect(run({...native,effectiveNativeDeltaLamports:'-905411'}))
+      .rejects.toThrow('UNIFIED_SPOT_RECEIPT_DIRECTION_OR_BALANCES_MISMATCH');
+  });
   test('altering an estimated 0.5% charge invalidates the route',async()=>{
     const forward=quote('buy');
     const executeForward=jest.fn();
