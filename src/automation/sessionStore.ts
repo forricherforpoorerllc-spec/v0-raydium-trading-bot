@@ -78,8 +78,10 @@ export function createAutomationSession(input:CreateInput):AutomationSession{
     }
   }catch{throw Error('AUTOMATION_WALLET_INVALID')}
   const sessions=listAutomationSessions();
-  if(sessions.some(s=>s.owner===signer.publicKey.toBase58()&&
-     ['active','executing','stopping','blocked'].includes(s.status)))
+  const live=sessions.filter(s=>['active','executing','stopping','blocked'].includes(s.status));
+  if(live.length>=10||live.filter(s=>s.userId===input.userId).length>=2)
+    throw Error('AUTOMATION_SESSION_CAP_REACHED');
+  if(live.some(s=>s.owner===signer.publicKey.toBase58()))
     throw Error('AUTOMATION_WALLET_ALREADY_ACTIVE');
   const id=randomBytes(12).toString('hex'),file=location(id);
   const encryptedSigner=encrypt(input.secretKey);

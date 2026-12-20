@@ -1,5 +1,6 @@
 /** Dedicated process; a web request never holds open while a trade is running. */
 import * as path from 'path';
+import * as fs from 'fs';
 import {Connection} from '@solana/web3.js';
 import {watchWalletSwaps,watchNewCpmmPools,SignalWatcher} from './watchers';
 import {executeCopySignal} from './copyExecution';
@@ -82,6 +83,8 @@ async function main(){
         if(item&&!item.busy){active.delete(s.id);await item.watcher.stop()}
         if(!item||!item.busy)updateAutomationSession(s.id,'stopped');
       }else if(current.status==='active'&&!active.has(s.id)){
+        if(fs.existsSync(path.join(process.env.AUTOMATION_JOURNAL_DIR!,
+          'owner-'+s.owner+'.lock'))){blocked(s.id);continue}
         try{launch(current)}catch{blocked(s.id)}
       }else if(current.status==='executing'&&!active.has(s.id)){
         // A previous process died during a buy/exit; no automatic replay.

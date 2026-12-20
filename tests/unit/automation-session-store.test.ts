@@ -41,3 +41,14 @@ test('rejects bad limits and absent encryption before persisting secrets',()=>{
   delete process.env.SESSION_ENCRYPTION_KEY;
   expect(()=>createAutomationSession(input())).toThrow('AUTOMATION_ENCRYPTION_REQUIRED');
 });
+test('limits concurrent sessions per owner and per user',()=>{
+  const first=createAutomationSession(input());
+  const second=Keypair.generate();
+  createAutomationSession({...input(),secretKey:bs58.encode(second.secretKey)});
+  const third=Keypair.generate();
+  expect(()=>createAutomationSession({...input(),secretKey:bs58.encode(third.secretKey)}))
+    .toThrow('AUTOMATION_SESSION_CAP_REACHED');
+  updateAutomationSession(first.id,'stopped');
+  expect(()=>createAutomationSession({...input(),secretKey:bs58.encode(third.secretKey)}))
+    .not.toThrow();
+});
