@@ -3,8 +3,8 @@ export const helpSupportingPages = [
   {
     "slug": "support",
     "title": "Help and Troubleshooting",
-    "seoTitle": "Solana Launch Tools Help & Wallet Recovery",
-    "description": "Find help with token creation, pending transactions, missing metadata, liquidity pools, session recovery and transaction costs.",
+    "seoTitle": "Support for Solana Tokens & Wallet Sessions",
+    "description": "Get help with token creation, launch and pool workflows, pending transactions, metadata and wallet session recovery. Contact support with public identifiers.",
     "eyebrow": "HELP AND TROUBLESHOOTING",
     "intro": "Most questions start with one of three records: the mint address, the session reference or the transaction signature. Use the original record to work out what happened before trying again.",
     "links": [
@@ -129,8 +129,8 @@ export const helpSupportingPages = [
   {
     "slug": "changelog",
     "title": "Development Changelog",
-    "seoTitle": "Solana Launch Tools Development Updates",
-    "description": "Read verified development updates for Solana Launch Tools, including public pages, SEO guides, responsive design and preview performance tests.",
+    "seoTitle": "Product Changelog | Solana Token Tools",
+    "description": "Read dated Solana Launch Tools development updates, including new token tools, public guides, responsive improvements and verification work.",
     "eyebrow": "DEVELOPMENT PREVIEW RECORD",
     "intro": "These notes describe verified work in the isolated development branch. They are not production release announcements or confirmation that unfinished features are available to the public.",
     "links": [

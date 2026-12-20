@@ -11,8 +11,8 @@ import {
 import { SPOT_TRADE_FEE_BPS } from "@/src/spotTradeFeePolicy"
 
 export const metadata: Metadata = createMarketingMetadata({
-  path: "/terms", title: "Terms of Service",
-  description: "Terms and fee disclosures for Solana Launch Tools.",
+  path: "/terms", title: "Terms of Service | Fees & Wallet Sessions",
+  description: "Read Solana Launch Tools terms for token launches, platform charges, wallet sessions, recovery, on-chain transactions and the risks to review before using the app.",
 })
 
 const operator = "Underdog Local INC"

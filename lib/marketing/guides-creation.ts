@@ -5,8 +5,8 @@ export const creationGuides = [
   {
     "slug": "how-to-create-a-solana-token",
     "title": "How to Create a Solana Token",
-    "seoTitle": "How to Create a Solana Token: Step-by-Step",
-    "description": "Learn how to create a Solana SPL token, choose supply and decimals, set mint and freeze authority, add metadata, and verify the new mint on-chain.",
+    "seoTitle": "How to Create a Solana Token | SPL Guide",
+    "description": "Create a Solana SPL token step by step: choose supply and decimals, add metadata, decide on mint and freeze authority, then verify the mint address.",
     "category": "Create",
     "summary": "A practical walkthrough from token idea to verified SPL mint.",
     "intro": "Creating a Solana token is straightforward. The important decisions come before signing: token program, supply, decimals and who controls future issuance. This guide takes you from those choices to a verified mint address.",
@@ -124,8 +124,8 @@ export const creationGuides = [
   {
     "slug": "solana-token-creation-cost",
     "title": "How Much Does It Cost to Create a Solana Token?",
-    "seoTitle": "Solana Token Creation Costs Explained",
-    "description": "Understand what Solana token creation really costs: network fees, rent, metadata, optional service charges, creator purchases and liquidity deposits.",
+    "seoTitle": "How Much Does a Solana Token Cost? | Fee Guide",
+    "description": "Break down the cost to create a Solana token: network fees, rent, metadata and service charges. See how creator buys and liquidity change a launch budget.",
     "category": "Create",
     "summary": "Separate mint fees from network costs, creator buys and liquidity.",
     "intro": "A token mint, a launchpad launch and a liquidity pool have different costs. Learn which amounts pay for network execution, which are service charges and which are your own capital at risk.",
@@ -243,8 +243,8 @@ export const creationGuides = [
   {
     "slug": "spl-vs-token-2022",
     "title": "SPL Token vs. Token-2022: Which Should You Use?",
-    "seoTitle": "SPL vs Token-2022: Features & Compatibility",
-    "description": "Compare classic SPL tokens with Token-2022 for Solana creation, metadata, transfer fees, wallet support, pool compatibility and authority management.",
+    "seoTitle": "SPL vs Token-2022 | Features & Compatibility",
+    "description": "Choose classic SPL or Token-2022 for your Solana token. Compare metadata, transfer fees, authorities, wallet support and liquidity pool compatibility.",
     "category": "Create",
     "summary": "Choose a token program based on features and real compatibility.",
     "intro": "Classic SPL and Token-2022 both create fungible Solana tokens, but Token-2022 adds optional extensions. Here's how to choose based on actual features, wallet support and pool compatibility—not simply which program sounds newer.",
@@ -362,8 +362,8 @@ export const creationGuides = [
   {
     "slug": "how-to-create-a-solana-meme-coin",
     "title": "How to Create a Meme Coin on Solana",
-    "seoTitle": "How to Create a Solana Meme Coin: Launch Guide",
-    "description": "Plan a Solana meme coin launch: choose Pump.fun, LaunchLab or an SPL mint, prepare metadata, understand bonding curves and verify launch costs and pool status.",
+    "seoTitle": "How to Create a Solana Meme Coin | Launch Guide",
+    "description": "Plan a Solana meme coin launch on Pump.fun, Raydium LaunchLab or with an SPL mint. Prepare artwork, budget a creator buy and verify the resulting market.",
     "category": "Create",
     "summary": "Pick a launch route, prepare the token and understand what follows.",
     "intro": "You can mint a Solana meme coin directly or launch it through a bonding-curve venue. The right route depends on how you want trading to start, which fees apply and where liquidity goes afterward.",

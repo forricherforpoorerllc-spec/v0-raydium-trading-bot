@@ -5,8 +5,8 @@ export const launchGuides = [
   {
     "slug": "pump-fun-vs-raydium-launchlab",
     "title": "Pump.fun vs. Raydium LaunchLab",
-    "seoTitle": "Pump.fun vs Raydium LaunchLab: Launch Options",
-    "description": "Compare Pump.fun and Raydium LaunchLab token launches, bonding curves, initial creator buys, venue fees and graduation to PumpSwap or Raydium CPMM.",
+    "seoTitle": "Pump.fun vs Raydium LaunchLab | Launch Guide",
+    "description": "Compare Pump.fun and Raydium LaunchLab token launches: bonding curves, creator buys, costs and how each venue can migrate to a liquidity pool.",
     "category": "Launch",
     "summary": "Two bonding-curve launchpads, different markets and graduation paths.",
     "intro": "Pump.fun and Raydium LaunchLab both start new Solana tokens on bonding curves, but they use different trading rules, fee schedules and graduation pools. Compare the routes before creating your mint.",
@@ -124,8 +124,8 @@ export const launchGuides = [
   {
     "slug": "how-to-create-a-raydium-liquidity-pool",
     "title": "How to Create a Raydium Liquidity Pool",
-    "seoTitle": "Create a Raydium Liquidity Pool: CPMM Guide",
-    "description": "Learn how to create a Raydium CPMM liquidity pool for an existing Solana token, choose token and SOL amounts, understand LP ownership and verify the market.",
+    "seoTitle": "How to Create a Raydium CPMM Pool | Guide",
+    "description": "Create a Raydium CPMM liquidity pool for a compatible existing token. Plan token and SOL deposits, understand LP ownership and verify the pool address.",
     "category": "Launch",
     "summary": "From existing token mint to a verified Raydium CPMM market.",
     "intro": "A Raydium pool makes an existing token tradable against SOL or another supported asset. Here's how to check compatibility, choose the opening reserves and verify who controls the resulting liquidity position.",
@@ -243,8 +243,8 @@ export const launchGuides = [
   {
     "slug": "how-to-create-a-pumpswap-pool",
     "title": "How to Create a PumpSwap Liquidity Pool",
-    "seoTitle": "Create a PumpSwap Pool: Liquidity Guide",
-    "description": "Create a PumpSwap liquidity pool using an existing compatible Solana mint, choose token and SOL reserves, understand LP tokens and verify the pool address.",
+    "seoTitle": "How to Create a PumpSwap Pool | Liquidity Guide",
+    "description": "Create a PumpSwap liquidity pool for a compatible existing Solana mint. Choose token and SOL reserves, understand LP tokens and verify the new pool.",
     "category": "Launch",
     "summary": "Create a PumpSwap market and understand where the liquidity goes.",
     "intro": "PumpSwap can create a liquidity market for a token you already own. The important steps are checking the mint, deciding how much to deposit and understanding how the pool differs from Pump.fun graduation.",
@@ -362,8 +362,8 @@ export const launchGuides = [
   {
     "slug": "raydium-cpmm-vs-amm-v4",
     "title": "Raydium CPMM vs. AMM V4: What's Different?",
-    "seoTitle": "Raydium CPMM vs AMM V4: Pool Comparison",
-    "description": "Compare Raydium CPMM and AMM V4 on Solana, including pool architecture, Token-2022 support, initial liquidity, LP ownership and choosing a creation route.",
+    "seoTitle": "Raydium CPMM vs AMM V4 | Pool Comparison",
+    "description": "Compare Raydium CPMM and AMM V4 pools before adding liquidity. See token compatibility, pool setup, LP ownership and the right creation route.",
     "category": "Launch",
     "summary": "Choose the Raydium pool path that matches your token and market.",
     "intro": "CPMM and AMM V4 both use constant-product pricing, but they are different Raydium programs. Learn how token compatibility, pool creation and initial purchases differ so you choose the right route.",

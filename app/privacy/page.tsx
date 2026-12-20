@@ -4,8 +4,8 @@ import { MarketingShell } from "@/components/marketing/Shell"
 import { createMarketingMetadata } from "@/lib/marketing/metadata"
 
 export const metadata: Metadata = createMarketingMetadata({
-  path: "/privacy", title: "Privacy Notice",
-  description: "How Solana Launch Tools handles browser sessions, wallet data and public tool lookups.",
+  path: "/privacy", title: "Privacy Notice | Wallets & Session Data",
+  description: "See how Solana Launch Tools handles signed browser sessions, wallet records, public token lookups and support requests, and how to contact us about privacy.",
 })
 const email = "underdoglocalinc@gmail.com"
 
