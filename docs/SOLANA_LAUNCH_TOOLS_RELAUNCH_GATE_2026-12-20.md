@@ -32,3 +32,9 @@ This is a preparation branch. Do not merge it to `main` or point Render at it un
 - Added the supplied support channel to Help, added Privacy to the footer and sitemap, and updated old dashboard title/canonical references. Dashboard routes remain excluded from public robots rules.
 
 Do not interpret this document or a draft PR as approval to publish or transact.
+
+## Domain handoff after purchase
+
+First add the root domain to the **existing** Render web service, then use the exact target Render displays for that service. Render documents an apex ANAME/ALIAS to the service's `onrender.com` host when the DNS provider supports it, or an apex A record to its current load balancer address where appropriate. `www` uses a CNAME to the service host. Render automatically pairs root and `www` and redirects one to the chosen primary host. Remove conflicting AAAA records, verify the domain in Render, then confirm TLS and redirects. Provider-specific instructions: https://render.com/docs/custom-domains and https://render.com/docs/configure-other-dns . Do not guess the service hostname or change DNS before the service and data gates pass.
+
+Render documents that adding a persistent disk triggers a deploy, and only writes under its mount path survive restarts. Back up and reconcile existing session records before attaching it: https://render.com/docs/disks .
