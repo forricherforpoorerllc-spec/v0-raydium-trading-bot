@@ -72,6 +72,10 @@ export default defineConfig({
           TRADE_DURATION_MAKER_MS: '90000',
           OWNER_TOKEN: 'raydiumPump-test-admin-token-12345',
           OWNER_CONSOLE_PATH: 'test-admin-console-path',
+          // Signed session cookies are required by every authenticated API.
+          // This deterministic key is confined to the disposable local server.
+          SESSION_AUTH_SECRET: 'playwright-local-only-session-auth-secret-2026',
+          SESSION_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000001',
         },
       },
 })

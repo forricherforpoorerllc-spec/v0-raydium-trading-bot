@@ -2,6 +2,8 @@ import {test,expect} from "@playwright/test"
 const owner=process.env.OWNER_TOKEN!
 const alias=process.env.OWNER_CONSOLE_PATH!
 test("analytics event schema, owner-only snapshot, and marketing interaction, never transaction submission",async({page,request})=>{
+  test.skip(!owner || !alias || !process.env.TEST_BASE_URL || !process.env.FREE_TOOLS_STATE_REST_URL,
+    "Requires an explicitly configured shared-state preview and owner console")
   test.setTimeout(60000)
   expect(owner).toBeTruthy();expect(alias).toBeTruthy()
   const base=process.env.TEST_BASE_URL!

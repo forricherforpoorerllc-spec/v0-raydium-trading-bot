@@ -11,7 +11,7 @@ const email = "underdoglocalinc@gmail.com"
 
 export default function PrivacyPage() {
   return <MarketingShell>
-    <main className="mx-auto max-w-4xl px-5 py-12 sm:px-8">
+    <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">
       <h1 className="text-4xl font-bold">Privacy Notice</h1>
       <p className="mt-3 text-sm text-muted-foreground">Last reviewed December 20, 2026 · Underdog Local INC</p>
       <div className="mt-10 space-y-9 text-sm leading-7 text-muted-foreground [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-foreground">
@@ -35,6 +35,6 @@ export default function PrivacyPage() {
           <p>For privacy questions, contact <a href={"mailto:" + email} className="text-primary underline">{email}</a>. We may revise this notice when the service changes and will update the review date on this page.</p>
         </section>
       </div>
-    </main>
+    </div>
   </MarketingShell>
 }

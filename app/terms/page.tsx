@@ -21,7 +21,7 @@ const sol = (lamports: number) => (lamports / 1_000_000_000).toFixed(3) + " SOL"
 
 export default function TermsPage() {
   return <MarketingShell>
-    <main className="mx-auto max-w-4xl px-5 py-12 sm:px-8">
+    <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">
       <h1 className="text-4xl font-bold">Terms of Service</h1>
       <p className="mt-3 text-sm text-muted-foreground">Last reviewed December 20, 2026 · {marketingSite.name} is operated by {operator}.</p>
       <div className="mt-10 space-y-9 text-sm leading-7 text-muted-foreground [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-foreground [&_strong]:text-foreground">
@@ -54,6 +54,6 @@ export default function TermsPage() {
           <p>For questions or a transaction that needs review, contact {operator} at <a href={"mailto:" + email} className="text-primary underline">{email}</a>. Include public identifiers and the action you attempted. Never email seed phrases, private keys, or recovery credentials.</p>
         </section>
       </div>
-    </main>
+    </div>
   </MarketingShell>
 }
