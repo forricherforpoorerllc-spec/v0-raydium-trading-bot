@@ -28,6 +28,31 @@ describe('conservative copy signal',()=>{
     expect(planCopyIntent(s,250000n,{maxBuyLamports:100000n,maxSignalAgeMs:1000},10500))
       .toMatchObject({direction:'sell',inputAmountBaseUnits:'100000'});
   });
+  test('classifies the funded Jupiter buy with an existing WSOL account closure',()=>{
+    const actual=tx('0','60326',117490701,118190096);
+    const wrapped='B8cqxmwQBRefvbzLUvyFCvosr6dabtDZgqjKQmyXhXos';
+    actual.transaction.message.accountKeys.push({pubkey:new PublicKey(wrapped),
+      signer:false,writable:true},{pubkey:new PublicKey(mint),signer:false,writable:true});
+    actual.meta!.preBalances.push(1704806,2039280);
+    actual.meta!.postBalances.push(0,2039280);
+    actual.meta!.preTokenBalances![0].accountIndex=2;
+    actual.meta!.postTokenBalances![0].accountIndex=2;
+    actual.meta!.preTokenBalances!.push({accountIndex:1,mint:'So11111111111111111111111111111111111111112',
+      owner:wallet,uiTokenAmount:{amount:'950331',decimals:9,uiAmount:0.000950331,
+        uiAmountString:'0.000950331'}});
+    const top=actual.transaction.message.instructions;
+    top.push({programId:new PublicKey('11111111111111111111111111111111'),
+      parsed:{type:'transfer',info:{source:wallet,destination:wrapped,lamports:1000000}}} as any);
+    top.push({programId:new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
+      parsed:{type:'closeAccount',info:{account:wrapped,destination:wallet,owner:wallet}}} as any);
+    const classified=classifyCopySignal(actual,wallet,10000)!;
+    expect(classified).toMatchObject({direction:'buy',sourceInputLamports:'1000000',
+      sourceSolDeltaLamports:'-1005411',sourceTokenDelta:'60326'});
+    expect(planCopyIntent(classified,0n,{maxBuyLamports:2000000n,maxSignalAgeMs:1000},10500))
+      .toMatchObject({direction:'buy',inputAmountBaseUnits:'1000000'});
+    top.pop();
+    expect(classifyCopySignal(actual,wallet,10000)).toBeNull();
+  });
   test('rejects missing signer, non-DEX transfer, failed tx and multi-token ambiguity',()=>{
     const unsigned=tx();unsigned.transaction.message.accountKeys[0].signer=false;
     expect(classifyCopySignal(unsigned,wallet)).toBeNull();
