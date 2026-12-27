@@ -525,8 +525,8 @@ export default function LaunchPage() {
         initialLiquiditySol: mode !== "pumpfun" ? parseFloat(initialLiquiditySol) : undefined,
         liquidityTokenPct: mode !== "pumpfun" ? parseFloat(liquidityTokenPct) : undefined,
         burnLp:mode === "raydium" && !raydiumExistingSnipe ? burnLp : false,
-        revokeMint:mode==="pumpswap"||mode==="launchlab"||raydiumExistingSnipe?false:revokeMint,
-        revokeFreeze:mode==="pumpswap"||mode==="launchlab"||raydiumExistingSnipe?false:revokeFreeze,
+        revokeMint:mode==="launchlab"||raydiumExistingSnipe?false:revokeMint,
+        revokeFreeze:mode==="launchlab"||raydiumExistingSnipe?false:revokeFreeze,
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
@@ -765,7 +765,7 @@ export default function LaunchPage() {
               className="w-32 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
           </Field>
           <p className="text-sm text-muted-foreground">
-            Requires classic SPL tokens already held by this launch wallet. Your quote SOL is wrapped inside the pool-creation transaction. No launch buys or authority changes are included.
+            Requires classic SPL tokens already held by this launch wallet. Your SOL is wrapped inside the pool-creation transaction. You may revoke mint or freeze authority after your pool and its service-fee receipt are confirmed.
           </p>
         </Section>
       ) : (
@@ -858,7 +858,7 @@ export default function LaunchPage() {
       )}
 
       {/* Post-launch actions */}
-      {mode!=="pumpswap"&&mode!=="launchlab"&&!raydiumExistingSnipe&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
+      {mode!=="launchlab"&&!raydiumExistingSnipe&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
         <Toggle checked={revokeMint} onChange={setRevokeMint}
           label="Revoke Mint Authority"
           sub="setAuthority(mintAddress, null) — prevents anyone from minting new tokens" />
