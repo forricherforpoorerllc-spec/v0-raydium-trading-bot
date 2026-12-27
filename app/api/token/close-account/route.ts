@@ -15,8 +15,9 @@ export const runtime='nodejs'
 export const dynamic='force-dynamic'
 
 /** Reclaim rent from an EMPTY token ATA owned by the supplied signer.
- * Never burn tokens, move third-party funds, or close an account with
- * unwithdrawn Token-2022 transfer fees.
+ * Never burn tokens or move third-party funds. Protocol-withheld
+ * Token-2022 transfer fees are harvested to the mint in the SAME signed
+ * transaction before releasing the owner's rent.
  */
 export async function POST(req:NextRequest){
  const authErr=requireAuth(req)
@@ -57,7 +58,7 @@ export async function POST(req:NextRequest){
   if(process.env.DRY_RUN==='true')
    return NextResponse.json({ok:true,data:{
     dryRun:true,mint:mint.toBase58(),ata:ata.toBase58(),programId:program.toBase58(),
-    noTransactionSubmitted:true,
+    noTransactionSubmitted:true,protocolWithheldFeesToHarvest:withheld.toString(),
    }})
   // Existing custody sender journals the signature BEFORE a single RPC send.
   const signature=await submitCustodyTransfer(
@@ -70,6 +71,7 @@ export async function POST(req:NextRequest){
   return NextResponse.json({ok:true,data:{
    mint:mint.toBase58(),closedAta:ata.toBase58(),
    programId:program.toBase58(),signature,returnedRentTo:admin.publicKey.toBase58(),
+   protocolWithheldFeesHarvested:withheld.toString(),
   }})
  }catch(error:any){
   return NextResponse.json({ok:false,error:String(error?.message||'Unknown close outcome').slice(0,450),

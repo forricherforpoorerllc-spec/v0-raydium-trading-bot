@@ -2,6 +2,7 @@ import {PublicKey,Transaction} from '@solana/web3.js'
 import {
  TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID,
  getAssociatedTokenAddressSync,createCloseAccountInstruction,
+ createHarvestWithheldTokensToMintInstruction,
 } from '@solana/spl-token'
 import {programForTokenBurn} from './tokenBurnCompatibility'
 
@@ -24,9 +25,18 @@ export function prepareVerifiedEmptyAtaClose(args:{
   throw Error('CLOSE_ACCOUNT_AUTHORITY_MISMATCH')
  if(args.isFrozen)throw Error('CLOSE_ACCOUNT_MUST_BE_THAWED')
  if(args.balance!==0n)throw Error('CLOSE_ACCOUNT_TOKENS_REMAIN')
- if(programId.equals(TOKEN_2022_PROGRAM_ID)&&(args.withheldFeeAmount||0n)>0n)
-  throw Error('CLOSE_ACCOUNT_WITHHELD_TRANSFER_FEES_REMAIN')
- return {programId,transaction:new Transaction().add(
-  createCloseAccountInstruction(args.ata,args.signer,args.signer,[],programId),
- )}
+ const withheld=args.withheldFeeAmount||0n
+ if(withheld<0n)throw Error('CLOSE_ACCOUNT_WITHHELD_FEE_INVALID')
+ if(withheld>0n&&!programId.equals(TOKEN_2022_PROGRAM_ID))
+  throw Error('CLOSE_ACCOUNT_WITHHELD_FEE_WRONG_PROGRAM')
+ // Transfer-fee amounts are owned by the configured mint-withdraw authority.
+ // Permissionless harvest and close execute atomically in the original signed
+ // custody transaction, recovering wallet rent without stranding fee balances.
+ const transaction=new Transaction()
+ if(withheld>0n)
+  transaction.add(createHarvestWithheldTokensToMintInstruction(
+   args.mint,[args.ata],programId))
+ transaction.add(createCloseAccountInstruction(
+  args.ata,args.signer,args.signer,[],programId))
+ return {programId,transaction}
 }

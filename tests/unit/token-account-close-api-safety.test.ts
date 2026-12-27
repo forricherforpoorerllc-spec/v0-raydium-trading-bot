@@ -55,11 +55,12 @@ describe('Token account closure API — exact ownership and fee safety, NO BROAD
   expect(json.error).toMatch(/TOKENS_REMAIN/)
   expect(submitCustodyTransfer).not.toHaveBeenCalled()
  })
- test('rejects Token-2022 withheld fee account before losing fee rent',async()=>{
+ test('Token-2022 with protocol-withheld fee prepares atomic harvest and close without preview broadcast',async()=>{
   spl.getTransferFeeAmount.mockReturnValue({withheldAmount:101n})
   const response=await POST(req(data)),json=await response.json()
-  expect(response.status).toBe(409)
-  expect(json.error).toMatch(/WITHHELD_TRANSFER_FEES/)
+  expect(response.status).toBe(200)
+  expect(json.data.protocolWithheldFeesToHarvest).toBe('101')
+  expect(json.data.noTransactionSubmitted).toBe(true)
   expect(submitCustodyTransfer).not.toHaveBeenCalled()
  })
  test('foreign account owner, mismatched mint and frozen state all fail closed',async()=>{
