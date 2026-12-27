@@ -23,7 +23,7 @@ describe('settings API persisted-state correctness',()=>{
   test('empty settings are valid when no record exists',async()=>{
     const r=await get();
     expect(r.status).toBe(200);
-    expect((await r.json()).data).toEqual({});
+    expect((await r.json()).data.JITO_ENABLED).toBe(process.env.JITO_ENABLED==='true'?'true':'false');
   });
   test('saved settings returned with no-store headers',async()=>{
     fs.writeFileSync(path.join(dir,user+'.json'),JSON.stringify({loopInterval:'8000'}));
@@ -31,6 +31,29 @@ describe('settings API persisted-state correctness',()=>{
     expect(r.status).toBe(200);
     expect(r.headers.get('cache-control')).toBe('no-store');
     expect((await r.json()).data.loopInterval).toBe('8000');
+  });
+  test('server enabled Jito is shown to a new customer, not falsely OFF',async()=>{
+    const previous=process.env.JITO_ENABLED
+    try{
+      process.env.JITO_ENABLED='true'
+      const r=await get()
+      expect((await r.json()).data.JITO_ENABLED).toBe('true')
+    }finally{
+      if(previous===undefined)delete process.env.JITO_ENABLED
+      else process.env.JITO_ENABLED=previous
+    }
+  });
+  test('saved customer Jito opt-out overrides server default in settings GET',async()=>{
+    const previous=process.env.JITO_ENABLED
+    try{
+      process.env.JITO_ENABLED='true'
+      fs.writeFileSync(path.join(dir,user+'.json'),JSON.stringify({JITO_ENABLED:'false'}))
+      const r=await get()
+      expect((await r.json()).data.JITO_ENABLED).toBe('false')
+    }finally{
+      if(previous===undefined)delete process.env.JITO_ENABLED
+      else process.env.JITO_ENABLED=previous
+    }
   });
   test('corrupt persisted record is NOT replaced by default settings',async()=>{
     const p=path.join(dir,user+'.json');
