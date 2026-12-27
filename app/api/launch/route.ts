@@ -54,6 +54,7 @@ import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
 import {readCpmmMint} from '@/src/launch/cpmmMintSupport'
+import {settleConfirmedPoolAuthorityChanges} from '@/lib/pool-authority-followups'
 import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
 import {AmmV4NativeBudgetError,quoteAmmV4WalletBudget,requireAmmV4NativeBudget} from '@/src/launch/ammV4PoolCostQuote'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
@@ -1240,28 +1241,18 @@ export async function POST(req: NextRequest) {
           ?'PumpSwap direct pool finalized; platform fee '+(feeProven?'confirmed':'needs review')
           :'Original direct PumpSwap pool outcome unresolved; do not retry',
       })
-      // Independent owner-authorized follow-up actions only after finalized
-      // pool and fee receipts. A failure never triggers a second pool/fee.
-      const postLaunchTxs:string[]=[]
-      const postLaunchErrors:string[]=[]
-      if((body.revokeMint||body.revokeFreeze)&&(!finalized||!feeProven)){
-        postLaunchErrors.push('Mint/freeze authority changes are pending pool-fee confirmation. Reconcile the original launch; do not create another pool.')
-      }else if(finalized&&feeProven){
-        for(const [requested,type,label] of [
-          [body.revokeMint,AuthorityType.MintTokens,'Mint'],
-          [body.revokeFreeze,AuthorityType.FreezeAccount,'Freeze'],
-        ] as const){
-          if(!requested)continue
-          try{
-            const signature=await revokeAuthority(adminKeypair,mint.toBase58(),
-              type,connection,launchRecoveryId)
-            if(signature)postLaunchTxs.push(signature)
-          }catch(error:any){
-            postLaunchErrors.push(label+' authority requires confirmation: '+
-              String(error?.message||error).slice(0,160))
-          }
-        }
-      }
+      // Only receipts from the original confirmed pool/fee authorize later
+      // independent owner-signed mint/freeze changes. Fee cannot double-charge.
+      const authorityChanges=await settleConfirmedPoolAuthorityChanges({
+        mintRequested:body.revokeMint===true,
+        freezeRequested:body.revokeFreeze===true,
+        poolFinalized:finalized,platformFeeConfirmed:feeProven,
+        revoke:kind=>revokeAuthority(adminKeypair,mint.toBase58(),
+          kind==='mint'?AuthorityType.MintTokens:AuthorityType.FreezeAccount,
+          connection,launchRecoveryId),
+      })
+      const postLaunchTxs=authorityChanges.signatures
+      const postLaunchErrors=authorityChanges.errors
       let tradingSession:{sessionId:string;status:'created'|'starting';error?:string}|undefined
       let tradingNote:string|undefined
       if(body.startTrading){
