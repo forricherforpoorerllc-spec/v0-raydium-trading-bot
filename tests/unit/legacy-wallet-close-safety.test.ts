@@ -3,8 +3,12 @@
  * synthetic; the suite must NEVER broadcast a transaction.
  */
 import bs58 from 'bs58';
-import { Keypair } from '@solana/web3.js';
-import { TOKEN_PROGRAM_ID } from '@solana/spl-token';
+import { Keypair, PublicKey } from '@solana/web3.js';
+import { TOKEN_PROGRAM_ID, getAccount } from '@solana/spl-token';
+jest.mock('@solana/spl-token', () => ({
+  ...jest.requireActual('@solana/spl-token'),
+  getAccount: jest.fn(),
+}));
 jest.mock('../../src/custodyInventory', () => ({
   readCustodyTokenInventory: jest.fn(),
 }));
@@ -30,6 +34,7 @@ const inventory = readCustodyTokenInventory as jest.Mock;
 const snapshots = readTokenCustodySnapshot as jest.Mock;
 const createATA = getOrCreateAssociatedTokenAccount as jest.Mock;
 const transfer = submitCustodyTransfer as jest.Mock;
+const liveAccount = getAccount as jest.Mock;
 const sweep = sendSol as jest.Mock;
 const wallet = (i: number) => WalletWithNumber.fromPrivateKey(
   bs58.encode(Keypair.generate().secretKey), i,
@@ -53,6 +58,12 @@ describe('legacy CLI wallet close never burns or blindly retries', () => {
     admin = wallet(0);
     source = wallet(1);
     createATA.mockResolvedValue(dest);
+    // Manual custody now re-reads the *actual* token account before
+    // an owner-signed close. The legacy synthetic test must provide it.
+    liveAccount.mockResolvedValue({
+      address:tokenAccount,mint,owner:new PublicKey(source.publicKey),
+      amount:0n,isFrozen:false,closeAuthority:null,tlvData:Buffer.alloc(0),
+    });
     transfer.mockResolvedValue('SYNTHETIC_RECEIPT');
     sweep.mockResolvedValue('SYNTHETIC_SOL_RECEIPT');
     connection = {
@@ -86,9 +97,24 @@ describe('legacy CLI wallet close never burns or blindly retries', () => {
     // SPL-Token TransferChecked = instruction 12; CloseAccount = 9.
     expect(transfer.mock.calls.map(args => args[1].instructions[0].data[0])).toEqual([12, 9]);
     expect(createATA).toHaveBeenCalledTimes(1);
+    expect(liveAccount).toHaveBeenCalledTimes(1);
     expect(sweep).toHaveBeenCalledTimes(1);
     expect(sweep.mock.calls[0][3]).toBe(connection);
     expect(sweep.mock.calls[0][4]).toBe(1_995_000); // exactly balance minus fee
+  });
+
+  test('fresh close-account mint mismatch stops recovery before rent/SOL moves',async()=>{
+    inventory.mockResolvedValueOnce([account(0n)])
+      .mockResolvedValueOnce([account(0n)]);
+    liveAccount.mockResolvedValueOnce({
+      address:tokenAccount,mint:Keypair.generate().publicKey,
+      owner:new PublicKey(source.publicKey),
+      amount:0n,isFrozen:false,closeAuthority:null,tlvData:Buffer.alloc(0),
+    });
+    await expect(closeTokenAccountsAndSendBalance(admin,[source],mint.toBase58(),connection))
+      .rejects.toThrow('CUSTODY_CLOSE_INCOMPLETE');
+    expect(transfer).not.toHaveBeenCalled();
+    expect(sweep).not.toHaveBeenCalled();
   });
 
   test('missing/unsupported token snapshot leaves SOL untouched', async () => {
