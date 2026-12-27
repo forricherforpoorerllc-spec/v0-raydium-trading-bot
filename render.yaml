@@ -1,25 +1,21 @@
-# Solana Launch Tools — production adoption of EXISTING Render service.
-# Kept separate from the immutable, funded/no-broadcast-tested application release.
-# No secrets or environment groups are replaced: Render preserves unlisted vars.
-# First sync is manually approved, and future automatic blueprint sync is disabled.
+# Existing-service deployment Blueprint; manual sync only.
+# The trading application code remains the audited release candidate.
+# Existing secret variables and fee/sweep policy intentionally remain untouched.
 services:
   - type: web
     name: v0-raydium-trading-bot
     runtime: node
     region: ohio
-    plan: 0.5c-512mb
-    repo: https://github.com/forricherforpoorerllc-spec/v0-raydium-trading-bot
+    plan: starter
     branch: deploy/solana-launch-tools-production-2026-12-27
-    autoDeployTrigger: "off"
     buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
-    maxShutdownDelaySeconds: 300
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "22"
+        value: '22'
       - key: PERSISTENT_DATA_MOUNT
         value: /data
       - key: SESSION_DIR
@@ -38,37 +34,8 @@ services:
         value: /data/sessions/.spot-trade-fees
       - key: JUPITER_SPOT_PERSISTENT_JOURNAL_DIR
         value: /data/sessions/.authorized-spot-journal
-      - key: PLATFORM_FEE_BPS
-        value: "150"
-      - key: SLIPPAGE_MODE
-        value: auto
-      - key: SLIPPAGE_PERCENT
-        value: "5"
-      - key: JITO_TIP_LAMPORTS
-        value: "10000"
-      - key: JITO_BLOCK_ENGINE_URL
-        value: https://ny.mainnet.block-engine.jito.wtf
-      - key: JITO_ENABLED
-        value: "false"
-      - key: DRY_RUN
-        value: "false"
       - key: MAX_ACTIVE_SESSIONS_GLOBAL
-        value: "1"
-      - key: MAX_ACTIVE_SESSIONS_PER_USER
-        value: "1"
-      - key: RECOVERY_MONITOR_ENABLED
-        value: "true"
-      - key: TEMPORARY_SESSION_EXPIRY_ENABLED
-        value: "true"
-      - key: AUTO_SWEEP_ENABLED
-        value: "false"
-      - key: RECOVERY_CUSTODY_TRANSFERS_ENABLED
-        value: "false"
-      - key: AMM_V4_LIVE_ENABLED
-        value: "false"
-    # All wallet encryption, auth, owner, RPC, Pinata, Jupiter, cron and payee
-    # credentials remain under the existing service/environment-group settings.
-    # Omitting secrets prevents accidental rotation on Blueprint adoption.
+        value: '1'
     disk:
       name: session-data
       mountPath: /data
