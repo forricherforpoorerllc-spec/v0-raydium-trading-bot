@@ -6,7 +6,7 @@ describe('Raydium CPMM Token-2022 admission preflight',()=>{
     expect(()=>assertCpmmSupportedExtensions([
       ExtensionType.MetadataPointer,ExtensionType.TokenMetadata,
       ExtensionType.TransferFeeConfig,ExtensionType.InterestBearingConfig,
-      ExtensionType.ScaledUiAmount,
+      ExtensionType.ScaledUiAmountConfig,
     ])).not.toThrow()
     expect(()=>assertCpmmSupportedExtensions([])).not.toThrow()
   })

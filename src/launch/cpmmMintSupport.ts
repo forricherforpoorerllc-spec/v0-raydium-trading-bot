@@ -15,7 +15,7 @@ export const CPMM_TOKEN_2022_ALLOWED_EXTENSIONS=new Set<ExtensionType>([
   ExtensionType.MetadataPointer,
   ExtensionType.TokenMetadata,
   ExtensionType.InterestBearingConfig,
-  ExtensionType.ScaledUiAmount,
+  ExtensionType.ScaledUiAmountConfig,
 ])
 
 export function assertCpmmSupportedExtensions(extensions:readonly ExtensionType[]):void {
