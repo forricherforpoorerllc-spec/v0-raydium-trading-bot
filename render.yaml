@@ -7,8 +7,7 @@ services:
     runtime: node
     region: ohio
     plan: starter
-    branch: fix/revenue-path-completion-2026-12-27
-    autoDeployTrigger: 'off'
+    branch: deploy/solana-launch-tools-production-2026-12-27
     buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
@@ -43,29 +42,6 @@ services:
         value: /data/sessions/.authorized-spot-journal
       - key: MAX_ACTIVE_SESSIONS_GLOBAL
         value: '1'
-      # Existing fee, recovery and signing credentials are inherited from Render.
-      # Jito operator default now reaches trading workers.
-      - key: JITO_ENABLED
-        value: 'true'
-      # Commercial Jupiter UI must not inherit acceptance-only spending caps.
-      - key: JUPITER_SPOT_LIVE_PILOT_MODE
-        value: 'false'
-      # The customer's existing 12-hour generated-wallet expiry and consent-
-      # gated custody recovery require these two independent opt-ins.
-      - key: RECOVERY_MONITOR_ENABLED
-        value: 'true'
-      - key: TEMPORARY_SESSION_EXPIRY_ENABLED
-        value: 'true'
-      # Money-moving sweep remains OFF until the inherited funder key, payee,
-      # customer consent, and original fee/trade journals pass funded acceptance.
-      - key: AUTO_SWEEP_ENABLED
-        value: 'false'
-      - key: RECOVERY_CUSTODY_TRANSFERS_ENABLED
-        value: 'false'
-      # Raydium AMM v4 create+buyer Jito settlement still needs a funded
-      # public-mainnet pool-init/buy/fee proof. Never just remove the gate.
-      - key: AMM_V4_LIVE_ENABLED
-        value: 'false'
     disk:
       name: session-data
       mountPath: /data
