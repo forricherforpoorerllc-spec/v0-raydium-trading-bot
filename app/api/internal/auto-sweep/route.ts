@@ -7,8 +7,7 @@ import {
   LAMPORTS_PER_SOL,
 } from '@solana/web3.js'
 import {
-  TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID,
-  createCloseAccountInstruction,
+  TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getAccount,
 } from '@solana/spl-token'
 import bs58 from 'bs58'
 import { listRecoveryUsers, readRecoveryFile } from '@/lib/wallet-recovery'
@@ -24,6 +23,7 @@ import { verifiedCustodyConsent } from '@/lib/residual-custody-policy'
 import { custodyOperationId, prepareCustodyIntent, readCustodyIntent, confirmCustodyIntent } from '@/lib/residual-custody-ledger'
 import { listCustodyJournal, findCustodyAtomicOperation } from '@/src/custodyJournal'
 import { transferResidualTokenAccounts } from '@/lib/transfer-residual-tokens'
+import {prepareCustodyTokenAccountCloseInstructions} from '@/src/token2022CloseWithFees'
 import {sweepExpiredTemporaryWallets} from '@/lib/temporary-auto-recovery'
 
 // POST /api/internal/auto-sweep
@@ -127,15 +127,21 @@ async function closeTokenAccounts(
 
   for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
     const accounts = zeroAccounts.filter(a => a.programId.equals(programId))
-    for (let i = 0; i < accounts.length; i += 8) {
-      const batch = accounts.slice(i, i + 8)
+    // Token-2022 accounts may need harvest + close per account; bound
+    // signed packet size and leave original fee/rent accounting unchanged.
+    const batchSize=programId.equals(TOKEN_2022_PROGRAM_ID)?2:8
+    for (let i = 0; i < accounts.length; i += batchSize) {
+      const batch = accounts.slice(i, i + batchSize)
       const closeTx = new Transaction()
       for (const acc of batch) {
-        closeTx.add(createCloseAccountInstruction(
-          acc.pubkey,
-          keypair.publicKey, // Source receives rent before final custody transfer.
-          keypair.publicKey, [], programId,
-        ))
+        const liveAccount=await getAccount(connection,acc.pubkey,'confirmed',programId)
+        const instructions=prepareCustodyTokenAccountCloseInstructions({
+          account:liveAccount,programId,
+          owner:keypair.publicKey,
+          // Rent returns to source for the final exact-SOL recovery.
+          destination:keypair.publicKey,
+        })
+        closeTx.add(...instructions)
       }
       const walletBalance = await connection.getBalance(keypair.publicKey, 'confirmed')
       const exactFee = await getExactFee(closeTx, keypair.publicKey, connection)

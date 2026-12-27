@@ -7,7 +7,8 @@
  * are never retried: an operator must reconcile the original signatures.
  */
 import { Connection, Keypair, PublicKey, Transaction, SystemProgram } from '@solana/web3.js';
-import { createCloseAccountInstruction, createTransferCheckedInstruction } from '@solana/spl-token';
+import { createTransferCheckedInstruction, getAccount } from '@solana/spl-token';
+import {prepareCustodyTokenAccountCloseInstructions} from './token2022CloseWithFees';
 import bs58 from 'bs58';
 import chalk from 'chalk';
 import WalletWithNumber from './wallet';
@@ -121,10 +122,17 @@ export async function closeTokenAccountsAndSendBalance(
       }
 
       for (const account of emptied) {
-        const close = new Transaction().add(createCloseAccountInstruction(
-          account.address, admin.publicKey, owner, [], account.programId,
-        ));
-        await submitCustodyTransfer(connection, close, admin, [ownerKeypair]);
+        const liveAccount=await getAccount(connection,account.address,'confirmed',account.programId);
+        if(!liveAccount.mint.equals(account.mint))
+          throw Error('CUSTODY_CLOSE_MINT_CHANGED');
+        const instructions=prepareCustodyTokenAccountCloseInstructions({
+          account:liveAccount,programId:account.programId,
+          owner,destination:admin.publicKey,
+        });
+        // One signed, journaled transaction: harvest any mint-withheld
+        // Token-2022 fees before closing the account and recovering rent.
+        const close=new Transaction().add(...instructions);
+        await submitCustodyTransfer(connection,close,admin,[ownerKeypair]);
         const stillOpen = await connection.getAccountInfo(account.address, 'confirmed');
         if (stillOpen) {
           throw new Error('CUSTODY_CLOSE_ACCOUNT_UNVERIFIED: ' + account.address.toBase58());
