@@ -11,11 +11,17 @@ services:
     buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
+    domains:
+      - solanalaunchtools.com
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
         value: '22'
+      - key: SESSION_AUTH_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
       - key: PERSISTENT_DATA_MOUNT
         value: /data
       - key: SESSION_DIR
