@@ -12,6 +12,7 @@ import type {
   SwapEvent, Strategy, WalletInfo, PoolInfo, BotSettings,
 } from './types'
 import { buildSubprocessEnv } from './user-settings'
+import { resolveTradingWorkerInvocation } from './trading-worker-runtime'
 import { getConnectionWithFallback } from './rpc'
 import { backupWalletsVerified } from './wallet-recovery'
 import {lapWalletDisplaySol} from '../src/lapFeeBalance'
@@ -1063,19 +1064,15 @@ class SessionManager {
       throw Error('SESSION_EXISTING_CHILD_NOT_RECONCILED')
     }
 
-    const botDir = path.join(process.cwd(), 'src')
-    // Locate ts-node: check src/node_modules first, then root node_modules (most common after npm install)
-    const tsCandidates = [
-      path.join(botDir, 'node_modules', '.bin', 'ts-node'),
-      path.join(process.cwd(), 'node_modules', '.bin', 'ts-node'),
-    ]
-    const tsNodeBin = tsCandidates.find(p => fs.existsSync(p)) ?? tsCandidates[0]!
-    const tsConfig  = path.join(botDir, 'tsconfig.json')
-    const runner    = path.join(botDir, 'sessionRunner.ts')
-
+    // Production workers run precompiled JS, not a TS compiler per child.
+    // Missing build output aborts before any worker/PID/journal changes.
+    // Development retains the existing ts-node command.
+    const worker=resolveTradingWorkerInvocation({
+      cwd:process.cwd(),nodeEnv:process.env.NODE_ENV,
+      nodeExecutable:process.execPath,exists:fs.existsSync,
+    })
     const args = [
-      '--project', tsConfig,
-      runner,
+      ...worker.args,
       '--session-file', live.fileName,
       '--strategy', live.strategy,
     ]
@@ -1083,7 +1080,7 @@ class SessionManager {
       args.push('--lap', String(live.lap))
     }
 
-    const proc = spawn(tsNodeBin, args, {
+    const proc = spawn(worker.command, args, {
       cwd: process.cwd(),
       env: {...buildSubprocessEnv(live.userId),BOT_START_GATE:'1'} as unknown as NodeJS.ProcessEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
