@@ -8,6 +8,7 @@
  */
 import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js'
 import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
+import {readCpmmMint} from './cpmmMintSupport'
 import {Raydium,TxVersion,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC} from '@raydium-io/raydium-sdk-v2'
 import BN from 'bn.js'
 import {AtomicLaunchFee,appendAtomicLaunchFee,LaunchFeeAdjustedTransaction} from './atomicLaunchFee'
@@ -47,9 +48,9 @@ export async function buildVerifiedCpmmPoolOnly(params:{
   if(!Number.isSafeInteger(mintDecimals)||mintDecimals<0||mintDecimals>9)
     throw Error('CPMM_INVALID_DECIMALS')
   if(mint.equals(NATIVE_MINT))throw Error('CPMM_BASE_MINT_MUST_BE_NON_WSOL')
-  const mintInfo=await connection.getAccountInfo(mint,'confirmed')
-  if(!mintInfo?.owner.equals(TOKEN_PROGRAM_ID))
-    throw Error('CPMM_CLASSIC_SPL_MINT_REQUIRED')
+  const mintInfo=await readCpmmMint(connection,mint)
+  if(mintInfo.decimals!==mintDecimals)
+    throw Error('CPMM_MINT_DECIMALS_CHANGED')
   const cpmmProgram=await connection.getAccountInfo(CREATE_CPMM_POOL_PROGRAM,'confirmed')
   if(!cpmmProgram?.executable)throw Error('CPMM_REAL_PROGRAM_NOT_EXECUTABLE')
   const sdk=await Raydium.load({
@@ -62,10 +63,18 @@ export async function buildVerifiedCpmmPoolOnly(params:{
   if(!config||!Number.isSafeInteger(Number(config.createPoolFee))||
     Number(config.createPoolFee)<=0)
     throw Error('CPMM_STANDARD_CONFIG_INVALID')
+  // Raydium resolves Token-2022 transfer-fee metadata using its own mint
+  // adapter. Classic SPL keeps its original stable request shape.
+  const mintA=mintInfo.tokenStandard==='token2022'
+    ?await sdk.token.getTokenInfo(mint)
+    :{address:mint.toBase58(),decimals:mintDecimals,
+      programId:TOKEN_PROGRAM_ID.toBase58()}
+  if(mintInfo.tokenStandard==='token2022'&&
+     (!mintA||mintA.programId!==mintInfo.programId.toBase58()))
+    throw Error('CPMM_TOKEN_2022_SDK_MINT_PROGRAM_MISMATCH')
   const built=await sdk.cpmm.createPool({
     programId:CREATE_CPMM_POOL_PROGRAM,poolFeeAccount:CREATE_CPMM_POOL_FEE_ACC,
-    mintA:{address:mint.toBase58(),decimals:mintDecimals,
-      programId:TOKEN_PROGRAM_ID.toBase58()},
+    mintA,
     mintB:{address:NATIVE_MINT.toBase58(),decimals:9,
       programId:TOKEN_PROGRAM_ID.toBase58()},
     mintAAmount:new BN(tokenUnits.toString()),mintBAmount:new BN(solLamports.toString()),

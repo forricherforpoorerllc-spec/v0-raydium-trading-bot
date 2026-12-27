@@ -3,6 +3,10 @@ on:
   pull_request:
     branches:
       - seo/stage3b-free-tools-2026-12-17
+      - deploy/solana-launch-tools-production-2026-12-27
+  push:
+    branches:
+      - fix/revenue-path-completion-2026-12-27
   workflow_dispatch:
 permissions:
   contents: read

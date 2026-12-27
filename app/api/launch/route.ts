@@ -53,6 +53,7 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
+import {readCpmmMint} from '@/src/launch/cpmmMintSupport'
 import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
 import {AmmV4NativeBudgetError,quoteAmmV4WalletBudget,requireAmmV4NativeBudget} from '@/src/launch/ammV4PoolCostQuote'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
@@ -634,12 +635,9 @@ export async function POST(req: NextRequest) {
       ok:false,error:String(error?.message||error),
     },{status:400})}
   }
-  if(mode==='raydium'&&body.tokenStandard==='token2022'&&
-      (body.createPool!==false||Boolean(body.existingMintAddress)))
-    return NextResponse.json({ok:false,
-      error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
-      {status:400})
-
+  // CPMM supports eligible Token-2022 mints. Detect the actual mint owner
+  // on-chain in the CPMM builder, not from an untrusted browser selection.
+  // AMM v4/PumpSwap are different programs and retain their protocol checks.
   // Reject invalid pool size BEFORE creating a mint, reserving a paid
   // launch, uploading metadata, or submitting any transaction.
   if(mode==='raydium' && body.createPool!==false){
@@ -1977,13 +1975,11 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      let poolTokenDecimals = decimals
-      let poolTokenSupplyUnits = exactSplMintSupply(totalSupply,decimals)
-      if (body.existingMintAddress) {
-        const mintInfo = await getMint(connection, new PublicKey(mintAddress))
-        poolTokenDecimals = mintInfo.decimals
-        poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
-      }
+      // Read the mint's actual program and extensions, including fresh mints.
+      // Never infer SPL vs Token-2022 from the browser form.
+      const cpmmMint=await readCpmmMint(connection,new PublicKey(mintAddress))
+      const poolTokenDecimals=cpmmMint.decimals
+      const poolTokenSupplyUnits=cpmmMint.supply
 
       // Phase 2: Use the SAME signed CPMM adapter verified against Raydium's
       // actual program in Stance. The user-facing dashboard fee is calculated
