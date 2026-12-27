@@ -412,7 +412,7 @@ export default function CreateTokenPage() {
 
       {step === 1 && (
         <div className="flex flex-col gap-5">
-          <Field label="Token Program" required tip="Choose classic SPL or Token-2022. Raydium CPMM supports eligible mints from both token programs.">
+          <Field label="Token Program" required tip="Choose Classic SPL for broad compatibility, or Token-2022 for extended token features. You can add liquidity after creating your token.">
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={()=>setTokenStandard('spl')} aria-pressed={tokenStandard==='spl'}
                 className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='spl'?'border-primary bg-primary/10':'border-border'}`}>
@@ -423,11 +423,6 @@ export default function CreateTokenPage() {
                 Token-2022
               </button>
             </div>
-            {tokenStandard==='token2022' && (
-              <p className="text-xs text-amber-500 mt-2">
-                Token-2022 supports on-mint metadata. You can create a Raydium CPMM liquidity pool for eligible Token-2022 tokens.
-              </p>
-            )}
           </Field>
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Token Name" required tip="Full token name, max 32 chars.">
