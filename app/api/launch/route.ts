@@ -572,9 +572,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ok:false,error:'PUMPSWAP_INITIAL_BUY_NOT_VERIFIED_NO_SUBMISSION'},{status:422})
     if(body.tokenStandard==='token2022'||body.token2022TransferFee||body.createPool===false)
       return NextResponse.json({ok:false,error:'PumpSwap direct pool needs classic SPL mint and pool creation.'},{status:422})
-    if(body.burnLp||body.revokeMint||body.revokeFreeze)
+    // Independent mint and freeze authority revocations are supported after
+    // finalized pool+fee receipts. LP burn is not a PumpSwap pool action.
+    if(body.burnLp)
       return NextResponse.json({ok:false,
-        error:'PumpSwap direct pool post-launch LP burn, authority change or auto-trading is not enabled on this route.'},{status:422})
+        error:'PumpSwap pool liquidity does not use Raydium LP-token burning.'},{status:422})
     const amount=body.initialLiquiditySol,pct=body.liquidityTokenPct
     if(typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||
       typeof pct!=='number'||!Number.isFinite(pct)||pct<=0||pct>100)
@@ -1238,6 +1240,28 @@ export async function POST(req: NextRequest) {
           ?'PumpSwap direct pool finalized; platform fee '+(feeProven?'confirmed':'needs review')
           :'Original direct PumpSwap pool outcome unresolved; do not retry',
       })
+      // Independent owner-authorized follow-up actions only after finalized
+      // pool and fee receipts. A failure never triggers a second pool/fee.
+      const postLaunchTxs:string[]=[]
+      const postLaunchErrors:string[]=[]
+      if((body.revokeMint||body.revokeFreeze)&&(!finalized||!feeProven)){
+        postLaunchErrors.push('Mint/freeze authority changes are pending pool-fee confirmation. Reconcile the original launch; do not create another pool.')
+      }else if(finalized&&feeProven){
+        for(const [requested,type,label] of [
+          [body.revokeMint,AuthorityType.MintTokens,'Mint'],
+          [body.revokeFreeze,AuthorityType.FreezeAccount,'Freeze'],
+        ] as const){
+          if(!requested)continue
+          try{
+            const signature=await revokeAuthority(adminKeypair,mint.toBase58(),
+              type,connection,launchRecoveryId)
+            if(signature)postLaunchTxs.push(signature)
+          }catch(error:any){
+            postLaunchErrors.push(label+' authority requires confirmation: '+
+              String(error?.message||error).slice(0,160))
+          }
+        }
+      }
       let tradingSession:{sessionId:string;status:'created'|'starting';error?:string}|undefined
       let tradingNote:string|undefined
       if(body.startTrading){
@@ -1265,7 +1289,8 @@ export async function POST(req: NextRequest) {
       if(finalized){
         recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
           tradingSessionId:tradingSession?.sessionId,
-          note:tradingNote,
+          note:[tradingNote,...postLaunchErrors].filter(Boolean).join(' ')||undefined,
+          postLaunchTxs,postLaunchErrors,
           platformFeeStatus:feeProven?'confirmed':'needs_review',
           platformFeeSignature:signature,
         })
@@ -1284,7 +1309,7 @@ export async function POST(req: NextRequest) {
           platformFeeStatus:feeProven?'confirmed':'needs_review',
           platformFeeSignature:signature,
           wrappedSolLamports:built.wsolTopUpLamports.toString(),
-          snipeCount:0,tradingSession,tradingNote,
+          snipeCount:0,tradingSession,tradingNote,postLaunchTxs,postLaunchErrors,
           note:'PumpSwap direct pool created for existing SPL token.'
         }
       },{status:finalized?200:202})
