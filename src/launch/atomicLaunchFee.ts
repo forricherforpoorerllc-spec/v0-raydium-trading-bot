@@ -38,7 +38,7 @@ export function appendAtomicLaunchFee(
   payer:Keypair,
   additionalSigners:Keypair[],
   fee:AtomicLaunchFee|null,
-  options?:{addressLookupTableAccounts?:AddressLookupTableAccount[];recentBlockhash?:string;additionalInstructions?:TransactionInstruction[]},
+  options?:{addressLookupTableAccounts?:AddressLookupTableAccount[];recentBlockhash?:string},
 ):LaunchFeeAdjustedTransaction{
   validateAtomicLaunchFee(fee,payer.publicKey)
   // Next.js and src install separate copies of @solana/web3.js.
@@ -68,7 +68,7 @@ export function appendAtomicLaunchFee(
     throw Error('LAUNCH_ATOMIC_FEE_UNEXPECTED_PAYER')
   // No duplicate fee instruction: fee settlement is wholly embedded in the
   // signed creation transaction, so reruns must reconcile this same signature.
-  const nextInstructions:TransactionInstruction[]=[...decoded.instructions,...(options?.additionalInstructions||[])]
+  const nextInstructions:TransactionInstruction[]=[...decoded.instructions]
   if(fee && fee.lamports>0){
     for(const ix of nextInstructions){
       if(!ix.programId.equals(SystemProgram.programId))continue
