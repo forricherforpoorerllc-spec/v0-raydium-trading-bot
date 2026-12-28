@@ -593,6 +593,10 @@ export async function POST(req: NextRequest) {
   // Never substitute a pool-only launch when purchases were requested.
   if(mode==='raydium'){
     if((body.snipeCount??0)>0){
+      if(body.tokenStandard==='token2022')
+        return NextResponse.json({ok:false,
+          error:'Token-2022 Create Pool & Snipe is not available: Raydium CPMM starts swapping only after pool creation, and AMM v4 cannot accept Token-2022. No pool or buyer transaction was submitted.'
+        },{status:422})
       // The verified one-bundle AMM v4 adapter is scoped to an EXISTING SPL
       // mint. Minting a new token is a separate irreversible operation.
       // Never silently run the older two-stage CPMM pool+later-buy fallback.
@@ -605,7 +609,7 @@ export async function POST(req: NextRequest) {
           error:'AMMV4_ATOMIC_LAUNCH_REQUIRES_REAL_ONCHAIN_TEST: a preview cannot prove buyer fills.',
         },{status:422})
       if(body.burnLp||body.startTrading||body.revokeMint||body.revokeFreeze||
-         body.tokenStandard==='token2022'||body.token2022TransferFee||body.createPool===false)
+         body.token2022TransferFee||body.createPool===false)
         return NextResponse.json({ok:false,
           error:'AMMV4_UNVERIFIED_POST_LAUNCH_OPTION: use an existing classic SPL mint and pool+buyers only.',
         },{status:422})
@@ -634,11 +638,6 @@ export async function POST(req: NextRequest) {
       ok:false,error:String(error?.message||error),
     },{status:400})}
   }
-  if(mode==='raydium'&&body.tokenStandard==='token2022'&&
-      (body.createPool!==false||Boolean(body.existingMintAddress)))
-    return NextResponse.json({ok:false,
-      error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
-      {status:400})
 
   // Reject invalid pool size BEFORE creating a mint, reserving a paid
   // launch, uploading metadata, or submitting any transaction.
@@ -1980,9 +1979,14 @@ export async function POST(req: NextRequest) {
       let poolTokenDecimals = decimals
       let poolTokenSupplyUnits = exactSplMintSupply(totalSupply,decimals)
       if (body.existingMintAddress) {
-        const mintInfo = await getMint(connection, new PublicKey(mintAddress))
-        poolTokenDecimals = mintInfo.decimals
-        poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
+        const existingMint=new PublicKey(mintAddress)
+        const account=await connection.getAccountInfo(existingMint,'confirmed')
+        if(!account || (!account.owner.equals(TOKEN_PROGRAM_ID) &&
+          !account.owner.equals(TOKEN_2022_PROGRAM_ID)))
+          throw Error('RAYDIUM_POOL_REQUIRES_SPL_OR_TOKEN2022_MINT')
+        const mintInfo=await getMint(connection,existingMint,'confirmed',account.owner)
+        poolTokenDecimals=mintInfo.decimals
+        poolTokenSupplyUnits=BigInt(mintInfo.supply.toString())
       }
 
       // Phase 2: Use the SAME signed CPMM adapter verified against Raydium's

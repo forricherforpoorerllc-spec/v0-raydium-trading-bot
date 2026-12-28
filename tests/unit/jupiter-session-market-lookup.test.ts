@@ -8,10 +8,10 @@ import {getMint} from '@solana/spl-token';
 
 jest.mock('@/lib/auth',()=>({requireAuth:()=>null}));
 jest.mock('@/lib/rpc',()=>({getConnectionWithFallback:jest.fn(async()=>({}))}));
-jest.mock('@/src/walletTokenCustody',()=>({resolveTokenProgram:jest.fn(async()=>({}))}));
+jest.mock('@/src/walletTokenCustody',()=>({resolveTokenProgram:jest.fn(async()=>jest.requireActual('@solana/spl-token').TOKEN_PROGRAM_ID)}));
 jest.mock('@/src/pool-keys',()=>({getPoolInfoForToken:jest.fn()}));
 jest.mock('@/src/jupiterQuote',()=>({getJupiterRouteQuote:jest.fn()}));
-jest.mock('@solana/spl-token',()=>({getMint:jest.fn()}));
+jest.mock('@solana/spl-token',()=>({...jest.requireActual('@solana/spl-token'),getMint:jest.fn()}));
 
 const mint='J8xJDFv4WL4JaFqWqiEwmE5NY44mYcCH7ZxjxmeJJXbU';
 const SOL='So11111111111111111111111111111111111111112';
