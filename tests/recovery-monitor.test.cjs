@@ -59,6 +59,12 @@ test('an unresolved review cannot starve unrelated authorized recovery; status r
       NODE_ENV: 'production', DRY_RUN: 'false' }
     stop = startRecoveryMonitor({env,log:{info(){},error(){}},fetcher: async url => {
       calls.push(url)
+      if (url.endsWith('/api/internal/session-expiry')) return {
+        ok: true, json: async()=>({
+          due:0,stopRequested:0,expired:0,blocked:0,
+          legacySkipped:0,transfers:0,
+        }),
+      }
       if (url.endsWith('/api/internal/recovery-review')) return {
         ok: false, json: async()=>({
           ...report,ok:false,due:2,authorizedDue:1,authorizedFunded:1,
@@ -75,10 +81,10 @@ test('an unresolved review cannot starve unrelated authorized recovery; status r
     assert.equal(typeof scheduled,'function')
     scheduled()
     for(let i=0;i<30;i++){
-      if(calls.length===2 && readStatus(statusPath(env))?.state==='incomplete')break
+      if(calls.length===3 && readStatus(statusPath(env))?.state==='incomplete')break
       await new Promise(resolve=>setImmediate(resolve))
     }
-    assert.deepEqual(calls.map(x=>x.split('/').pop()),['recovery-review','auto-sweep'])
+    assert.deepEqual(calls.map(x=>x.split('/').pop()),['session-expiry','recovery-review','auto-sweep'])
     const state=readStatus(statusPath(env))
     assert.equal(state.state,'incomplete')
     assert.equal(state.sweep.walletsSwept,1)
