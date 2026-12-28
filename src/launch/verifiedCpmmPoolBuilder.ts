@@ -111,7 +111,21 @@ export async function buildVerifiedCpmmPoolOnly(params:{
     throw Error('CPMM_SDK_INCOMPLETE_CREATE_TRANSACTION')
   if(await connection.getAccountInfo(addr.poolId,'confirmed'))
     throw Error('CPMM_POOL_ALREADY_EXISTS_ABORT')
-  const signed=appendAtomicLaunchFee(tx,owner,(built as any).signers||[],fee)
+  // Raydium mainnet CPMM builds may compile into live Address Lookup Tables.
+  // Preserve/resolve every table before decompiling and adding the atomic
+  // platform fee. Local BPF test accounts often compile without any LUTs.
+  const lookups=tx.message.addressTableLookups||[]
+  const tables=await Promise.all(lookups.map(async(lookup:{accountKey:PublicKey})=>{
+    const result=await connection.getAddressLookupTable(lookup.accountKey,{
+      commitment:'confirmed'
+    })
+    if(!result.value || !result.value.key.equals(lookup.accountKey))
+      throw Error('CPMM_MAINNET_ADDRESS_LOOKUP_TABLE_UNAVAILABLE')
+    return result.value
+  }))
+  const signed=appendAtomicLaunchFee(tx,owner,(built as any).signers||[],fee,{
+    addressLookupTableAccounts:tables
+  })
   return {
     ...signed,
     poolId:addr.poolId,lpMint:addr.lpMint,
