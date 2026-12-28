@@ -311,9 +311,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
 
           <div className="flex items-center gap-2">
-            <Link href="/dashboard/volume" className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/20">
-              <TrendingUp className="h-4 w-4" /> Volume Bot
-            </Link>
             {/* SOL Price */}
             {sol && (
               <div className="hidden sm:flex items-center gap-1.5 text-sm border border-border rounded-md px-2.5 py-1.5 bg-background font-mono">
