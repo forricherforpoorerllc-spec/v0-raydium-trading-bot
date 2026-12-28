@@ -14,6 +14,12 @@ import { HelpTooltip, PAGE_HELP } from "@/lib/dashboard-help"
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
   {
+    label: "Volume",
+    items: [
+      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Set up & monitor volume sessions" },
+    ],
+  },
+  {
     label: "Pump.fun",
     items: [
       { href: "/dashboard/pumpfun",      icon: Rocket,     label: "Launch Token",       sub: "Create a token on Pump.fun" },
@@ -26,12 +32,6 @@ const NAV_SECTIONS = [
       { href: "/dashboard/create-token",  icon: Coins,      label: "Create Token",       sub: "Create a Solana token" },
       { href: "/dashboard/create-pool",   icon: Droplets,   label: "Create Liquidity Pool", sub: "Add liquidity on Raydium" },
       { href: "/dashboard/launchlab",     icon: Rocket,     label: "LaunchLab",          sub: "Launch on Raydium’s curve" },
-    ],
-  },
-  {
-    label: "Volume",
-    items: [
-      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Set up & monitor volume sessions" },
     ],
   },
   {
@@ -311,6 +311,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
 
           <div className="flex items-center gap-2">
+            <Link href="/dashboard/volume" className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/20">
+              <TrendingUp className="h-4 w-4" /> Volume Bot
+            </Link>
             {/* SOL Price */}
             {sol && (
               <div className="hidden sm:flex items-center gap-1.5 text-sm border border-border rounded-md px-2.5 py-1.5 bg-background font-mono">
