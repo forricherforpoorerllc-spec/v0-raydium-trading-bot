@@ -1,12 +1,12 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {isSameOriginSpotJson} from '@/lib/spot-origin';
 import {statusAuthorizedStandaloneJupiterSpot} from '@/src/jupiterSpotFlow';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store, max-age=0'};
 const respond=(v:unknown,status=200)=>NextResponse.json(v,{status,headers});
 export async function POST(req:NextRequest){
-  if(req.headers.get('origin')!==req.nextUrl.origin||
-     !req.headers.get('content-type')?.startsWith('application/json'))
+  if(!isSameOriginSpotJson(req))
     return respond({ok:false,error:'Request not authorized.'},403);
   try{
     if(Number(req.headers.get('content-length')||0)>20000)
