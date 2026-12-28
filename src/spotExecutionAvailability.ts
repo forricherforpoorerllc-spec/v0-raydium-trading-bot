@@ -8,7 +8,7 @@ import {createHmac} from 'crypto';
 
 function safeSecret(value:unknown):value is string{
   return typeof value==='string' && value.length>=32 &&
-    !/^(.)\\1+$/.test(value);
+    new Set(value).size>1;
 }
 
 /** Derive a domain-separated spot HMAC key from the already provisioned
