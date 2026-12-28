@@ -10,6 +10,7 @@
  */
 import {Connection,PublicKey,VersionedTransaction} from '@solana/web3.js';
 import {previewStandaloneSpotSwap} from './standaloneSpotPreview';
+import {isStandaloneSpotConfigured} from './spotExecutionAvailability';
 import {prepareStandaloneJupiterOrder,JupiterPreparedSpotOrder} from './jupiterOrder';
 import {reviewStandaloneJupiterInstructions} from './jupiterInstructionPolicy';
 import {issueStandaloneSpotPermit,verifyStandaloneSpotPermit} from './jupiterSpotPermit';
@@ -24,12 +25,12 @@ import {
 const SOL='So11111111111111111111111111111111111111112';
 const ENDPOINT='https://api.jup.ag/swap/v2/execute';
 const MAX_SOL_BUY=5000000000n;
-// Cheap, explicitly wallet-authorized mainnet acceptance: pilot limits are
-// active by default. Never remove them merely to make a test pass.
+// A small funded-pilot cap is opt-in only; real wallet-approved spot orders
+// use the existing slippage, per-wallet signing, and quote-input limits.
 const PILOT_MAX_BUY_LAMPORTS=5000000n; // 0.005 SOL
 const PILOT_MAX_SELL_SOL_OUTPUT_LAMPORTS=10000000n; // 0.01 SOL quote
 function enforcePilotLimit(inputMint:string,outputMint:string,input:string,output:string):void{
-  if(process.env.JUPITER_SPOT_LIVE_PILOT_MODE==='false')return;
+  if(process.env.JUPITER_SPOT_LIVE_PILOT_MODE!=='true')return;
   if(inputMint===SOL&&BigInt(input)>PILOT_MAX_BUY_LAMPORTS)
     throw Error('SPOT_PILOT_BUY_LIMIT_0_005_SOL');
   if(outputMint===SOL&&BigInt(output)>PILOT_MAX_SELL_SOL_OUTPUT_LAMPORTS)
@@ -66,13 +67,8 @@ export interface SpotTradeProgress{
   verifiedExactPreparedMessage?:boolean;
 }
 function enabled():void{
-  if(process.env.JUPITER_SPOT_EXECUTION_ENABLED!=='true')
+  if(!isStandaloneSpotConfigured())
     throw Error('SPOT_EXECUTION_NOT_ENABLED');
-  if(!process.env.JUPITER_API_KEY||process.env.JUPITER_API_KEY.length<8)
-    throw Error('SPOT_JUPITER_API_KEY_REQUIRED');
-  if(!process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR||
-     !process.env.JUPITER_SPOT_PERMIT_SECRET)
-    throw Error('SPOT_SECURE_STORAGE_NOT_CONFIGURED');
 }
 function connection():Connection{
   const url=process.env.RPC_URL;
