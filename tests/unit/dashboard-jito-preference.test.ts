@@ -22,9 +22,9 @@ describe('dashboard Jito toggle reaches actual subprocess environment',()=>{
       else process.env[key]=value
     }
   })
-  it('uses manual default OFF even when server-wide environment is ON',()=>{
+  it('uses the operator-enabled Jito default for new sessions',()=>{
     expect(ALLOWED_KEYS).toContain('JITO_ENABLED')
-    expect(buildSubprocessEnv(uid).JITO_ENABLED).toBe('false')
+    expect(buildSubprocessEnv(uid).JITO_ENABLED).toBe('true')
   })
   it('persists ON then OFF and passes the exact saved choice into new workers',()=>{
     saveUserSettings(uid,{JITO_ENABLED:validateSettingValue('JITO_ENABLED','true')})

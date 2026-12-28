@@ -82,9 +82,9 @@ export function buildSubprocessEnv(userId: string): Record<string, string> {
   )
   const env: Record<string, string | undefined> = {
     ...process.env as Record<string, string | undefined>,
-    // Jito is a per-user manual opt-in, OFF for new sessions by default.
-    // A persisted dashboard choice overrides this only for the new child.
-    JITO_ENABLED: 'false',
+    // Honor the operator's production Jito default. Explicit per-user
+    // dashboard preferences still override it without changing other users.
+    JITO_ENABLED: process.env.JITO_ENABLED==='true'?'true':'false',
     ...overrides,
   }
 

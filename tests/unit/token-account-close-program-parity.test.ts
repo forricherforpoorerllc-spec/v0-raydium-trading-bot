@@ -28,8 +28,12 @@ describe('Real mainnet-tested classic SPL and Token-2022 cleanup: close only ver
   expect(()=>prepareVerifiedEmptyAtaClose({...args(TOKEN_2022_PROGRAM_ID),ata:Keypair.generate().publicKey})).toThrow(/IDENTITY_MISMATCH/)
   expect(()=>prepareVerifiedEmptyAtaClose({...args(TOKEN_2022_PROGRAM_ID),closeAuthority:Keypair.generate().publicKey})).toThrow(/AUTHORITY_MISMATCH/)
  })
- test('withheld Token-2022 transfer fees cannot be accidentally lost during close',()=>{
-  expect(()=>prepareVerifiedEmptyAtaClose({...args(TOKEN_2022_PROGRAM_ID),withheldFeeAmount:10n}))
-   .toThrow(/WITHHELD_TRANSFER_FEES_REMAIN/)
+ test('protocol-withheld Token-2022 fees are harvested before ATA close in one transaction',()=>{
+  const built=prepareVerifiedEmptyAtaClose({...args(TOKEN_2022_PROGRAM_ID),withheldFeeAmount:10n})
+  expect(built.transaction.instructions).toHaveLength(2)
+  expect(built.transaction.instructions[0].programId.equals(TOKEN_2022_PROGRAM_ID)).toBe(true)
+  expect(built.transaction.instructions[1].keys[0].pubkey.equals(args(TOKEN_2022_PROGRAM_ID).ata)).toBe(true)
+  expect(()=>prepareVerifiedEmptyAtaClose({...args(TOKEN_2022_PROGRAM_ID),withheldFeeAmount:-1n}))
+   .toThrow(/WITHHELD_FEE_INVALID/)
  })
 })

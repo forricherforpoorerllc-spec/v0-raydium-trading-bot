@@ -33,6 +33,10 @@ export function assertSupportedTokenCustodyMintExtensions(extensions: ExtensionT
   const readOnlyMetadata = new Set<ExtensionType>([
     ExtensionType.MetadataPointer,
     ExtensionType.TokenMetadata,
+    // Raydium CPMM-supported Token-2022 extensions, with raw-unit custody.
+    ExtensionType.TransferFeeConfig,
+    ExtensionType.InterestBearingConfig,
+    ExtensionType.ScaledUiAmountConfig,
   ]);
   for (const ext of extensions) {
     if (!readOnlyMetadata.has(ext)) {
@@ -41,7 +45,11 @@ export function assertSupportedTokenCustodyMintExtensions(extensions: ExtensionT
   }
 }
 export function assertSupportedTokenCustodyAccountExtensions(extensions: ExtensionType[]): void {
-  const permitted = new Set<ExtensionType>([ExtensionType.ImmutableOwner]);
+  // Token-2022 fee mints initialize TransferFeeAmount on every account.
+  // A separate, atomic harvest is required before closing such accounts.
+  const permitted = new Set<ExtensionType>([
+    ExtensionType.ImmutableOwner,ExtensionType.TransferFeeAmount,
+  ]);
   for (const ext of extensions) {
     if (!permitted.has(ext)) {
       throw new Error('Unsupported Token-2022 account extension for custody transfer: ' + ExtensionType[ext]);

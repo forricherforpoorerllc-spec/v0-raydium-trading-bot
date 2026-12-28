@@ -161,7 +161,7 @@ export default function LaunchPage() {
   } | null>(null)
   const [walletStatusLoading, setWalletStatusLoading] = useState(false)
   const [result, setResult] = useState<{
-    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; graduation?: {phase:string;note:string;canonicalDestinationPool:string|null;destinationPoolProgramVerified:boolean;safeToAssumeTradableDestination:false}; graduationNote?:string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[];
+    mintAddress: string; poolId?: string; bundleStatus: string; snipeCount: number; bundleId?: string; submissionTransport?:string; note?: string; graduation?: {phase:string;note:string;canonicalDestinationPool:string|null;destinationPoolProgramVerified:boolean;safeToAssumeTradableDestination:false}; graduationNote?:string; recoveryId?: string; lpBurnStatus?: string; lpBurnSignature?: string; platformFeeStatus?:string; platformFeeSignature?:string; postLaunchErrors?: string[]; postLaunchTxs?: string[];
     tradingSession?:{sessionId:string;status:'created'|'starting'};tradingNote?:string
   } | null>(null)
 
@@ -525,8 +525,8 @@ export default function LaunchPage() {
         initialLiquiditySol: mode !== "pumpfun" ? parseFloat(initialLiquiditySol) : undefined,
         liquidityTokenPct: mode !== "pumpfun" ? parseFloat(liquidityTokenPct) : undefined,
         burnLp:mode === "raydium" && !raydiumExistingSnipe ? burnLp : false,
-        revokeMint:mode==="pumpswap"||mode==="launchlab"||raydiumExistingSnipe?false:revokeMint,
-        revokeFreeze:mode==="pumpswap"||mode==="launchlab"||raydiumExistingSnipe?false:revokeFreeze,
+        revokeMint:mode==="launchlab"||raydiumExistingSnipe?false:revokeMint,
+        revokeFreeze:mode==="launchlab"||raydiumExistingSnipe?false:revokeFreeze,
         jitoTipLamports: parseInt(jitoTip) || 100_000,
         dryRun,
       })
@@ -552,6 +552,7 @@ export default function LaunchPage() {
         platformFeeStatus:d.platformFeeStatus,
         platformFeeSignature:d.platformFeeSignature,
         postLaunchErrors:d.postLaunchErrors,
+        postLaunchTxs:d.postLaunchTxs,
         tradingSession:d.tradingSession,
         tradingNote:d.tradingNote,
       })
@@ -765,7 +766,7 @@ export default function LaunchPage() {
               className="w-32 bg-input border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-primary" />
           </Field>
           <p className="text-sm text-muted-foreground">
-            Requires classic SPL tokens already held by this launch wallet. Your quote SOL is wrapped inside the pool-creation transaction. No launch buys or authority changes are included.
+            Requires classic SPL tokens already held by this launch wallet. Your SOL is wrapped inside the pool-creation transaction. You may revoke mint or freeze authority after your pool and its service-fee receipt are confirmed.
           </p>
         </Section>
       ) : (
@@ -858,7 +859,7 @@ export default function LaunchPage() {
       )}
 
       {/* Post-launch actions */}
-      {mode!=="pumpswap"&&mode!=="launchlab"&&!raydiumExistingSnipe&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
+      {mode!=="launchlab"&&!raydiumExistingSnipe&&<Section title="Post-Launch Actions" icon={ShieldCheck} sub="Run only after original launch confirmation">
         <Toggle checked={revokeMint} onChange={setRevokeMint}
           label="Revoke Mint Authority"
           sub="setAuthority(mintAddress, null) — prevents anyone from minting new tokens" />
@@ -1174,6 +1175,25 @@ export default function LaunchPage() {
                 {result.tradingNote}
               </div>
             )}
+            {(result.postLaunchTxs?.length||result.postLaunchErrors?.length) ? (
+              <div className="p-3 rounded-md bg-background border border-border col-span-full text-sm">
+                <p className="font-semibold mb-1">Requested token authority updates</p>
+                {result.postLaunchTxs?.map((sig,i)=>(
+                  <a key={sig} className="block text-primary underline break-all"
+                    href={`https://solscan.io/tx/${sig}`}
+                    target="_blank" rel="noopener noreferrer">
+                    Verified authority transaction {i+1}
+                  </a>
+                ))}
+                {result.postLaunchErrors?.map((message,i)=>(
+                  <div key={i} role="alert"
+                    className="mt-2 flex items-start gap-2 rounded-md border border-amber-400/30 bg-amber-400/5 p-2 text-amber-500">
+                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                    <span>{message}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {result.platformFeeStatus && result.platformFeeStatus!=='not-charged' && (
               <div className="p-3 rounded-md bg-background border border-border col-span-full">
                 <p className="text-muted-foreground mb-1">Launch platform fee</p>

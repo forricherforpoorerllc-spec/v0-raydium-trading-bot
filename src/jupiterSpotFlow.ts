@@ -24,12 +24,13 @@ import {
 const SOL='So11111111111111111111111111111111111111112';
 const ENDPOINT='https://api.jup.ag/swap/v2/execute';
 const MAX_SOL_BUY=5000000000n;
-// Cheap, explicitly wallet-authorized mainnet acceptance: pilot limits are
-// active by default. Never remove them merely to make a test pass.
+// Bounded pilot transactions remain opt-in for acceptance testing. Production
+// customer transactions use explicit external-wallet authorization and signed
+// permits; do not silently impose a pilot-only 0.005 SOL commercial limit.
 const PILOT_MAX_BUY_LAMPORTS=5000000n; // 0.005 SOL
 const PILOT_MAX_SELL_SOL_OUTPUT_LAMPORTS=10000000n; // 0.01 SOL quote
 function enforcePilotLimit(inputMint:string,outputMint:string,input:string,output:string):void{
-  if(process.env.JUPITER_SPOT_LIVE_PILOT_MODE==='false')return;
+  if(process.env.JUPITER_SPOT_LIVE_PILOT_MODE!=='true')return;
   if(inputMint===SOL&&BigInt(input)>PILOT_MAX_BUY_LAMPORTS)
     throw Error('SPOT_PILOT_BUY_LIMIT_0_005_SOL');
   if(outputMint===SOL&&BigInt(output)>PILOT_MAX_SELL_SOL_OUTPUT_LAMPORTS)

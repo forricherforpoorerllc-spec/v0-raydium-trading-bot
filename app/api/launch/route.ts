@@ -53,6 +53,8 @@ import { submitCustodyTransfer } from '@/src/custodySettlement'
 import { planExactSolDistribution } from '@/src/rotationFunding'
 import {exactCpmmPoolAmounts} from '@/src/launch/cpmmLiquidityUnits'
 import {buildVerifiedCpmmPoolOnly} from '@/src/launch/verifiedCpmmPoolBuilder'
+import {readCpmmMint} from '@/src/launch/cpmmMintSupport'
+import {settleConfirmedPoolAuthorityChanges} from '@/lib/pool-authority-followups'
 import {buildVerifiedAmmV4CreateAndInitialBuys} from '@/src/launch/verifiedAmmV4BundleBuilder'
 import {AmmV4NativeBudgetError,quoteAmmV4WalletBudget,requireAmmV4NativeBudget} from '@/src/launch/ammV4PoolCostQuote'
 import {buildVerifiedPumpSwapDirectPool,PUMPSWAP_PROGRAM_ID} from '@/src/launch/verifiedPumpSwapPoolBuilder'
@@ -571,9 +573,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ok:false,error:'PUMPSWAP_INITIAL_BUY_NOT_VERIFIED_NO_SUBMISSION'},{status:422})
     if(body.tokenStandard==='token2022'||body.token2022TransferFee||body.createPool===false)
       return NextResponse.json({ok:false,error:'PumpSwap direct pool needs classic SPL mint and pool creation.'},{status:422})
-    if(body.burnLp||body.revokeMint||body.revokeFreeze)
+    // Independent mint and freeze authority revocations are supported after
+    // finalized pool+fee receipts. LP burn is not a PumpSwap pool action.
+    if(body.burnLp)
       return NextResponse.json({ok:false,
-        error:'PumpSwap direct pool post-launch LP burn, authority change or auto-trading is not enabled on this route.'},{status:422})
+        error:'PumpSwap pool liquidity does not use Raydium LP-token burning.'},{status:422})
     const amount=body.initialLiquiditySol,pct=body.liquidityTokenPct
     if(typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||
       typeof pct!=='number'||!Number.isFinite(pct)||pct<=0||pct>100)
@@ -634,12 +638,9 @@ export async function POST(req: NextRequest) {
       ok:false,error:String(error?.message||error),
     },{status:400})}
   }
-  if(mode==='raydium'&&body.tokenStandard==='token2022'&&
-      (body.createPool!==false||Boolean(body.existingMintAddress)))
-    return NextResponse.json({ok:false,
-      error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
-      {status:400})
-
+  // CPMM supports eligible Token-2022 mints. Detect the actual mint owner
+  // on-chain in the CPMM builder, not from an untrusted browser selection.
+  // AMM v4/PumpSwap are different programs and retain their protocol checks.
   // Reject invalid pool size BEFORE creating a mint, reserving a paid
   // launch, uploading metadata, or submitting any transaction.
   if(mode==='raydium' && body.createPool!==false){
@@ -1240,6 +1241,18 @@ export async function POST(req: NextRequest) {
           ?'PumpSwap direct pool finalized; platform fee '+(feeProven?'confirmed':'needs review')
           :'Original direct PumpSwap pool outcome unresolved; do not retry',
       })
+      // Only receipts from the original confirmed pool/fee authorize later
+      // independent owner-signed mint/freeze changes. Fee cannot double-charge.
+      const authorityChanges=await settleConfirmedPoolAuthorityChanges({
+        mintRequested:body.revokeMint===true,
+        freezeRequested:body.revokeFreeze===true,
+        poolFinalized:finalized,platformFeeConfirmed:feeProven,
+        revoke:kind=>revokeAuthority(adminKeypair,mint.toBase58(),
+          kind==='mint'?AuthorityType.MintTokens:AuthorityType.FreezeAccount,
+          connection,launchRecoveryId),
+      })
+      const postLaunchTxs=authorityChanges.signatures
+      const postLaunchErrors=authorityChanges.errors
       let tradingSession:{sessionId:string;status:'created'|'starting';error?:string}|undefined
       let tradingNote:string|undefined
       if(body.startTrading){
@@ -1267,7 +1280,8 @@ export async function POST(req: NextRequest) {
       if(finalized){
         recordConfirmedLaunchOutcome(launchUserId,launchRecoveryId,{
           tradingSessionId:tradingSession?.sessionId,
-          note:tradingNote,
+          note:[tradingNote,...postLaunchErrors].filter(Boolean).join(' ')||undefined,
+          postLaunchTxs,postLaunchErrors,
           platformFeeStatus:feeProven?'confirmed':'needs_review',
           platformFeeSignature:signature,
         })
@@ -1286,7 +1300,7 @@ export async function POST(req: NextRequest) {
           platformFeeStatus:feeProven?'confirmed':'needs_review',
           platformFeeSignature:signature,
           wrappedSolLamports:built.wsolTopUpLamports.toString(),
-          snipeCount:0,tradingSession,tradingNote,
+          snipeCount:0,tradingSession,tradingNote,postLaunchTxs,postLaunchErrors,
           note:'PumpSwap direct pool created for existing SPL token.'
         }
       },{status:finalized?200:202})
@@ -1977,13 +1991,11 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      let poolTokenDecimals = decimals
-      let poolTokenSupplyUnits = exactSplMintSupply(totalSupply,decimals)
-      if (body.existingMintAddress) {
-        const mintInfo = await getMint(connection, new PublicKey(mintAddress))
-        poolTokenDecimals = mintInfo.decimals
-        poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
-      }
+      // Read the mint's actual program and extensions, including fresh mints.
+      // Never infer SPL vs Token-2022 from the browser form.
+      const cpmmMint=await readCpmmMint(connection,new PublicKey(mintAddress))
+      const poolTokenDecimals=cpmmMint.decimals
+      const poolTokenSupplyUnits=cpmmMint.supply
 
       // Phase 2: Use the SAME signed CPMM adapter verified against Raydium's
       // actual program in Stance. The user-facing dashboard fee is calculated

@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "npm --prefix src ci --omit=dev --no-audit --no-fund && next build",
+    "build": "npm --prefix src ci --omit=dev --no-audit --no-fund && ./src/node_modules/.bin/tsc --project src/tsconfig.json --outDir src/dist && (test -f src/dist/sessionRunner.js || test -f src/dist/src/sessionRunner.js) && next build",
     "start": "node scripts/start-with-monitor.cjs",
     "lint": "next lint",
     "test": "jest --config jest.config.js --testPathPattern=tests/unit",

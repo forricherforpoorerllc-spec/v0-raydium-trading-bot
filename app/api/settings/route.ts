@@ -15,7 +15,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const settings=loadUserSettings(userId)
-    return NextResponse.json({ok:true,data:settings},{
+    // The UI must match the actual trading subprocess default. A saved user
+    // opt-out always wins, even when the operator enables Jito globally.
+    const effective={...settings,
+      JITO_ENABLED:settings.JITO_ENABLED ??
+        (process.env.JITO_ENABLED==='true'?'true':'false'),
+    }
+    return NextResponse.json({ok:true,data:effective},{
       headers:{'Cache-Control':'no-store'},
     })
   } catch {

@@ -424,7 +424,7 @@ function CreatePoolInner() {
         snipeSolPerWallet:mode==="pool+snipe"?snipeSolPerWalletNum:0.1,
         jitoTipLamports:mode==="pool+snipe"?100_000:undefined,
         revokeMint:false,revokeFreeze:false,
-        tokenStandard:"spl",
+        // Pool creator identifies SPL vs Token-2022 from the mint's owner.
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
         tradingWalletCount: startTrading ? tradingWalletCount : undefined,

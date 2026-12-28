@@ -24,6 +24,8 @@ beforeAll(()=>{
   process.env.JUPITER_SPOT_PERMIT_SECRET='secure-test-secret-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789';
   process.env.JUPITER_SPOT_PERSISTENT_JOURNAL_DIR=directory;
   process.env.JUPITER_SPOT_EXECUTION_ENABLED='true';
+  // Preserve explicit pilot regression coverage after changing customer default.
+  process.env.JUPITER_SPOT_LIVE_PILOT_MODE='true';
   process.env.JUPITER_API_KEY='fake-jupiter-api-key-no-live-calls';
 });
 afterAll(()=>{process.env=original;fs.rmSync(directory,{recursive:true,force:true});});
