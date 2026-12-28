@@ -634,11 +634,6 @@ export async function POST(req: NextRequest) {
       ok:false,error:String(error?.message||error),
     },{status:400})}
   }
-  if(mode==='raydium'&&body.tokenStandard==='token2022'&&
-      (body.createPool!==false||Boolean(body.existingMintAddress)))
-    return NextResponse.json({ok:false,
-      error:'Token-2022 pool deployment is not yet verified. Use mint-only, without an existing mint.'},
-      {status:400})
 
   // Reject invalid pool size BEFORE creating a mint, reserving a paid
   // launch, uploading metadata, or submitting any transaction.
@@ -1980,9 +1975,14 @@ export async function POST(req: NextRequest) {
       let poolTokenDecimals = decimals
       let poolTokenSupplyUnits = exactSplMintSupply(totalSupply,decimals)
       if (body.existingMintAddress) {
-        const mintInfo = await getMint(connection, new PublicKey(mintAddress))
-        poolTokenDecimals = mintInfo.decimals
-        poolTokenSupplyUnits = BigInt(mintInfo.supply.toString())
+        const existingMint=new PublicKey(mintAddress)
+        const account=await connection.getAccountInfo(existingMint,'confirmed')
+        if(!account || (!account.owner.equals(TOKEN_PROGRAM_ID) &&
+          !account.owner.equals(TOKEN_2022_PROGRAM_ID)))
+          throw Error('RAYDIUM_POOL_REQUIRES_SPL_OR_TOKEN2022_MINT')
+        const mintInfo=await getMint(connection,existingMint,'confirmed',account.owner)
+        poolTokenDecimals=mintInfo.decimals
+        poolTokenSupplyUnits=BigInt(mintInfo.supply.toString())
       }
 
       // Phase 2: Use the SAME signed CPMM adapter verified against Raydium's
