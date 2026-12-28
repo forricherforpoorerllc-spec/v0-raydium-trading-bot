@@ -255,10 +255,13 @@ function CreatePoolInner() {
     // A market listing alone does not establish SPL/Token-2022 compatibility.
     const verified=tokenCard?.token?.address===address ? tokenCard : await lookupToken(address)
     if (!verified) return
-    if (verified.token?.standard!=="spl") {
-      setTokenError(verified.token?.standard==="token2022"
-        ? "This is a Token-2022 mint. The current pool creator supports classic SPL mints only. Token-2022 needs a supported CPMM integration; the AMM v4 pool-and-buy route cannot accept it."
-        : "We could not verify this mint's token program on Solana. Please try again before funding a pool.")
+    const standard=verified.token?.standard
+    if (standard!=="spl" && standard!=="token2022") {
+      setTokenError("We could not verify this mint's token program on Solana. Please try again before funding a pool.")
+      return
+    }
+    if (standard==="token2022" && mode==="pool+snipe") {
+      setTokenError("Raydium AMM v4 cannot pool Token-2022 mints. Its CPMM route supports pool creation, but CPMM cannot execute buys in the creation slot. Choose Create Pool Only for this mint.")
       return
     }
     setTokenError("")
@@ -424,7 +427,7 @@ function CreatePoolInner() {
         snipeSolPerWallet:mode==="pool+snipe"?snipeSolPerWalletNum:0.1,
         jitoTipLamports:mode==="pool+snipe"?100_000:undefined,
         revokeMint:false,revokeFreeze:false,
-        tokenStandard:"spl",
+        tokenStandard:tokenCard?.token?.standard==="token2022"?"token2022":"spl",
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
         tradingWalletCount: startTrading ? tradingWalletCount : undefined,
@@ -503,7 +506,7 @@ function CreatePoolInner() {
             : mode === "pool+snipe"
             ? "Creates an AMM v4 pool and 1–3 initial buys in one Jito bundle. A pending or unverified bundle is never reported as a successful launch."
             : mode === "pool"
-            ? "Deploy a Raydium CPMM pool for your token."
+            ? "Deploy a Raydium CPMM pool for an eligible SPL or Token-2022 mint."
             : "Choose your flow below, or "}
           {!mode && <Link href="/dashboard/create-token" className="text-primary hover:underline">create a token first</Link>}
         </p>
@@ -547,7 +550,7 @@ function CreatePoolInner() {
               <div>
                 <p className="font-semibold text-sm mb-1">Create Pool Only</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Just deploy the CPMM liquidity pool. You can start the volume bot later from the dashboard.
+                  Deploy a Raydium CPMM liquidity pool for an eligible classic SPL or Token-2022 token.
                 </p>
               </div>
             </div>
