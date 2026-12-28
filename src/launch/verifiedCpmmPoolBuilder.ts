@@ -6,7 +6,7 @@
  * Caller must create/fund the mint, mint-owner ATA and liquidity BEFORE
  * calling. This module never broadcasts or collects any fee by itself.
  */
-import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js'
+import {Connection,Keypair,PublicKey} from '@solana/web3.js'
 import {ExtensionType,getExtensionTypes,getMint,NATIVE_MINT,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token'
 import {Raydium,TxVersion,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC} from '@raydium-io/raydium-sdk-v2'
 import BN from 'bn.js'
@@ -105,8 +105,10 @@ export async function buildVerifiedCpmmPoolOnly(params:{
   })
   const addr=(built as any).extInfo?.address
   const tx=(built as any).transaction
-  if(!(tx instanceof VersionedTransaction)||!addr?.poolId||!addr?.lpMint||
-    !addr?.vaultA||!addr?.vaultB)
+  // src/ and app/ can resolve different copies of web3.js. Verify the
+  // actual serialized v0 transaction instead of using instanceof across them.
+  if(!tx || tx.version!==0 || typeof tx.serialize!=='function' ||
+     !addr?.poolId||!addr?.lpMint||!addr?.vaultA||!addr?.vaultB)
     throw Error('CPMM_SDK_INCOMPLETE_CREATE_TRANSACTION')
   if(await connection.getAccountInfo(addr.poolId,'confirmed'))
     throw Error('CPMM_POOL_ALREADY_EXISTS_ABORT')
