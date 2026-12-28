@@ -34,11 +34,11 @@ test('requires an absolute configured status path', () => {
   assert.throws(() => statusPath({}))
   assert.throws(() => statusPath({ SESSION_DIR: 'relative' }))
 })
-test('disabled monitor and invalid configuration never call network', () => {
+test('nonproduction monitor and invalid production configuration never call network', () => {
   const fetcher = () => { throw Error('unexpected network') }
   startRecoveryMonitor({ env: {}, fetcher })()
   let logged = false
-  startRecoveryMonitor({ env: { RECOVERY_MONITOR_ENABLED: 'true' }, fetcher, log: { error: () => { logged = true } } })()
+  startRecoveryMonitor({ env: { NODE_ENV: 'production' }, fetcher, log: { error: () => { logged = true } } })()
   assert.equal(logged, true)
 })
 
@@ -56,8 +56,7 @@ test('an unresolved review cannot starve unrelated authorized recovery; status r
   let stop = () => {}
   try {
     const env = { SESSION_DIR: dir, PORT: '3000', CRON_SECRET: 'local-only',
-      RECOVERY_MONITOR_ENABLED: 'true', AUTO_SWEEP_ENABLED: 'true',
-      RECOVERY_CUSTODY_TRANSFERS_ENABLED: 'true', DRY_RUN: 'false' }
+      NODE_ENV: 'production', DRY_RUN: 'false' }
     stop = startRecoveryMonitor({env,log:{info(){},error(){}},fetcher: async url => {
       calls.push(url)
       if (url.endsWith('/api/internal/recovery-review')) return {
