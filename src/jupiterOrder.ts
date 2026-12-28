@@ -122,7 +122,7 @@ export async function prepareStandaloneJupiterOrder(
   const fetchImpl = options.fetchImpl ?? fetch;
   // Share Jupiter's free-tier 1 RPS budget across both the quote and order APIs.
   // Injected/mock fetches bypass the gate; /execute uses its separate bucket.
-  if (!options.fetchImpl) await waitForJupiterGeneralApiBudget();
+  if (!options.fetchImpl) await waitForJupiterGeneralApiBudget(Boolean(apiKey));
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
   let response: Response;
