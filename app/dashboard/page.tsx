@@ -354,6 +354,14 @@ export default function DashboardOverview() {
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full">
           {[
             {
+              href: "/dashboard/volume",
+              icon: Activity,
+              title: "Volume Bot",
+              desc: "Configure or open a volume session for an existing token.",
+              accent: "border-buy/30 hover:bg-buy/5",
+              iconCls: "text-buy bg-buy/10",
+            },
+            {
               href: "/dashboard/pumpfun",
               icon: Flame,
               title: "Launch on Pump.fun",
@@ -392,14 +400,6 @@ export default function DashboardOverview() {
               desc: "Add liquidity to an existing classic Solana token on PumpSwap.",
               accent: "border-primary/30 hover:bg-primary/5",
               iconCls: "text-primary bg-primary/10",
-            },
-            {
-              href: "/dashboard/volume",
-              icon: Activity,
-              title: "Volume Bot",
-              desc: "Configure or open a volume session for an existing token.",
-              accent: "border-buy/30 hover:bg-buy/5",
-              iconCls: "text-buy bg-buy/10",
             },
           ].map((card) => (
             <Link
