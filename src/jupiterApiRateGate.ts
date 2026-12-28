@@ -1,7 +1,7 @@
 /**
  * One shared, budget-aware gate for Jupiter general API GET requests.
  *
- * The free Jupiter tier has a one-request-per-second general endpoint limit.
+ * Jupiter's keyless tier is 0.5 RPS; the free keyed tier is 1 RPS.
  * A displayed quote, server-side re-quote, and signed /order can otherwise
  * arrive in the same second and fail on 429 before any user can trade.
  *
@@ -10,6 +10,7 @@
  * trade submissions, signs, or broadcasts any transaction.
  */
 export const JUPITER_GENERAL_API_MIN_INTERVAL_MS=1100;
+export const JUPITER_KEYLESS_API_MIN_INTERVAL_MS=2100;
 const MAX_QUEUED_REQUESTS=8;
 const SHARED_KEY=Symbol.for('solana.jupiter.v2.generalApiBudgetGate');
 type Gate={tail:Promise<void>;nextAt:number;waiting:number};
@@ -22,7 +23,9 @@ function gate():Gate {
   }
   return value;
 }
-export async function waitForJupiterGeneralApiBudget():Promise<void>{
+export async function waitForJupiterGeneralApiBudget(
+  hasApiKey:boolean=Boolean(process.env.JUPITER_API_KEY)
+):Promise<void>{
   const state=gate();
   if(state.waiting>=MAX_QUEUED_REQUESTS)
     throw Error('JUPITER_GENERAL_API_BUDGET_QUEUE_FULL');
@@ -35,7 +38,8 @@ export async function waitForJupiterGeneralApiBudget():Promise<void>{
   try{
     const delay=Math.max(0,state.nextAt-Date.now());
     if(delay>0)await new Promise<void>(resolve=>setTimeout(resolve,delay));
-    state.nextAt=Date.now()+JUPITER_GENERAL_API_MIN_INTERVAL_MS;
+    state.nextAt=Date.now()+(hasApiKey?
+      JUPITER_GENERAL_API_MIN_INTERVAL_MS:JUPITER_KEYLESS_API_MIN_INTERVAL_MS);
   }finally{
     state.waiting--;
     release();
