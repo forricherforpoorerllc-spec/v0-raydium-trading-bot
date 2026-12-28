@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { PublicKey } from '@solana/web3.js'
-import { getMint } from '@solana/spl-token'
+import { getMint, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token'
 import { getConnectionWithFallback } from '@/lib/rpc'
 import { resolveTokenProgram } from '@/src/walletTokenCustody'
 import { getPoolInfoForToken } from '@/src/pool-keys'
@@ -57,7 +57,8 @@ export async function GET(req:NextRequest) {
     (async()=>{
       const conn=await getConnectionWithFallback()
       const program=await resolveTokenProgram(conn,mint)
-      return getMint(conn,mint,'confirmed',program)
+      const mintInfo=await getMint(conn,mint,'confirmed',program)
+      return {mintInfo,standard:program.equals(TOKEN_2022_PROGRAM_ID)?'token2022':'spl'}
     })(),
     // Read-only quote for Jupiter-aggregated venues (including pools that
     // DexScreener/Raydium haven't indexed). No taker/signing or broadcast.
@@ -67,7 +68,8 @@ export async function GET(req:NextRequest) {
 
   const pairs=marketResult.status==='fulfilled'?marketResult.value:[]
   const pool=poolResult.status==='fulfilled'?poolResult.value:null
-  const mintInfo=mintResult.status==='fulfilled'?mintResult.value:null
+  const mintLookup=mintResult.status==='fulfilled'?mintResult.value:null
+  const mintInfo=mintLookup?.mintInfo??null
   const jupiterQuote=jupiterResult.status==='fulfilled'?jupiterResult.value:null
   const available=pairs.filter((pair:any)=>pair?.chainId==='solana' &&
     (pair?.baseToken?.address===address||pair?.quoteToken?.address===address))
@@ -123,6 +125,7 @@ export async function GET(req:NextRequest) {
       symbol:displayToken?.symbol||'',
       address,
       decimals:mintInfo?.decimals??null,
+      standard:mintLookup?.standard??null,
       logoUrl:metadataPair?.info?.imageUrl||null,
     },
     priceUsd:market.priceUsd,
