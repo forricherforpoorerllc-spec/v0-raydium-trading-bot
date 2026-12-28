@@ -27,7 +27,7 @@ describe('Edge middleware and Node route owner identity agree', () => {
     const newlyIssued = response.cookies.get('uid')?.value
     // An old unsigned user ID never authorizes its original sessions.
     // The browser may receive a fresh signed visitor identity instead.
-    expect(newlyIssued).toMatch(/^v1\\./)
+    expect(newlyIssued).toMatch(/^v1[.]/)
     const request = new NextRequest('https://example.com/api/sessions', {
       headers: {cookie: 'uid=' + newlyIssued},
     })
