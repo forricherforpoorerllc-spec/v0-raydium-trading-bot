@@ -21,7 +21,7 @@ export function requireAuth(req: NextRequest): NextResponse | null {
   const userId = getUserId(req)
   if (!userId) {
     return NextResponse.json(
-      { ok: false, error: 'No user identity — clear cookies and refresh' },
+      { ok: false, error: 'Your session could not be verified. Refresh the page and try again. If you have a previous session, use Restore Access.' },
       { status: 401 },
     )
   }
