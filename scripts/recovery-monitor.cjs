@@ -54,7 +54,9 @@ function normalizeReport(value) {
 }
 
 function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, log = console, port = env.PORT || '3000' } = {}) {
-  if (env.RECOVERY_MONITOR_ENABLED !== 'true') return () => {}
+  // Production recovery scheduling is standard behavior, not an operator opt-in.
+  // Development and tests never start the unattended money-moving monitor.
+  if (env.NODE_ENV !== 'production') return () => {}
   const secret = env.CRON_SECRET
   const parsedPort = Number(port)
   if (!secret || !Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
@@ -83,7 +85,8 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
       const timeout = setTimeout(() => controller.abort(), 285000)
       try {
         let expiration = null
-        if (env.TEMPORARY_SESSION_EXPIRY_ENABLED === 'true') {
+        // Temporary-session expiry is part of every production review cycle.
+        {
           const expiryResponse = await fetcher(
             'http://127.0.0.1:' + parsedPort + '/api/internal/session-expiry', {
               method: 'POST', headers: { authorization: 'Bearer ' + secret },
@@ -117,9 +120,9 @@ function startRecoveryMonitor({ env = process.env, fetcher = globalThis.fetch, l
         // eligible generated wallets. The sweep endpoint independently
         // rechecks consent, due times, worker status and original signatures
         // for EVERY wallet. Keep the review's aggregate failure status.
-        if (env.AUTO_SWEEP_ENABLED === 'true' &&
-            env.RECOVERY_CUSTODY_TRANSFERS_ENABLED === 'true' &&
-            env.DRY_RUN !== 'true') {
+        // The endpoint verifies each wallet's explicit consent, expiry, verified
+        // ownership and original custody receipts. DRY_RUN never broadcasts.
+        if (env.DRY_RUN !== 'true') {
           const sweepResponse = await fetcher(
             'http://127.0.0.1:' + parsedPort + '/api/internal/auto-sweep', {
               method: 'POST', headers: { authorization: 'Bearer ' + secret },
