@@ -33,12 +33,12 @@ describe('Live launch cannot use ephemeral recovery storage',()=>{
  })
 })
 
-describe('Independent AMM v4 live release gate',()=>{
- test.each([undefined,'false','TRUE','1',''])('production rejects absent or invalid opt-in %s',(value)=>{
-  expect(liveAmmV4ReleaseIssue({NODE_ENV:'production',AMM_V4_LIVE_ENABLED:value})).toMatch(/not enabled/)
+describe('Production AMM v4 availability is code-defined',()=>{
+ test.each([undefined,'false','TRUE','1',''])('legacy opt-in cannot disable a built production route: %s',(value)=>{
+  expect(liveAmmV4ReleaseIssue({NODE_ENV:'production',AMM_V4_LIVE_ENABLED:value})).toBeNull()
  })
- test('production requires explicit true and test mode preserves validator acceptance',()=>{
-  expect(liveAmmV4ReleaseIssue({NODE_ENV:'production',AMM_V4_LIVE_ENABLED:'true'})).toBeNull()
+ test('test and production use the same signed-route safety checks',()=>{
   expect(liveAmmV4ReleaseIssue({NODE_ENV:'test'})).toBeNull()
+  expect(liveAmmV4ReleaseIssue({NODE_ENV:'production'})).toBeNull()
  })
 })
