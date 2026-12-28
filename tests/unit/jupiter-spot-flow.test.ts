@@ -442,7 +442,8 @@ describe('visible preview and signed order price consistency',()=>{
       order:jest.fn(async()=>f.prepared) as any,
     })).rejects.toThrow('SPOT_DISPLAYED_QUOTE_EXPIRED_OR_INVALID');
   });
-  test('pilot budget limits prevent larger buys and sells even before wallet signing',async()=>{
+  test('opt-in pilot budget limits prevent larger buys and sells even before wallet signing',async()=>{
+    process.env.JUPITER_SPOT_LIVE_PILOT_MODE='true';
     const buy=order('buy'),sell=order('sell');
     const buyOrder=jest.fn(async()=>buy.prepared),sellOrder=jest.fn(async()=>sell.prepared);
     await expect(prepareAuthorizedStandaloneJupiterSpot({
