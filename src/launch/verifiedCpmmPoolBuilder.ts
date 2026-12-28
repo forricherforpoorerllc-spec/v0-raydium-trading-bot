@@ -6,8 +6,8 @@
  * Caller must create/fund the mint, mint-owner ATA and liquidity BEFORE
  * calling. This module never broadcasts or collects any fee by itself.
  */
-import {Connection,Keypair,PublicKey,VersionedTransaction} from '@solana/web3.js'
-import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token'
+import {Connection,Keypair,PublicKey,SystemProgram,VersionedTransaction} from '@solana/web3.js'
+import {ExtensionType,getExtensionTypes,getMint,NATIVE_MINT,TOKEN_PROGRAM_ID,TOKEN_2022_PROGRAM_ID} from '@solana/spl-token'
 import {Raydium,TxVersion,CREATE_CPMM_POOL_PROGRAM,CREATE_CPMM_POOL_FEE_ACC} from '@raydium-io/raydium-sdk-v2'
 import BN from 'bn.js'
 import {AtomicLaunchFee,appendAtomicLaunchFee,LaunchFeeAdjustedTransaction} from './atomicLaunchFee'
@@ -30,6 +30,10 @@ export interface VerifiedCpmmPoolCreation extends LaunchFeeAdjustedTransaction{
   protocolFeeLamports:bigint
   protocolFeeReceiver:PublicKey
   feeConfigId:PublicKey
+  authority:PublicKey
+  observationId:PublicKey
+  mintProgramId:PublicKey
+  tradeFeeRateMillionths:bigint
 }
 
 export async function buildVerifiedCpmmPoolOnly(params:{
@@ -40,6 +44,8 @@ export async function buildVerifiedCpmmPoolOnly(params:{
   tokenUnits:bigint
   solLamports:bigint
   fee:AtomicLaunchFee|null
+  /** Funding fresh initial-buy wallets in the signed pool transaction. */
+  buyerFunding?:{recipient:PublicKey;lamports:number}[]
 }):Promise<VerifiedCpmmPoolCreation>{
   const {owner,connection,mint,mintDecimals,tokenUnits,solLamports,fee}=params
   checkUnits(tokenUnits,'TOKEN_LIQUIDITY')
@@ -48,8 +54,28 @@ export async function buildVerifiedCpmmPoolOnly(params:{
     throw Error('CPMM_INVALID_DECIMALS')
   if(mint.equals(NATIVE_MINT))throw Error('CPMM_BASE_MINT_MUST_BE_NON_WSOL')
   const mintInfo=await connection.getAccountInfo(mint,'confirmed')
-  if(!mintInfo?.owner.equals(TOKEN_PROGRAM_ID))
-    throw Error('CPMM_CLASSIC_SPL_MINT_REQUIRED')
+  if(!mintInfo || (!mintInfo.owner.equals(TOKEN_PROGRAM_ID) &&
+    !mintInfo.owner.equals(TOKEN_2022_PROGRAM_ID)))
+    throw Error('CPMM_SPL_OR_TOKEN2022_MINT_REQUIRED')
+  const mintProgramId=mintInfo.owner
+  const actualMint=await getMint(connection,mint,'confirmed',mintProgramId)
+  if(actualMint.decimals!==mintDecimals)throw Error('CPMM_MINT_DECIMALS_MISMATCH')
+  if(mintProgramId.equals(TOKEN_2022_PROGRAM_ID)){
+    // Mirror Raydium CPMM's on-chain extension allow-list, rather than
+    // allowing an incompatible mint to consume the pool fee and then revert.
+    const accepted=new Set([
+      ExtensionType.TransferFeeConfig,ExtensionType.MetadataPointer,
+      ExtensionType.TokenMetadata,ExtensionType.InterestBearingConfig,
+      ExtensionType.ScaledUiAmount,
+    ])
+    if(getExtensionTypes(actualMint.tlvData).some(ext=>!accepted.has(ext)))
+      throw Error('CPMM_TOKEN2022_UNSUPPORTED_MINT_EXTENSION')
+  }
+  const buyerFunding=params.buyerFunding||[]
+  if(buyerFunding.length>3 || new Set(buyerFunding.map(v=>v.recipient.toBase58())).size!==buyerFunding.length ||
+     buyerFunding.some(v=>!Number.isSafeInteger(v.lamports)||v.lamports<=0||
+       v.recipient.equals(owner.publicKey)))
+    throw Error('CPMM_INVALID_ATOMIC_BUYER_FUNDING')
   const cpmmProgram=await connection.getAccountInfo(CREATE_CPMM_POOL_PROGRAM,'confirmed')
   if(!cpmmProgram?.executable)throw Error('CPMM_REAL_PROGRAM_NOT_EXECUTABLE')
   const sdk=await Raydium.load({
@@ -62,10 +88,13 @@ export async function buildVerifiedCpmmPoolOnly(params:{
   if(!config||!Number.isSafeInteger(Number(config.createPoolFee))||
     Number(config.createPoolFee)<=0)
     throw Error('CPMM_STANDARD_CONFIG_INVALID')
+  const tradeFeeRateMillionths=BigInt(String((config as any).tradeFeeRate))
+  if(tradeFeeRateMillionths<0n||tradeFeeRateMillionths>=1_000_000n)
+    throw Error('CPMM_INVALID_LIVE_CONFIG_TRADE_FEE')
   const built=await sdk.cpmm.createPool({
     programId:CREATE_CPMM_POOL_PROGRAM,poolFeeAccount:CREATE_CPMM_POOL_FEE_ACC,
     mintA:{address:mint.toBase58(),decimals:mintDecimals,
-      programId:TOKEN_PROGRAM_ID.toBase58()},
+      programId:mintProgramId.toBase58()},
     mintB:{address:NATIVE_MINT.toBase58(),decimals:9,
       programId:TOKEN_PROGRAM_ID.toBase58()},
     mintAAmount:new BN(tokenUnits.toString()),mintBAmount:new BN(solLamports.toString()),
@@ -80,14 +109,21 @@ export async function buildVerifiedCpmmPoolOnly(params:{
     throw Error('CPMM_SDK_INCOMPLETE_CREATE_TRANSACTION')
   if(await connection.getAccountInfo(addr.poolId,'confirmed'))
     throw Error('CPMM_POOL_ALREADY_EXISTS_ABORT')
-  const signed=appendAtomicLaunchFee(tx,owner,(built as any).signers||[],fee)
+  const signed=appendAtomicLaunchFee(tx,owner,(built as any).signers||[],fee,{
+    additionalInstructions:buyerFunding.map(v=>SystemProgram.transfer({
+      fromPubkey:owner.publicKey,toPubkey:v.recipient,lamports:v.lamports,
+    })),
+  })
   return {
     ...signed,
     poolId:addr.poolId,lpMint:addr.lpMint,
-    baseVault:addr.vaultA,quoteVault:addr.vaultB,
+    baseVault:addr.mintA.address===mint.toBase58()?addr.vaultA:addr.vaultB,
+    quoteVault:addr.mintA.address===mint.toBase58()?addr.vaultB:addr.vaultA,
     mint,liquidityTokenUnits:tokenUnits,liquiditySolLamports:solLamports,
     protocolFeeLamports:BigInt(String(config.createPoolFee)),
     protocolFeeReceiver:CREATE_CPMM_POOL_FEE_ACC,
-    feeConfigId:new PublicKey(config.id)
+    feeConfigId:new PublicKey(config.id),
+    authority:addr.authority,observationId:addr.observationId,
+    mintProgramId,tradeFeeRateMillionths,
   }
 }
