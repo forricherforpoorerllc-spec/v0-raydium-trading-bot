@@ -219,14 +219,28 @@ function CreatePoolInner() {
     try {
       const res = await api.lookupToken(address)
       setTokenCard(res.data)
+      return res.data
     } catch (e: any) {
-      setTokenError(e.message || "Token lookup failed"); setTokenCard(null)
+      setTokenError(e.message || "We couldn't verify this token. Check its mint address and try again."); setTokenCard(null)
+      return null
     } finally { setTokenLoading(false) }
   }
 
-  const validateToken = () => {
-    if (!tokenAddress.trim()) { setTokenError("Token address is required"); return false }
-    return true
+  const validateToken = async () => {
+    const address=tokenAddress.trim()
+    if (!address) { setTokenError("Enter your token mint address to continue."); return }
+    // Verify the mint's actual on-chain program before showing funding steps.
+    // A market listing alone does not establish SPL/Token-2022 compatibility.
+    const verified=tokenCard?.token?.address===address ? tokenCard : await lookupToken(address)
+    if (!verified) return
+    if (verified.token?.standard!=="spl") {
+      setTokenError(verified.token?.standard==="token2022"
+        ? "This is a Token-2022 mint. The current pool creator supports classic SPL mints only. Token-2022 needs a supported CPMM integration; the AMM v4 pool-and-buy route cannot accept it."
+        : "We could not verify this mint's token program on Solana. Please try again before funding a pool.")
+      return
+    }
+    setTokenError("")
+    setStep(2)
   }
   const validatePool = () => {
     if (!adminPrivateKey.trim()) { setDeployError("Admin private key is required"); return false }
@@ -541,7 +555,7 @@ function CreatePoolInner() {
         <div className="flex flex-col gap-5">
           <Field label="Token Address" required tip="Paste a Solana mint address. Metadata is auto-fetched.">
             <div className="flex gap-2">
-              <input value={tokenAddress} onChange={(e) => setTokenAddress(e.target.value)} className={INPUT_CLS} placeholder="Token mint address" />
+              <input value={tokenAddress} onChange={(e) => { setTokenAddress(e.target.value); setTokenCard(null); setTokenError("") }} className={INPUT_CLS} placeholder="Token mint address" />
               <button type="button" onClick={() => lookupToken(tokenAddress.trim())} disabled={tokenLoading}
                 className="shrink-0 px-3 py-2 rounded-md border border-border text-xs hover:bg-secondary transition-colors disabled:opacity-50">
                 {tokenLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Lookup"}
@@ -561,13 +575,13 @@ function CreatePoolInner() {
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">Lookup optional. You can proceed with a valid mint address.</p>
+              <p className="text-xs text-muted-foreground">Enter a mint address and press Next. We'll check that the token is compatible before asking you to fund a pool.</p>
             )}
           </div>
 
           <div className="flex gap-3">
             <button onClick={() => { setStep(0); setMode(null) }} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
-            <button onClick={() => { if (validateToken()) setStep(2) }} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+            <button onClick={() => { void validateToken() }} disabled={tokenLoading} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50">
               Next <ChevronRight className="w-4 h-4" />
             </button>
           </div>
