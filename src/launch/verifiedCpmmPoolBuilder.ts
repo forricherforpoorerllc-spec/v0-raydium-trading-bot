@@ -14,6 +14,25 @@ import {AtomicLaunchFee,appendAtomicLaunchFee,LaunchFeeAdjustedTransaction} from
 
 const MAX_U64=(1n<<64n)-1n
 
+/** Match the Raydium CPMM on-chain mint-program and Token-2022 extension rules. */
+export function assertRaydiumCpmmMintCompatibility(
+  mintProgramId:PublicKey,mintDecimals:number,actualDecimals:number,
+  extensions:readonly ExtensionType[],
+):void{
+  if(!mintProgramId.equals(TOKEN_PROGRAM_ID)&&!mintProgramId.equals(TOKEN_2022_PROGRAM_ID))
+    throw Error('CPMM_SPL_OR_TOKEN2022_MINT_REQUIRED')
+  if(mintDecimals!==actualDecimals)throw Error('CPMM_MINT_DECIMALS_MISMATCH')
+  if(mintProgramId.equals(TOKEN_2022_PROGRAM_ID)){
+    const accepted=new Set([
+      ExtensionType.TransferFeeConfig,ExtensionType.MetadataPointer,
+      ExtensionType.TokenMetadata,ExtensionType.InterestBearingConfig,
+      ExtensionType.ScaledUiAmount,
+    ])
+    if(extensions.some(ext=>!accepted.has(ext)))
+      throw Error('CPMM_TOKEN2022_UNSUPPORTED_MINT_EXTENSION')
+  }
+}
+
 function checkUnits(amount:bigint,what:string):void{
   if(typeof amount!=='bigint'||amount<=0n||amount>MAX_U64)
     throw Error('CPMM_INVALID_'+what+'_AMOUNT')
@@ -56,18 +75,10 @@ export async function buildVerifiedCpmmPoolOnly(params:{
     throw Error('CPMM_SPL_OR_TOKEN2022_MINT_REQUIRED')
   const mintProgramId=mintInfo.owner
   const actualMint=await getMint(connection,mint,'confirmed',mintProgramId)
-  if(actualMint.decimals!==mintDecimals)throw Error('CPMM_MINT_DECIMALS_MISMATCH')
-  if(mintProgramId.equals(TOKEN_2022_PROGRAM_ID)){
-    // Mirror Raydium CPMM's on-chain extension allow-list, rather than
-    // allowing an incompatible mint to consume the pool fee and then revert.
-    const accepted=new Set([
-      ExtensionType.TransferFeeConfig,ExtensionType.MetadataPointer,
-      ExtensionType.TokenMetadata,ExtensionType.InterestBearingConfig,
-      ExtensionType.ScaledUiAmount,
-    ])
-    if(getExtensionTypes(actualMint.tlvData).some(ext=>!accepted.has(ext)))
-      throw Error('CPMM_TOKEN2022_UNSUPPORTED_MINT_EXTENSION')
-  }
+  assertRaydiumCpmmMintCompatibility(
+    mintProgramId,mintDecimals,actualMint.decimals,
+    mintProgramId.equals(TOKEN_2022_PROGRAM_ID)?getExtensionTypes(actualMint.tlvData):[],
+  )
   const cpmmProgram=await connection.getAccountInfo(CREATE_CPMM_POOL_PROGRAM,'confirmed')
   if(!cpmmProgram?.executable)throw Error('CPMM_REAL_PROGRAM_NOT_EXECUTABLE')
   const sdk=await Raydium.load({
