@@ -2454,6 +2454,17 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const authErr=(await import('@/lib/auth')).requireAuth(req)
   if(authErr)return authErr
+  // Preflight availability is read-only and uses the exact same release and
+  // persistence checks as the POST route. Do not expose secret values.
+  if(req.nextUrl.searchParams.get('capabilities')==='1'){
+    const persistenceReady=!liveLaunchPersistenceIssue()
+    return NextResponse.json({ok:true,data:{
+      ammV4PoolAndBuysReady:persistenceReady&&!liveAmmV4ReleaseIssue(),
+      cpmmPoolOnlyReady:persistenceReady,
+      token2022CpmmPoolReady:false,
+      token2022PoolAndBuysReady:false,
+    }},{headers:{'Cache-Control':'private, no-store, max-age=0'}})
+  }
   const userId=getUserId(req)
   const requestId=req.nextUrl.searchParams.get('requestId') || ''
   if(!userId || !requestId)return NextResponse.json({ok:false,error:'Recovery reference required'},{status:400})
