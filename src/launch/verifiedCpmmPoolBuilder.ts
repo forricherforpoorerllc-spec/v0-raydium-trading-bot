@@ -26,7 +26,6 @@ export function assertRaydiumCpmmMintCompatibility(
     const accepted=new Set([
       ExtensionType.TransferFeeConfig,ExtensionType.MetadataPointer,
       ExtensionType.TokenMetadata,ExtensionType.InterestBearingConfig,
-      ExtensionType.ScaledUiAmount,
     ])
     if(extensions.some(ext=>!accepted.has(ext)))
       throw Error('CPMM_TOKEN2022_UNSUPPORTED_MINT_EXTENSION')
