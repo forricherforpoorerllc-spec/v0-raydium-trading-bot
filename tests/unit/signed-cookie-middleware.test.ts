@@ -24,8 +24,19 @@ describe('Edge middleware and Node route owner identity agree', () => {
     const response = await middleware(new NextRequest('https://example.com/api/sessions', {
       headers: { cookie: 'uid=' + uid },
     }))
-    expect(response.cookies.get('uid')).toBeUndefined()
-    expect(getUserId(new NextRequest('https://example.com/api/sessions', { headers: { cookie: 'uid=' + uid } }))).toBeNull()
+    const newlyIssued = response.cookies.get('uid')?.value
+    // An old unsigned user ID never authorizes its original sessions.
+    // The browser may receive a fresh signed visitor identity instead.
+    expect(newlyIssued).toMatch(/^v1\\./)
+    const request = new NextRequest('https://example.com/api/sessions', {
+      headers: {cookie: 'uid=' + newlyIssued},
+    })
+    const newId = getUserId(request)
+    expect(newId).toMatch(/^[a-f0-9]{32}$/)
+    expect(newId).not.toBe(uid)
+    expect(getUserId(new NextRequest('https://example.com/api/sessions', {
+      headers: { cookie: 'uid=' + uid },
+    }))).toBeNull()
   })
 
   test('a cross-site request cannot mutate a session', async () => {
