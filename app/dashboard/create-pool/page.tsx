@@ -98,6 +98,20 @@ function CreatePoolInner() {
   const [tokenLoading, setTokenLoading] = useState(false)
   const [tokenError, setTokenError] = useState("")
   const [tokenCard, setTokenCard] = useState<any | null>(null)
+  const [poolCapabilities, setPoolCapabilities] = useState<{
+    ammV4PoolAndBuysReady:boolean
+    cpmmPoolOnlyReady:boolean
+  } | null>(null)
+  useEffect(() => {
+    let live=true
+    api.getLaunchCapabilities().then(res=>{
+      if(live) setPoolCapabilities(res.data)
+    }).catch(()=>{
+      // An unavailable capability check is not proof a launch was sent or failed.
+      if(live) setPoolCapabilities(null)
+    })
+    return ()=>{live=false}
+  }, [])
 
   // Step 2 — Pool Config
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("5")
@@ -229,6 +243,14 @@ function CreatePoolInner() {
   const validateToken = async () => {
     const address=tokenAddress.trim()
     if (!address) { setTokenError("Enter your token mint address to continue."); return }
+    if (mode==="pool+snipe" && poolCapabilities?.ammV4PoolAndBuysReady===false) {
+      setTokenError("Create Pool & Snipe is temporarily unavailable. No transaction has been submitted. You can choose Create Pool Only.")
+      return
+    }
+    if (mode!=="pool+snipe" && poolCapabilities?.cpmmPoolOnlyReady===false) {
+      setTokenError("Pool creation is temporarily unavailable. No transaction has been submitted. Please try again later.")
+      return
+    }
     // Verify the mint's actual on-chain program before showing funding steps.
     // A market listing alone does not establish SPL/Token-2022 compatibility.
     const verified=tokenCard?.token?.address===address ? tokenCard : await lookupToken(address)
@@ -494,7 +516,8 @@ function CreatePoolInner() {
 
           <button
             onClick={() => { setMode("pool+volume"); setRaydiumSnipeCount(0); setStep(1) }}
-            className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all"
+            disabled={poolCapabilities?.cpmmPoolOnlyReady===false}
+            className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <div className="absolute top-3 right-3">
               <span className="px-2 py-0.5 rounded-full bg-buy/15 text-buy text-[10px] font-bold uppercase tracking-wide">Recommended</span>
@@ -514,7 +537,8 @@ function CreatePoolInner() {
 
           <button
             onClick={() => { setMode("pool"); setRaydiumSnipeCount(0); setStep(1) }}
-            className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all"
+            disabled={poolCapabilities?.cpmmPoolOnlyReady===false}
+            className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-lg bg-secondary flex items-center justify-center shrink-0">
@@ -531,7 +555,8 @@ function CreatePoolInner() {
           <button
             type="button"
             onClick={() => { setMode("pool+snipe"); setBurnLp(false); setRaydiumSnipeCount(1); setStep(1) }}
-            className="group text-left rounded-xl border border-amber-400/40 bg-amber-400/5 hover:border-amber-400/60 p-5 transition-all"
+            disabled={poolCapabilities?.ammV4PoolAndBuysReady===false}
+            className="group text-left rounded-xl border border-amber-400/40 bg-amber-400/5 hover:border-amber-400/60 p-5 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <div className="flex items-start gap-3">
               <Zap className="w-5 h-5 text-amber-400 shrink-0 mt-1" />
@@ -541,6 +566,11 @@ function CreatePoolInner() {
                   Existing SPL token → AMM v4 pool + 1–3 initial buys, with native SOL wrapped automatically.
                   Requires all transactions to finalize together in a Jito bundle; no sequential fallback or first-fill guarantee.
                 </p>
+                {poolCapabilities?.ammV4PoolAndBuysReady===false && (
+                  <p role="status" className="mt-2 text-xs font-medium text-amber-400">
+                    Temporarily unavailable on this deployment. You can use Create Pool Only while this route is being verified.
+                  </p>
+                )}
               </div>
             </div>
           </button>
