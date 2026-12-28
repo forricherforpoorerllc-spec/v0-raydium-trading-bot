@@ -7,7 +7,8 @@ services:
     runtime: node
     region: ohio
     plan: starter
-    branch: deploy/solana-launch-tools-production-2026-12-27
+    branch: release/solana-launch-tools-final-preflight-2026-12-27
+    autoDeployTrigger: 'off'
     buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
@@ -42,6 +43,15 @@ services:
         value: /data/sessions/.authorized-spot-journal
       - key: MAX_ACTIVE_SESSIONS_GLOBAL
         value: '1'
+      # Jito is an established transport for the unified trading engine.
+      # The actual block-engine endpoint and tip are configured on this service.
+      - key: JITO_ENABLED
+        value: 'true'
+      # Do not bypass the AMM v4 public-mainnet atomic bundle acceptance gate.
+      # Enable in a separate reviewed final setting only after one complete
+      # creation+buyer+fee receipt is verified and the recovery path is proven.
+      - key: AMM_V4_LIVE_ENABLED
+        value: 'false'
     disk:
       name: session-data
       mountPath: /data
