@@ -412,7 +412,7 @@ export default function CreateTokenPage() {
 
       {step === 1 && (
         <div className="flex flex-col gap-5">
-          <Field label="Token Program" required tip="Classic SPL supports the current Raydium CPMM creator. Token-2022 uses on-mint metadata; Raydium pool deployment for Token-2022 has not been verified.">
+          <Field label="Token Program" required tip="Classic SPL and eligible Token-2022 mints can use Raydium CPMM liquidity pools. Token-2022 pool-and-initial-buy bundles require a different venue and are not yet verified.">
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={()=>setTokenStandard('spl')} aria-pressed={tokenStandard==='spl'}
                 className={`rounded-md border px-3 py-2 text-sm ${tokenStandard==='spl'?'border-primary bg-primary/10':'border-border'}`}>
@@ -425,7 +425,7 @@ export default function CreateTokenPage() {
             </div>
             {tokenStandard==='token2022' && (
               <p className="text-xs text-amber-500 mt-2">
-                Token-2022 stores its metadata directly on the mint. Pool deployment is disabled for this format until verified.
+                Token-2022 metadata is stored on the mint. Eligible mints can use Raydium CPMM pool creation; same-slot pool-and-buy bundles are not available on CPMM.
               </p>
             )}
           </Field>
@@ -799,9 +799,13 @@ export default function CreateTokenPage() {
             </div>
           )}
 
-          {/* Never offer unverified Token-2022 Raydium pool deployment. */}
+          {/* Eligible Token-2022 mint owners can continue to the CPMM pool wizard. */}
           {tokenStandard==='token2022' ? (
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
+              <Link href={`/dashboard/create-pool?token=${encodeURIComponent(result.mintAddress)}&mode=pool`}
+                className="flex-1 min-w-[150px] text-center rounded-lg bg-primary text-primary-foreground py-3 text-sm font-semibold">
+                Create CPMM Pool
+              </Link>
               <Link href={`/dashboard/freeze?token=${encodeURIComponent(result.mintAddress)}`}
                 className="flex-1 text-center rounded-lg bg-primary text-primary-foreground py-3 text-sm">
                 Manage Freeze Authority

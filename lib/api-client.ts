@@ -7,6 +7,43 @@ const BASE = ''
 // Transient response codes are retried for GET only. Never replay state-changing launch requests.
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504])
 
+/** Translate known internal launch guard codes into usable customer guidance.
+ * Keep reconciliation references and retry-blocked states unchanged. */
+function customerFacingError(raw: string): string {
+  if (raw.startsWith('AMMV4_EXISTING_CLASSIC_SPL_MINT_REQUIRED'))
+    return 'Create your classic SPL token first, then return to Create Pool & Snipe.'
+  if (raw.startsWith('AMMV4_ATOMIC_LAUNCH_REQUIRES_REAL_ONCHAIN_TEST'))
+    return 'Pool & initial purchases require a real on-chain launch. A preview cannot confirm purchases.'
+  if (raw.startsWith('AMMV4_UNVERIFIED_POST_LAUNCH_OPTION'))
+    return 'This pool-and-buy option requires a classic SPL token and does not include LP burning or authority changes.'
+  if (raw.startsWith('AMMV4_CLASSIC_SPL_BASE_MINT_REQUIRED') || raw.startsWith('CPMM_CLASSIC_SPL_MINT_REQUIRED'))
+    return 'This pool creator currently supports classic SPL tokens. Token-2022 pool creation is not available in this app yet.'
+  if (raw.startsWith('AMMV4_INVALID_BUY_SOL_AMOUNT') || raw.startsWith('AMMV4_INVALID_BUY_LAMPORTS'))
+    return 'Enter a positive SOL amount for each initial purchase.'
+  if (raw.startsWith('AMMV4_INVALID_EXISTING_MINT'))
+    return 'Enter a valid existing Solana token mint address.'
+  if (raw.startsWith('AMMV4_INVALID_JITO_TIP_LAMPORTS'))
+    return 'The bundle fee is outside the supported range. Review your launch settings.'
+  if (raw.startsWith('SNIPE_WALLET_COUNT_OUT_OF_RANGE'))
+    return 'Choose between one and three initial buyer wallets.'
+  if (raw.startsWith('RAYDIUM_ATOMIC_POOL_SNIPE_UNAVAILABLE_NO_SUBMISSION'))
+    return 'This pool-and-buy route is not yet available. No transaction was submitted.'
+  if (raw.startsWith('PUMPSWAP_INITIAL_BUY_NOT_VERIFIED_NO_SUBMISSION'))
+    return 'PumpSwap pool creation does not currently include an initial purchase. No transaction was submitted.'
+  if (raw.startsWith('DRY_RUN_LIVE_LAUNCH_DISABLED'))
+    return 'Live launches are currently disabled on this deployment. No transaction was submitted.'
+  if (raw.startsWith('AMMV4_REQUEST_REGISTRY_UNAVAILABLE'))
+    return 'The service cannot safely record this launch. Nothing was submitted; try again later.'
+  if (raw.startsWith('AMMV4_POOL_ALREADY_EXISTS_ABORT') || raw.startsWith('CPMM_POOL_ALREADY_EXISTS_ABORT'))
+    return 'A pool already exists for these parameters. Check the existing pool before trying again.'
+  if (raw.includes('PINATA_JWT') || raw.startsWith('Metadata image/JSON upload unavailable'))
+    return 'Token image uploads are temporarily unavailable. No token was created. Please try again later.'
+  if (raw.startsWith('Cross-origin session mutation denied'))
+    return 'For security, launch the app directly in your browser instead of submitting from an external site.'
+  return raw
+}
+
+
 async function apiFetch<T>(
   path: string,
   opts?: RequestInit,
@@ -34,7 +71,12 @@ async function apiFetch<T>(
       signal: controller.signal,
     })
     clearTimeout(timer)
-    const json = await res.json()
+    const json = await res.json().catch(() => {
+      // An HTML or proxy error on a POST does not prove the transaction was not sent.
+      throw new Error(isReadOnly
+        ? 'The service returned an unexpected response. Refresh and try again.'
+        : 'We could not verify the result. Check the original transaction or recovery reference before trying again.')
+    })
     // Retry transient HTTP errors on read-only requests only (POSTs modify state)
     if (!json.ok && RETRY_STATUS.has(res.status) && isReadOnly && _attempt < MAX_ATTEMPTS) {
       await new Promise(r => setTimeout(r, 1_000 * _attempt))
@@ -61,11 +103,11 @@ async function apiFetch<T>(
       const details = json.details
       if (details && typeof details === 'object') {
         const msg = details.requiredSol && details.balanceSol
-          ? `${json.error || 'API error'} (balance: ${Number(details.balanceSol).toFixed(4)} SOL, required: ${Number(details.requiredSol).toFixed(4)} SOL)`
-          : (json.error || 'API error')
+          ? `${customerFacingError(json.error || 'API error')} (balance: ${Number(details.balanceSol).toFixed(4)} SOL, required: ${Number(details.requiredSol).toFixed(4)} SOL)`
+          : customerFacingError(json.error || 'API error')
         throw makeError(msg + recoveryHint)
       }
-      throw makeError((json.error || 'API error') + recoveryHint)
+      throw makeError(customerFacingError(json.error || 'API error') + recoveryHint)
     }
     return json
   } catch (e: any) {
@@ -82,6 +124,15 @@ async function apiFetch<T>(
     }
     throw e
   }
+}
+
+export async function getLaunchCapabilities() {
+  return apiFetch<{
+    ammV4PoolAndBuysReady:boolean
+    cpmmPoolOnlyReady:boolean
+    token2022CpmmPoolReady:boolean
+    token2022PoolAndBuysReady:boolean
+  }>('/api/launch?capabilities=1')
 }
 
 // ─── Token lookup ──────────────────────────────────────────────────────────

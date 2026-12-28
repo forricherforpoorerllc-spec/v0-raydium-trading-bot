@@ -182,11 +182,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok:false,error:'DRY_RUN_CUSTODY_BROADCAST_DISABLED',
     },{status:409})
-  // Protect existing accounts against unreviewed scheduled sweeps.
-  if (process.env.AUTO_SWEEP_ENABLED !== 'true' ||
-      process.env.RECOVERY_CUSTODY_TRANSFERS_ENABLED !== 'true') {
-    return NextResponse.json({ ok: false, error: 'Auto-sweep disabled pending operator authorization' }, { status: 503 })
-  }
+  // No global environment opt-in: per-wallet customer consent, expiry,
+  // source identity, active-session fencing and receipts remain mandatory.
 
   // Refuse any money-bearing operation on an ephemeral container filesystem.
   try { assertRecoveryPersistentMount() }

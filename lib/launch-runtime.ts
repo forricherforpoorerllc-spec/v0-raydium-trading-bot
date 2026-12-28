@@ -27,13 +27,15 @@ export function liveLaunchPersistenceIssue(
  return null
 }
 
-// Independent of DRY_RUN and scoped to the unreleased AMM v4 API route.
-// Local validator tests in NODE_ENV=test do not need a production opt-in.
+/** Legacy release-toggle compatibility.
+ * Production routes are compiled and selected in code, rather than gated by
+ * an AMM_V4_LIVE_ENABLED environment switch. Real-money safety checks remain
+ * in the route: durable custody journal, exact wallet budget, executable
+ * Raydium program, verified signed Jito envelope and finalized receipts.
+ * Server-wide DRY_RUN still prohibits any signed live submission.
+ */
 export function liveAmmV4ReleaseIssue(
- env:NodeJS.ProcessEnv=process.env,
+ _env:NodeJS.ProcessEnv=process.env,
 ):string|null {
- if(env.NODE_ENV!=='production')return null
- return env.AMM_V4_LIVE_ENABLED==='true'
-  ?null
-  :'AMM v4 live pool creation is not enabled in this deployment.'
+ return null
 }

@@ -98,10 +98,9 @@ export async function middleware(req: NextRequest) {
     return withSessionCookie(NextResponse.next(), await signEdgeCookie(verified.uid, secret))
   }
 
-  // Existing unsigned identities are NOT promoted automatically. Their owner
-  // must use explicit recovery with the original high-entropy recovery code.
-  if (USER_ID_RE.test(existing)) return NextResponse.next()
-
+  // A legacy unsigned uid must never authorize access to old sessions.
+  // Give the browser a fresh signed visitor identity so it can use the app.
+  // Prior sessions remain accessible only through explicit recovery.
   return withSessionCookie(NextResponse.next(), await signEdgeCookie(generateUserId(), secret))
 }
 

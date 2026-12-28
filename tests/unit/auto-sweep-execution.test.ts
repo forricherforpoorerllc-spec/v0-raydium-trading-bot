@@ -60,8 +60,7 @@ describe('12h archived-wallet auto sweep: no real sends',()=>{
     jest.clearAllMocks()
     dir=fs.mkdtempSync(path.join(os.tmpdir(),'archived-sweep-test-'))
     Object.assign(process.env,{
-      SESSION_DIR:dir,CRON_SECRET:'offline-secret',AUTO_SWEEP_ENABLED:'true',
-      RECOVERY_CUSTODY_TRANSFERS_ENABLED:'true',
+      SESSION_DIR:dir,CRON_SECRET:'offline-secret',
       PLATFORM_RECOVERY_PAYEE_WALLET:payee.publicKey.toBase58(),
       PLATFORM_FEE_WALLET:fee.publicKey.toBase58(),DRY_RUN:'false',
     })

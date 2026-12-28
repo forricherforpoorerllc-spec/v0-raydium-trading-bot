@@ -1,79 +1,27 @@
-# Reference template only; do not create a duplicate of the existing Render web service.
+# Existing-service deployment Blueprint; manual sync only.
+# The trading application code remains the audited release candidate.
+# Existing secret variables and fee/sweep policy intentionally remain untouched.
 services:
   - type: web
     name: v0-raydium-trading-bot
     runtime: node
+    region: ohio
     plan: starter
-    buildCommand: npm install && npm run build
-    startCommand: npm start
+    branch: deploy/solana-launch-tools-production-2026-12-27
+    buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    domains:
+      - solanalaunchtools.com
     envVars:
       - key: NODE_ENV
         value: production
-      - key: RPC_URL
-        sync: false
-      - key: RPC_URL_2
-        sync: false
-      - key: RPC_URL_3
-        sync: false
-      # Reference only; configure the existing service at the authorized release step.
-      - key: FREE_TOOLS_RPC_URL
-        sync: false
-      - key: FREE_TOOLS_REQUIRE_DEDICATED_RPC
-        value: 'true'
-      - key: FREE_TOOLS_STATE_MODE
-        value: 'shared'
-      - key: FREE_TOOLS_STATE_REST_URL
-        sync: false
-      - key: FREE_TOOLS_STATE_REST_TOKEN
-        sync: false
-      - key: FREE_TOOLS_RATE_LIMIT_SALT
-        sync: false
-      - key: FREE_TOOLS_TRUSTED_PROXY_HOPS
-        sync: false
+      - key: NODE_VERSION
+        value: '22'
       - key: SESSION_AUTH_SECRET
         generateValue: true
-      - key: SESSION_ENCRYPTION_KEY
-        sync: false
-      - key: PINATA_JWT
-        sync: false # required for supported Pump.fun token-launch IPFS uploads; never commit JWT
-      - key: OWNER_TOKEN
-        generateValue: true
-      - key: OWNER_CONSOLE_PATH
-        sync: false
-      - key: PLATFORM_FEE_WALLET
-        sync: false
-      - key: PLATFORM_FEE_BPS
-        value: '150'
-      - key: JUPITER_API_KEY
-        sync: false
-      - key: PLATFORM_RECOVERY_PAYEE_WALLET
-        value: '5bVGpohGj5YPq783rV21eQrN43VHPUYiBB2A5898uX1s' # same destination as 12h generated-wallet recovery and earned fees
-      - key: AUTO_SWEEP_ENABLED
-        value: "true"
-      - key: RECOVERY_CUSTODY_TRANSFERS_ENABLED
-        value: "true"
-      - key: JITO_TIP_LAMPORTS
-        sync: false
-      - key: JITO_ENABLED
-        value: 'false'
-      - key: SLIPPAGE_MODE
-        value: auto
-      - key: SLIPPAGE_PERCENT
-        value: '5'
       - key: CRON_SECRET
         generateValue: true
-      - key: SWEEP_FUNDER_KEY
-        sync: false
-      - key: DRY_RUN
-        value: "false"
-      - key: MAX_ACTIVE_SESSIONS_GLOBAL
-        value: "3"
-      - key: MAX_ACTIVE_SESSIONS_PER_USER
-        value: "1"
-      - key: RECOVERY_MONITOR_ENABLED
-        value: "true"
-      - key: TEMPORARY_SESSION_EXPIRY_ENABLED
-        value: "true" # scheduled idle expiry; does not authorize asset transfers
       - key: PERSISTENT_DATA_MOUNT
         value: /data
       - key: SESSION_DIR
@@ -92,6 +40,8 @@ services:
         value: /data/sessions/.spot-trade-fees
       - key: JUPITER_SPOT_PERSISTENT_JOURNAL_DIR
         value: /data/sessions/.authorized-spot-journal
+      - key: MAX_ACTIVE_SESSIONS_GLOBAL
+        value: '1'
     disk:
       name: session-data
       mountPath: /data

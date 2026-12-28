@@ -1064,17 +1064,14 @@ class SessionManager {
     }
 
     const botDir = path.join(process.cwd(), 'src')
-    // Locate ts-node: check src/node_modules first, then root node_modules (most common after npm install)
-    const tsCandidates = [
-      path.join(botDir, 'node_modules', '.bin', 'ts-node'),
-      path.join(process.cwd(), 'node_modules', '.bin', 'ts-node'),
-    ]
-    const tsNodeBin = tsCandidates.find(p => fs.existsSync(p)) ?? tsCandidates[0]!
-    const tsConfig  = path.join(botDir, 'tsconfig.json')
-    const runner    = path.join(botDir, 'sessionRunner.ts')
-
+    // Use the same sessionRunner.ts engine compiled at build time.
+    // Avoid ts-node in each funded session: this saves ~87 MiB at peak
+    // in signed local CPMM trading acceptance without changing its logic.
+    const runner = path.join(botDir, 'sessionRunner.compiled.cjs')
+    if (!fs.existsSync(runner)) {
+      throw Error('TRADING_WORKER_BUILD_MISSING: compiled production trading runner not found')
+    }
     const args = [
-      '--project', tsConfig,
       runner,
       '--session-file', live.fileName,
       '--strategy', live.strategy,
@@ -1083,7 +1080,7 @@ class SessionManager {
       args.push('--lap', String(live.lap))
     }
 
-    const proc = spawn(tsNodeBin, args, {
+    const proc = spawn(process.execPath, args, {
       cwd: process.cwd(),
       env: {...buildSubprocessEnv(live.userId),BOT_START_GATE:'1'} as unknown as NodeJS.ProcessEnv,
       stdio: ['pipe', 'pipe', 'pipe'],

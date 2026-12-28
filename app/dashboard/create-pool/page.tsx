@@ -98,6 +98,20 @@ function CreatePoolInner() {
   const [tokenLoading, setTokenLoading] = useState(false)
   const [tokenError, setTokenError] = useState("")
   const [tokenCard, setTokenCard] = useState<any | null>(null)
+  const [poolCapabilities, setPoolCapabilities] = useState<{
+    ammV4PoolAndBuysReady:boolean
+    cpmmPoolOnlyReady:boolean
+  } | null>(null)
+  useEffect(() => {
+    let live=true
+    api.getLaunchCapabilities().then(res=>{
+      if(live) setPoolCapabilities(res.data)
+    }).catch(()=>{
+      // An unavailable capability check is not proof a launch was sent or failed.
+      if(live) setPoolCapabilities(null)
+    })
+    return ()=>{live=false}
+  }, [])
 
   // Step 2 — Pool Config
   const [initialLiquiditySol, setInitialLiquiditySol] = useState("5")
@@ -219,14 +233,39 @@ function CreatePoolInner() {
     try {
       const res = await api.lookupToken(address)
       setTokenCard(res.data)
+      return res.data
     } catch (e: any) {
-      setTokenError(e.message || "Token lookup failed"); setTokenCard(null)
+      setTokenError(e.message || "We couldn't verify this token. Check its mint address and try again."); setTokenCard(null)
+      return null
     } finally { setTokenLoading(false) }
   }
 
-  const validateToken = () => {
-    if (!tokenAddress.trim()) { setTokenError("Token address is required"); return false }
-    return true
+  const validateToken = async () => {
+    const address=tokenAddress.trim()
+    if (!address) { setTokenError("Enter your token mint address to continue."); return }
+    if (mode==="pool+snipe" && poolCapabilities?.ammV4PoolAndBuysReady===false) {
+      setTokenError("Create Pool & Snipe is temporarily unavailable. No transaction has been submitted. You can choose Create Pool Only.")
+      return
+    }
+    if (mode!=="pool+snipe" && poolCapabilities?.cpmmPoolOnlyReady===false) {
+      setTokenError("Pool creation is temporarily unavailable. No transaction has been submitted. Please try again later.")
+      return
+    }
+    // Verify the mint's actual on-chain program before showing funding steps.
+    // A market listing alone does not establish SPL/Token-2022 compatibility.
+    const verified=tokenCard?.token?.address===address ? tokenCard : await lookupToken(address)
+    if (!verified) return
+    const standard=verified.token?.standard
+    if (standard!=="spl" && standard!=="token2022") {
+      setTokenError("We could not verify this mint's token program on Solana. Please try again before funding a pool.")
+      return
+    }
+    if (standard==="token2022" && mode==="pool+snipe") {
+      setTokenError("Raydium AMM v4 cannot pool Token-2022 mints. Its CPMM route supports pool creation, but CPMM cannot execute buys in the creation slot. Choose Create Pool Only for this mint.")
+      return
+    }
+    setTokenError("")
+    setStep(2)
   }
   const validatePool = () => {
     if (!adminPrivateKey.trim()) { setDeployError("Admin private key is required"); return false }
@@ -388,7 +427,7 @@ function CreatePoolInner() {
         snipeSolPerWallet:mode==="pool+snipe"?snipeSolPerWalletNum:0.1,
         jitoTipLamports:mode==="pool+snipe"?100_000:undefined,
         revokeMint:false,revokeFreeze:false,
-        tokenStandard:"spl",
+        tokenStandard:tokenCard?.token?.standard==="token2022"?"token2022":"spl",
         startTrading,
         tradingStrategy: startTrading ? tradingStrategy : undefined,
         tradingWalletCount: startTrading ? tradingWalletCount : undefined,
@@ -467,7 +506,7 @@ function CreatePoolInner() {
             : mode === "pool+snipe"
             ? "Creates an AMM v4 pool and 1–3 initial buys in one Jito bundle. A pending or unverified bundle is never reported as a successful launch."
             : mode === "pool"
-            ? "Deploy a Raydium CPMM pool for your token."
+            ? "Deploy a Raydium CPMM pool for an eligible SPL or Token-2022 mint."
             : "Choose your flow below, or "}
           {!mode && <Link href="/dashboard/create-token" className="text-primary hover:underline">create a token first</Link>}
         </p>
@@ -480,7 +519,8 @@ function CreatePoolInner() {
 
           <button
             onClick={() => { setMode("pool+volume"); setRaydiumSnipeCount(0); setStep(1) }}
-            className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all"
+            disabled={poolCapabilities?.cpmmPoolOnlyReady===false}
+            className="group relative text-left rounded-xl border-2 border-buy/30 bg-buy/5 hover:border-buy/60 p-5 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <div className="absolute top-3 right-3">
               <span className="px-2 py-0.5 rounded-full bg-buy/15 text-buy text-[10px] font-bold uppercase tracking-wide">Recommended</span>
@@ -500,7 +540,8 @@ function CreatePoolInner() {
 
           <button
             onClick={() => { setMode("pool"); setRaydiumSnipeCount(0); setStep(1) }}
-            className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all"
+            disabled={poolCapabilities?.cpmmPoolOnlyReady===false}
+            className="group text-left rounded-xl border border-border hover:border-primary/40 p-5 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-lg bg-secondary flex items-center justify-center shrink-0">
@@ -509,7 +550,7 @@ function CreatePoolInner() {
               <div>
                 <p className="font-semibold text-sm mb-1">Create Pool Only</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Just deploy the CPMM liquidity pool. You can start the volume bot later from the dashboard.
+                  Deploy a Raydium CPMM liquidity pool for an eligible classic SPL or Token-2022 token.
                 </p>
               </div>
             </div>
@@ -517,7 +558,8 @@ function CreatePoolInner() {
           <button
             type="button"
             onClick={() => { setMode("pool+snipe"); setBurnLp(false); setRaydiumSnipeCount(1); setStep(1) }}
-            className="group text-left rounded-xl border border-amber-400/40 bg-amber-400/5 hover:border-amber-400/60 p-5 transition-all"
+            disabled={poolCapabilities?.ammV4PoolAndBuysReady===false}
+            className="group text-left rounded-xl border border-amber-400/40 bg-amber-400/5 hover:border-amber-400/60 p-5 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <div className="flex items-start gap-3">
               <Zap className="w-5 h-5 text-amber-400 shrink-0 mt-1" />
@@ -527,6 +569,11 @@ function CreatePoolInner() {
                   Existing SPL token → AMM v4 pool + 1–3 initial buys, with native SOL wrapped automatically.
                   Requires all transactions to finalize together in a Jito bundle; no sequential fallback or first-fill guarantee.
                 </p>
+                {poolCapabilities?.ammV4PoolAndBuysReady===false && (
+                  <p role="status" className="mt-2 text-xs font-medium text-amber-400">
+                    Temporarily unavailable on this deployment. You can use Create Pool Only while this route is being verified.
+                  </p>
+                )}
               </div>
             </div>
           </button>
@@ -541,7 +588,7 @@ function CreatePoolInner() {
         <div className="flex flex-col gap-5">
           <Field label="Token Address" required tip="Paste a Solana mint address. Metadata is auto-fetched.">
             <div className="flex gap-2">
-              <input value={tokenAddress} onChange={(e) => setTokenAddress(e.target.value)} className={INPUT_CLS} placeholder="Token mint address" />
+              <input value={tokenAddress} onChange={(e) => { setTokenAddress(e.target.value); setTokenCard(null); setTokenError("") }} className={INPUT_CLS} placeholder="Token mint address" />
               <button type="button" onClick={() => lookupToken(tokenAddress.trim())} disabled={tokenLoading}
                 className="shrink-0 px-3 py-2 rounded-md border border-border text-xs hover:bg-secondary transition-colors disabled:opacity-50">
                 {tokenLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Lookup"}
@@ -561,13 +608,13 @@ function CreatePoolInner() {
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">Lookup optional. You can proceed with a valid mint address.</p>
+              <p className="text-xs text-muted-foreground">Enter a mint address and press Next. We'll check that the token is compatible before asking you to fund a pool.</p>
             )}
           </div>
 
           <div className="flex gap-3">
             <button onClick={() => { setStep(0); setMode(null) }} className="px-4 py-2 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground transition-colors">← Back</button>
-            <button onClick={() => { if (validateToken()) setStep(2) }} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors">
+            <button onClick={() => { void validateToken() }} disabled={tokenLoading} className="ml-auto flex items-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50">
               Next <ChevronRight className="w-4 h-4" />
             </button>
           </div>

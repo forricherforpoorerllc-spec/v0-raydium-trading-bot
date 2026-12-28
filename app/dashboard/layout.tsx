@@ -14,6 +14,12 @@ import { HelpTooltip, PAGE_HELP } from "@/lib/dashboard-help"
 /* ── Nav structure — lifecycle-oriented, SEO-rich ──────────────────────────── */
 const NAV_SECTIONS = [
   {
+    label: "Volume",
+    items: [
+      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Set up & monitor volume sessions" },
+    ],
+  },
+  {
     label: "Pump.fun",
     items: [
       { href: "/dashboard/pumpfun",      icon: Rocket,     label: "Launch Token",       sub: "Create a token on Pump.fun" },
@@ -26,12 +32,6 @@ const NAV_SECTIONS = [
       { href: "/dashboard/create-token",  icon: Coins,      label: "Create Token",       sub: "Create a Solana token" },
       { href: "/dashboard/create-pool",   icon: Droplets,   label: "Create Liquidity Pool", sub: "Add liquidity on Raydium" },
       { href: "/dashboard/launchlab",     icon: Rocket,     label: "LaunchLab",          sub: "Launch on Raydium’s curve" },
-    ],
-  },
-  {
-    label: "Volume",
-    items: [
-      { href: "/dashboard/volume",        icon: TrendingUp, label: "Volume Bot",         sub: "Set up & monitor volume sessions" },
     ],
   },
   {

@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "npm --prefix src ci --omit=dev --no-audit --no-fund && next build",
+    "build": "npm --prefix src ci --omit=dev --no-audit --no-fund && next build && node scripts/build-trading-worker.cjs",
     "start": "node scripts/start-with-monitor.cjs",
     "lint": "next lint",
     "test": "jest --config jest.config.js --testPathPattern=tests/unit",
