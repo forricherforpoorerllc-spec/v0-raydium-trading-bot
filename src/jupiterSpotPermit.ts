@@ -6,6 +6,7 @@
  */
 import {createHash,createHmac,randomBytes,timingSafeEqual} from 'crypto';
 import type {JupiterPreparedSpotOrder} from './jupiterOrder';
+import {resolveStandaloneSpotPermitKey} from './spotExecutionAvailability';
 export interface SpotPermitPayload {
   version:1;
   orderHash:string;
@@ -18,9 +19,8 @@ export interface SpotPermitPayload {
   direction:'buy'|'sell';
 }
 function secret():string{
-  const key=process.env.JUPITER_SPOT_PERMIT_SECRET;
-  if(typeof key!=='string'||key.length<32||/^(.)\1+$/.test(key))
-    throw Error('SPOT_PERMIT_SERVER_SECRET_NOT_CONFIGURED');
+  const key=resolveStandaloneSpotPermitKey();
+  if(!key)throw Error('SPOT_PERMIT_SERVER_SECRET_NOT_CONFIGURED');
   return key;
 }
 function orderHash(order:JupiterPreparedSpotOrder):string{
