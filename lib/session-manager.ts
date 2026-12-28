@@ -1073,7 +1073,11 @@ class SessionManager {
     const tsConfig  = path.join(botDir, 'tsconfig.json')
     const runner    = path.join(botDir, 'sessionRunner.ts')
 
+    // Only transpile at runtime: the build/QA type checks run separately.
+    // This preserves the trading engine, signals, journals and routing while
+    // avoiding ts-node's per-session TypeScript type-checker memory footprint.
     const args = [
+      '--transpile-only',
       '--project', tsConfig,
       runner,
       '--session-file', live.fileName,
