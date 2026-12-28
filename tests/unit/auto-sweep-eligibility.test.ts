@@ -29,13 +29,12 @@ describe('12-hour per-archive custody eligibility',()=>{
       SESSION_DIR:dir,CRON_SECRET:'qa-secret',
       PLATFORM_RECOVERY_PAYEE_WALLET:payee,PLATFORM_FEE_WALLET:fees,DRY_RUN:'false',
     })
-    delete process.env.AUTO_SWEEP_ENABLED
     save()
   })
   afterEach(()=>{fs.rmSync(dir,{recursive:true,force:true});process.env={...original}})
-  test('scheduled endpoint remains disabled without explicit service activation',async()=>{
+  test('authorized scheduled endpoint is available without a global enable switch',async()=>{
     const req=(token:string)=>({headers:{get:()=>token}}) as any
-    expect((await POST(req('Bearer qa-secret'))).status).toBe(503)
+    expect((await POST(req('Bearer qa-secret'))).status).toBe(200)
     expect((await POST(req('Bearer incorrect'))).status).toBe(401)
   })
   test('retired wallet qualifies independently 12h after archive, even while newer lap is running',()=>{
