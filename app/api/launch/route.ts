@@ -593,6 +593,10 @@ export async function POST(req: NextRequest) {
   // Never substitute a pool-only launch when purchases were requested.
   if(mode==='raydium'){
     if((body.snipeCount??0)>0){
+      if(body.tokenStandard==='token2022')
+        return NextResponse.json({ok:false,
+          error:'Token-2022 Create Pool & Snipe is not available: Raydium CPMM starts swapping only after pool creation, and AMM v4 cannot accept Token-2022. No pool or buyer transaction was submitted.'
+        },{status:422})
       // The verified one-bundle AMM v4 adapter is scoped to an EXISTING SPL
       // mint. Minting a new token is a separate irreversible operation.
       // Never silently run the older two-stage CPMM pool+later-buy fallback.
@@ -605,7 +609,7 @@ export async function POST(req: NextRequest) {
           error:'AMMV4_ATOMIC_LAUNCH_REQUIRES_REAL_ONCHAIN_TEST: a preview cannot prove buyer fills.',
         },{status:422})
       if(body.burnLp||body.startTrading||body.revokeMint||body.revokeFreeze||
-         body.tokenStandard==='token2022'||body.token2022TransferFee||body.createPool===false)
+         body.token2022TransferFee||body.createPool===false)
         return NextResponse.json({ok:false,
           error:'AMMV4_UNVERIFIED_POST_LAUNCH_OPTION: use an existing classic SPL mint and pool+buyers only.',
         },{status:422})
