@@ -73,7 +73,7 @@ export async function getJupiterRouteQuote(
   const fetchImpl = options.fetchImpl ?? fetch;
   // Share Jupiter's free-tier 1 RPS budget across both the quote and order APIs.
   // Injected/mock fetches bypass the gate; /execute uses its separate bucket.
-  if (!options.fetchImpl) await waitForJupiterGeneralApiBudget();
+  if (!options.fetchImpl) await waitForJupiterGeneralApiBudget(Boolean(apiKey));
   const params = new URLSearchParams({
     inputMint,
     outputMint,
