@@ -1,15 +1,12 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {isSameOriginSpotJson} from '@/lib/spot-origin';
 import {prepareAuthorizedStandaloneJupiterSpot} from '@/src/jupiterSpotFlow';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store, max-age=0'};
 const response=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
-function permitted(req:NextRequest):boolean{
-  return req.headers.get('origin')===req.nextUrl.origin &&
-    req.headers.get('content-type')?.startsWith('application/json')===true;
-}
 export async function POST(req:NextRequest){
-  if(!permitted(req))return response({ok:false,error:'Request not authorized.'},403);
+  if(!isSameOriginSpotJson(req))return response({ok:false,error:'Request not authorized.'},403);
   if(Number(req.headers.get('content-length')||0)>1024)
     return response({ok:false,error:'Request too large.'},413);
   try{
